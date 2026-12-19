@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>{{ title }} · {{ cfg.site_name }}</title>
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">S</div>
+      <div>
+        <div class="brand-name">{{ cfg.site_name }}</div>
+        <div class="brand-sub">{{ product_name }} by {{ product_vendor }}</div>
+        <div class="brand-version">{{ product_version }}</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-section">Übersicht</div>
+      <a class="{{ 'active' if page == 'dashboard' }}" href="/"><span class="ico">▦</span>Dashboard</a>
+
+      <div class="nav-section">Netzwerk</div>
+      <a class="{{ 'active' if page == 'interfaces' }}" href="/interfaces"><span class="ico">⇄</span>Interfaces</a>
+      <a class="{{ 'active' if page == 'firewall' }}" href="/firewall"><span class="ico">▤</span>Firewall</a>
+      <a class="{{ 'active' if page == 'routing' }}" href="/routing"><span class="ico">↝</span>Routing</a>
+      <a class="{{ 'active' if page == 'multiwan' }}" href="/multiwan"><span class="ico">⇄</span>Multi-WAN</a>
+      <a class="{{ 'active' if page == 'dns' }}" href="/dns"><span class="ico">◎</span>DNS</a>
+      <a class="{{ 'active' if page == 'qos' }}" href="/qos"><span class="ico">≋</span>QoS</a>
+
+      <div class="nav-section">VPN</div>
+      <a class="{{ 'active' if page == 'wireguard' }}" href="/wireguard"><span class="ico">◈</span>WireGuard</a>
+      <a class="{{ 'active' if page == 'ipsec' }}" href="/ipsec"><span class="ico">◆</span>IPsec</a>
+      <a class="{{ 'active' if page == 'openconnect' }}" href="/openconnect"><span class="ico">⬢</span>OpenConnect</a>
+
+      <div class="nav-section">Sicherheit</div>
+      <a class="{{ 'active' if page == 'ids' }}" href="/ids"><span class="ico">◉</span>IDS / IPS</a>
+
+      <div class="nav-section">Diagnose</div>
+      <a class="{{ 'active' if page == 'diagnose' }}" href="/diagnose"><span class="ico">⌁</span>Diagnose</a>
+
+      <div class="nav-section">System</div>
+      {% if role == 'admin' %}
+      <a class="{{ 'active' if page == 'system' }}" href="/system"><span class="ico">⚙</span>System</a>
+      <a class="{{ 'active' if page == 'scripts' }}" href="/scripts"><span class="ico">⚡</span>Skripte &amp; Cron</a>
+      {% endif %}
+      <a class="{{ 'active' if page == 'logs' }}" href="/logs"><span class="ico">≡</span>Logs</a>
+    </nav>
+
+    <div class="side-foot">
+      <div class="user">
+        <span class="avatar">{{ user[:1]|upper }}</span>
+        <span class="user-block">
+          <span>{{ user }}</span>
+          {% if role_label %}<span class="role-pill">{{ role_label }}</span>{% endif %}
+        </span>
+      </div>
+      <div class="side-links">
+        <a class="linkbtn" href="/account">Konto / Passwort</a>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="linkbtn" type="submit">Abmelden</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1>{{ title }}</h1>
+      <div class="top-actions">
+        <button class="btn theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln">Hellmodus</button>
+        {% block actions %}{% endblock %}
+      </div>
+    </header>
+
+    {% if ok %}<div class="flash ok">{{ ok }}</div>{% endif %}
+    {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+
+    {% block content %}{% endblock %}
+
+    <footer class="foot">
+      {{ product_name }} by {{ product_vendor }} · {{ product_version }} · {{ cfg.site_name }} · {{ cfg.lan_ip }} · WebGUI nur im LAN/VPN erreichbar
+    </footer>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

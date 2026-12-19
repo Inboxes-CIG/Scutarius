@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <form method="get" action="/logs" class="inline-form">
+    <label>Dienst
+      <select name="unit">
+        {% for u, label in units.items() %}
+          <option value="{{ u }}" {{ 'selected' if u == unit }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Zeilen
+      <select name="lines">
+        {% for n in (100, 200, 500, 1000) %}
+          <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn" type="submit">Anzeigen</button>
+  </form>
+  {% if logs_error %}<div class="flash err">{{ logs_error }}</div>{% endif %}
+  <pre class="code tall">{{ output or 'Keine Logeinträge.' }}</pre>
+</section>
+{% endblock %}

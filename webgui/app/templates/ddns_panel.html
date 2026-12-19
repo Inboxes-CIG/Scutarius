@@ -1,0 +1,108 @@
+{% for e in ddns_errors %}<div class="flash err">Dynamic-DNS-State: {{ e }}</div>{% endfor %}
+{% if ddns_status_error %}<div class="flash err">Dynamic-DNS-Status nicht verfügbar: {{ ddns_status_error }}</div>{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Dynamic DNS</h2>
+    <span class="muted small">DuckDNS, IPv64.net, DynDNS2 / No-IP und Custom-URL mit automatischem Timer</span>
+  </div>
+  <dl class="kv">
+    <dt>Einträge</dt>
+    <dd>{{ ddns_state.entries|length }} gesamt &middot; {{ ddns_status.summary.enabled if ddns_status.summary is defined and ddns_status.summary.enabled is defined else '-' }} aktiv</dd>
+    <dt>Timer</dt>
+    <dd>
+      {% if ddns_status.timer %}<span class="badge {{ 'ok' if ddns_status.timer == 'active' else 'warn' }}">{{ ddns_status.timer }}</span>
+      <span class="muted small"><code>scutarius-ddns.timer</code> (alle 300 s, Boot +60 s)</span>{% else %}-{% endif %}
+    </dd>
+    <dt>Letzter Lauf</dt>
+    <dd>{% if ddns_runtime.get('last_run') %}{{ ddns_runtime.get('last_run')|ts }}{% else %}<span class="muted">noch nicht ausgeführt</span>{% endif %}</dd>
+  </dl>
+  <div class="inline-row">
+    <form method="post" action="/ddns/run" class="inline" data-confirm="Alle aktivierten Dynamic-DNS-Einträge jetzt aktualisieren?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit" {% if not ddns_state.entries %}disabled{% endif %}>Alle jetzt aktualisieren</button>
+    </form>
+    <span class="muted small">Der Timer aktualisiert nur bei geänderter IP; manuelle Updates werden immer gesendet.</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Einträge</h2>
+    <span class="muted small">Geheimnisse (Token/Passwort) werden in der GUI nicht angezeigt</span>
+  </div>
+  {% if entries %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Name</th><th>Provider / Ziel</th><th>IP-Quelle</th><th>Status</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for e in entries %}
+      {% set rt = e.runtime %}
+      <tr>
+        <td><strong>{{ e.name }}</strong><br><code class="small">{{ e.id }}</code></td>
+        <td>
+          <span class="badge {{ 'ok' if e.provider == 'duckdns' else 'warn' }}">{{ provider_labels.get(e.provider, e.provider) }}</span>
+          {% if e.provider == 'duckdns' %}<br><code>{{ e.hostname }}</code>
+          {% else %}<br><code>{{ e.hostname }}</code>{% if e.url_display %}<br><span class="muted small">{{ e.url_display }}</span>{% endif %}{% endif %}
+        </td>
+        <td class="small">
+          {% if e.interface %}<code>{{ e.interface }}</code>{% else %}<code>{{ e.ip_url }}</code>{% endif %}
+        </td>
+        <td class="small">
+          {% if rt.get('status') == 'ok' %}<span class="badge ok">OK</span>
+          {% elif rt.get('status') == 'error' %}<span class="badge bad">Fehler</span>
+          {% else %}<span class="badge warn">noch nicht aktualisiert</span>{% endif %}
+          {% if rt.get('ip') %}<br><code>{{ rt.get('ip') }}</code>{% endif %}
+          {% if rt.get('last_success') %}<br><span class="muted">Erfolg {{ rt.get('last_success')|ts }}</span>
+          {% elif rt.get('last_check') %}<br><span class="muted">geprüft {{ rt.get('last_check')|ts }}</span>{% endif %}
+          {% if rt.get('message') %}<br><span class="muted">{{ (rt.get('message') or '')[:120] }}</span>{% endif %}
+          {% if rt.get('last_error') %}<br><span class="muted">{{ (rt.get('last_error') or '')[:240] }}</span>{% endif %}
+        </td>
+        <td><span class="badge {{ 'ok' if e.enabled else 'bad' }}">{{ 'aktiv' if e.enabled else 'aus' }}</span></td>
+        <td class="right nowrap">
+          <form method="post" action="/ddns/run" class="inline" data-confirm="Diesen Dynamic-DNS-Eintrag jetzt aktualisieren?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ e.id }}">
+            <button class="btn tiny" type="submit">Jetzt aktualisieren</button>
+          </form>
+          <form method="post" action="/ddns/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ e.id }}">
+            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if e.enabled else 'Aktivieren' }}</button>
+          </form>
+          <a class="btn tiny" href="/dns?tab=ddns&amp;edit={{ e.id|urlencode }}#edit-ddns">Bearbeiten</a>
+          <form method="post" action="/ddns/delete" class="inline" data-confirm="DDNS-Eintrag {{ e.name }} wirklich löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ e.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Dynamic-DNS-Einträge angelegt.</p>
+  {% endif %}
+
+  {% if edit_entry %}
+  <section class="card edit-card" id="edit-ddns">
+    <h2>Eintrag bearbeiten: {{ edit_entry.name }}</h2>
+    <form method="post" action="/ddns/update" class="form-grid" data-ddns-form data-confirm="DDNS-Eintrag speichern und Timer aktualisieren?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_entry.id }}">
+      {% include "ddns_form.html" %}
+    </form>
+  </section>
+  {% endif %}
+
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <form method="post" action="/ddns/add" class="form-grid" data-ddns-form>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% set edit_entry = none %}
+      {% include "ddns_form.html" %}
+    </form>
+  </details>
+</section>

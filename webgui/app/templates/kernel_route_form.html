@@ -1,0 +1,32 @@
+{% set r = edit_kernel %}
+<label>Ziel (CIDR oder <code>default</code>)
+  <input name="destination" value="{{ r.destination if r else '' }}" maxlength="64" required placeholder="0.0.0.0/0 (Default) oder 10.0.0.0/8">
+</label>
+<label>Familie
+  <select name="family">
+    <option value="" {% if not r %}selected{% endif %}>Automatisch (aus Ziel)</option>
+    <option value="ipv4" {% if r and r.family == 'ipv4' %}selected{% endif %}>IPv4</option>
+    <option value="ipv6" {% if r and r.family == 'ipv6' %}selected{% endif %}>IPv6</option>
+  </select>
+</label>
+<label>Gateway (optional, gleiche Familie)
+  <input name="gateway" value="{{ r.gateway if r else '' }}" maxlength="64" placeholder="z. B. 192.168.56.1">
+</label>
+<label>Interface (optional)
+  <select name="device">
+    <option value="" {% if not r or not r.device %}selected{% endif %}>- automatisch über Gateway-Route -</option>
+    {% for iface in interfaces %}<option value="{{ iface }}" {% if r and r.device == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+  </select>
+</label>
+<label>Metrik (1-65535, kleiner = bevorzugt)
+  <input name="metric" type="number" min="1" max="65535" value="{{ r.metric if r else 100 }}" required>
+</label>
+<label class="check"><input type="checkbox" name="onlink" {% if r and r.onlink %}checked{% endif %}> ONLINK (Gateway auch außerhalb des Interface-Netzes; benötigt Gateway + Interface)</label>
+<label>Beschreibung (optional)
+  <input name="description" value="{{ r.description if r else '' }}" maxlength="80" placeholder="z. B. Default via LAN-Gateway">
+</label>
+<label class="check"><input type="checkbox" name="enabled" {% if not r or r.enabled %}checked{% endif %}> Route aktiv</label>
+<div class="span2 right">
+  {% if r %}<a class="btn" href="/routing?tab=kernel">Abbrechen</a>{% endif %}
+  <button class="btn primary" type="submit">{{ 'Kernel-Route speichern' if r else 'Kernel-Route anlegen' }}</button>
+</div>

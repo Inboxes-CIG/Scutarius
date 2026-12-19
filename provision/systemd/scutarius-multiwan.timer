@@ -1,0 +1,12 @@
+[Unit]
+Description=scutarius Multi-WAN periodic probe timer
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=10s
+AccuracySec=1s
+Unit=scutarius-multiwan.service
+
+[Install]
+WantedBy=timers.target

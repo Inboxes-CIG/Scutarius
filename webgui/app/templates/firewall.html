@@ -1,0 +1,666 @@
+{% extends "base.html" %}
+{% block actions %}
+<form method="post" action="/firewall/reload" data-confirm="Ruleset validieren und neu laden?">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn" type="submit">Neu laden</button>
+</form>
+{% endblock %}
+{% block content %}
+{% set lists_v4 = address_lists|selectattr('family', 'equalto', 'ipv4')|list %}
+{% set ct_choices = [('new', 'new'), ('established', 'established'), ('related', 'related'), ('invalid', 'invalid'), ('untracked', 'untracked')] %}
+<div class="tabs" data-fw-tabs>
+  <button class="tab {{ 'active' if active_tab == 'filter' }}" type="button" data-fw-tab="filter">Filter</button>
+  <button class="tab {{ 'active' if active_tab == 'nat' }}" type="button" data-fw-tab="nat">NAT</button>
+  <button class="tab {{ 'active' if active_tab == 'lists' }}" type="button" data-fw-tab="lists">Adresslisten</button>
+</div>
+
+<!-- ------------------------------------------------------------------ filter -->
+<section data-fw-panel="filter" {{ 'hidden' if active_tab != 'filter' }}>
+  <section class="card">
+    <h2>Chains</h2>
+    <p class="muted small">
+      Basis-Chains: <code>input</code> (Policy DROP), <code>forward</code> (Policy DROP),
+      <code>output</code> (Policy ACCEPT). Eigene Chains sind regulaere Chains und werden
+      per <strong>jump</strong> aus Input/Forward/Output aufgerufen. Regeln in Input laufen
+      vor den eingebauten Diensten (SSH/GUI, DHCP, VPN); Regeln in Forward laufen vor den
+      Zonen-/VPN-Standardregeln.
+    </p>
+    <div class="chip-row">
+      <span class="badge ok">input</span>
+      <span class="badge ok">forward</span>
+      <span class="badge ok">output</span>
+      {% for chain in chains %}
+        <span class="badge warn">{{ chain }}
+          <form method="post" action="/firewall/chain/delete" class="inline"
+                data-confirm="Chain {{ chain }} loeschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="name" value="{{ chain }}">
+            <button class="linkbtn" type="submit" title="Chain loeschen">×</button>
+          </form>
+        </span>
+      {% endfor %}
+    </div>
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/firewall/chain/add" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name
+          <input name="name" pattern="[a-z][a-z0-9_-]{1,15}" placeholder="meine_chain" required>
+        </label>
+        <button class="btn primary" type="submit">Chain anlegen</button>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Filterregeln</h2>
+    <p class="muted small reorder-hint">
+      Reihenfolge je Chain: Zeile am Griff <span class="drag-handle">⋮⋮</span> ziehen oder
+      <span class="drag-btn">▲</span>/<span class="drag-btn">▼</span> verwenden.
+      <span class="muted" data-reorder-status></span>
+    </p>
+    {% if filter_rules %}
+    <div class="table-scroll">
+    <table class="table reorder-table">
+      <thead><tr><th></th><th>Chain</th><th>Aktion</th><th>Proto</th><th>Quelle</th><th>Ziel</th><th>Port</th><th>Match</th><th>Beschreibung</th><th></th></tr></thead>
+      <tbody data-sortable="filter">
+      {% for r in filter_rules %}
+        {% set cts = r.get('ct_state') or [] %}
+        <tr data-rule-id="{{ r.id }}">
+          <td class="drag-cell">
+            <span class="drag-handle" title="Ziehen zum Sortieren">⋮⋮</span>
+            <button type="button" class="drag-btn" data-move="up" title="Nach oben">▲</button>
+            <button type="button" class="drag-btn" data-move="down" title="Nach unten">▼</button>
+          </td>
+          <td><span class="badge {{ 'ok' if r.chain in ('input', 'forward') else 'warn' }}">{{ r.chain }}</span></td>
+          <td>
+            {% if r.action == 'jump' %}<span class="badge">jump → {{ r.target }}</span>
+            {% elif r.action == 'accept' %}<span class="badge ok">accept</span>
+            {% else %}<span class="badge bad">{{ r.action }}</span>{% endif %}
+            {% if r.get('log') %}<span class="badge sev3">log</span>{% endif %}
+            {% if not r.get('enabled', True) %}<span class="badge">aus</span>{% endif %}
+          </td>
+          <td>{{ r.proto }}</td>
+          <td class="small">
+            {% if r.get('source') %}<code>{{ r.source }}</code>
+            {% elif r.get('source_list') %}<span class="badge">Liste: {{ r.source_list }}</span>
+            {% else %}<span class="muted">any</span>{% endif %}
+          </td>
+          <td class="small">
+            {% if r.get('dest') %}<code>{{ r.dest }}</code>
+            {% elif r.get('dest_list') %}<span class="badge">Liste: {{ r.dest_list }}</span>
+            {% else %}<span class="muted">any</span>{% endif %}
+          </td>
+          <td class="small"><code>{{ r.get('dport') or '-' }}</code></td>
+          <td class="small">
+            {% if r.get('iif') %}<span class="badge">in {{ r.iif }}</span>{% endif %}
+            {% if r.get('oif') %}<span class="badge">out {{ r.oif }}</span>{% endif %}
+            {% if cts %}<span class="badge">ct: {{ cts|join(', ') }}</span>{% endif %}
+            {% if not (r.get('iif') or r.get('oif') or cts) %}<span class="muted">-</span>{% endif %}
+          </td>
+          <td>{{ r.get('desc', '') }}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/firewall?tab=filter&amp;edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
+            <form method="post" action="/firewall/filter/delete" class="inline" data-confirm="Regel loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Filterregeln.</p>
+    {% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/firewall/filter/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Chain
+          <select name="chain">
+            <option value="input">input</option>
+            <option value="forward">forward</option>
+            <option value="output">output</option>
+            {% for chain in chains %}<option value="{{ chain }}">{{ chain }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Aktion
+          <select name="action">
+            <option value="accept">accept</option>
+            <option value="drop">drop</option>
+            <option value="reject">reject</option>
+            <option value="jump">jump</option>
+          </select>
+        </label>
+        <label>Jump-Ziel (nur bei jump)
+          <select name="target">
+            <option value="">-</option>
+            {% for chain in chains %}<option value="{{ chain }}">{{ chain }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Protokoll
+          <select name="proto">
+            <option value="any">any</option>
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+            <option value="icmp">ICMP (v4)</option>
+            <option value="icmpv6">ICMPv6</option>
+            <option value="ospf">OSPF/OSPFv3 (IP-Protokoll 89)</option>
+          </select>
+        </label>
+        <label>Quelle (CIDR, optional)
+          <input name="source" placeholder="192.168.56.0/24 oder fd00::/8">
+        </label>
+        <label>Quell-Adressliste (optional)
+          <select name="source_list">
+            <option value="">- keine -</option>
+            {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Ziel (CIDR, optional)
+          <input name="dest" placeholder="192.168.56.50/32">
+        </label>
+        <label>Ziel-Adressliste (optional)
+          <select name="dest_list">
+            <option value="">- keine -</option>
+            {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Eingangsinterface (optional)
+          <select name="iif">
+            <option value="">any</option>
+            {% for iface in bridge_interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Ausgangsinterface (optional)
+          <select name="oif">
+            <option value="">any</option>
+            {% for iface in bridge_interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Port/Range (nur TCP/UDP)
+          <input name="dport" placeholder="443 oder 1000-2000">
+        </label>
+        <label>Beschreibung
+          <input name="desc" maxlength="48">
+        </label>
+        <div class="span2">
+          <label>Connection-State (optional, Mehrfachauswahl)</label>
+          <div class="inline-row">
+            {% for value, label in ct_choices %}
+              <label class="check"><input type="checkbox" name="ct_state" value="{{ value }}"> {{ label }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" name="log"> Logging (nft log prefix)</label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Regel anlegen</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_rule %}
+  {% set e_cts = edit_rule.get('ct_state') or [] %}
+  <section class="card edit-card" id="edit-rule">
+    <h2>Filterregel bearbeiten</h2>
+    <form method="post" action="/firewall/filter/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_rule.id }}">
+      <label>Chain
+        <select name="chain">
+          {% for c in ['input', 'forward', 'output'] + chains %}
+            <option value="{{ c }}" {{ 'selected' if edit_rule.chain == c }}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Aktion
+        <select name="action">
+          {% for a in ['accept', 'drop', 'reject', 'jump'] %}
+            <option value="{{ a }}" {{ 'selected' if edit_rule.action == a }}>{{ a }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Jump-Ziel (nur bei jump)
+        <select name="target">
+          <option value="">-</option>
+          {% for chain in chains %}<option value="{{ chain }}" {{ 'selected' if edit_rule.get('target') == chain }}>{{ chain }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Protokoll
+        <select name="proto">
+          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP'), ('icmp', 'ICMP (v4)'), ('icmpv6', 'ICMPv6'), ('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)')] %}
+            <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Quelle (CIDR, optional)
+        <input name="source" value="{{ edit_rule.get('source', '') }}" placeholder="192.168.56.0/24 oder fd00::/8">
+      </label>
+      <label>Quell-Adressliste (optional)
+        <select name="source_list">
+          <option value="">- keine -</option>
+          {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('source_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Ziel (CIDR, optional)
+        <input name="dest" value="{{ edit_rule.get('dest', '') }}" placeholder="192.168.56.50/32">
+      </label>
+      <label>Ziel-Adressliste (optional)
+        <select name="dest_list">
+          <option value="">- keine -</option>
+          {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('dest_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Eingangsinterface (optional)
+        <select name="iif">
+          <option value="">any</option>
+          {% for iface in bridge_interfaces %}<option value="{{ iface }}" {{ 'selected' if edit_rule.get('iif') == iface }}>{{ iface }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Ausgangsinterface (optional)
+        <select name="oif">
+          <option value="">any</option>
+          {% for iface in bridge_interfaces %}<option value="{{ iface }}" {{ 'selected' if edit_rule.get('oif') == iface }}>{{ iface }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Port/Range (nur TCP/UDP)
+        <input name="dport" value="{{ edit_rule.get('dport', '') }}" placeholder="443 oder 1000-2000">
+      </label>
+      <label>Beschreibung
+        <input name="desc" value="{{ edit_rule.get('desc', '') }}" maxlength="48">
+      </label>
+      <div class="span2">
+        <label>Connection-State (optional, Mehrfachauswahl)</label>
+        <div class="inline-row">
+          {% for value, label in ct_choices %}
+            <label class="check"><input type="checkbox" name="ct_state" value="{{ value }}" {{ 'checked' if value in e_cts }}> {{ label }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" name="log" {{ 'checked' if edit_rule.get('log') }}> Logging (nft log prefix)</label>
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_rule.get('enabled', True) }}> aktiv</label>
+      <div class="span2 right">
+        <a class="btn" href="/firewall?tab=filter">Abbrechen</a>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+</section>
+
+<!-- ------------------------------------------------------------------ nat -->
+<section data-fw-panel="nat" {{ 'hidden' if active_tab != 'nat' }}>
+  <section class="card">
+    <h2>srcnat</h2>
+    <p class="muted small">Quell-NAT im Postrouting (IPv4). Benutzerregeln laufen vor der System-Masquerade. Adresslisten sind IPv4-Listen.</p>
+    <p class="muted small reorder-hint">
+      Reihenfolge: Zeile am Griff <span class="drag-handle">⋮⋮</span> ziehen oder
+      <span class="drag-btn">▲</span>/<span class="drag-btn">▼</span> verwenden (erste passende Regel gewinnt).
+      <span class="muted" data-reorder-status></span>
+    </p>
+    <div class="table-scroll">
+    <table class="table reorder-table">
+      <thead><tr><th></th><th>Aktion</th><th>Ausgang</th><th>Quelle</th><th>Ziel</th><th>To</th><th>Beschreibung</th><th></th></tr></thead>
+      <tbody data-sortable="srcnat">
+        <tr>
+          <td class="drag-cell"></td>
+          <td><span class="badge ok">masquerade</span> <span class="muted small">System</span></td>
+          <td><code>{{ wan }}</code></td>
+          <td><code>any</code></td>
+          <td><code>!= {{ cfg.ipsec_pool }}</code></td>
+          <td>-</td>
+          <td>Outbound-NAT fuer LAN/WG/IPsec</td>
+          <td></td>
+        </tr>
+        {% for r in nat.srcnat %}
+        <tr data-rule-id="{{ r.id }}">
+          <td class="drag-cell">
+            <span class="drag-handle" title="Ziehen zum Sortieren">⋮⋮</span>
+            <button type="button" class="drag-btn" data-move="up" title="Nach oben">▲</button>
+            <button type="button" class="drag-btn" data-move="down" title="Nach unten">▼</button>
+          </td>
+          <td><span class="badge {{ 'ok' if r.action == 'masquerade' else 'warn' }}">{{ r.action }}</span>{% if not r.enabled %} <span class="badge">aus</span>{% endif %}</td>
+          <td><code>{{ r.oif or wan }}</code></td>
+          <td class="small">
+            {% if r.get('source') %}<code>{{ r.source }}</code>
+            {% elif r.get('source_list') %}<span class="badge">Liste: {{ r.source_list }}</span>
+            {% else %}<code>any</code>{% endif %}
+          </td>
+          <td class="small">
+            {% if r.get('dest') %}<code>{{ r.dest }}</code>
+            {% elif r.get('dest_list') %}<span class="badge">Liste: {{ r.dest_list }}</span>
+            {% else %}<code>any</code>{% endif %}
+          </td>
+          <td><code>{{ r.to or '-' }}</code></td>
+          <td>{{ r.desc }}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/firewall?tab=nat&amp;edit_srcnat={{ r.id|urlencode }}#edit-srcnat">Bearbeiten</a>
+            <form method="post" action="/firewall/nat/srcnat/delete" class="inline" data-confirm="srcnat-Regel loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/firewall/nat/srcnat/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Aktion
+          <select name="action"><option value="masquerade">masquerade</option><option value="snat">snat</option></select>
+        </label>
+        <label>Ausgangsinterface
+          <input name="oif" value="{{ wan }}">
+        </label>
+        <label>Quelle (CIDR, optional)
+          <input name="source" placeholder="192.168.56.0/24">
+        </label>
+        <label>Quell-Adressliste (optional)
+          <select name="source_list">
+            <option value="">- keine -</option>
+            {% for lst in lists_v4 %}<option value="{{ lst.name }}">{{ lst.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Ziel (CIDR, optional)
+          <input name="dest" placeholder="0.0.0.0/0">
+        </label>
+        <label>Ziel-Adressliste (optional)
+          <select name="dest_list">
+            <option value="">- keine -</option>
+            {% for lst in lists_v4 %}<option value="{{ lst.name }}">{{ lst.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>snat zu (nur bei snat)
+          <input name="to" placeholder="203.0.113.5">
+        </label>
+        <label>Beschreibung
+          <input name="desc" maxlength="48">
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Regel anlegen</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_srcnat %}
+  <section class="card edit-card" id="edit-srcnat">
+    <h2>srcnat-Regel bearbeiten</h2>
+    <form method="post" action="/firewall/nat/srcnat/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_srcnat.id }}">
+      <label>Aktion
+        <select name="action">
+          <option value="masquerade" {{ 'selected' if edit_srcnat.action == 'masquerade' }}>masquerade</option>
+          <option value="snat" {{ 'selected' if edit_srcnat.action == 'snat' }}>snat</option>
+        </select>
+      </label>
+      <label>Ausgangsinterface
+        <input name="oif" value="{{ edit_srcnat.get('oif') or wan }}">
+      </label>
+      <label>Quelle (CIDR, optional)
+        <input name="source" value="{{ edit_srcnat.get('source', '') }}" placeholder="192.168.56.0/24">
+      </label>
+      <label>Quell-Adressliste (optional)
+        <select name="source_list">
+          <option value="">- keine -</option>
+          {% for lst in lists_v4 %}<option value="{{ lst.name }}" {{ 'selected' if edit_srcnat.get('source_list') == lst.name }}>{{ lst.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Ziel (CIDR, optional)
+        <input name="dest" value="{{ edit_srcnat.get('dest', '') }}" placeholder="0.0.0.0/0">
+      </label>
+      <label>Ziel-Adressliste (optional)
+        <select name="dest_list">
+          <option value="">- keine -</option>
+          {% for lst in lists_v4 %}<option value="{{ lst.name }}" {{ 'selected' if edit_srcnat.get('dest_list') == lst.name }}>{{ lst.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>snat zu (nur bei snat)
+        <input name="to" value="{{ edit_srcnat.get('to', '') }}" placeholder="203.0.113.5">
+      </label>
+      <label>Beschreibung
+        <input name="desc" value="{{ edit_srcnat.get('desc', '') }}" maxlength="48">
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_srcnat.get('enabled', True) }}> aktiv</label>
+      <div class="span2 right">
+        <a class="btn" href="/firewall?tab=nat">Abbrechen</a>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>dstnat</h2>
+    <p class="muted small">Portfreigaben (DNAT) im Prerouting (IPv4). Fuer jede Regel wird automatisch eine Forward-Accept-Regel erzeugt (inkl. Quellfilter).</p>
+    <p class="muted small reorder-hint">
+      Reihenfolge: Zeile am Griff <span class="drag-handle">⋮⋮</span> ziehen oder
+      <span class="drag-btn">▲</span>/<span class="drag-btn">▼</span> verwenden.
+      <span class="muted" data-reorder-status></span>
+    </p>
+    {% if nat.dstnat %}
+    <div class="table-scroll">
+    <table class="table reorder-table">
+      <thead><tr><th></th><th>Proto</th><th>Eingang</th><th>Quelle</th><th>WAN-Port</th><th>Intern</th><th>Beschreibung</th><th></th></tr></thead>
+      <tbody data-sortable="dstnat">
+      {% for r in nat.dstnat %}
+        <tr data-rule-id="{{ r.id }}">
+          <td class="drag-cell">
+            <span class="drag-handle" title="Ziehen zum Sortieren">⋮⋮</span>
+            <button type="button" class="drag-btn" data-move="up" title="Nach oben">▲</button>
+            <button type="button" class="drag-btn" data-move="down" title="Nach unten">▼</button>
+          </td>
+          <td>{{ r.proto|upper }}</td>
+          <td><code>{{ r.iif or wan }}</code></td>
+          <td class="small">
+            {% if r.get('source') %}<code>{{ r.source }}</code>
+            {% elif r.get('source_list') %}<span class="badge">Liste: {{ r.source_list }}</span>
+            {% else %}<span class="muted">any</span>{% endif %}
+          </td>
+          <td><code>{{ r.ext_port }}</code></td>
+          <td><code>{{ r.int_ip }}:{{ r.int_port }}</code></td>
+          <td>{{ r.desc }}{% if not r.enabled %} <span class="badge">aus</span>{% endif %}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/firewall?tab=nat&amp;edit_dstnat={{ r.id|urlencode }}#edit-dstnat">Bearbeiten</a>
+            <form method="post" action="/firewall/nat/dstnat/delete" class="inline" data-confirm="Portfreigabe loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Keine Portfreigaben.</p>
+    {% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/firewall/nat/dstnat/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Protokoll
+          <select name="proto"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+        </label>
+        <label>Eingangsinterface
+          <input name="iif" value="{{ wan }}">
+        </label>
+        <label>Quelle (CIDR, optional)
+          <input name="source" placeholder="0.0.0.0/0">
+        </label>
+        <label>Quell-Adressliste (optional)
+          <select name="source_list">
+            <option value="">- keine -</option>
+            {% for lst in lists_v4 %}<option value="{{ lst.name }}">{{ lst.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>WAN-Port
+          <input name="ext_port" placeholder="443" required>
+        </label>
+        <label>Interne IP
+          <input name="int_ip" placeholder="192.168.56.50" required>
+        </label>
+        <label>Interner Port
+          <input name="int_port" placeholder="443" required>
+        </label>
+        <label>Beschreibung
+          <input name="desc" maxlength="48">
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Regel anlegen</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_dstnat %}
+  <section class="card edit-card" id="edit-dstnat">
+    <h2>dstnat-Regel bearbeiten</h2>
+    <form method="post" action="/firewall/nat/dstnat/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_dstnat.id }}">
+      <label>Protokoll
+        <select name="proto">
+          <option value="tcp" {{ 'selected' if edit_dstnat.proto == 'tcp' }}>TCP</option>
+          <option value="udp" {{ 'selected' if edit_dstnat.proto == 'udp' }}>UDP</option>
+        </select>
+      </label>
+      <label>Eingangsinterface
+        <input name="iif" value="{{ edit_dstnat.get('iif') or wan }}">
+      </label>
+      <label>Quelle (CIDR, optional)
+        <input name="source" value="{{ edit_dstnat.get('source', '') }}" placeholder="0.0.0.0/0">
+      </label>
+      <label>Quell-Adressliste (optional)
+        <select name="source_list">
+          <option value="">- keine -</option>
+          {% for lst in lists_v4 %}<option value="{{ lst.name }}" {{ 'selected' if edit_dstnat.get('source_list') == lst.name }}>{{ lst.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>WAN-Port
+        <input name="ext_port" value="{{ edit_dstnat.ext_port }}" required>
+      </label>
+      <label>Interne IP
+        <input name="int_ip" value="{{ edit_dstnat.int_ip }}" required>
+      </label>
+      <label>Interner Port
+        <input name="int_port" value="{{ edit_dstnat.int_port }}" required>
+      </label>
+      <label>Beschreibung
+        <input name="desc" value="{{ edit_dstnat.get('desc', '') }}" maxlength="48">
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_dstnat.get('enabled', True) }}> aktiv</label>
+      <div class="span2 right">
+        <a class="btn" href="/firewall?tab=nat">Abbrechen</a>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+</section>
+
+<!-- --------------------------------------------------------------- lists -->
+<section data-fw-panel="lists" {{ 'hidden' if active_tab != 'lists' }}>
+  <section class="card">
+    <h2>Adresslisten</h2>
+    <p class="muted small">Benannte IPv4-/IPv6-Listen (einzelne Adressen oder CIDR, Komma/Zeilen). Sie werden als nftables-Sets <code>al_&lt;name&gt;</code> erzeugt und koennen in Filter- und NAT-Regeln verwendet werden. Eintraege werden beim Speichern zusammengefasst (Overlaps entfernt).</p>
+    {% if address_lists %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Name</th><th>Familie</th><th>Eintraege</th><th>Beschreibung</th><th></th></tr></thead>
+      <tbody>
+      {% for lst in address_lists %}
+        <tr>
+          <td><strong>{{ lst.name }}</strong></td>
+          <td><span class="badge {{ 'ok' if lst.family == 'ipv4' else 'sev3' }}">{{ lst.family }}</span></td>
+          <td class="small"><code>{{ (lst.get('entries') or [])|join(', ') }}</code></td>
+          <td>{{ lst.get('description') or '' }}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/firewall?tab=lists&amp;edit_list={{ lst.name|urlencode }}#edit-list">Bearbeiten</a>
+            <form method="post" action="/firewall/lists/delete" class="inline"
+                  data-confirm="Adressliste {{ lst.name }} loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="name" value="{{ lst.name }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Adresslisten.</p>
+    {% endif %}
+  </section>
+
+  {% if edit_list %}
+  <section class="card edit-card" id="edit-list">
+    <h2>Adressliste {{ edit_list.name }} bearbeiten</h2>
+    <form method="post" action="/firewall/lists/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="name" value="{{ edit_list.name }}">
+      <label>Name <input value="{{ edit_list.name }}" disabled></label>
+      <label>Familie
+        <select name="family">
+          <option value="ipv4" {{ 'selected' if edit_list.family == 'ipv4' }}>IPv4</option>
+          <option value="ipv6" {{ 'selected' if edit_list.family == 'ipv6' }}>IPv6</option>
+        </select>
+      </label>
+      <label class="span2">Eintraege (eine Adresse/CIDR pro Zeile oder Komma)
+        <textarea name="entries" rows="5" required>{{ (edit_list.get('entries') or [])|join('\n') }}</textarea>
+      </label>
+      <label class="span2">Beschreibung
+        <input name="description" value="{{ edit_list.get('description') or '' }}" maxlength="64">
+      </label>
+      <div class="span2 right">
+        <a class="btn" href="/firewall?tab=lists">Abbrechen</a>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/firewall/lists/add" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name (a-z, 0-9, _, max. 32)
+        <input name="name" pattern="[a-z][a-z0-9_]{0,31}" placeholder="admin_net" required>
+      </label>
+      <label>Familie
+        <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select>
+      </label>
+      <label class="span2">Eintraege (Adresse/CIDR, Komma oder Zeilen)
+        <textarea name="entries" rows="4" placeholder="192.168.56.0/24, 10.0.0.5" required></textarea>
+      </label>
+      <label class="span2">Beschreibung
+        <input name="description" maxlength="64">
+      </label>
+      <div class="span2 right"><button class="btn primary" type="submit">Adressliste anlegen</button></div>
+    </form>
+    </details>
+  </section>
+</section>
+
+<section class="card">
+  <h2>Aktives Ruleset</h2>
+  {% if ruleset_error %}<div class="flash err">{{ ruleset_error }}</div>{% endif %}
+  <details>
+    <summary>nft list ruleset anzeigen</summary>
+    <pre class="code">{{ ruleset }}</pre>
+  </details>
+  <p class="muted small">Das Ruleset wird von der GUI generiert. Manuelle Aenderungen an <code>/etc/nftables.conf</code> werden bei der naechsten Aenderung ueberschrieben.</p>
+</section>
+{% endblock %}

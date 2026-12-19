@@ -1,0 +1,16 @@
+#!/bin/bash
+# Launcher for the scutarius WebGUI. Binds uvicorn to the management IP that the
+# Interfaces engine selected (config.json) so IP changes survive a restart.
+set -euo pipefail
+
+PY=/opt/scutarius/venv/bin/python
+IP=$("$PY" -c "import json;c=json.load(open('/etc/scutarius/config.json'));print(c.get('management_ip') or c.get('lan_ip') or '127.0.0.1')" 2>/dev/null || echo 127.0.0.1)
+PORT=$("$PY" -c "import json;print(int(json.load(open('/etc/scutarius/config.json')).get('gui_port') or 8443))" 2>/dev/null || echo 8443)
+
+exec /opt/scutarius/venv/bin/uvicorn main:app \
+    --host "$IP" \
+    --port "$PORT" \
+    --ssl-keyfile /etc/scutarius/tls/key.pem \
+    --ssl-certfile /etc/scutarius/tls/cert.pem \
+    --no-server-header \
+    --timeout-graceful-shutdown 5

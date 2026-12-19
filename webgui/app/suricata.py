@@ -1,0 +1,587 @@
+"""Suricata IDS/IPS state, custom rule management and rendering for fw01.
+
+State file: /etc/scutarius/suricata.json (version 1):
+  * mode: "ips" (inline NFQUEUE 0) or "ids" (AF_PACKET, alert-only)
+  * ids_interface: capture interface used in IDS mode
+  * rules: custom rules (structured fields rendered to Suricata rule syntax)
+
+The root helper validates rules with ``suricata -T -S <candidate>``, checks
+SID collisions with the base ruleset, writes the custom rule file, ensures
+/etc/suricata/suricata.yaml loads it, writes the systemd override for the
+selected mode and coordinates nftables (NFQUEUE chain only in IPS mode).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import uuid
+from pathlib import Path
+
+SURICATA_STATE_FILE = "/etc/scutarius/suricata.json"
+SURICATA_YAML = "/etc/suricata/suricata.yaml"
+SURICATA_RULES_BASE = "/var/lib/suricata/rules/suricata.rules"
+DISABLE_CONF_FILE = "/etc/suricata/disable.conf"
+CUSTOM_RULES_FILE = "/etc/suricata/rules/scutarius-custom.rules"
+OVERRIDE_FILE = "/etc/systemd/system/suricata.service.d/override.conf"
+SURICATA_BIN = "/usr/bin/suricata"
+
+STATE_VERSION = 2
+SID_MIN = 1000000
+SID_MAX = 1999999
+MAX_RULES = 500
+MAX_DISABLED_SIDS = 5000
+
+MODES = ("ips", "ids")
+ACTIONS = ("alert", "drop", "reject", "pass")
+DIRECTIONS = ("->", "<>")
+PROTOS = (
+    "ip",
+    "tcp",
+    "udp",
+    "icmp",
+    "http",
+    "dns",
+    "tls",
+    "ssh",
+    "smtp",
+    "ftp",
+    "smb",
+    "dcerpc",
+    "nfs",
+    "ike",
+    "krb5",
+    "ntp",
+    "dhcp",
+    "quic",
+    "mqtt",
+    "pgsql",
+    "rfb",
+    "sip",
+    "snmp",
+    "tftp",
+    "websocket",
+    "dnp3",
+    "modbus",
+    "enip",
+)
+IFACE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,14}$")
+RULE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
+OPTION_FORBIDDEN_RE = re.compile(r"(?i)(?:^|;)\s*(?:sid|rev|msg)\s*:")
+
+
+class SuricataError(ValueError):
+    pass
+
+
+def _bool(value: object, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "on", "yes", "ja")
+
+
+def _int(
+    value: object,
+    what: str,
+    default: int | None = None,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if default is None:
+            raise SuricataError(f"{what} fehlt")
+        number = default
+    else:
+        if isinstance(value, bool):
+            raise SuricataError(f"{what} ist ungueltig")
+        try:
+            text = str(value).strip()
+            if not re.fullmatch(r"-?\d+", text):
+                raise ValueError(text)
+            number = int(text)
+        except (TypeError, ValueError) as exc:
+            raise SuricataError(f"{what} ist ungueltig: {value!r}") from exc
+    if minimum is not None and number < minimum:
+        raise SuricataError(f"{what} muss mindestens {minimum} sein")
+    if maximum is not None and number > maximum:
+        raise SuricataError(f"{what} darf hoechstens {maximum} sein")
+    return number
+
+
+def default_state() -> dict:
+    return {
+        "version": STATE_VERSION,
+        "mode": "ips",
+        "ids_interface": "wan0",
+        "rules": [],
+        "disabled_sids": [],
+    }
+
+
+def normalize_network(value: object, what: str) -> str:
+    text = str(value or "any").strip()
+    if not text:
+        text = "any"
+    low = text.lower()
+    if low == "any":
+        return "any"
+    upper = text.upper()
+    if upper in ("$HOME_NET", "$EXTERNAL_NET"):
+        return upper
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError as exc:
+        raise SuricataError(
+            f"{what} muss 'any', $HOME_NET, $EXTERNAL_NET oder ein IPv4/IPv6-Netz sein: {value!r}"
+        ) from exc
+    return str(network)
+
+
+def normalize_port(value: object, what: str) -> str:
+    text = str(value or "any").strip()
+    if not text:
+        text = "any"
+    if text.lower() == "any":
+        return "any"
+    single = re.fullmatch(r"(\d{1,5})", text)
+    rng = re.fullmatch(r"(\d{1,5})-(\d{1,5})", text)
+    if single:
+        port = int(single.group(1))
+        if 1 <= port <= 65535:
+            return str(port)
+    elif rng:
+        low, high = int(rng.group(1)), int(rng.group(2))
+        if 1 <= low <= high <= 65535:
+            return f"{low}-{high}"
+    raise SuricataError(f"{what} muss 'any', ein Port (1-65535) oder Range a-b sein: {value!r}")
+
+
+def normalize_message(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise SuricataError("Meldung (msg) fehlt")
+    if len(text) > 160:
+        raise SuricataError("Meldung (msg) darf hoechstens 160 Zeichen haben")
+    if any(ord(ch) < 32 or ch == 127 for ch in text):
+        raise SuricataError("Meldung (msg) enthaelt Steuerzeichen")
+    if any(ch in text for ch in '"\\;'):
+        raise SuricataError('Meldung (msg) darf keine Anfuehrungszeichen, Backslashes oder Semikolons enthalten')
+    return text
+
+
+def normalize_options(value: object) -> str:
+    text = str(value or "").strip()
+    if len(text) > 1000:
+        raise SuricataError("Optionen sind zu lang (max. 1000 Zeichen)")
+    if any(ord(ch) < 32 or ch == 127 for ch in text):
+        raise SuricataError("Optionen duerfen keine Steuerzeichen/Zeilenumbrueche enthalten")
+    if OPTION_FORBIDDEN_RE.search(text):
+        raise SuricataError(
+            "Optionen duerfen kein eigenes sid/rev/msg enthalten (wird automatisch ergaenzt)"
+        )
+    stripped = text.rstrip(";").strip()
+    return stripped + ";" if stripped else ""
+
+
+def normalize_rule(raw: object) -> dict:
+    if not isinstance(raw, dict):
+        raise SuricataError("Regel ist korrupt")
+    ident = str(raw.get("id") or "").strip() or uuid.uuid4().hex[:12]
+    if not RULE_ID_RE.fullmatch(ident):
+        raise SuricataError("Ungueltige Regel-ID")
+    action = str(raw.get("action") or "alert").strip().lower()
+    if action not in ACTIONS:
+        raise SuricataError("Aktion muss alert, drop, reject oder pass sein")
+    proto = str(raw.get("proto") or "ip").strip().lower()
+    if proto not in PROTOS:
+        raise SuricataError(f"Ungueltiges Protokoll {proto!r}")
+    src = normalize_network(raw.get("src"), "Quelle")
+    sport = normalize_port(raw.get("sport"), "Quellport")
+    direction = str(raw.get("direction") or "->").strip()
+    if direction not in DIRECTIONS:
+        raise SuricataError("Richtung muss -> oder <> sein")
+    dst = normalize_network(raw.get("dst"), "Ziel")
+    dport = normalize_port(raw.get("dport"), "Zielport")
+    msg = normalize_message(raw.get("msg"))
+    options = normalize_options(raw.get("options"))
+    sid = _int(raw.get("sid"), "SID", minimum=SID_MIN, maximum=SID_MAX)
+    rev = _int(raw.get("rev"), "Revision", 1, 1, 65535)
+    return {
+        "id": ident,
+        "action": action,
+        "proto": proto,
+        "src": src,
+        "sport": sport,
+        "direction": direction,
+        "dst": dst,
+        "dport": dport,
+        "msg": msg,
+        "options": options,
+        "sid": sid,
+        "rev": rev,
+        "enabled": _bool(raw.get("enabled"), True),
+    }
+
+
+def _clean_note(value: object) -> str:
+    text = re.sub(r"[ \t]+", " ", str(value or "")).strip()
+    if len(text) > 160:
+        raise SuricataError("Notiz darf hoechstens 160 Zeichen haben")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise SuricataError("Notiz enthaelt Steuerzeichen")
+    return text
+
+
+def normalize_disabled_entry(raw: object) -> dict:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        raw = {"sid": raw}
+    if not isinstance(raw, dict):
+        raise SuricataError("SID-Disable-Eintrag ist korrupt")
+    sid = _int(raw.get("sid"), "SID", minimum=1, maximum=4294967295)
+    note = _clean_note(raw.get("note"))
+    created_at = _int(
+        raw.get("created_at"), "Erstellungszeit", 0, 0, 4294967295
+    )
+    return {"sid": sid, "note": note, "created_at": created_at}
+
+
+def normalize_state(raw: object, interface_names: list[str] | None = None) -> dict:
+    if not isinstance(raw, dict):
+        raise SuricataError("Suricata-Zustand ist korrupt")
+    mode = str(raw.get("mode") or "ips").strip().lower()
+    if mode not in MODES:
+        raise SuricataError("Modus muss ips oder ids sein")
+    allowed: list[str] | None = None
+    if interface_names is not None:
+        allowed = [
+            str(name).strip().lower()
+            for name in interface_names
+            if str(name).strip() and str(name).strip().lower() != "lo"
+            and IFACE_RE.fullmatch(str(name).strip().lower())
+        ]
+    iface_raw = str(raw.get("ids_interface") or "").strip().lower()
+    if not iface_raw:
+        if allowed:
+            iface_raw = "wan0" if "wan0" in allowed else allowed[0]
+        else:
+            iface_raw = "wan0"
+    if not IFACE_RE.fullmatch(iface_raw) or iface_raw == "lo":
+        raise SuricataError(f"Ungueltiges IDS-Interface {iface_raw!r}")
+    if allowed is not None and iface_raw not in allowed:
+        raise SuricataError(f"IDS-Interface {iface_raw!r} ist nicht konfiguriert")
+    raw_rules = raw.get("rules") or []
+    if not isinstance(raw_rules, list):
+        raise SuricataError("Suricata-Regeln muessen eine Liste sein")
+    if len(raw_rules) > MAX_RULES:
+        raise SuricataError(f"Hoechstens {MAX_RULES} Custom-Regeln erlaubt")
+    rules: list[dict] = []
+    ids_seen: set[str] = set()
+    sids_seen: set[int] = set()
+    for item in raw_rules:
+        rule = normalize_rule(item)
+        if rule["id"] in ids_seen:
+            raise SuricataError(f"Doppelte Regel-ID {rule['id']}")
+        ids_seen.add(rule["id"])
+        if rule["sid"] in sids_seen:
+            raise SuricataError(f"Doppelte SID {rule['sid']}")
+        sids_seen.add(rule["sid"])
+        rules.append(rule)
+    raw_disabled = raw.get("disabled_sids") or []
+    if not isinstance(raw_disabled, list):
+        raise SuricataError("disabled_sids muss eine Liste sein")
+    if len(raw_disabled) > MAX_DISABLED_SIDS:
+        raise SuricataError(f"Hoechstens {MAX_DISABLED_SIDS} deaktivierte SIDs erlaubt")
+    disabled: list[dict] = []
+    disabled_seen: set[int] = set()
+    for item in raw_disabled:
+        entry = normalize_disabled_entry(item)
+        if entry["sid"] in disabled_seen:
+            raise SuricataError(f"SID {entry['sid']} ist doppelt deaktiviert")
+        if entry["sid"] in sids_seen:
+            raise SuricataError(
+                f"SID {entry['sid']} ist eine Custom-Regel und wird ueber deren Aktiv-Schalter gesteuert"
+            )
+        disabled_seen.add(entry["sid"])
+        disabled.append(entry)
+    disabled.sort(key=lambda item: item["sid"])
+    return {
+        "version": STATE_VERSION,
+        "mode": mode,
+        "ids_interface": iface_raw,
+        "rules": rules,
+        "disabled_sids": disabled,
+    }
+
+
+def suggest_sid(state: dict) -> int:
+    used = {int(rule.get("sid", 0)) for rule in state.get("rules") or [] if isinstance(rule, dict)}
+    candidate = max(used, default=SID_MIN - 1) + 1
+    if candidate <= SID_MAX:
+        return candidate
+    for candidate in range(SID_MIN, SID_MAX + 1):
+        if candidate not in used:
+            return candidate
+    return SID_MAX
+
+
+def render_rule_line(rule: dict) -> str:
+    parts = [
+        rule["action"],
+        rule["proto"],
+        rule["src"],
+        rule["sport"],
+        rule["direction"],
+        rule["dst"],
+        rule["dport"],
+    ]
+    inner = f'msg:"{rule["msg"]}";'
+    options = str(rule.get("options") or "").strip()
+    if options:
+        inner += " " + options.rstrip(";") + ";"
+    inner += f' sid:{int(rule["sid"])}; rev:{int(rule.get("rev", 1))};'
+    return " ".join(parts) + f" ({inner})"
+
+
+def render_custom_rules(state: dict) -> str:
+    lines = [
+        "# ============================================================================",
+        "# fw01 Suricata custom rules - GENERATED by scutarius (Phase 6)",
+        "# Source: /etc/scutarius/suricata.json - manual edits are overwritten.",
+        "# ============================================================================",
+    ]
+    enabled = [rule for rule in state.get("rules") or [] if rule.get("enabled", True)]
+    if not enabled:
+        lines.append("# (keine aktiven Custom-Regeln)")
+    for rule in enabled:
+        lines.append(render_rule_line(rule))
+    return "\n".join(lines) + "\n"
+
+
+def ensure_custom_rule_file(yaml_text: str, path: str = CUSTOM_RULES_FILE) -> str:
+    """Ensure yaml's top-level rule-files list contains ``path``."""
+    lines = yaml_text.splitlines()
+    idx = next(
+        (i for i, line in enumerate(lines) if re.match(r"^rule-files\s*:\s*(#.*)?$", line)),
+        None,
+    )
+    if idx is None:
+        return yaml_text.rstrip("\n") + f"\n\nrule-files:\n  - {path}\n"
+    last_item = idx
+    j = idx + 1
+    while j < len(lines):
+        line = lines[j]
+        stripped = line.strip()
+        if not stripped:
+            j += 1
+            continue
+        if not (line.startswith(" ") or line.startswith("\t")):
+            break
+        if stripped.startswith("-"):
+            last_item = j
+            if stripped[1:].strip() == path:
+                return yaml_text
+        j += 1
+    lines.insert(last_item + 1, f"  - {path}")
+    result = "\n".join(lines)
+    if yaml_text.endswith("\n"):
+        result += "\n"
+    return result
+
+
+def render_systemd_override(mode: str, ids_interface: str) -> str:
+    if mode == "ids":
+        iface = str(ids_interface or "").strip().lower()
+        if not IFACE_RE.fullmatch(iface) or iface == "lo":
+            raise SuricataError(f"Ungueltiges IDS-Interface {ids_interface!r}")
+        exec_start = (
+            f"ExecStart=/usr/bin/suricata -c /etc/suricata/suricata.yaml "
+            f"--af-packet={iface}"
+        )
+    elif mode == "ips":
+        exec_start = "ExecStart=/usr/bin/suricata -c /etc/suricata/suricata.yaml -q 0"
+    else:
+        raise SuricataError("Modus muss ips oder ids sein")
+    return (
+        "# /etc/systemd/system/suricata.service.d/override.conf\n"
+        "# GENERATED by scutarius (Phase 6)\n"
+        "[Unit]\n"
+        "# Override for the packaged suricata.service: Ubuntu's unit uses Type=notify\n"
+        "# plus \"-D\" (daemonize), which Suricata 8 rejects. Run it in the foreground.\n"
+        "# IPS: forwarded packets are queued by nftables to NFQUEUE 0.\n"
+        "# IDS: AF_PACKET capture interface, alert-only (no NFQUEUE).\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        "PIDFile=\n"
+        "ExecStart=\n"
+        f"{exec_start}\n"
+        "ExecReload=/usr/bin/suricatasc -c reload-rules\n"
+        "ExecStop=\n"
+    )
+
+
+def base_sid_collisions(base_text: str | bytes, sids: list[int] | set[int]) -> list[int]:
+    """Return custom SIDs that also exist in the base ruleset."""
+    wanted = {int(sid) for sid in sids}
+    if not wanted or not base_text:
+        return []
+    if isinstance(base_text, bytes):
+        found = {int(m) for m in re.findall(rb"\bsid\s*:\s*(\d+)\s*;", base_text)}
+    else:
+        found = {int(m) for m in re.findall(r"\bsid\s*:\s*(\d+)\s*;", base_text)}
+    return sorted(wanted & found)
+
+
+# ---------------------------------------------------------------------------
+# SID disable management (suricata-update disable.conf)
+# ---------------------------------------------------------------------------
+def render_disable_conf(state: dict) -> str:
+    lines = [
+        "# ============================================================================",
+        "# /etc/suricata/disable.conf - GENERATED by scutarius (SID disable management)",
+        "# Source: /etc/scutarius/suricata.json - manual edits are overwritten.",
+        "# Format: Suricata-Update disable-conf (one plain SID per line).",
+        "# ============================================================================",
+    ]
+    entries = sorted(
+        state.get("disabled_sids") or [], key=lambda item: int(item.get("sid", 0))
+    )
+    if not entries:
+        lines.append("# (keine deaktivierten SIDs)")
+    for entry in entries:
+        sid = int(entry["sid"])
+        note = str(entry.get("note") or "").strip()
+        if note:
+            lines.append(f"# {sid}: {note}")
+        lines.append(str(sid))
+    return "\n".join(lines) + "\n"
+
+
+def parse_disable_sids(text: object) -> set[int]:
+    sids: set[int] = set()
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.match(r"^(\d+)(?:\s+#.*)?$", line)
+        if match:
+            sids.add(int(match.group(1)))
+    return sids
+
+
+def active_rule_sids(base_text: str | bytes) -> set[int]:
+    """Return SIDs of non-commented alert/drop/reject/pass lines."""
+    if isinstance(base_text, bytes):
+        text = base_text.decode("utf-8", "replace")
+    else:
+        text = str(base_text or "")
+    active: set[int] = set()
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not re.match(r"^(?:alert|drop|reject|pass)\s", stripped):
+            continue
+        match = re.search(r"\bsid\s*:\s*(\d+)\s*;", stripped)
+        if match:
+            active.add(int(match.group(1)))
+    return active
+
+
+def _parse_base_rule_line(line: str) -> dict | None:
+    stripped = line.strip()
+    match = re.match(r"^(#\s*)?(alert|drop|reject|pass)\s+(.*)$", stripped)
+    if not match:
+        return None
+    body = match.group(3)
+    sid_match = re.search(r"\bsid\s*:\s*(\d+)\s*;", body)
+    if not sid_match:
+        return None
+    msg_match = re.search(r'\bmsg\s*:\s*"((?:\\.|[^"\\])*)"', body)
+    msg = msg_match.group(1) if msg_match else ""
+    msg = msg.replace('\\"', '"').replace("\\\\", "\\")
+    return {
+        "sid": int(sid_match.group(1)),
+        "action": match.group(2),
+        "msg": msg,
+        "active": match.group(1) is None,
+        "line": stripped[:320],
+    }
+
+
+def lookup_base_rules(
+    sids: list[int] | set[int], path: str | Path = SURICATA_RULES_BASE
+) -> dict[int, dict]:
+    wanted = {int(sid) for sid in sids}
+    if not wanted:
+        return {}
+    rules_path = Path(path)
+    found: dict[int, dict] = {}
+    try:
+        with open(rules_path, "r", encoding="utf-8", errors="replace") as handle:
+            for raw in handle:
+                if "sid:" not in raw:
+                    continue
+                parsed = _parse_base_rule_line(raw)
+                if parsed is None or parsed["sid"] not in wanted:
+                    continue
+                sid = parsed["sid"]
+                if sid not in found or (parsed["active"] and not found[sid]["active"]):
+                    found[sid] = parsed
+                if len(found) == len(wanted):
+                    break
+    except OSError:
+        return found
+    return found
+
+
+def search_base_rules(
+    query: object,
+    limit: int = 50,
+    path: str | Path = SURICATA_RULES_BASE,
+) -> list[dict]:
+    text = str(query or "").strip()
+    if not text:
+        return []
+    limit = max(1, min(int(limit), 200))
+    digits = text.isdigit()
+    needle = text.casefold()
+    candidates: list[tuple[int, int, dict]] = []
+    try:
+        with open(Path(path), "r", encoding="utf-8", errors="replace") as handle:
+            for raw in handle:
+                if "sid:" not in raw:
+                    continue
+                parsed = _parse_base_rule_line(raw)
+                if parsed is None:
+                    continue
+                if digits:
+                    sid_text = str(parsed["sid"])
+                    if text == sid_text:
+                        score = 0
+                    elif sid_text.startswith(text):
+                        score = 1
+                    elif text in sid_text:
+                        score = 2
+                    else:
+                        continue
+                else:
+                    haystack = f"{parsed['msg']} {parsed['line']}".casefold()
+                    if needle not in haystack:
+                        continue
+                    score = 3
+                candidates.append((score, parsed["sid"], parsed))
+    except OSError:
+        return []
+    results: list[dict] = []
+    seen: set[int] = set()
+    for _score, sid, parsed in sorted(candidates, key=lambda item: (item[0], item[1])):
+        if sid in seen:
+            continue
+        seen.add(sid)
+        results.append(parsed)
+        if len(results) >= limit:
+            break
+    return results

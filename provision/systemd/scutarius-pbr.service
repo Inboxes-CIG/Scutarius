@@ -1,0 +1,14 @@
+[Unit]
+Description=scutarius Policy Routing apply
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service scutarius-multiwan.timer
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c "if [ -x /usr/local/sbin/scutarius-multiwan-apply ]; then /usr/local/sbin/scutarius-multiwan-apply; fi; exec /usr/local/sbin/scutarius-pbr-apply"
+TimeoutStartSec=120
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

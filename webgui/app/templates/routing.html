@@ -1,0 +1,959 @@
+{% extends "base.html" %}
+{% block content %}
+{% if routing_error %}<div class="flash err">Routing-State ungueltig: {{ routing_error }}</div>{% endif %}
+<p class="muted small">Hinweis Firewall: Die INPUT-Policy ist DROP. Fuer eingehende BGP-/OSPF-Sessions passende Filterregeln unter <a href="/firewall">Firewall</a> anlegen (BGP: TCP 179; OSPF/OSPFv3: Protokoll <code>OSPF/OSPFv3 (IP-Protokoll 89)</code>). Multi-WAN / Policy-Routing (Failover/Balance) findest du unter <a href="/multiwan">Multi-WAN</a>.</p>
+<div class="tabs" data-fw-tabs>
+  <button class="tab {{ 'active' if active_tab == 'bgp' }}" type="button" data-fw-tab="bgp">BGP</button>
+  <button class="tab {{ 'active' if active_tab == 'ospf' }}" type="button" data-fw-tab="ospf">OSPF / OSPFv3</button>
+  <button class="tab {{ 'active' if active_tab == 'static' }}" type="button" data-fw-tab="static">Statische Routen (FRR)</button>
+  <button class="tab {{ 'active' if active_tab == 'kernel' }}" type="button" data-fw-tab="kernel">Kernel-Routen</button>
+  <button class="tab {{ 'active' if active_tab == 'policies' }}" type="button" data-fw-tab="policies">Listen &amp; Route-Maps</button>
+  <button class="tab {{ 'active' if active_tab == 'policy' }}" type="button" data-fw-tab="policy">Policy-Routing</button>
+</div>
+
+<!-- -------------------------------------------------------------------- BGP -->
+<section data-fw-panel="bgp" {{ 'hidden' if active_tab != 'bgp' }}>
+  <section class="card">
+    <h2>BGP (FRR)</h2>
+    <form method="post" action="/routing/bgp/settings" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if routing.bgp.enabled }}> BGP aktiv</label>
+      <label>ASN (1-4294967295)
+        <input name="asn" type="number" min="1" max="4294967295" value="{{ routing.bgp.asn }}">
+      </label>
+      <label>Router-ID (IPv4, optional = automatisch)
+        <input name="router_id" value="{{ routing.bgp.router_id }}" placeholder="192.168.56.10">
+      </label>
+      <div class="span2 right"><button class="btn primary" type="submit">BGP-Einstellungen speichern</button></div>
+    </form>
+    <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert.</p>
+  </section>
+
+  <section class="card">
+    <h2>BGP-Neighbors</h2>
+    {% if routing.bgp.neighbors %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Adresse</th><th>Remote-AS</th><th>Beschreibung</th><th>Update-Source</th><th>eBGP-Multihop</th><th>Route-Map in/out</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for n in routing.bgp.neighbors %}
+        <tr>
+          <td><code>{{ n.address }}</code></td>
+          <td>{{ n.remote_as }}</td>
+          <td>{{ n.description }}</td>
+          <td><code>{{ n.update_source or 'auto' }}</code></td>
+          <td>{{ n.ebgp_multihop }}</td>
+          <td class="small">
+            {% if n.route_map_in %}<span class="badge">in {{ n.route_map_in }}</span>{% endif %}
+            {% if n.route_map_out %}<span class="badge">out {{ n.route_map_out }}</span>{% endif %}
+            {% if not n.route_map_in and not n.route_map_out %}<span class="muted">-</span>{% endif %}
+            {% if n.password %}<span class="badge warn">Passwort</span>{% endif %}
+          </td>
+          <td><span class="badge {{ 'ok' if n.enabled else 'bad' }}">{{ 'aktiv' if n.enabled else 'aus' }}</span></td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=bgp&amp;edit_neighbor={{ n.id|urlencode }}#edit-neighbor">Bearbeiten</a>
+            <form method="post" action="/routing/bgp/neighbor/delete" class="inline" data-confirm="BGP-Neighbor {{ n.address }} loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ n.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<p class="muted">Keine BGP-Neighbors.</p>{% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/bgp/neighbor/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Adresse (IPv4/IPv6) <input name="address" placeholder="192.168.56.11" required></label>
+        <label>Remote-AS <input name="remote_as" type="number" min="1" max="4294967295" required></label>
+        <label>Beschreibung <input name="description" maxlength="64"></label>
+        <label>Update-Source
+          <select name="update_source">
+            <option value="">automatisch</option>
+            {% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Passwort (TCP-MD5, optional) <input name="password" type="password" autocomplete="new-password"></label>
+        <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="0"></label>
+        <label>Route-Map eingehend
+          <select name="route_map_in">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Route-Map ausgehend
+          <select name="route_map_out">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Neighbor speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_neighbor %}
+  <section class="card edit-card" id="edit-neighbor">
+    <h2>BGP-Neighbor {{ edit_neighbor.address }} bearbeiten</h2>
+    <form method="post" action="/routing/bgp/neighbor/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_neighbor.id }}">
+      <label>Adresse (IPv4/IPv6) <input name="address" value="{{ edit_neighbor.address }}" required></label>
+      <label>Remote-AS <input name="remote_as" type="number" min="1" max="4294967295" value="{{ edit_neighbor.remote_as }}" required></label>
+      <label>Beschreibung <input name="description" value="{{ edit_neighbor.description }}" maxlength="64"></label>
+      <label>Update-Source
+        <select name="update_source">
+          <option value="">automatisch</option>
+          {% for iface in interfaces %}<option value="{{ iface }}" {{ 'selected' if edit_neighbor.update_source == iface }}>{{ iface }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Passwort (leer = unveraendert) <input name="password" type="password" autocomplete="new-password" placeholder="{{ 'gesetzt' if edit_neighbor.password else 'keins' }}"></label>
+      <label class="check"><input type="checkbox" name="clear_password"> Passwort entfernen</label>
+      <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="{{ edit_neighbor.ebgp_multihop }}"></label>
+      <label>Route-Map eingehend
+        <select name="route_map_in">
+          <option value="">- keine -</option>
+          {% for rm in routing.route_maps %}<option value="{{ rm.name }}" {{ 'selected' if edit_neighbor.route_map_in == rm.name }}>{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Route-Map ausgehend
+        <select name="route_map_out">
+          <option value="">- keine -</option>
+          {% for rm in routing.route_maps %}<option value="{{ rm.name }}" {{ 'selected' if edit_neighbor.route_map_out == rm.name }}>{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_neighbor.enabled }}> aktiv</label>
+      <div class="span2 right">
+        <a class="btn" href="/routing?tab=bgp">Abbrechen</a>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>BGP-Networks</h2>
+    {% if routing.bgp.networks %}
+    <table class="table">
+      <thead><tr><th>Prefix</th><th>Familie</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for n in routing.bgp.networks %}
+        <tr>
+          <td><code>{{ n.prefix }}</code></td>
+          <td>{{ n.family }}</td>
+          <td>{{ n.route_map or '-' }}</td>
+          <td><span class="badge {{ 'ok' if n.enabled else 'bad' }}">{{ 'aktiv' if n.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/bgp/network/delete" class="inline" data-confirm="BGP-Network {{ n.prefix }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ n.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine BGP-Networks.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/bgp/network/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" placeholder="192.168.56.0/24" required></label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Network speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>BGP-Redistribution</h2>
+    {% if routing.bgp.redistribute %}
+    <table class="table">
+      <thead><tr><th>Familie</th><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for r in routing.bgp.redistribute %}
+        <tr>
+          <td>{{ r.family }}</td>
+          <td><code>{{ r.source }}</code></td>
+          <td>{{ r.route_map or '-' }}</td>
+          <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/bgp/redistribute/delete" class="inline" data-confirm="BGP-Redistribution {{ r.source }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine BGP-Redistribution.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/bgp/redistribute/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Adressfamilie
+          <select name="family"><option value="ipv4">IPv4 unicast</option><option value="ipv6">IPv6 unicast</option></select>
+        </label>
+        <label>Quelle
+          <select name="source">
+            <option value="connected">connected</option>
+            <option value="static">static</option>
+            <option value="ospf">ospf (nur IPv4)</option>
+            <option value="ospf6">ospf6 (nur IPv6)</option>
+          </select>
+        </label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Redistribution speichern</button></div>
+      </form>
+    </details>
+  </section>
+</section>
+
+<!-- ------------------------------------------------------------- OSPF/OSPFv3 -->
+<section data-fw-panel="ospf" {{ 'hidden' if active_tab != 'ospf' }}>
+  <section class="card">
+    <h2>OSPFv2 (IPv4)</h2>
+    <form method="post" action="/routing/ospf/settings" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if routing.ospf.enabled }}> OSPFv2 aktiv</label>
+      <label>Router-ID (IPv4, optional)
+        <input name="router_id" value="{{ routing.ospf.router_id }}" placeholder="192.168.56.10">
+      </label>
+      <div class="span2">
+        <label>Passive Interfaces</label>
+        <div class="inline-row">
+          {% for iface in interfaces %}
+            <label class="check"><input type="checkbox" name="passive_interfaces" value="{{ iface }}" {{ 'checked' if iface in routing.ospf.passive_interfaces }}> {{ iface }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="span2 right"><button class="btn primary" type="submit">OSPFv2-Einstellungen speichern</button></div>
+    </form>
+
+    {% if routing.ospf.networks %}
+    <table class="table">
+      <thead><tr><th>Network</th><th>Area</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for n in routing.ospf.networks %}
+        <tr>
+          <td><code>{{ n.prefix }}</code></td>
+          <td><code>{{ n.area }}</code></td>
+          <td><span class="badge {{ 'ok' if n.enabled else 'bad' }}">{{ 'aktiv' if n.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/ospf/network/delete" class="inline" data-confirm="OSPF-Network {{ n.prefix }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ n.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine OSPF-Networks.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/ospf/network/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Prefix (IPv4 CIDR) <input name="prefix" placeholder="192.168.56.0/24" required></label>
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Network speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>OSPFv2-Redistribution</h2>
+    {% if routing.ospf.redistribute %}
+    <table class="table">
+      <thead><tr><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for r in routing.ospf.redistribute %}
+        <tr>
+          <td><code>{{ r.source }}</code></td>
+          <td>{{ r.route_map or '-' }}</td>
+          <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/ospf/redistribute/delete" class="inline" data-confirm="OSPF-Redistribution {{ r.source }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine OSPF-Redistribution.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/ospf/redistribute/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Quelle
+          <select name="source"><option value="connected">connected</option><option value="static">static</option><option value="bgp">bgp</option></select>
+        </label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Redistribution speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>OSPFv3 (IPv6)</h2>
+    <form method="post" action="/routing/ospf6/settings" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if routing.ospf6.enabled }}> OSPFv3 aktiv</label>
+      <label>Router-ID (IPv4, optional)
+        <input name="router_id" value="{{ routing.ospf6.router_id }}" placeholder="192.168.56.10">
+      </label>
+      <div class="span2 right"><button class="btn primary" type="submit">OSPFv3-Einstellungen speichern</button></div>
+    </form>
+    {% if routing.ospf6.interfaces %}
+    <table class="table">
+      <thead><tr><th>Interface</th><th>Area</th><th>Cost</th><th>Passive</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for i in routing.ospf6.interfaces %}
+        <tr>
+          <td><code>{{ i.name }}</code></td>
+          <td><code>{{ i.area }}</code></td>
+          <td>{{ i.cost }}</td>
+          <td>{{ 'ja' if i.passive else 'nein' }}</td>
+          <td><span class="badge {{ 'ok' if i.enabled else 'bad' }}">{{ 'aktiv' if i.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/ospf6/interface/delete" class="inline" data-confirm="OSPFv3-Interface {{ i.name }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ i.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine OSPFv3-Interfaces.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/ospf6/interface/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Interface
+          <select name="name">{% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}</select>
+        </label>
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label>Cost (0 = auto) <input name="cost" type="number" min="0" max="65535" value="0"></label>
+        <label class="check"><input type="checkbox" name="passive"> passiv</label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Interface speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>OSPFv3-Redistribution</h2>
+    {% if routing.ospf6.redistribute %}
+    <table class="table">
+      <thead><tr><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for r in routing.ospf6.redistribute %}
+        <tr>
+          <td><code>{{ r.source }}</code></td>
+          <td>{{ r.route_map or '-' }}</td>
+          <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/ospf6/redistribute/delete" class="inline" data-confirm="OSPFv3-Redistribution {{ r.source }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine OSPFv3-Redistribution.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/ospf6/redistribute/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Quelle
+          <select name="source"><option value="connected">connected</option><option value="static">static</option><option value="bgp">bgp</option></select>
+        </label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Redistribution speichern</button></div>
+      </form>
+    </details>
+  </section>
+</section>
+
+<!-- ---------------------------------------------------------- statische Routen -->
+<section data-fw-panel="static" {{ 'hidden' if active_tab != 'static' }}>
+  <section class="card">
+    <h2>Statische Routen (FRR staticd)</h2>
+    <p class="muted small">IPv4- und IPv6-Routen werden in <code>/etc/frr/frr.conf</code> gerendert und von FRR/staticd im Kernel installiert.</p>
+    {% if routing.static_routes %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Prefix</th><th>Next-Hop</th><th>Distanz</th><th>Beschreibung</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for r in routing.static_routes %}
+        <tr>
+          <td><code>{{ r.prefix }}</code> <span class="muted small">{{ r.family }}</span></td>
+          <td><code>{{ r.via }}</code></td>
+          <td>{{ r.distance }}</td>
+          <td>{{ r.desc }}</td>
+          <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=static&amp;edit_static={{ r.id|urlencode }}#edit-static">Bearbeiten</a>
+            <form method="post" action="/routing/static/delete" class="inline" data-confirm="Statische Route {{ r.prefix }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<p class="muted">Keine statischen Routen.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/static/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" placeholder="192.0.2.0/24" required></label>
+        <label>Next-Hop (IPv4/IPv6) <input name="via" placeholder="192.168.56.1" required></label>
+        <label>Distanz (1-255) <input name="distance" type="number" min="1" max="255" value="1"></label>
+        <label>Beschreibung <input name="desc" maxlength="64"></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Route speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_static %}
+  <section class="card edit-card" id="edit-static">
+    <h2>Statische Route {{ edit_static.prefix }} bearbeiten</h2>
+    <form method="post" action="/routing/static/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_static.id }}">
+      <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" value="{{ edit_static.prefix }}" required></label>
+      <label>Next-Hop <input name="via" value="{{ edit_static.via }}" required></label>
+      <label>Distanz (1-255) <input name="distance" type="number" min="1" max="255" value="{{ edit_static.distance }}"></label>
+      <label>Beschreibung <input name="desc" value="{{ edit_static.desc }}" maxlength="64"></label>
+      <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_static.enabled }}> aktiv</label>
+      <div class="span2 right">
+        <a class="btn" href="/routing?tab=static">Abbrechen</a>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+</section>
+
+<!-- --------------------------------------------------- Kernel-Routen (main) -->
+<section data-fw-panel="kernel" {{ 'hidden' if active_tab != 'kernel' }}>
+  <section class="card">
+    <div class="card-head">
+      <h2>Kernel-Routen (main-Tabelle)</h2>
+      <span class="muted small">Direkt per <code>ip route replace</code>; inkl. Default-Routen; unabhängig von FRR staticd</span>
+    </div>
+    {% for e in kernel_errors %}<div class="flash err">Kernel-Routen-State: {{ e }}</div>{% endfor %}
+    {% if kernel_status_error %}<div class="flash err">Kernel-Routen-Status: {{ kernel_status_error }}</div>{% endif %}
+    <dl class="kv">
+      <dt>Konfiguriert</dt>
+      <dd>{{ kernel_state.routes|length }} Routen &middot;
+        {{ kernel_status.summary.enabled if kernel_status and kernel_status.summary is defined and kernel_status.summary.enabled is defined else '-' }} aktiv &middot;
+        {{ kernel_status.summary.default_routes if kernel_status and kernel_status.summary is defined and kernel_status.summary.default_routes is defined else '-' }} Default
+      </dd>
+      <dt>Boot-Dienst</dt>
+      <dd>
+        {% if kernel_status and kernel_status.service %}<span class="badge {{ 'ok' if kernel_status.service == 'active' else 'warn' }}">{{ kernel_status.service }}</span>
+        <span class="muted small"><code>scutarius-kernel-routes.service</code> (systemd oneshot, enabled)</span>{% else %}-{% endif %}
+      </dd>
+      <dt>Zuletzt angewendet</dt>
+      <dd>{% if kernel_status and kernel_status.runtime and kernel_status.runtime.last_run %}{{ kernel_status.runtime.last_run|ts }}{% else %}<span class="muted">noch nicht angewendet</span>{% endif %}
+        {% if kernel_status and kernel_status.runtime is defined %}&middot; {{ kernel_status.runtime.applied|length }} verwaltete Route(n) im Kernel{% endif %}
+      </dd>
+    </dl>
+    <form method="post" action="/routing/kernel/reapply" class="inline" data-confirm="Alle aktivierten Kernel-Routen jetzt auf die main-Tabelle anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Jetzt anwenden</button>
+    </form>
+    <p class="muted small" style="margin-top:10px">
+      Kernel-Routen werden mit <code>ip route replace &lt;Ziel&gt; [via &lt;Gateway&gt;] [dev &lt;Interface&gt;] [onlink] metric &lt;Metrik&gt;</code>
+      in der <code>main</code>-Tabelle installiert und beim Boot durch <code>scutarius-kernel-routes.service</code> wiederhergestellt.
+      FRR-<code>staticd</code>-Routen liegen im Tab <a href="/routing?tab=static">Statische Routen (FRR)</a>.
+      <strong>Default-Routen</strong> (<code>0.0.0.0/0</code>/<code>::/0</code>): Vorsicht, sie können die bestehende Standardroute ersetzen, wenn dieselbe Metrik benutzt wird.
+    </p>
+    {% if kernel_state.routes %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Ziel</th><th>Gateway</th><th>Interface</th><th>Metrik</th><th>Optionen</th><th>Beschreibung</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for r in kernel_state.routes %}
+        <tr>
+          <td><code>{{ r.destination }}</code> <span class="muted small">{{ r.family }}</span>{% if r.destination == '0.0.0.0/0' or r.destination == '::/0' %} <span class="badge warn">Default</span>{% endif %}</td>
+          <td><code>{{ r.gateway or '-' }}</code></td>
+          <td><code>{{ r.device or '-' }}</code></td>
+          <td>{{ r.metric }}</td>
+          <td>{% if r.onlink %}<span class="badge warn">onlink</span>{% else %}-{% endif %}</td>
+          <td class="small">{{ r.description or '-' }}</td>
+          <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=kernel&amp;edit_kernel={{ r.id|urlencode }}#edit-kernel">Bearbeiten</a>
+            <form method="post" action="/routing/kernel/toggle" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
+            </form>
+            <form method="post" action="/routing/kernel/delete" class="inline" data-confirm="Kernel-Route {{ r.destination }} (Metrik {{ r.metric }}) entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<p class="muted">Keine Kernel-Routen.</p>{% endif %}
+
+    {% if edit_kernel %}
+    <section class="card edit-card" id="edit-kernel">
+      <h2>Kernel-Route {{ edit_kernel.destination }} (Metrik {{ edit_kernel.metric }}) bearbeiten</h2>
+      <form method="post" action="/routing/kernel/update" class="form-grid" data-confirm="Kernel-Route speichern und sofort anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="id" value="{{ edit_kernel.id }}">
+        {% include "kernel_route_form.html" %}
+      </form>
+    </section>
+    {% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/kernel/add" class="form-grid" data-confirm="Kernel-Route anlegen und sofort anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% set edit_kernel = none %}
+        {% include "kernel_route_form.html" %}
+      </form>
+    </details>
+  </section>
+</section>
+
+<!-- ------------------------------------------------ Listen & Route-Maps -->
+<section data-fw-panel="policies" {{ 'hidden' if active_tab != 'policies' }}>
+  <section class="card">
+    <h2>Prefix-Listen</h2>
+    {% if routing.prefix_lists %}
+    <table class="table">
+      <thead><tr><th>Name</th><th>Familie</th><th>Eintraege</th><th>Beschreibung</th><th></th></tr></thead>
+      <tbody>
+      {% for pl in routing.prefix_lists %}
+        <tr>
+          <td><strong>{{ pl.name }}</strong></td>
+          <td><span class="badge {{ 'ok' if pl.family == 'ipv4' else 'sev3' }}">{{ pl.family }}</span></td>
+          <td class="small"><code>{% for e in pl.entries %}{{ e.seq }} {{ e.action }} {{ e.prefix }}{% if e.ge is not none %} ge {{ e.ge }}{% endif %}{% if e.le is not none %} le {{ e.le }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</code></td>
+          <td>{{ pl.desc }}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=policies&amp;edit_prefix={{ pl.name|urlencode }}#edit-prefix">Bearbeiten</a>
+            <form method="post" action="/routing/prefix-list/delete" class="inline" data-confirm="Prefix-Liste {{ pl.name }} loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="name" value="{{ pl.name }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine Prefix-Listen.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/prefix-list/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="pl_allow" required></label>
+        <label>Familie <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select></label>
+        <label class="span2">Eintraege (eine Zeile: <code>seq action prefix [ge N] [le N]</code>)
+          <textarea name="entries" rows="4" placeholder="10 permit 10.0.0.0/8 le 24&#10;20 deny 0.0.0.0/0 le 32" required></textarea>
+        </label>
+        <label class="span2">Beschreibung <input name="desc" maxlength="64"></label>
+        <div class="span2 right"><button class="btn primary" type="submit">Prefix-Liste speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_prefix %}
+  <section class="card edit-card" id="edit-prefix">
+    <h2>Prefix-Liste {{ edit_prefix.name }} bearbeiten</h2>
+    <form method="post" action="/routing/prefix-list/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="name" value="{{ edit_prefix.name }}">
+      <label>Name <input value="{{ edit_prefix.name }}" disabled></label>
+      <label>Familie <select name="family"><option value="ipv4" {{ 'selected' if edit_prefix.family == 'ipv4' }}>IPv4</option><option value="ipv6" {{ 'selected' if edit_prefix.family == 'ipv6' }}>IPv6</option></select></label>
+      <label class="span2">Eintraege (Zeile: <code>seq action prefix [ge N] [le N]</code>)
+        <textarea name="entries" rows="5" required>{{ edit_prefix_text }}</textarea>
+      </label>
+      <label class="span2">Beschreibung <input name="desc" value="{{ edit_prefix.desc }}" maxlength="64"></label>
+      <div class="span2 right"><a class="btn" href="/routing?tab=policies">Abbrechen</a><button class="btn primary" type="submit">Speichern</button></div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Community-Listen</h2>
+    {% if routing.community_lists %}
+    <table class="table">
+      <thead><tr><th>Name</th><th>Typ</th><th>Eintraege</th><th>Beschreibung</th><th></th></tr></thead>
+      <tbody>
+      {% for cl in routing.community_lists %}
+        <tr>
+          <td><strong>{{ cl.name }}</strong></td>
+          <td><span class="badge">{{ cl.type }}</span></td>
+          <td class="small"><code>{{ cl.entries|join(', ') }}</code></td>
+          <td>{{ cl.desc }}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=policies&amp;edit_community={{ cl.name|urlencode }}#edit-community">Bearbeiten</a>
+            <form method="post" action="/routing/community-list/delete" class="inline" data-confirm="Community-Liste {{ cl.name }} loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="name" value="{{ cl.name }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine Community-Listen.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/community-list/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="cl_peer" required></label>
+        <label>Typ <select name="type"><option value="standard">standard</option><option value="expanded">expanded</option></select></label>
+        <label class="span2">Eintraege (eine Zeile/Komma; z. B. <code>65001:100</code>, <code>no-export</code> oder Regex bei expanded)
+          <textarea name="entries" rows="3" placeholder="65001:100&#10;no-export" required></textarea>
+        </label>
+        <label class="span2">Beschreibung <input name="desc" maxlength="64"></label>
+        <div class="span2 right"><button class="btn primary" type="submit">Community-Liste speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_community %}
+  <section class="card edit-card" id="edit-community">
+    <h2>Community-Liste {{ edit_community.name }} bearbeiten</h2>
+    <form method="post" action="/routing/community-list/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="name" value="{{ edit_community.name }}">
+      <label>Name <input value="{{ edit_community.name }}" disabled></label>
+      <label>Typ <select name="type"><option value="standard" {{ 'selected' if edit_community.type == 'standard' }}>standard</option><option value="expanded" {{ 'selected' if edit_community.type == 'expanded' }}>expanded</option></select></label>
+      <label class="span2">Eintraege
+        <textarea name="entries" rows="4" required>{{ edit_community.entries|join('\n') }}</textarea>
+      </label>
+      <label class="span2">Beschreibung <input name="desc" value="{{ edit_community.desc }}" maxlength="64"></label>
+      <div class="span2 right"><a class="btn" href="/routing?tab=policies">Abbrechen</a><button class="btn primary" type="submit">Speichern</button></div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Route-Maps</h2>
+    {% if routing.route_maps %}
+    <table class="table">
+      <thead><tr><th>Name</th><th>Beschreibung</th><th>Sequenzen</th><th></th></tr></thead>
+      <tbody>
+      {% for rm in routing.route_maps %}
+        <tr>
+          <td><strong>{{ rm.name }}</strong></td>
+          <td>{{ rm.desc }}</td>
+          <td>
+            {% if rm.entries %}
+              {% for e in rm.entries %}<span class="badge">{{ e.seq }} {{ e.action }}</span> {% endfor %}
+            {% else %}<span class="badge warn">leer</span>{% endif %}
+          </td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=policies&amp;edit_route_map={{ rm.name|urlencode }}#edit-route-map">Bearbeiten</a>
+            <form method="post" action="/routing/route-map/delete" class="inline" data-confirm="Route-Map {{ rm.name }} loeschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="name" value="{{ rm.name }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine Route-Maps.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/route-map/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="rm_peer" required></label>
+        <label>Beschreibung <input name="desc" maxlength="64"></label>
+        <div class="span2 right"><button class="btn primary" type="submit">Route-Map anlegen</button></div>
+      </form>
+    </details>
+  </section>
+
+  {% if edit_route_map %}
+  <section class="card edit-card" id="edit-route-map">
+    <h2>Route-Map {{ edit_route_map.name }} bearbeiten</h2>
+    <form method="post" action="/routing/route-map/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="name" value="{{ edit_route_map.name }}">
+      <label>Name <input value="{{ edit_route_map.name }}" disabled></label>
+      <label>Beschreibung <input name="desc" value="{{ edit_route_map.desc }}" maxlength="64"></label>
+      <div class="span2 right"><button class="btn" type="submit">Beschreibung speichern</button></div>
+    </form>
+
+    <h3 class="subhead">Sequenzen</h3>
+    {% if edit_route_map.entries %}
+    <table class="table">
+      <thead><tr><th>Seq</th><th>Aktion</th><th>Match</th><th>Set</th><th></th></tr></thead>
+      <tbody>
+      {% for e in edit_route_map.entries %}
+        <tr>
+          <td>{{ e.seq }}</td>
+          <td><span class="badge {{ 'ok' if e.action == 'permit' else 'bad' }}">{{ e.action }}</span></td>
+          <td class="small">
+            {% if e.match_prefix_list %}Prefix-Liste <code>{{ e.match_prefix_list }}</code>{% endif %}
+            {% if e.match_community_list %}<br>Community <code>{{ e.match_community_list }}</code>{% endif %}
+            {% if not e.match_prefix_list and not e.match_community_list %}<span class="muted">any</span>{% endif %}
+          </td>
+          <td class="small">
+            {% if e.set_local_pref is not none %}local-pref {{ e.set_local_pref }}{% endif %}
+            {% if e.set_metric is not none %}<br>metric {{ e.set_metric }}{% endif %}
+            {% if e.set_community %}<br>community {{ e.set_community|join(' ') }}{% if e.set_community_additive %} additive{% endif %}{% endif %}
+            {% if e.set_next_hop %}<br>next-hop {{ e.set_next_hop }}{% endif %}
+            {% if e.set_local_pref is none and e.set_metric is none and not e.set_community and not e.set_next_hop %}<span class="muted">-</span>{% endif %}
+          </td>
+          <td class="right">
+            <form method="post" action="/routing/route-map/seq/delete" class="inline" data-confirm="Sequenz {{ e.seq }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
+              <input type="hidden" name="seq" value="{{ e.seq }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Diese Route-Map hat noch keine Sequenzen und wird nicht gerendert, bis eine Sequenz existiert.</p>{% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/route-map/seq/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
+        <label>Sequenz (1-65535) <input name="seq" type="number" min="1" max="65535" value="10" required></label>
+        <label>Aktion <select name="action"><option value="permit">permit</option><option value="deny">deny</option></select></label>
+        <label>Match Prefix-Liste
+          <select name="match_prefix_list">
+            <option value="">- keine -</option>
+            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Match Community-Liste
+          <select name="match_community_list">
+            <option value="">- keine -</option>
+            {% for cl in routing.community_lists %}<option value="{{ cl.name }}">{{ cl.name }} ({{ cl.type }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Set local-preference (optional) <input name="set_local_pref" type="number" min="0" max="4294967295"></label>
+        <label>Set Metric/MED (optional) <input name="set_metric" type="number" min="0" max="4294967295"></label>
+        <label>Set Community (Komma/Leerzeichen, optional) <input name="set_community" placeholder="65001:200, 65001:300"></label>
+        <label>Set Next-Hop (optional) <input name="set_next_hop" placeholder="192.168.56.1 / fd00:56::1"></label>
+        <label class="check"><input type="checkbox" name="set_community_additive"> Community additive</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Sequenz speichern</button></div>
+      </form>
+    </details>
+  </section>
+  {% endif %}
+</section>
+
+<section data-fw-panel="policy" {{ 'hidden' if active_tab != 'policy' }}>
+  {% if pbr_error %}<div class="flash err">Policy-Routing-State: {{ pbr_error }}</div>{% endif %}
+  {% if mw_error_pbr %}<div class="flash err">Multi-WAN-State: {{ mw_error_pbr }}</div>{% endif %}
+  <section class="card">
+    <div class="card-head">
+      <h2>Policy-Based Routing (Regeln → Tabellen)</h2>
+      <span class="muted small">Ziele: Multi-WAN-Provider-Tabellen oder eigene Gateway-Tabellen</span>
+    </div>
+    <p class="muted small">
+      Regeln werden als <code>ip rule</code> (Prioritäten 5000+) angewendet; Regeln mit TCP/UDP-Port markieren Pakete per
+      nftables (<code>fw_pbr</code>) und routen per fwmark. Provider-Ziele nutzen die Tabellen und Gesundheitsprüfung aus
+      <a href="/multiwan">Multi-WAN</a>. Das Anwenden führt zuerst das Multi-WAN-Skript aus. Boot-Persistenz über
+      <code>scutarius-pbr.service</code>. Statische Routen ohne Bedingungen stehen in den Tabs "Statische Routen (FRR)" (staticd) und "Kernel-Routen" (main-Tabelle inkl. Default), BGP/OSPF daneben.
+    </p>
+    {% if mw_state_pbr.providers %}
+    <p class="small">Provider:
+      {% for p in mw_state_pbr.providers %}
+        {% set rt = mw_runtime_pbr.get('providers', {}).get(p.id, {}) %}
+        <code>{{ p.name }}</code> ({{ p.iface }}, Tabelle {{ p.table_id }})
+        {% if rt.get('status') == 'up' %}<span class="badge ok">UP</span>{% elif rt.get('status') == 'down' %}<span class="badge bad">DOWN</span>{% else %}<span class="badge warn">?</span>{% endif %}
+        {% if not loop.last %} · {% endif %}
+      {% endfor %}
+    </p>
+    {% else %}
+      <p class="muted small">Keine Multi-WAN-Provider konfiguriert – Provider-Ziele sind erst nach Anlage unter
+      <a href="/multiwan">Multi-WAN</a> verfügbar (Gateway-Regeln gehen auch ohne Provider).</p>
+    {% endif %}
+
+    {% if pbr_state.rules %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Priorität</th><th>Name</th><th>Match (Quelle → Ziel)</th><th>Interface / Port</th><th>Ziel</th><th>Tabelle / Regel</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for r in pbr_state.rules %}
+        <tr>
+          <td>{{ r.priority }}</td>
+          <td><strong>{{ r.name }}</strong><br><code class="small">{{ r.id }}</code>{% if r.description %}<br><span class="muted small">{{ r.description }}</span>{% endif %}</td>
+          <td class="small">{{ r.source or 'any' }} → {{ r.dest or 'any' }}</td>
+          <td class="small">{{ r.iface or '-' }}{% if r.proto != 'any' %} · {{ r.proto }}{% if r.dport %}:{{ r.dport }}{% endif %}{% endif %}</td>
+          <td class="small">
+            {% if r.target_type == 'provider' %}Provider <code>{{ r.provider_id }}</code>
+            {% else %}Gateway <code>{{ r.gateway }}</code> via <code>{{ r.gateway_iface }}</code>{% endif %}
+          </td>
+          <td class="small">Tabelle {{ r.table_id }} · ip rule {{ 5000 + r.priority }}</td>
+          <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/routing?tab=policy&amp;edit_pbr={{ r.id|urlencode }}#edit-pbr">Bearbeiten</a>
+            <form method="post" action="/routing/policy/toggle" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
+            </form>
+            <form method="post" action="/routing/policy/delete" class="inline" data-confirm="PBR-Regel {{ r.name }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ r.id }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Policy-Routing-Regeln konfiguriert.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" id="edit-pbr">
+    <details class="add-rule" {% if edit_pbr %}open{% endif %}>
+      <summary class="btn primary">+ Hinzufügen</summary>
+      {% if edit_pbr %}<h2>Regel bearbeiten: {{ edit_pbr.name }}</h2>{% endif %}
+    <form method="post" action="{{ '/routing/policy/update' if edit_pbr else '/routing/policy/add' }}" class="form-grid" data-confirm="PBR-Regel speichern und Policy-Routing anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if edit_pbr %}<input type="hidden" name="id" value="{{ edit_pbr.id }}">{% endif %}
+      <label>Name
+        <input name="name" value="{{ edit_pbr.name if edit_pbr else '' }}" maxlength="64" placeholder="z. B. Gast-WLAN über LTE" required>
+      </label>
+      <label>Priorität (1–100, eindeutig; kleiner = zuerst)
+        <input name="priority" type="number" min="1" max="100" value="{{ edit_pbr.priority if edit_pbr else (pbr_state.rules|length + 1) }}" required>
+      </label>
+      <label>Quellnetz (IPv4-CIDR, leer = alle)
+        <input name="source" value="{{ edit_pbr.source if edit_pbr else '' }}" maxlength="49" placeholder="192.168.20.0/24">
+      </label>
+      <label>Zielnetz (IPv4-CIDR, leer = alle)
+        <input name="dest" value="{{ edit_pbr.dest if edit_pbr else '' }}" maxlength="49" placeholder="203.0.113.0/24">
+      </label>
+      <label>Eingangsinterface (leer = alle)
+        <select name="iface">
+          <option value="">- alle -</option>
+          {% for iface in interfaces %}<option value="{{ iface }}" {% if edit_pbr and edit_pbr.iface == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Protokoll
+        <select name="proto">
+          {% for pr in ('any','tcp','udp') %}<option value="{{ pr }}" {% if edit_pbr and edit_pbr.proto == pr %}selected{% endif %}>{{ pr }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Zielport (nur TCP/UDP, leer = alle)
+        <input name="dport" type="number" min="1" max="65535" value="{% if edit_pbr and edit_pbr.dport %}{{ edit_pbr.dport }}{% endif %}" placeholder="443">
+      </label>
+      <label>Zieltyp
+        <select name="target_type">
+          <option value="provider" {% if not edit_pbr or edit_pbr.target_type == 'provider' %}selected{% endif %}>Multi-WAN-Provider (dessen Routing-Tabelle)</option>
+          <option value="gateway" {% if edit_pbr and edit_pbr.target_type == 'gateway' %}selected{% endif %}>Eigene Gateway-Route (dedizierte Tabelle)</option>
+        </select>
+      </label>
+      <label>Multi-WAN-Provider (nur Zieltyp Provider)
+        <select name="provider_id">
+          <option value="">- bitte wählen -</option>
+          {% for p in mw_state_pbr.providers %}<option value="{{ p.id }}" {% if edit_pbr and edit_pbr.provider_id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.iface }}, Tabelle {{ p.table_id }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Gateway (IPv4, nur Zieltyp Gateway)
+        <input name="gateway" value="{{ edit_pbr.gateway if edit_pbr else '' }}" maxlength="45" placeholder="192.168.56.1">
+      </label>
+      <label>Gateway-Interface (nur Zieltyp Gateway; leer = Match-Interface)
+        <select name="gateway_iface">
+          <option value="">- automatisch -</option>
+          {% for iface in interfaces %}<option value="{{ iface }}" {% if edit_pbr and edit_pbr.gateway_iface == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" value="{{ edit_pbr.description if edit_pbr else '' }}" maxlength="160">
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {% if not edit_pbr or edit_pbr.enabled %}checked{% endif %}> Regel aktiv</label>
+      <div class="span2 right">
+        {% if edit_pbr %}<a class="btn" href="/routing?tab=policy">Abbrechen</a>{% endif %}
+        <button class="btn primary" type="submit">{{ 'Regel speichern' if edit_pbr else 'Regel anlegen' }}</button>
+      </div>
+    </form>
+    <p class="muted small">Mindestens ein Match-Kriterium (Quelle, Ziel, Interface oder Port) ist erforderlich. Port-Regeln nutzen fwmark-Markierung per nftables; alle anderen Regeln direkte <code>ip rule</code>-Selektoren.</p>
+      </details>
+  </section>
+</section>
+
+<section class="card">
+  <h2>FRR-Status</h2>
+  {% if live_error %}<div class="flash err">{{ live_error }}</div>{% endif %}
+  {% if live %}
+    <p class="muted small">FRR-Dienst: <span class="badge {{ 'ok' if live.service == 'active' else 'bad' }}">{{ live.service }}</span></p>
+    {% for key, label in [('bgp_summary','BGP IPv4 Summary'),('bgp_v6_summary','BGP IPv6 Summary'),('ospf_neighbors','OSPF Neighbors'),('ospf6_neighbors','OSPFv3 Neighbors'),('routes_v4','IPv4-Routen'),('routes_v6','IPv6-Routen')] %}
+      <details>
+        <summary>{{ label }}</summary>
+        <pre class="code">{{ live.outputs.get(key) or '(keine Ausgabe)' }}</pre>
+      </details>
+    {% endfor %}
+  {% endif %}
+  <p class="muted small">Konfiguration: <code>/etc/frr/frr.conf</code> (generiert); Validierung mit <code>vtysh -C -f</code> vor jedem Apply, Rollback bei Fehler.</p>
+</section>
+{% endblock %}

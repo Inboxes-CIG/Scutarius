@@ -1,0 +1,21 @@
+[Unit]
+Description=scutarius WebGUI (firewall / VPN management)
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scutarius
+Group=scutarius
+WorkingDirectory=/opt/scutarius/app
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/local/sbin/scutarius-serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=12
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

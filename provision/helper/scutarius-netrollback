@@ -1,0 +1,5 @@
+#!/bin/bash
+# Called by the transient systemd timer when an Interfaces change was not
+# confirmed in time. Runs outside the scutarius service cgroup.
+set -euo pipefail
+exec /opt/scutarius/venv/bin/python /opt/scutarius/app/roothelper.py interfaces-rollback-timer "$1"

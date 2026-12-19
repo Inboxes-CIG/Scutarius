@@ -1,0 +1,1371 @@
+"""Generate the full nftables ruleset for the fw01 gateway.
+
+The generated file is written to /etc/nftables.conf and is the single source
+of truth at runtime. The GUI edits JSON state, this module renders it, the
+root helper validates it with ``nft -c`` and only then applies it.
+
+Two modes:
+  * legacy  - installer-managed wan0/lan0 (until the network is adopted)
+  * zone    - zone/interface state from interfaces.py (after adoption)
+
+Everything here is deliberately defensive: every value is re-validated on the
+root side (never trust the web process).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+
+DESC_RE = re.compile(r"[^\w .\-]")
+PROTOS = {"tcp", "udp"}
+
+GUI_PORT = 8443
+OCSERV_IF = "vpns*"
+GROUP_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,21}")
+GROUP_ACTIONS = {"accept", "drop", "reject"}
+GROUP_PROTOS = {"any", "tcp", "udp", "icmp"}
+
+
+class RuleError(ValueError):
+    pass
+
+
+ADDRESS_LIST_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+IF_MATCH_RE = re.compile(r"^[a-z0-9][a-z0-9_.*-]{0,14}$")
+CT_STATES = ("new", "established", "related", "invalid", "untracked")
+MAX_LIST_ENTRIES = 256
+
+
+def _flag(value: object, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("0", "false", "off", "no", "")
+
+
+def _fmt_network(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
+    max_prefix = 32 if network.version == 4 else 128
+    if network.prefixlen == max_prefix:
+        return str(network.network_address)
+    return str(network)
+
+
+def normalize_address_list(raw: dict) -> dict:
+    if not isinstance(raw, dict):
+        raise RuleError("Adressliste ist ungueltig")
+    name = str(raw.get("name") or "").strip().lower()
+    if not ADDRESS_LIST_NAME_RE.fullmatch(name):
+        raise RuleError(
+            f"Ungueltiger Adresslisten-Name {raw.get('name')!r} (a-z, 0-9, _, max. 32, Beginn mit Buchstabe)"
+        )
+    family = str(raw.get("family") or "ipv4").strip().lower()
+    if family not in ("ipv4", "ipv6"):
+        raise RuleError("Adresslisten-Familie muss ipv4 oder ipv6 sein")
+    version = 4 if family == "ipv4" else 6
+    raw_entries = raw.get("entries")
+    if isinstance(raw_entries, str):
+        tokens = [part for part in re.split(r"[,\s;]+", raw_entries.strip()) if part]
+    elif isinstance(raw_entries, (list, tuple, set)):
+        tokens = list(raw_entries)
+    else:
+        tokens = []
+    networks = []
+    for token in tokens:
+        text = str(token).strip()
+        if not text:
+            continue
+        try:
+            network = ipaddress.ip_network(text, strict=False)
+        except ValueError as exc:
+            raise RuleError(f"Ungueltiger Adresslisten-Eintrag {token!r}") from exc
+        if network.version != version:
+            raise RuleError(f"Adresslisten-Eintrag {token!r} passt nicht zu {family}")
+        networks.append(network)
+    if not networks:
+        raise RuleError(f"Adressliste {name} benoetigt mindestens einen Eintrag")
+    if len(networks) > MAX_LIST_ENTRIES:
+        raise RuleError(f"Adressliste {name} hat zu viele Eintraege (max. {MAX_LIST_ENTRIES})")
+    collapsed = sorted(
+        ipaddress.collapse_addresses(networks),
+        key=lambda net: (int(net.network_address), net.prefixlen),
+    )
+    desc = str(raw.get("description") or "").strip()
+    desc = re.sub(r"[^A-Za-z0-9 ._:-]", "", desc)[:64]
+    return {
+        "name": name,
+        "family": family,
+        "entries": [_fmt_network(net) for net in collapsed],
+        "description": desc,
+    }
+
+
+def normalize_address_lists(raw: object) -> list[dict]:
+    if raw is None:
+        return []
+    if isinstance(raw, dict):
+        raw = raw.get("lists") or []
+    if not isinstance(raw, list):
+        raise RuleError("Adresslisten muessen eine Liste sein")
+    result: list[dict] = []
+    names: set[str] = set()
+    for item in raw:
+        norm = normalize_address_list(item)  # type: ignore[arg-type]
+        if norm["name"] in names:
+            raise RuleError(f"Doppelte Adressliste {norm['name']}")
+        names.add(norm["name"])
+        result.append(norm)
+    result.sort(key=lambda entry: entry["name"])
+    return result
+
+
+def address_lists_index(raw: object) -> dict[str, dict]:
+    return {entry["name"]: entry for entry in normalize_address_lists(raw)}
+
+
+def _ensure_list_index(value: object) -> dict[str, dict]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        if "lists" in value:
+            return address_lists_index(value)
+        result: dict[str, dict] = {}
+        for name, item in value.items():
+            if not isinstance(item, dict):
+                raise RuleError(f"Adressliste {name!r} ist ungueltig")
+            copy = dict(item)
+            copy.setdefault("name", name)
+            norm = normalize_address_list(copy)
+            result[norm["name"]] = norm
+        return result
+    return address_lists_index(value)
+
+
+def _address_set_lines(
+    lists: list[dict], only_family: str | None = None, indent: str = "    "
+) -> list[str]:
+    lines: list[str] = []
+    for item in lists:
+        if only_family and item["family"] != only_family:
+            continue
+        if not item["entries"]:
+            continue
+        set_type = "ipv4_addr" if item["family"] == "ipv4" else "ipv6_addr"
+        lines += [
+            f"{indent}set al_{item['name']} {{",
+            f"{indent}    type {set_type}",
+            f"{indent}    flags interval",
+            f"{indent}    elements = {{ {', '.join(item['entries'])} }}",
+            f"{indent}}}",
+        ]
+    if not lines:
+        lines = [f"{indent}# no address lists"]
+    return lines
+
+
+def _ocserv_group_lines(groups: list[dict] | None) -> list[str]:
+    """Per-group nftables rules for traffic coming from VPN clients (vpns*).
+
+    Every group has its own IPv4 pool. Rules are placed before the general
+    VPN forward rules; unmatched traffic falls through to the general rules
+    unless the group's default action is 'deny'.
+    """
+    if not groups:
+        return ["        # no OpenConnect group filter rules"]
+    lines: list[str] = []
+    for group in groups:
+        if not isinstance(group, dict):
+            raise RuleError("OpenConnect-Gruppenliste ist korrupt")
+        gid = str(group.get("id", ""))
+        if not GROUP_ID_RE.fullmatch(gid):
+            raise RuleError(f"Ungueltige OpenConnect-Gruppen-ID: {gid!r}")
+        try:
+            pool = ipaddress.ip_network(str(group.get("network", "")), strict=False)
+        except ValueError as exc:
+            raise RuleError(f"Ungueltiger IP-Pool der Gruppe {gid}") from exc
+        if pool.version != 4:
+            raise RuleError(f"IP-Pool der Gruppe {gid} muss IPv4 sein")
+        default = str(group.get("filter_default", "allow")).strip().lower()
+        if default not in ("allow", "deny"):
+            raise RuleError(f"Ungueltige Standardaktion der Gruppe {gid}")
+        rendered: list[str] = []
+        for rule in group.get("filter_rules") or []:
+            if not isinstance(rule, dict) or not rule.get("enabled", True):
+                continue
+            action = str(rule.get("action", "accept")).strip().lower()
+            if action not in GROUP_ACTIONS:
+                raise RuleError(f"Ungueltige Aktion in Gruppe {gid}")
+            proto = str(rule.get("proto", "any")).strip().lower()
+            if proto not in GROUP_PROTOS:
+                raise RuleError(f"Ungueltiges Protokoll in Gruppe {gid}")
+            parts = [f'iifname "{OCSERV_IF}"', f"ip saddr {pool}"]
+            dest = str(rule.get("dest", "") or "").strip()
+            if dest:
+                try:
+                    dest_net = ipaddress.ip_network(dest, strict=False)
+                except ValueError as exc:
+                    raise RuleError(f"Ungueltiges Ziel in Gruppe {gid}") from exc
+                if dest_net.version != 4:
+                    raise RuleError(f"Ziel in Gruppe {gid} muss IPv4 sein")
+                parts.append(f"ip daddr {dest_net}")
+            dport = str(rule.get("dport", "") or "").strip()
+            if proto in ("tcp", "udp"):
+                if dport:
+                    dport = valid_port(dport)
+                    parts.append(f"{proto} dport {dport}")
+                else:
+                    parts.append(f"meta l4proto {proto}")
+            elif proto == "icmp":
+                parts.append("ip protocol icmp")
+            elif dport:
+                raise RuleError(f"Ports sind in Gruppe {gid} nur bei TCP/UDP erlaubt")
+            parts.append(action)
+            comment = clean_desc(rule.get("desc"), "")
+            if comment:
+                parts.append(f'comment "vpn-group {gid}: {comment}"')
+            else:
+                parts.append(f'comment "vpn-group {gid}"')
+            rendered.append("        " + " ".join(parts))
+        if not rendered and default == "allow":
+            continue
+        lines.append(f"        # VPN group {gid} filter (pool {pool})")
+        lines.extend(rendered)
+        if default == "deny":
+            lines.append(
+                f'        iifname "{OCSERV_IF}" ip saddr {pool} drop comment "vpn-group {gid}: default deny"'
+            )
+    return lines or ["        # no OpenConnect group filter rules"]
+
+
+def _ntp_lines(ntp: dict | None) -> list[str]:
+    if not isinstance(ntp, dict) or not ntp.get("server_enabled"):
+        return ["        # NTP server disabled"]
+    allowed = ntp.get("allow") or []
+    if not isinstance(allowed, list) or not allowed:
+        return ["        # NTP server enabled without allowed client networks"]
+    lines: list[str] = []
+    for item in allowed:
+        try:
+            network = ipaddress.ip_network(str(item), strict=False)
+        except ValueError as exc:
+            raise RuleError(f"Ungueltiges NTP-Erlaubnisnetz: {item!r}") from exc
+        family = "ip" if network.version == 4 else "ip6"
+        lines.append(
+            f'        {family} saddr {network} udp dport 123 accept comment "ntp server"'
+        )
+    return lines
+
+
+def _snmp_lines(monitoring: dict | None) -> list[str]:
+    if not isinstance(monitoring, dict):
+        return ["        # SNMP disabled"]
+    snmp = monitoring.get("snmp")
+    if not isinstance(snmp, dict) or not snmp.get("enabled"):
+        return ["        # SNMP disabled"]
+    allowed = snmp.get("allowed_networks") or []
+    if not isinstance(allowed, list) or not allowed:
+        return ["        # SNMP enabled without allowed networks"]
+    lines: list[str] = []
+    for item in allowed:
+        try:
+            network = ipaddress.ip_network(str(item), strict=False)
+        except ValueError as exc:
+            raise RuleError(f"Ungueltiges SNMP-Erlaubnisnetz: {item!r}") from exc
+        if network.prefixlen == 0:
+            raise RuleError("SNMP-Erlaubnisnetz darf nicht /0 sein")
+        family = "ip" if network.version == 4 else "ip6"
+        lines.append(
+            f'        {family} saddr {network} udp dport 161 accept comment "snmp"'
+        )
+    return lines
+
+
+def _vrrp_lines(vrrp: list[dict] | None) -> list[str]:
+    if not vrrp:
+        return ["        # no VRRP instances"]
+    seen: set[tuple[str, str]] = set()
+    lines: list[str] = []
+    for entry in vrrp:
+        if not isinstance(entry, dict):
+            raise RuleError("VRRP-State ist korrupt")
+        iface = str(entry.get("interface", "")).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", iface):
+            raise RuleError(f"Ungueltiges VRRP-Interface: {iface!r}")
+        family = str(entry.get("family", "ipv4")).strip().lower()
+        if family not in ("ipv4", "ipv6"):
+            raise RuleError(f"Ungueltige VRRP-Protokollfamilie: {family!r}")
+        if (iface, family) in seen:
+            continue
+        seen.add((iface, family))
+        if family == "ipv4":
+            lines.append(
+                f'        iifname "{iface}" ip protocol 112 accept comment "vrrp"'
+            )
+        else:
+            lines.append(
+                f'        iifname "{iface}" ip6 nexthdr 112 accept comment "vrrp"'
+            )
+    return lines or ["        # no VRRP instances"]
+
+
+def _ocserv_params(ocserv: dict | None) -> dict:
+    if not isinstance(ocserv, dict) or not ocserv.get("enabled"):
+        return {"enabled": False, "port": 443, "network": "10.30.0.0/24"}
+    try:
+        port = int(ocserv.get("port", 443))
+    except (TypeError, ValueError) as exc:
+        raise RuleError(f"Ungueltiger OpenConnect-Port: {ocserv.get('port')!r}") from exc
+    if not 1 <= port <= 65535:
+        raise RuleError(f"OpenConnect-Port ausserhalb 1-65535: {port}")
+    try:
+        network = ipaddress.ip_network(str(ocserv.get("network", "10.30.0.0/24")), strict=False)
+    except ValueError as exc:
+        raise RuleError(f"Ungueltiges OpenConnect-Netz: {ocserv.get('network')!r}") from exc
+    if network.version != 4:
+        raise RuleError("OpenConnect-Netz muss IPv4 sein")
+    return {"enabled": True, "port": port, "network": str(network)}
+
+
+def valid_port(value: object) -> str:
+    """Accept 1-65535 or a range 1000-2000."""
+    text = str(value).strip()
+    if re.fullmatch(r"\d{1,5}", text):
+        port = int(text)
+        if 1 <= port <= 65535:
+            return str(port)
+        raise RuleError(f"Port ausserhalb 1-65535: {text}")
+    match = re.fullmatch(r"(\d{1,5})-(\d{1,5})", text)
+    if match:
+        low, high = int(match.group(1)), int(match.group(2))
+        if 1 <= low <= high <= 65535:
+            return f"{low}-{high}"
+    raise RuleError(f"Ungueltiger Port: {text!r}")
+
+
+def valid_network(value: object) -> str:
+    try:
+        network = ipaddress.ip_network(str(value).strip(), strict=False)
+    except ValueError as exc:
+        raise RuleError(f"Ungueltiges Quellnetz: {value!r}") from exc
+    if network.version != 4:
+        raise RuleError("Nur IPv4-Netze werden unterstuetzt")
+    return str(network)
+
+
+def valid_address(value: object) -> str:
+    try:
+        address = ipaddress.ip_address(str(value).strip())
+    except ValueError as exc:
+        raise RuleError(f"Ungueltige IP-Adresse: {value!r}") from exc
+    if address.version != 4:
+        raise RuleError("Nur IPv4-Adressen werden unterstuetzt")
+    return str(address)
+
+
+def valid_network_any(value: object) -> str:
+    try:
+        network = ipaddress.ip_network(str(value).strip(), strict=False)
+    except ValueError as exc:
+        raise RuleError(f"Ungueltiges Netz: {value!r}") from exc
+    return str(network)
+
+
+def clean_desc(value: object, fallback: str = "") -> str:
+    text = DESC_RE.sub("", str(value or "")).strip()[:48]
+    return text or fallback
+
+
+def normalize_chain_name(value: object) -> str:
+    name = str(value or "").strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{1,15}", name):
+        raise RuleError(f"Ungueltiger Chain-Name {value!r}")
+    if name in ("input", "output", "forward"):
+        raise RuleError(f"'{name}' ist eine Basis-Chain und kann nicht angelegt werden")
+    return name
+
+
+def normalize_filter_rule(
+    rule: dict, chains: list[str], address_lists: object = None
+) -> dict:
+    list_index = _ensure_list_index(address_lists)
+    chain = str(rule.get("chain", "input")).lower()
+    if chain not in ("input", "output", "forward") and chain not in chains:
+        raise RuleError(f"Unbekannte Chain {chain!r}")
+    action = str(rule.get("action", "accept")).lower()
+    if action not in ("accept", "drop", "reject", "jump"):
+        raise RuleError("Aktion muss accept, drop, reject oder jump sein")
+    target = ""
+    if action == "jump":
+        target = str(rule.get("target", "")).strip().lower()
+        if target not in chains:
+            raise RuleError(f"Jump-Ziel {target!r} existiert nicht")
+        if target == chain:
+            raise RuleError("Eine Chain kann nicht auf sich selbst springen")
+
+    proto = str(rule.get("proto", "any")).lower()
+    if proto not in ("any", "tcp", "udp", "icmp", "icmpv6", "ospf"):
+        raise RuleError("Protokoll muss any, tcp, udp, icmp, icmpv6 oder ospf sein")
+
+    source = str(rule.get("source", "")).strip()
+    dest = str(rule.get("dest", "")).strip()
+    source_list = str(rule.get("source_list", "")).strip().lower()
+    dest_list = str(rule.get("dest_list", "")).strip().lower()
+    if source and source_list:
+        raise RuleError("Quelle: entweder CIDR oder Adressliste angeben, nicht beides")
+    if dest and dest_list:
+        raise RuleError("Ziel: entweder CIDR oder Adressliste angeben, nicht beides")
+    source = valid_network_any(source) if source else ""
+    dest = valid_network_any(dest) if dest else ""
+    families: set[int] = set()
+    for value in (source, dest):
+        if value:
+            families.add(ipaddress.ip_network(value).version)
+    for label, name in (("Quell", source_list), ("Ziel", dest_list)):
+        if not name:
+            continue
+        info = list_index.get(name)
+        if info is None:
+            raise RuleError(f"{label}-Adressliste {name!r} existiert nicht")
+        families.add(4 if info["family"] == "ipv4" else 6)
+    if len(families) > 1:
+        raise RuleError("Quelle und Ziel muessen dieselbe IP-Familie haben")
+    family = next(iter(families), 0)
+    if proto == "icmp" and family == 6:
+        raise RuleError("ICMP-Regel passt nicht zu IPv6-Adressen")
+    if proto == "icmpv6" and family == 4:
+        raise RuleError("ICMPv6-Regel passt nicht zu IPv4-Adressen")
+
+    dport = str(rule.get("dport", "")).strip()
+    if dport:
+        if proto not in ("tcp", "udp"):
+            raise RuleError("Ports sind nur bei TCP/UDP erlaubt")
+        dport = valid_port(dport)
+
+    iif = str(rule.get("iif", "")).strip().lower()
+    oif = str(rule.get("oif", "")).strip().lower()
+    for label, value in (("Eingangsinterface", iif), ("Ausgangsinterface", oif)):
+        if value and not IF_MATCH_RE.fullmatch(value):
+            raise RuleError(f"Ungueltiges {label} {value!r}")
+
+    raw_ct = rule.get("ct_state")
+    if raw_ct is None:
+        ct_tokens: list[object] = []
+    elif isinstance(raw_ct, str):
+        ct_tokens = [part for part in re.split(r"[,\s]+", raw_ct.strip()) if part]
+    elif isinstance(raw_ct, (list, tuple, set)):
+        ct_tokens = list(raw_ct)
+    else:
+        raise RuleError("ct_state ist ungueltig")
+    ct_seen: set[str] = set()
+    for token in ct_tokens:
+        state = str(token).strip().lower()
+        if not state:
+            continue
+        if state not in CT_STATES:
+            raise RuleError(f"Ungueltiger Connection-State {token!r}")
+        ct_seen.add(state)
+    ct_states = [state for state in CT_STATES if state in ct_seen]
+
+    return {
+        "id": str(rule.get("id", ""))[:64],
+        "chain": chain,
+        "action": action,
+        "target": target,
+        "proto": proto,
+        "source": source,
+        "source_list": source_list,
+        "dest": dest,
+        "dest_list": dest_list,
+        "dport": dport,
+        "iif": iif,
+        "oif": oif,
+        "ct_state": ct_states,
+        "log": _flag(rule.get("log"), False),
+        "desc": clean_desc(rule.get("desc"), ""),
+        "enabled": _flag(rule.get("enabled"), True),
+    }
+
+
+def _normalize_v4_list_ref(list_index: dict[str, dict], name: str, what: str) -> str:
+    name = name.strip().lower()
+    if not name:
+        return ""
+    info = list_index.get(name)
+    if info is None:
+        raise RuleError(f"{what}-Adressliste {name!r} existiert nicht")
+    if info["family"] != "ipv4":
+        raise RuleError(f"{what}-Adressliste {name!r} muss IPv4 sein (NAT ist IPv4-only)")
+    return name
+
+
+def normalize_srcnat(rule: dict, address_lists: object = None) -> dict:
+    list_index = _ensure_list_index(address_lists)
+    action = str(rule.get("action", "masquerade")).lower()
+    if action not in ("masquerade", "snat"):
+        raise RuleError("srcnat-Aktion muss masquerade oder snat sein")
+    source = str(rule.get("source", "")).strip()
+    dest = str(rule.get("dest", "")).strip()
+    source_list = str(rule.get("source_list", "")).strip().lower()
+    dest_list = str(rule.get("dest_list", "")).strip().lower()
+    if source and source_list:
+        raise RuleError("srcnat-Quelle: entweder CIDR oder Adressliste angeben")
+    if dest and dest_list:
+        raise RuleError("srcnat-Ziel: entweder CIDR oder Adressliste angeben")
+    source = valid_network(source) if source else ""
+    dest = valid_network(dest) if dest else ""
+    source_list = _normalize_v4_list_ref(list_index, source_list, "Quell")
+    dest_list = _normalize_v4_list_ref(list_index, dest_list, "Ziel")
+    to = str(rule.get("to", "")).strip()
+    if action == "snat" and not to:
+        raise RuleError("snat benoetigt eine Zieladresse")
+    to = valid_address(to) if to else ""
+    oif = str(rule.get("oif", "")).strip().lower()
+    if oif and not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", oif):
+        raise RuleError(f"Ungueltiges Ausgangsinterface {oif!r}")
+    return {
+        "id": str(rule.get("id", ""))[:64],
+        "action": action,
+        "oif": oif,
+        "source": source,
+        "source_list": source_list,
+        "dest": dest,
+        "dest_list": dest_list,
+        "to": to,
+        "desc": clean_desc(rule.get("desc"), ""),
+        "enabled": _flag(rule.get("enabled"), True),
+    }
+
+
+def normalize_dstnat(rule: dict, default_iif: str, address_lists: object = None) -> dict:
+    list_index = _ensure_list_index(address_lists)
+    proto = str(rule.get("proto", "tcp")).lower()
+    if proto not in ("tcp", "udp"):
+        raise RuleError("dstnat unterstuetzt TCP und UDP")
+    iif = str(rule.get("iif", "")).strip().lower() or default_iif
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", iif):
+        raise RuleError(f"Ungueltiges Eingangsinterface {iif!r}")
+    source = str(rule.get("source", "")).strip()
+    source_list = str(rule.get("source_list", "")).strip().lower()
+    if source and source_list:
+        raise RuleError("dstnat-Quelle: entweder CIDR oder Adressliste angeben")
+    source = valid_network(source) if source else ""
+    source_list = _normalize_v4_list_ref(list_index, source_list, "Quell")
+    return {
+        "id": str(rule.get("id", ""))[:64],
+        "proto": proto,
+        "iif": iif,
+        "source": source,
+        "source_list": source_list,
+        "ext_port": valid_port(rule.get("ext_port", "")),
+        "int_ip": valid_address(rule.get("int_ip", "")),
+        "int_port": valid_port(rule.get("int_port", "")),
+        "desc": clean_desc(rule.get("desc"), "Portfreigabe"),
+        "enabled": _flag(rule.get("enabled"), True),
+    }
+
+
+def normalize_nat_state(nat_rules: dict, wan: str, address_lists: object = None) -> dict:
+    nat_rules = nat_rules if isinstance(nat_rules, dict) else {}
+    srcnat = [normalize_srcnat(r, address_lists) for r in (nat_rules.get("srcnat") or [])]
+    dstnat = [
+        normalize_dstnat(r, wan, address_lists) for r in (nat_rules.get("dstnat") or [])
+    ]
+    return {"srcnat": srcnat, "dstnat": dstnat}
+
+
+def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
+    list_index = list_index or {}
+    parts = []
+    if rule.get("iif"):
+        parts.append(f'iifname "{rule["iif"]}"')
+    if rule.get("oif"):
+        parts.append(f'oifname "{rule["oif"]}"')
+    if rule.get("ct_state"):
+        parts.append(f'ct state {{ {", ".join(rule["ct_state"])} }}')
+    if rule["source"]:
+        family = "ip6" if ipaddress.ip_network(rule["source"]).version == 6 else "ip"
+        parts.append(f'{family} saddr {rule["source"]}')
+    elif rule.get("source_list"):
+        info = list_index.get(rule["source_list"]) or {"family": "ipv4"}
+        family = "ip6" if info["family"] == "ipv6" else "ip"
+        parts.append(f'{family} saddr @al_{rule["source_list"]}')
+    if rule["dest"]:
+        family = "ip6" if ipaddress.ip_network(rule["dest"]).version == 6 else "ip"
+        parts.append(f'{family} daddr {rule["dest"]}')
+    elif rule.get("dest_list"):
+        info = list_index.get(rule["dest_list"]) or {"family": "ipv4"}
+        family = "ip6" if info["family"] == "ipv6" else "ip"
+        parts.append(f'{family} daddr @al_{rule["dest_list"]}')
+    if rule["proto"] in ("tcp", "udp"):
+        if rule["dport"]:
+            parts.append(f'{rule["proto"]} dport {rule["dport"]}')
+        else:
+            parts.append(f'meta l4proto {rule["proto"]}')
+    elif rule["proto"] == "icmp":
+        parts.append("ip protocol icmp")
+    elif rule["proto"] == "icmpv6":
+        parts.append("meta l4proto ipv6-icmp")
+    elif rule["proto"] == "ospf":
+        parts.append("meta l4proto 89")
+
+    if rule.get("log"):
+        label = rule.get("desc") or rule.get("action", "rule")
+        label = label.replace('"', "")
+        parts.append(f'log prefix "scutarius: {label} "')
+
+    if rule["action"] == "jump":
+        parts.append(f'jump {rule["target"]}')
+    else:
+        parts.append(rule["action"])
+    line = " ".join(parts)
+    if rule["desc"]:
+        line += f' comment "{rule["desc"]}"'
+    return line
+
+
+def wg_interfaces(cfg: dict) -> list[dict]:
+    """Return WireGuard interfaces for firewall rendering (multi-interface safe)."""
+    result: list[dict] = []
+    raw = cfg.get("wg_interfaces")
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip().lower()
+            if not re.fullmatch(r"wg[0-9]{1,3}", name):
+                continue
+            if any(existing["name"] == name for existing in result):
+                continue
+            try:
+                network = str(ipaddress.ip_network(str(item.get("network") or ""), strict=False))
+                port = int(item.get("port") or 0)
+            except (ValueError, TypeError):
+                continue
+            if not 1 <= port <= 65535:
+                continue
+            result.append({"name": name, "network": network, "port": port})
+    if not result:
+        result.append(
+            {
+                "name": "wg0",
+                "network": str(ipaddress.ip_network(cfg.get("wg_net", "10.10.0.0/24"), strict=False)),
+                "port": int(cfg.get("wg_port", 51820)),
+            }
+        )
+    result.sort(key=lambda item: int(item["name"][2:]))
+    return result
+
+
+def _wg_nat_sources(cfg: dict) -> str:
+    wgs = wg_interfaces(cfg)
+    return ", ".join(
+        [str(cfg.get("lan_net", "192.168.56.0/24"))]
+        + [item["network"] for item in wgs]
+        + [str(cfg.get("ipsec_pool", "10.20.0.0/24"))]
+    )
+
+
+def render_filter_rules(
+    rules: list[dict], chains: list[str], list_index: dict[str, dict] | None = None
+) -> dict:
+    list_index = list_index or {}
+    input_lines: list[str] = []
+    output_lines: list[str] = []
+    forward_lines: list[str] = []
+    custom: dict[str, list[str]] = {name: [] for name in chains}
+    for rule in rules:
+        if not rule.get("enabled", True):
+            continue
+        line = _filter_line(rule, list_index)
+        if rule["chain"] == "input":
+            input_lines.append(line)
+        elif rule["chain"] == "output":
+            output_lines.append(line)
+        elif rule["chain"] == "forward":
+            forward_lines.append(line)
+        else:
+            custom[rule["chain"]].append(line)
+
+    # Detect jump cycles between custom chains.
+    graph = {name: set() for name in chains}
+    for rule in rules:
+        if rule.get("enabled", True) and rule["action"] == "jump" and rule["chain"] in graph:
+            graph[rule["chain"]].add(rule["target"])
+
+    def visit(node: str, stack: set[str]) -> None:
+        if node in stack:
+            raise RuleError("Jump-Zyklus zwischen Custom-Chains erkannt")
+        stack.add(node)
+        for nxt in graph.get(node, set()):
+            visit(nxt, stack)
+        stack.remove(node)
+
+    for name in chains:
+        visit(name, set())
+
+    def block(lines: list[str]) -> str:
+        return "\n".join(f"        {line}" for line in lines)
+
+    custom_blocks = []
+    for name in chains:
+        lines = custom.get(name) or []
+        body = block(lines) if lines else "        # (no rules)"
+        custom_blocks.append(f"    chain {name} {{\n{body}\n    }}")
+
+    return {
+        "input": block(input_lines),
+        "output": block(output_lines),
+        "forward": block(forward_lines),
+        "custom": "\n".join(custom_blocks),
+    }
+
+
+def render_nat_rules(
+    nat_rules: dict, wan: str, list_index: dict[str, dict] | None = None
+) -> dict:
+    list_index = list_index or {}
+    src_lines = []
+    for rule in nat_rules["srcnat"]:
+        if not rule.get("enabled", True):
+            continue
+        oif = rule["oif"] or wan
+        parts = [f'oifname "{oif}"']
+        if rule["source"]:
+            parts.append(f'ip saddr {rule["source"]}')
+        elif rule.get("source_list"):
+            parts.append(f'ip saddr @al_{rule["source_list"]}')
+        if rule["dest"]:
+            parts.append(f'ip daddr {rule["dest"]}')
+        elif rule.get("dest_list"):
+            parts.append(f'ip daddr @al_{rule["dest_list"]}')
+        if rule["action"] == "snat":
+            parts.append(f'snat to {rule["to"]}')
+        else:
+            parts.append("masquerade")
+        line = " ".join(parts)
+        if rule["desc"]:
+            line += f' comment "{rule["desc"]}"'
+        src_lines.append(line)
+
+    dst_lines = []
+    fwd_lines = []
+    for rule in nat_rules["dstnat"]:
+        if not rule.get("enabled", True):
+            continue
+        iif = rule["iif"] or wan
+        source_match = ""
+        if rule.get("source"):
+            source_match = f"ip saddr {rule['source']} "
+        elif rule.get("source_list"):
+            source_match = f"ip saddr @al_{rule['source_list']} "
+        line = (
+            f'iifname "{iif}" {source_match}{rule["proto"]} dport {rule["ext_port"]} '
+            f'dnat to {rule["int_ip"]}:{rule["int_port"]}'
+        )
+        if rule["desc"]:
+            line += f' comment "{rule["desc"]}"'
+        dst_lines.append(line)
+        accept = (
+            f'iifname "{iif}" {source_match}ip daddr {rule["int_ip"]} {rule["proto"]} '
+            f'dport {rule["int_port"]} accept'
+        )
+        if rule["desc"]:
+            accept += f' comment "pf: {rule["desc"]}"'
+        fwd_lines.append(accept)
+
+    def block(lines: list[str]) -> str:
+        return "\n".join(f"        {line}" for line in lines)
+
+    return {
+        "srcnat": block(src_lines),
+        "dstnat": block(dst_lines),
+        "forward": block(fwd_lines),
+    }
+
+
+def normalize_input_rule(rule: dict) -> dict:
+    proto = str(rule.get("proto", "tcp")).lower()
+    if proto not in PROTOS:
+        raise RuleError("Protokoll muss tcp oder udp sein")
+    return {
+        "id": str(rule.get("id", ""))[:64],
+        "proto": proto,
+        "port": valid_port(rule.get("port", "")),
+        "source": valid_network(rule.get("source", "192.168.56.0/24")),
+        "desc": clean_desc(rule.get("desc"), "GUI-Regel"),
+    }
+
+
+def normalize_forward(rule: dict) -> dict:
+    proto = str(rule.get("proto", "tcp")).lower()
+    if proto not in PROTOS:
+        raise RuleError("Protokoll muss tcp oder udp sein")
+    return {
+        "id": str(rule.get("id", ""))[:64],
+        "proto": proto,
+        "ext_port": valid_port(rule.get("ext_port", "")),
+        "int_ip": valid_address(rule.get("int_ip", "")),
+        "int_port": valid_port(rule.get("int_port", "")),
+        "desc": clean_desc(rule.get("desc"), "Portfreigabe"),
+    }
+
+
+def _managed_fragments(wan: str, inputs: list[dict], forwards: list[dict]) -> tuple[str, str, str]:
+    managed_input = "\n".join(
+        f'        ip saddr {r["source"]} {r["proto"]} dport {r["port"]} '
+        f'accept comment "gui: {r["desc"]}"'
+        for r in inputs
+    )
+    managed_fwd_in = "\n".join(
+        f'        iifname "{wan}" ip daddr {r["int_ip"]} {r["proto"]} '
+        f'dport {r["int_port"]} accept comment "pf: {r["desc"]}"'
+        for r in forwards
+    )
+    managed_dnat = "\n".join(
+        f'        iifname "{wan}" {r["proto"]} dport {r["ext_port"]} '
+        f'dnat to {r["int_ip"]}:{r["int_port"]} comment "pf: {r["desc"]}"'
+        for r in forwards
+    )
+    return managed_input, managed_fwd_in, managed_dnat
+
+
+def _render(
+    *,
+    wan: str,
+    management_lines: list[str],
+    dhcp_client_lines: list[str],
+    service_lines: list[str],
+    outbound_lines: list[str],
+    vpn_lines: list[str],
+    ipsec_lines: list[str],
+    wg_lines: list[str],
+    ocserv_lines: list[str],
+    group_filter_lines: list[str],
+    ntp_lines: list[str],
+    snmp_lines: list[str] | None = None,
+    vrrp_lines: list[str] | None = None,
+    nat_line: str,
+    managed_input: str,
+    managed_fwd_in: str,
+    managed_dnat: str,
+    gui_port: int,
+    user_input: str = "",
+    user_output: str = "",
+    user_forward: str = "",
+    custom_chains: str = "",
+    user_srcnat: str = "",
+    user_dstnat: str = "",
+    forward_accepts: str = "",
+    address_set_lines: list[str] | None = None,
+    nat_set_lines: list[str] | None = None,
+    suricata_ips: bool = True,
+) -> str:
+    def block(lines: list[str]) -> str:
+        return "\n".join(lines)
+
+    if suricata_ips:
+        ips_block = (
+            "\n    # Inline IPS runs BEFORE the policy chain (priority -10). An NFQUEUE\n"
+            "    # verdict does not skip other base chains, so the filter rules below\n"
+            "    # still enforce the policy even when Suricata accepts a packet.\n"
+            "    chain ips {\n"
+            "        type filter hook forward priority -10; policy accept;\n"
+            "        queue flags bypass to 0\n"
+            "    }\n"
+        )
+    else:
+        ips_block = (
+            "\n    # Suricata IDS mode (AF_PACKET, alert-only): no inline NFQUEUE chain\n"
+        )
+
+    return f"""#!/usr/sbin/nft -f
+# ============================================================================
+# fw01 nftables ruleset - GENERATED by scutarius (rules.py).
+# Manual edits are overwritten the next time the WebGUI applies a change.
+# Apply:  nft -c -f /etc/nftables.conf && nft -f /etc/nftables.conf
+# ============================================================================
+# Only our own tables are flushed - fail2ban keeps its own nftables table.
+add table inet fw
+delete table inet fw
+add table ip nat
+delete table ip nat
+
+table inet fw {{
+{block(address_set_lines or ["    # no address lists"])}
+
+    chain input {{
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state invalid drop
+
+        # --- user filter rules (chain input). They run before the built-in
+        # services so they can accept or block everything. ---
+{user_input}
+
+        # NTP server (allowed client networks)
+{block(ntp_lines)}
+
+        # SNMP agent (allowed client networks)
+{block(snmp_lines or ["        # SNMP disabled"])}
+
+        # VRRP (keepalived)
+{block(vrrp_lines or ["        # no VRRP instances"])}
+
+{block(dhcp_client_lines)}
+
+        # basic ICMP (before conntrack: ND/errors may be untracked)
+        icmp type {{ echo-request, destination-unreachable, time-exceeded, parameter-problem }} accept
+        meta l4proto ipv6-icmp accept
+
+        ct state established,related accept
+
+        # management (ports 22 + {gui_port})
+{block(management_lines)}
+
+        # DHCP/DNS services on their interfaces
+{block(service_lines)}
+
+        # WireGuard + IPsec on the WAN interface
+{block(vpn_lines)}
+
+        # --- managed by WebGUI (input allow rules) ---
+{managed_input}
+
+        counter comment "unmatched input"
+    }}
+{ips_block}
+    chain forward {{
+        type filter hook forward priority filter; policy drop;
+        ct state invalid drop
+
+        # --- user filter rules (chain forward) ---
+{user_forward}
+
+        ct state established,related accept
+
+        # OpenConnect group filters (only traffic originating from vpns*)
+{block(group_filter_lines)}
+
+        # outbound zones / VPN
+{block(outbound_lines)}
+
+        # WireGuard roadwarrior
+{block(wg_lines)}
+
+        # OpenConnect VPN clients (tun devices vpns*)
+{block(ocserv_lines)}
+
+        # IPsec roadwarrior / site-to-site (decapsulated traffic)
+{block(ipsec_lines)}
+
+        # --- dstnat accept rules from NAT ---
+{forward_accepts}
+
+        # --- legacy port forwards ---
+{managed_fwd_in}
+
+        counter comment "unmatched forward"
+    }}
+
+    chain output {{
+        type filter hook output priority filter; policy accept;
+{user_output}
+    }}
+
+{custom_chains}
+}}
+
+table ip nat {{
+{block(nat_set_lines or ["    # no address lists"])}
+
+    chain prerouting {{
+        type nat hook prerouting priority dstnat; policy accept;
+        # --- user dstnat rules ---
+{user_dstnat}
+        # --- legacy DNAT port forwards ---
+{managed_dnat}
+    }}
+
+    chain postrouting {{
+        type nat hook postrouting priority srcnat; policy accept;
+        # --- user srcnat rules (before the system masquerade) ---
+{user_srcnat}
+{nat_line}
+    }}
+}}
+"""
+
+
+def _render_legacy(
+    cfg: dict,
+    inputs: list[dict],
+    forwards: list[dict],
+    user: dict | None = None,
+    nat: dict | None = None,
+    ocserv: dict | None = None,
+    vpn_groups: list[dict] | None = None,
+    ntp: dict | None = None,
+    address_set_lines: list[str] | None = None,
+    nat_set_lines: list[str] | None = None,
+    suricata_ips: bool = True,
+    monitoring: dict | None = None,
+) -> str:
+    user = user or {}
+    nat = nat or {}
+    wan = cfg.get("wan_if", "wan0")
+    lan = cfg.get("lan_if", "lan0")
+    lan_net = cfg.get("lan_net", "192.168.56.0/24")
+    wg_ifaces = wg_interfaces(cfg)
+    wg_names = [item["name"] for item in wg_ifaces]
+    wg_ports = [item["port"] for item in wg_ifaces]
+    ipsec_net = cfg.get("ipsec_pool", "10.20.0.0/24")
+    gui_port = int(cfg.get("gui_port", GUI_PORT))
+    oc = _ocserv_params(ocserv)
+
+    managed_input, managed_fwd_in, managed_dnat = _managed_fragments(wan, inputs, forwards)
+
+    management = [
+        f'        iifname "{lan}" tcp dport 22 accept',
+        f'        iifname "{lan}" tcp dport {gui_port} accept',
+    ]
+    management += [f'        iifname "{name}" tcp dport 22 accept' for name in wg_names]
+    if oc["enabled"]:
+        management.append(f'        iifname "{OCSERV_IF}" tcp dport 22 accept')
+    dhcp_client = [
+        f'        # DHCP client on {wan}',
+        f'        iifname "{wan}" udp dport 68 accept',
+        f'        iifname "{wan}" udp dport 546 accept',
+    ]
+    vpn_lines = [
+        f'        iifname "{wan}" udp dport {port} accept' for port in wg_ports
+    ] + [
+        f'        iifname "{wan}" udp dport {{ 500, 4500 }} accept',
+        f'        iifname "{wan}" meta l4proto esp accept',
+        f'        iifname "{wan}" meta l4proto ah accept',
+    ]
+    if oc["enabled"]:
+        vpn_lines += [
+            f'        iifname "{wan}" tcp dport {oc["port"]} accept comment "openconnect tls"',
+            f'        iifname "{wan}" udp dport {oc["port"]} accept comment "openconnect dtls"',
+        ]
+    outbound = [
+        f'        iifname "{lan}" oifname "{wan}" accept',
+    ]
+    wg: list[str] = []
+    for wg_name in wg_names:
+        wg += [
+            f'        iifname "{wg_name}" oifname "{wan}" accept',
+            f'        iifname "{wg_name}" oifname "{lan}" accept',
+            f'        iifname "{lan}" oifname "{wg_name}" accept',
+        ]
+    if oc["enabled"]:
+        ocserv_fwd = [
+            f'        iifname "{OCSERV_IF}" oifname "{wan}" accept',
+            f'        iifname "{OCSERV_IF}" oifname "{lan}" accept',
+            f'        iifname "{lan}" oifname "{OCSERV_IF}" accept',
+        ]
+    else:
+        ocserv_fwd = ["        # OpenConnect VPN disabled"]
+    group_filter = (
+        _ocserv_group_lines(vpn_groups)
+        if oc["enabled"]
+        else ["        # OpenConnect VPN disabled"]
+    )
+    ipsec_lines = [f'        iifname "{wan}" ip saddr {ipsec_net} accept']
+    nat_sources = _wg_nat_sources(cfg)
+    if oc["enabled"]:
+        nat_sources += f", {oc['network']}"
+    nat_line = (
+        f'        # Internet access for LAN/WireGuard/IPsec/OpenConnect clients;\n'
+        f'        # traffic to the IPsec pool stays inside the tunnel.\n'
+        f'        oifname "{wan}" ip saddr {{ {nat_sources} }} '
+        f'ip daddr != {ipsec_net} masquerade'
+    )
+
+    return _render(
+        wan=wan,
+        management_lines=management,
+        dhcp_client_lines=dhcp_client,
+        service_lines=["        # no DHCP/DNS server (legacy mode)"],
+        outbound_lines=outbound,
+        vpn_lines=vpn_lines,
+        ipsec_lines=ipsec_lines,
+        wg_lines=wg,
+        ocserv_lines=ocserv_fwd,
+        group_filter_lines=group_filter,
+        ntp_lines=_ntp_lines(ntp),
+        snmp_lines=_snmp_lines(monitoring),
+        vrrp_lines=["        # no VRRP instances"],
+        nat_line=nat_line,
+        managed_input=managed_input,
+        managed_fwd_in=managed_fwd_in,
+        managed_dnat=managed_dnat,
+        gui_port=gui_port,
+        user_input=user.get("input", ""),
+        user_output=user.get("output", ""),
+        user_forward=user.get("forward", ""),
+        custom_chains=user.get("custom", ""),
+        user_srcnat=nat.get("srcnat", ""),
+        user_dstnat=nat.get("dstnat", ""),
+        forward_accepts=nat.get("forward", ""),
+        address_set_lines=address_set_lines,
+        nat_set_lines=nat_set_lines,
+        suricata_ips=suricata_ips,
+    )
+
+
+def _render_zones(
+    cfg: dict,
+    state: dict,
+    inputs: list[dict],
+    forwards: list[dict],
+    user: dict | None = None,
+    nat: dict | None = None,
+    ocserv: dict | None = None,
+    vpn_groups: list[dict] | None = None,
+    ntp: dict | None = None,
+    address_set_lines: list[str] | None = None,
+    nat_set_lines: list[str] | None = None,
+    suricata_ips: bool = True,
+    monitoring: dict | None = None,
+) -> str:
+    user = user or {}
+    nat = nat or {}
+    zones = state.get("zones") or {}
+    interfaces = state.get("interfaces") or []
+    wan_if = next((i for i in interfaces if i.get("zone") == "wan"), None)
+    if wan_if is None:
+        raise RuleError("Kein WAN-Interface konfiguriert")
+    wan = wan_if["name"]
+
+    bridge_of: dict[str, str] = {}
+    bond_of: dict[str, str] = {}
+    for item in interfaces:
+        if item.get("kind") == "bridge":
+            for member in item.get("members") or []:
+                bridge_of[member] = item.get("name", "")
+        elif item.get("kind") == "bond":
+            for slave in item.get("slaves") or []:
+                bond_of[slave] = item.get("name", "")
+    enslaved = set(bridge_of) | set(bond_of)
+    l3_ifaces = [item for item in interfaces if item.get("name") not in enslaved]
+
+    wg_ifaces = wg_interfaces(cfg)
+    wg_names = [item["name"] for item in wg_ifaces]
+    wg_ports = [item["port"] for item in wg_ifaces]
+    ipsec_net = cfg.get("ipsec_pool", "10.20.0.0/24")
+    gui_port = int(cfg.get("gui_port", GUI_PORT))
+    oc = _ocserv_params(ocserv)
+
+    management_ifs = [
+        i["name"] for i in l3_ifaces
+        if (zones.get(i.get("zone"), {}) or {}).get("management")
+    ]
+    lan_ifs = [i["name"] for i in l3_ifaces if i.get("zone") == "lan"]
+    outbound_ifs = [
+        i["name"] for i in l3_ifaces
+        if (zones.get(i.get("zone"), {}) or {}).get("outbound") and i["name"] != wan
+    ]
+    dhcp_clients = [
+        (i["name"], bool(i.get("dhcp4")), bool(i.get("dhcp6")))
+        for i in l3_ifaces if i.get("dhcp4") or i.get("dhcp6")
+    ]
+    dhcp_servers = [
+        i["name"] for i in l3_ifaces
+        if (i.get("dhcp_server") or {}).get("enabled")
+    ]
+    dns_ifs = [
+        i["name"] for i in l3_ifaces
+        if (i.get("dns") or {}).get("enabled")
+    ]
+
+    managed_input, managed_fwd_in, managed_dnat = _managed_fragments(wan, inputs, forwards)
+
+    management = []
+    for name in management_ifs:
+        management.append(f'        iifname "{name}" tcp dport 22 accept')
+        management.append(f'        iifname "{name}" tcp dport {gui_port} accept')
+    management += [f'        iifname "{name}" tcp dport 22 accept' for name in wg_names]
+    if oc["enabled"]:
+        management.append(f'        iifname "{OCSERV_IF}" tcp dport 22 accept')
+
+    dhcp_client = []
+    for name, has4, has6 in dhcp_clients:
+        dhcp_client.append(f'        # DHCP client on {name}')
+        if has4:
+            dhcp_client.append(f'        iifname "{name}" udp dport 68 accept')
+        if has6:
+            dhcp_client.append(f'        iifname "{name}" udp dport 546 accept')
+
+    services = []
+    for name in dhcp_servers:
+        services.append(f'        iifname "{name}" udp dport 67 accept')
+    ipv6_servers = [
+        i["name"] for i in l3_ifaces
+        if (i.get("ipv6_server") or {}).get("enabled")
+    ]
+    for name in ipv6_servers:
+        services.append(f'        iifname "{name}" udp dport 547 accept')
+    for name in dns_ifs:
+        services.append(f'        iifname "{name}" udp dport 53 accept')
+        services.append(f'        iifname "{name}" tcp dport 53 accept')
+    if not services:
+        services.append("        # no DHCP/DNS server enabled")
+
+    wan_ifaces = [i["name"] for i in l3_ifaces if i.get("zone") == "wan"] or [wan]
+
+    wan_ifaces = [i["name"] for i in l3_ifaces if i.get("zone") == "wan"] or [wan]
+    vpn = []
+    for _wan in wan_ifaces:
+        for port in wg_ports:
+            vpn.append(f'        iifname "{_wan}" udp dport {port} accept')
+        vpn += [
+            f'        iifname "{_wan}" udp dport {{ 500, 4500 }} accept',
+            f'        iifname "{_wan}" meta l4proto esp accept',
+            f'        iifname "{_wan}" meta l4proto ah accept',
+        ]
+        if oc["enabled"]:
+            vpn += [
+                f'        iifname "{_wan}" tcp dport {oc["port"]} accept comment "openconnect tls"',
+                f'        iifname "{_wan}" udp dport {oc["port"]} accept comment "openconnect dtls"',
+            ]
+
+    outbound = [
+        f'        iifname "{name}" oifname "{_wan}" accept'
+        for name in outbound_ifs
+        for _wan in wan_ifaces
+    ]
+    if not outbound:
+        outbound.append("        # no outbound zone")
+
+    wg = [
+        f'        iifname "{wg_name}" oifname "{_wan}" accept'
+        for wg_name in wg_names
+        for _wan in wan_ifaces
+    ]
+    for name in lan_ifs:
+        for wg_name in wg_names:
+            wg.append(f'        iifname "{wg_name}" oifname "{name}" accept')
+            wg.append(f'        iifname "{name}" oifname "{wg_name}" accept')
+    if oc["enabled"]:
+        ocserv_fwd = [
+            f'        iifname "{OCSERV_IF}" oifname "{_wan}" accept' for _wan in wan_ifaces
+        ]
+        for name in lan_ifs:
+            ocserv_fwd.append(f'        iifname "{OCSERV_IF}" oifname "{name}" accept')
+            ocserv_fwd.append(f'        iifname "{name}" oifname "{OCSERV_IF}" accept')
+    else:
+        ocserv_fwd = ["        # OpenConnect VPN disabled"]
+    group_filter = (
+        _ocserv_group_lines(vpn_groups)
+        if oc["enabled"]
+        else ["        # OpenConnect VPN disabled"]
+    )
+    ipsec_lines = [
+        f'        iifname "{_wan}" ip saddr {ipsec_net} accept' for _wan in wan_ifaces
+    ]
+
+    nat_line = "\n".join(
+        [
+            "        # Masquerade all outbound traffic (works for static and DHCP",
+            "        # interfaces); traffic to the IPsec pool stays inside the tunnel."
+        ]
+        + [
+            f'        oifname "{_wan}" ip daddr != {ipsec_net} masquerade'
+            for _wan in wan_ifaces
+        ]
+    )
+
+    return _render(
+        wan=wan,
+        management_lines=management,
+        dhcp_client_lines=dhcp_client,
+        service_lines=services,
+        outbound_lines=outbound,
+        vpn_lines=vpn,
+        ipsec_lines=ipsec_lines,
+        wg_lines=wg,
+        ocserv_lines=ocserv_fwd,
+        group_filter_lines=group_filter,
+        ntp_lines=_ntp_lines(ntp),
+        snmp_lines=_snmp_lines(monitoring),
+        vrrp_lines=_vrrp_lines(state.get("vrrp")),
+        nat_line=nat_line,
+        managed_input=managed_input,
+        managed_fwd_in=managed_fwd_in,
+        managed_dnat=managed_dnat,
+        gui_port=gui_port,
+        user_input=user.get("input", ""),
+        user_output=user.get("output", ""),
+        user_forward=user.get("forward", ""),
+        custom_chains=user.get("custom", ""),
+        user_srcnat=nat.get("srcnat", ""),
+        user_dstnat=nat.get("dstnat", ""),
+        forward_accepts=nat.get("forward", ""),
+        address_set_lines=address_set_lines,
+        nat_set_lines=nat_set_lines,
+        suricata_ips=suricata_ips,
+    )
+
+
+def normalize_chains(raw: object) -> list[str]:
+    chains: list[str] = []
+    if not isinstance(raw, list):
+        return chains
+    for value in raw:
+        name = normalize_chain_name(value)
+        if name in chains:
+            raise RuleError(f"Doppelte Chain {name}")
+        chains.append(name)
+    return chains
+
+
+def render_firewall(
+    cfg: dict,
+    input_rules: list[dict],
+    port_forwards: list[dict],
+    state: dict | None = None,
+    filter_rules: list[dict] | None = None,
+    chains: list[str] | None = None,
+    nat_rules: dict | None = None,
+    ocserv: dict | None = None,
+    vpn_groups: list[dict] | None = None,
+    ntp: dict | None = None,
+    address_lists: object = None,
+    suricata_ips: bool = True,
+    monitoring: dict | None = None,
+) -> str:
+    inputs = [normalize_input_rule(r) for r in input_rules]
+    forwards = [normalize_forward(r) for r in port_forwards]
+    chains = normalize_chains(chains or [])
+    norm_lists = normalize_address_lists(address_lists or [])
+    list_index = {entry["name"]: entry for entry in norm_lists}
+    address_set_lines = _address_set_lines(norm_lists)
+    nat_set_lines = _address_set_lines(norm_lists, only_family="ipv4")
+    rules = [normalize_filter_rule(r, chains, list_index) for r in (filter_rules or [])]
+    user = render_filter_rules(rules, chains, list_index)
+
+    wan = cfg.get("wan_if", "wan0")
+    if state and state.get("adopted"):
+        wan_if = next((i for i in state.get("interfaces", []) if i.get("zone") == "wan"), None)
+        if wan_if:
+            wan = wan_if["name"]
+    nat_state = normalize_nat_state(nat_rules or {}, wan, list_index)
+    nat = render_nat_rules(nat_state, wan, list_index)
+
+    if state and state.get("adopted") and state.get("interfaces"):
+        return _render_zones(
+            cfg, state, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
+            address_set_lines=address_set_lines,
+            nat_set_lines=nat_set_lines,
+            suricata_ips=suricata_ips,
+            monitoring=monitoring,
+        )
+    return _render_legacy(
+        cfg, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
+        address_set_lines=address_set_lines,
+        nat_set_lines=nat_set_lines,
+        suricata_ips=suricata_ips,
+        monitoring=monitoring,
+    )

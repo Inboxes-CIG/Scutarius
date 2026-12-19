@@ -1,0 +1,103 @@
+{% if server_error %}<div class="flash err">DNS-Server-Status nicht verfügbar: {{ server_error }}</div>{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>DNS-Server (dnsmasq)</h2>
+    <span class="muted small">Globale Upstreams und lokale DNS-Einträge</span>
+  </div>
+  <h3 class="subhead">Globale DNS-Upstreams</h3>
+  {% if status %}
+  <form method="post" action="/interfaces/dns" class="inline-form" data-confirm="DNS-Upstreams speichern und Netzwerk-Konfiguration anwenden?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Server (Komma-getrennt)
+      <input name="upstream" value="{{ status.dns.upstream|join(', ') }}">
+    </label>
+    <button class="btn primary" type="submit">Speichern</button>
+  </form>
+  {% else %}
+  <p class="muted">DNS-Upstreams können erst nach Übernahme der Interfaces geändert werden.</p>
+  {% endif %}
+  <p class="muted small">dnsmasq nutzt <code>no-resolv</code> und ausschließlich diese Upstreams. Ohne aktivierten DNS-Server auf einem Interface erhalten DHCP-Clients die Upstreams direkt. Die Änderung wird über den Netzwerk-Apply-Fluss (Bestätigung/Rollback) angewendet.</p>
+</section>
+
+<section class="card" id="dns-static">
+  <div class="card-head">
+    <h2>Statische DNS-Einträge</h2>
+    <span class="muted small">Lokale A/AAAA/CNAME-Einträge für dnsmasq</span>
+  </div>
+  <p class="muted small">Lokale A/AAAA/CNAME-Einträge (<code>host-record</code>/<code>cname</code>) werden auf Interfaces mit aktiviertem DNS beantwortet; pro Name sind ein A- und ein AAAA-Eintrag (oder alternativ ein CNAME) möglich. Die Per-Interface-Einstellungen (DHCP/DNS) liegen unter <a href="/interfaces?tab=dns">Interfaces → DHCP &amp; DNS</a>.</p>
+  <table class="table">
+    <thead><tr><th>Name</th><th>Typ</th><th>Wert</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% if status %}
+      {% for entry in dns_static %}
+        <tr>
+          <td><strong>{{ entry.name }}</strong></td>
+          <td><span class="badge">{{ entry.type }}</span></td>
+          <td><code>{{ entry.value }}</code></td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/dns?tab=server&amp;edit_dns={{ entry.id|urlencode }}#edit-dns">Bearbeiten</a>
+            <form method="post" action="/interfaces/dns-static/delete" class="inline"
+                  data-confirm="Statischen DNS-Eintrag {{ entry.name }} ({{ entry.type }}) entfernen? Die Änderung wird erst nach Apply aktiv.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ entry.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="muted">Keine statischen DNS-Einträge konfiguriert.</td></tr>
+      {% endfor %}
+    {% else %}
+      <tr><td colspan="4" class="muted">Keine Daten verfügbar.</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+  {% if status %}
+  <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/interfaces/dns-static/add" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name (Hostname/FQDN) <input name="name" placeholder="printer.lab" required></label>
+    <label>Typ
+      <select name="type">
+        <option value="A">A (IPv4)</option>
+        <option value="AAAA">AAAA (IPv6)</option>
+        <option value="CNAME">CNAME (Alias)</option>
+      </select>
+    </label>
+    <label class="span2">Wert (IPv4/IPv6 oder Zielname bei CNAME)
+      <input name="value" placeholder="192.168.88.50 / fd00:88::50 / ziel.lab" required>
+    </label>
+    <div class="span2 right">
+      <button class="btn primary" type="submit">DNS-Eintrag speichern</button>
+    </div>
+  </form>
+    </details>
+  {% endif %}
+</section>
+
+{% if edit_dns %}
+<section class="card edit-card" id="edit-dns">
+  <h2>Statischen DNS-Eintrag {{ edit_dns.name }} ({{ edit_dns.type }}) bearbeiten</h2>
+  <form method="post" action="/interfaces/dns-static/update" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ edit_dns.id }}">
+    <label>Name <input name="name" value="{{ edit_dns.name }}" required></label>
+    <label>Typ
+      <select name="type">
+        <option value="A" {{ 'selected' if edit_dns.type == 'A' }}>A (IPv4)</option>
+        <option value="AAAA" {{ 'selected' if edit_dns.type == 'AAAA' }}>AAAA (IPv6)</option>
+        <option value="CNAME" {{ 'selected' if edit_dns.type == 'CNAME' }}>CNAME (Alias)</option>
+      </select>
+    </label>
+    <label class="span2">Wert
+      <input name="value" value="{{ edit_dns.value }}" required>
+    </label>
+    <div class="span2 right">
+      <a class="btn" href="/dns?tab=server">Abbrechen</a>
+      <button class="btn primary" type="submit">Speichern</button>
+    </div>
+  </form>
+</section>
+{% endif %}

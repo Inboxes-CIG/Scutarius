@@ -1,0 +1,11 @@
+[Unit]
+Description=scutarius Netwatch probe run
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root netwatch-run
+TimeoutStartSec=900
+Nice=5

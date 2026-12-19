@@ -1,0 +1,45 @@
+{% set e = edit_entry %}
+<label>Name
+  <input name="name" value="{{ e.name if e else '' }}" maxlength="64" required placeholder="z. B. Heim-DDNS">
+</label>
+<label>Provider
+  <select name="provider" data-ddns-provider required>
+    {% for key in providers %}<option value="{{ key }}" {% if (e and e.provider == key) or (not e and key == 'duckdns') %}selected{% endif %}>{{ provider_labels.get(key, key) }}</option>{% endfor %}
+  </select>
+</label>
+<label data-ddns-for="duckdns ipv64">Domain (DuckDNS-Subdomain oder IPv64-Domain)
+  <input name="domain" value="{{ e.domain if e and e.provider in ('duckdns', 'ipv64') else '' }}" maxlength="253" placeholder="DuckDNS: meineheimnetz · IPv64: meineheim.ipv64.net">
+</label>
+<label data-ddns-for="duckdns ipv64">Update-Token (DuckDNS oder IPv64.net)
+  <input name="token" type="password" value="" maxlength="128" autocomplete="new-password" placeholder="{{ 'gesetzt - leer = unverändert' if e and e.provider in ('duckdns', 'ipv64') and e.has_token else 'DuckDNS-Token oder IPv64-Update-Key' }}">
+</label>
+<label data-ddns-for="dyndns2 custom">Hostname (DynDNS2 / eigener Dienst)
+  <input name="hostname" value="{{ e.hostname if e and e.provider in ('dyndns2', 'custom') else '' }}" maxlength="253" placeholder="z. B. home.example.org">
+</label>
+<label data-ddns-for="dyndns2 custom">Benutzername (DynDNS2 oder Custom, optional)
+  <input name="username" value="{{ e.username if e and e.provider in ('dyndns2', 'custom') else '' }}" maxlength="128" autocomplete="off" placeholder="z. B. Kundenlogin">
+</label>
+<label data-ddns-for="dyndns2 custom">Passwort / Token (DynDNS2 oder Custom)
+  <input name="password" type="password" value="" maxlength="256" autocomplete="new-password" placeholder="{{ 'gesetzt - leer = unverändert' if e and e.provider in ('dyndns2', 'custom') and e.has_password else 'Passwort oder Token' }}">
+</label>
+<label data-ddns-for="ipv64 dyndns2 custom">Update-URL / Endpunkt (optional; leer = Standard)
+  <input name="url" value="{{ e.url if e and e.provider in ('ipv64', 'dyndns2', 'custom') else '' }}" maxlength="500" placeholder="leer = Standard-Endpunkt; Custom: https://dns.example/update?host={hostname}&amp;ip={ip}">
+</label>
+<p class="muted small" data-ddns-for="ipv64">IPv64.net: Domain z. B. <code>meineheim.ipv64.net</code> (auch eigene Domains oder andere IPv64-Endungen). Token = Domain-Update-Key oder Account-Update-Token. Standard-Endpunkt <code>{{ default_ipv64_url }}</code> (Domain-Key + Domain + IP werden als <code>key</code>, <code>domain</code>, <code>ip</code>/<code>ip6</code> gesendet).</p>
+<p class="muted small" data-ddns-for="dyndns2">DynDNS2/No-IP: Endpunkt leer = <code>{{ default_dyndns2_url }}</code>. Der Dienst wird mit <code>hostname</code> und <code>myip</code> per Basic Auth aufgerufen.</p>
+<p class="muted small" data-ddns-for="custom">Custom-URL: Platzhalter <code>{ip}</code> (Pflicht) und <code>{hostname}</code> werden ersetzt; HTTP 2xx gilt als Erfolg. Benutzername/Passwort optional für Basic Auth (nur gemeinsam).</p>
+<label data-ddns-for="duckdns ipv64 dyndns2 custom">IP-Quelle
+  <select name="interface">
+    <option value="" {% if not e or not e.interface %}selected{% endif %}>Automatisch (öffentliche IP per IP-URL)</option>
+    {% for iface in interfaces %}<option value="{{ iface }}" {% if e and e.interface == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+  </select>
+</label>
+<label data-ddns-for="duckdns ipv64 dyndns2 custom">IP-URL (nur bei automatischer Ermittlung)
+  <input name="ip_url" value="{{ e.ip_url if e else default_ip_url }}" maxlength="500" placeholder="{{ default_ip_url }}">
+</label>
+<label class="check" data-ddns-for="duckdns ipv64 dyndns2 custom"><input type="checkbox" name="enabled" {% if not e or e.enabled %}checked{% endif %}> Eintrag aktiv (Timer aktualisiert diesen Eintrag)</label>
+<p class="muted small" data-ddns-for="duckdns ipv64 dyndns2 custom">Geheimnisse werden nie angezeigt; leer lassen behält das bestehende Secret. Der Timer <code>scutarius-ddns.timer</code> prüft alle 300 Sekunden und aktualisiert nur bei geänderter IP.</p>
+<div class="right" data-ddns-for="duckdns ipv64 dyndns2 custom">
+  {% if e %}<a class="btn" href="/dns?tab=ddns">Abbrechen</a>{% endif %}
+  <button class="btn primary" type="submit">{{ 'Eintrag speichern' if e else 'Eintrag anlegen' }}</button>
+</div>

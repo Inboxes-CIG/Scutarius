@@ -1,0 +1,793 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="tabs" data-sys-tabs>
+  <button class="tab {{ 'active' if active_tab == 'users' }}" type="button" data-sys-tab="users">Benutzer &amp; Rollen</button>
+  <button class="tab {{ 'active' if active_tab == 'ntp' }}" type="button" data-sys-tab="ntp">NTP</button>
+  <button class="tab {{ 'active' if active_tab == 'monitoring' }}" type="button" data-sys-tab="monitoring">Überwachung</button>
+  <button class="tab {{ 'active' if active_tab == 'backup' }}" type="button" data-sys-tab="backup">Backup &amp; Restore</button>
+  <button class="tab {{ 'active' if active_tab == 'pki' }}" type="button" data-sys-tab="pki">PKI (CA)</button>
+  <button class="tab {{ 'active' if active_tab == 'certs' }}" type="button" data-sys-tab="certs">Zertifikate</button>
+  <button class="tab {{ 'active' if active_tab == 'control' }}" type="button" data-sys-tab="control">Steuerung &amp; Audit</button>
+</div>
+
+<div data-sys-panel="users" {% if active_tab != 'users' %}hidden{% endif %}>
+  <section class="card">
+    <div class="card-head">
+      <h2>GUI-Benutzer</h2>
+      <span class="muted small">Rollen: Administrator / Operator / Read-only · Linux-/SSH-Konten bleiben separat</span>
+    </div>
+    <table class="table">
+      <thead><tr><th>Benutzername</th><th>Rolle</th><th>Angelegt</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for u in users %}
+        <tr>
+          <td><code>{{ u.username }}</code>{% if u.username == user %} <span class="badge ok">angemeldet</span>{% endif %}</td>
+          <td>
+            <form method="post" action="/system/users/role" class="inline-row">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="username" value="{{ u.username }}">
+              <select name="role">
+                {% for rid, label in roles.items() %}
+                  <option value="{{ rid }}" {% if u.role == rid %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button class="btn tiny" type="submit">Rolle setzen</button>
+            </form>
+          </td>
+          <td>{{ u.created|ts if u.created else '-' }}</td>
+          <td class="right">
+            {% if u.username != user %}
+            <form method="post" action="/system/users/delete" class="inline" data-confirm="GUI-Benutzer {{ u.username }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="username" value="{{ u.username }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+            {% else %}<span class="muted small">-</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <div class="grid two">
+    <section class="card">
+      <details class="add-rule">
+        <summary class="btn primary">+ Hinzufügen</summary>
+        <form method="post" action="/system/users/add" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Benutzername
+          <input name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. operator1" required autocomplete="off">
+        </label>
+        <label>Rolle
+          <select name="role">
+            {% for rid, label in roles.items() %}
+              <option value="{{ rid }}" {% if rid == 'readonly' %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Passwort (mindestens 8 Zeichen)
+          <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        </label>
+        <label>Passwort wiederholen
+          <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        </label>
+        <button class="btn primary" type="submit">Benutzer anlegen</button>
+        <p class="muted small">Administrator: volle Rechte inkl. System. Operator: Konfiguration/Firewall/VPN, kein System. Read-only: nur Ansicht/Diagnose, keine Änderungen.</p>
+        </form>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>Passwort zurücksetzen</h2>
+      <form method="post" action="/system/users/password" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Benutzer
+          <select name="username" required>
+            {% for u in users %}
+              <option value="{{ u.username }}">{{ u.username }} ({{ u.role_label }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Neues Passwort
+          <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        </label>
+        <label>Passwort wiederholen
+          <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        </label>
+        <button class="btn primary" type="submit">Passwort setzen</button>
+      </form>
+
+      <h3 style="margin-top:20px">Eigenes Passwort ändern ({{ user }})</h3>
+      <form method="post" action="/system/password" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Aktuelles Passwort
+          <input name="current_password" type="password" required autocomplete="current-password">
+        </label>
+        <label>Neues Passwort
+          <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        </label>
+        <label>Neues Passwort wiederholen
+          <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        </label>
+        <button class="btn" type="submit">Eigenes Passwort ändern</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<div data-sys-panel="ntp" {% if active_tab != 'ntp' %}hidden{% endif %}>
+  {% for e in ntp_errors %}<div class="flash err">{{ e }}</div>{% endfor %}
+  {% if ntp_error %}<div class="flash err">NTP-Status nicht verfügbar: {{ ntp_error }}</div>{% endif %}
+  <div class="grid two">
+    <section class="card">
+      <h2>NTP / Chrony konfigurieren</h2>
+      <form method="post" action="/system/ntp" class="stack" data-confirm="NTP-Konfiguration speichern und chrony neu starten?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="check"><input type="checkbox" name="client_enabled" {% if ntp_state.client_enabled %}checked{% endif %}> NTP-Client aktiv (Zeit vom Upstream synchronisieren)</label>
+        <label>Upstream-Server (ein Hostname oder IP pro Zeile, optional mit <code>pool</code>-Modus)
+          <textarea name="servers" rows="4" placeholder="ntp.ubuntu.com">{{ ntp_state.servers|join('\n') }}</textarea>
+        </label>
+        <label class="check"><input type="checkbox" name="pool_mode" {% if ntp_state.pool_mode %}checked{% endif %}> Pool-Modus (<code>pool ... iburst maxsources 4</code>, sonst <code>server ... iburst</code>)</label>
+        <label class="check"><input type="checkbox" name="nts" {% if ntp_state.nts %}checked{% endif %}> NTS (Network Time Security) anfordern</label>
+        <label class="check"><input type="checkbox" name="server_enabled" {% if ntp_state.server_enabled %}checked{% endif %}> NTP-Server aktiv (UDP 123 für erlaubte Netze; Firewall wird automatisch angepasst)</label>
+        <label>Erlaubte Client-Netze (CIDR, ein Eintrag pro Zeile; 0.0.0.0/0 und ::/0 sind gesperrt)
+          <textarea name="allow" rows="3" placeholder="192.168.56.0/24&#10;192.168.88.0/24">{{ ntp_state.allow|join('\n') }}</textarea>
+        </label>
+        <label>Lokale Stratum (0 = aus; 1–15 z. B. 10 für isolierten Server)
+          <input name="local_stratum" type="number" min="0" max="15" value="{{ ntp_state.local_stratum }}">
+        </label>
+        <button class="btn primary" type="submit">Speichern und anwenden</button>
+        <p class="muted small">Generiert <code>/etc/chrony/sources.d/scutarius.sources</code> und <code>/etc/chrony/conf.d/scutarius.conf</code>; Validierung über <code>chronyd -p</code>, Rollback bei Fehlern. Die Ubuntu-Standardquelle wird nach <code>/etc/chrony/scutarius-disabled/</code> verschoben.</p>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Status</h2>
+      <dl class="kv">
+        <dt>chrony</dt><dd><span class="badge {{ 'ok' if ntp_status and ntp_status.service == 'active' else 'bad' }}">{{ ntp_status.service if ntp_status else 'unknown' }}</span></dd>
+        <dt>Client</dt><dd>{{ 'aktiv' if ntp_state.client_enabled else 'deaktiviert' }}</dd>
+        <dt>Server</dt><dd>{{ 'aktiv' if ntp_state.server_enabled else 'deaktiviert' }}</dd>
+        <dt>Erlaubte Netze</dt><dd>{% for a in ntp_state.allow %}<code>{{ a }}</code>{% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</dd>
+        <dt>Lokale Stratum</dt><dd>{{ ntp_state.local_stratum or '-' }}</dd>
+      </dl>
+      {% if ntp_status %}
+      <h3 style="margin-top:16px">chronyc tracking</h3>
+      <pre class="code">{{ ntp_status.tracking or 'Keine Daten.' }}</pre>
+      <h3>chronyc sources</h3>
+      <pre class="code">{{ ntp_status.sources or 'Keine Quellen.' }}</pre>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<div data-sys-panel="monitoring" {% if active_tab != 'monitoring' %}hidden{% endif %}>
+  {% for e in monitoring_errors %}<div class="flash err">Überwachungs-State: {{ e }}</div>{% endfor %}
+  {% if monitoring_error %}<div class="flash err">Überwachungsstatus nicht verfügbar: {{ monitoring_error }}</div>{% endif %}
+  {% set snmp = monitoring_state.snmp %}
+  {% set syslog = monitoring_state.syslog %}
+  {% set webhook = monitoring_state.webhook %}
+  <div class="grid two">
+    <section class="card">
+      <h2>SNMP-Agent (read-only, v2c)</h2>
+      <form method="post" action="/system/monitoring/snmp" class="stack" data-confirm="SNMP-Einstellungen speichern und anwenden? snmpd wird neu gestartet, die Firewall-Freigabe (UDP 161) angepasst.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="check"><input type="checkbox" name="enabled" {% if snmp.enabled %}checked{% endif %}> SNMP-Agent aktiv (snmpd, UDP 161)</label>
+        <label>Community (read-only, 1–64 Zeichen: Buchstaben, Ziffern, . _ -)
+          <input name="community" value="{{ snmp.community }}" maxlength="64" required autocomplete="off">
+        </label>
+        <label>Erlaubte Manager-Netze (CIDR, ein Eintrag pro Zeile; max. 16; kein <code>0.0.0.0/0</code> oder <code>::/0</code>)
+          <textarea name="allowed" rows="3" placeholder="192.168.56.0/24&#10;192.168.88.0/24">{{ snmp.allowed_networks|join('\n') }}</textarea>
+        </label>
+        <label>Kontakt (sysContact, optional)
+          <input name="contact" value="{{ snmp.contact }}" maxlength="160" placeholder="admin@fw01.local">
+        </label>
+        <label>Standort (sysLocation, optional)
+          <input name="location" value="{{ snmp.location }}" maxlength="160" placeholder="Rack 1 / Labor">
+        </label>
+        <button class="btn primary" type="submit">SNMP speichern &amp; anwenden</button>
+        <p class="muted small">
+          Generiert <code>/etc/snmp/snmpd.conf</code> (0640 root:Debian-snmp) mit <code>rocommunity</code>/<code>rocommunity6</code>
+          je erlaubtem Netz; die Firewall erhält passende <code>udp dport 161 accept</code>-Regeln. Validierung/Rollback über
+          Dienst-Neustart, Backup unter <code>/etc/scutarius/backups/monitoring-*</code>. Deaktivieren stoppt und disabled snmpd.
+        </p>
+      </form>
+      <p class="small">
+        Dienst snmpd:
+        {% if monitoring_status and monitoring_status.ok %}
+          <span class="badge {{ 'ok' if monitoring_status.services.snmpd == 'active' else 'warn' }}">{{ monitoring_status.services.snmpd }}</span>
+          <span class="muted small">· Konfiguration {{ 'vorhanden' if monitoring_status.files.snmp else 'fehlt' }}</span>
+        {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Remote-Syslog (rsyslog)</h2>
+      <form method="post" action="/system/monitoring/syslog" class="stack" data-confirm="Remote-Syslog speichern und rsyslog neu starten?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="check"><input type="checkbox" name="enabled" {% if syslog.enabled %}checked{% endif %}> Remote-Syslog aktiv</label>
+        <label>Server (IP oder Hostname)
+          <input name="host" value="{{ syslog.host }}" maxlength="253" placeholder="z. B. 192.168.56.50 oder log.example.lan">
+        </label>
+        <label>Port (1–65535)
+          <input name="port" type="number" min="1" max="65535" value="{{ syslog.port }}" required>
+        </label>
+        <label>Protokoll
+          <select name="proto">
+            <option value="udp" {% if syslog.proto == 'udp' %}selected{% endif %}>UDP</option>
+            <option value="tcp" {% if syslog.proto == 'tcp' %}selected{% endif %}>TCP</option>
+          </select>
+        </label>
+        <button class="btn primary" type="submit">Syslog speichern &amp; anwenden</button>
+        <p class="muted small">
+          Generiert <code>/etc/rsyslog.d/60-scutarius-remote.conf</code> mit einer <code>omfwd</code>-Action für <code>*.*</code>;
+          Validierung über <code>rsyslogd -N1</code>, Neustart mit Rollback. Deaktivieren entfernt die Drop-in-Datei und lädt rsyslog neu.
+        </p>
+      </form>
+      <p class="small">
+        Dienst rsyslog:
+        {% if monitoring_status and monitoring_status.ok %}
+          <span class="badge {{ 'ok' if monitoring_status.services.rsyslog == 'active' else 'bad' }}">{{ monitoring_status.services.rsyslog }}</span>
+          <span class="muted small">· Drop-in {{ 'vorhanden' if monitoring_status.files.syslog else 'nicht vorhanden' }}</span>
+        {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+      </p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Webhook-Alarme</h2>
+    <div class="grid two">
+      <div>
+        <form method="post" action="/system/monitoring/webhook" class="stack" data-confirm="Webhook-Einstellungen speichern?">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="check"><input type="checkbox" name="enabled" {% if webhook.enabled %}checked{% endif %}> Webhook aktiv</label>
+          <label>Ziel-URL (http/https, max. 500 Zeichen)
+            <input name="url" value="{{ webhook.url }}" maxlength="500" placeholder="https://alerts.example.lan/hook">
+          </label>
+          <label>Secret (optional, Header <code>X-Scutarius-Secret</code>, max. 200 Zeichen)
+            <input name="secret" type="password" maxlength="200" value="" autocomplete="new-password"
+                   placeholder="{{ 'gesetzt – leer = unverändert' if webhook.secret else 'optional' }}">
+          </label>
+          <label class="check"><input type="checkbox" name="clear_secret"> Gespeichertes Secret löschen</label>
+          <fieldset style="border:1px solid var(--border-soft); border-radius:8px; padding:10px 12px;">
+            <legend class="small muted">Events</legend>
+            {% for ev in webhook_events %}
+            <label class="check"><input type="checkbox" name="event_{{ ev }}" {% if webhook.events.get(ev) %}checked{% endif %}>
+              {% if ev == 'netwatch' %}Netwatch-Statuswechsel (up ↔ down){% else %}Skript-Fehler / Timeout{% endif %} (<code>{{ ev }}</code>)
+            </label>
+            {% endfor %}
+          </fieldset>
+          <button class="btn primary" type="submit">Webhook speichern</button>
+        </form>
+      </div>
+      <div>
+        <h3>Status &amp; Test</h3>
+        <dl class="kv">
+          <dt>Webhook</dt>
+          <dd>{% if webhook.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge warn">deaktiviert</span>{% endif %}</dd>
+          <dt>Secret</dt>
+          <dd>{% if webhook.secret %}<span class="badge ok">gesetzt</span>{% else %}<span class="muted">nicht gesetzt</span>{% endif %}</dd>
+          <dt>Events</dt>
+          <dd>{% for name, on in webhook.events.items() %}{% if on %}<code>{{ name }}</code> {% endif %}{% else %}-{% endfor %}</dd>
+        </dl>
+        <form method="post" action="/system/monitoring/webhook/test" class="inline" data-confirm="Test-Webhook an die konfigurierte URL senden?">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn" type="submit" {% if not webhook.enabled %}disabled{% endif %}>Test-Webhook senden</button>
+        </form>
+        <p class="muted small">
+          POST JSON (<code>event</code>, <code>time</code>, <code>host</code>, Details) an die URL, Timeout 5 s, keine Redirects.
+          Alarme werden bei Netwatch-Statuswechseln (up↔down) und bei fehlgeschlagenen/Timeout-Skripten ausgelöst
+          (auch durch Cron/Netwatch). Protokoll: <code>/var/log/scutarius/monitoring.log</code> (root:scutarius 0640).
+        </p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div data-sys-panel="backup" {% if active_tab != 'backup' %}hidden{% endif %}>
+  {% if backup_error %}<div class="flash err">Backup-Status nicht verfügbar: {{ backup_error }}</div>{% endif %}
+  {% if inspect_result %}
+  <section class="card">
+    <h2>Archivprüfung</h2>
+    <dl class="kv">
+      <dt>SHA-256</dt><dd><code class="small">{{ inspect_result.sha256 }}</code></dd>
+      <dt>Größe</dt><dd>{{ inspect_result.size }} Bytes</dd>
+      <dt>Erstellt</dt><dd>{% if inspect_result.summary.created_at %}{{ inspect_result.summary.created_at|ts }}{% else %}-{% endif %} <span class="muted small">auf {{ inspect_result.summary.hostname or '?' }} · Schema {{ inspect_result.summary.schema_version }}</span></dd>
+      <dt>Dateien</dt>
+      <dd>{{ inspect_result.summary.files }} gesamt · {{ inspect_result.summary.restore_files }} wiederherstellbar · {{ inspect_result.summary.skipped_files }} übersprungen (Netplan/Skripte/Schema)
+        {% for cat, count in inspect_result.summary.categories.items() %}<span class="badge">{{ cat }}: {{ count }}</span> {% endfor %}
+      </dd>
+      <dt>Geheimnisse</dt><dd>{% if inspect_result.summary.sensitive_files %}<span class="badge warn">{{ inspect_result.summary.sensitive_files }} enthalten</span>{% else %}-{% endif %}</dd>
+    </dl>
+    {% for w in inspect_result.summary.warnings %}<div class="flash err">{{ w }}</div>{% endfor %}
+    <p class="muted small">Die Prüfung hat nichts geschrieben. Das Archiv wird erst mit „Wiederherstellen“ (unten, mit Bestätigung) angewendet.</p>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Konfigurations-Backup erstellen</h2>
+      <span class="muted small">State, generierte Systemkonfiguration, TLS &amp; Zertifikatsspeicher</span>
+    </div>
+    <form method="post" action="/system/backup/create" class="stack" data-confirm="Jetzt ein vollständiges Konfigurations-Backup erstellen?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="include_system" checked> Systemkonfiguration einbeziehen (nftables, dnsmasq, Suricata-, FRR-, WireGuard-/IPsec-/ocserv-, Chrony-, systemd-Dateien)</label>
+      <label class="check"><input type="checkbox" name="include_secrets" checked> Geheimnisse einbeziehen (GUI-/VPN-Passwort-Hashes, TOTP/RADIUS-Secrets, PSK, private Schlüssel, SNMP-Community, Webhook-Secret)</label>
+      <button class="btn primary" type="submit">Backup erstellen</button>
+      <p class="muted small">
+        Das Archiv (<code>*.tar.gz</code> mit Manifest, SHA-256-Prüfsummen und Größenlimits) wird unter
+        <code>/etc/scutarius/backups/</code> (0700, Datei 0600 root) gespeichert und kann unten heruntergeladen werden.
+        <strong>Mit Geheimnissen niemals ungeschützt weitergeben.</strong> Netplan und generierte Skriptdateien werden
+        mitgesichert, beim Wiederherstellen aber nicht direkt angewendet (Skripte werden neu generiert, Netzübernahme
+        erfolgt über die Interfaces-Seite).
+      </p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Gespeicherte Backups</h2>
+      <form method="post" action="/system/backup/prune" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="small">Neueste
+          <input name="keep" type="number" min="0" max="1000" value="10" style="width: 70px;">
+        </label>
+        <button class="btn tiny" type="submit" data-confirm="Alle bis auf die neuesten Backups wirklich löschen?">Aufräumen</button>
+      </form>
+    </div>
+    {% if backups %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Datei</th><th>Erstellt</th><th>Schema/Host</th><th class="right">Dateien</th><th class="right">Größe</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for b in backups %}
+        <tr>
+          <td><code class="small">{{ b.filename }}</code></td>
+          <td class="small">{% if b.created_at %}{{ b.created_at|ts }}{% elif b.mtime %}{{ b.mtime|ts }}{% else %}-{% endif %}</td>
+          <td class="small">{{ b.schema_version or b.summary.schema_version or '-' }} / {{ b.hostname or b.summary.hostname or '-' }}</td>
+          <td class="right">{{ b.summary.files if b.summary and b.summary.files is defined else '-' }}</td>
+          <td class="right">{{ b.size }} B</td>
+          <td>
+            {% if b.valid %}<span class="badge ok">gültig</span>{% else %}<span class="badge bad">fehlerhaft</span>{% endif %}
+            {% if b.summary and b.summary.sensitive_files %}<span class="badge warn">Geheimnisse ({{ b.summary.sensitive_files }})</span>{% endif %}
+            {% if b.error %}<br><span class="muted small">{{ b.error[:80] }}</span>{% endif %}
+          </td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/system/backup/download?id={{ b.id|urlencode }}">Herunterladen</a>
+            <form method="post" action="/system/backup/delete" class="inline" data-confirm="Backup {{ b.filename }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ b.id }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Konfigurations-Backups gespeichert.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Backup prüfen &amp; wiederherstellen</h2>
+    <p class="muted small">
+      Hochgeladene Archive werden vollständig validiert (Manifest, SHA-256, Allowlist-Pfade, Größenlimits, Schema-Version).
+      Beim Wiederherstellen wird zuerst automatisch ein Pre-Restore-Backup des aktuellen Zustands erstellt; schlägt die
+      Anwendung einer Komponente fehl, wird der Ausgangszustand wiederhergestellt. Netplan wird nicht direkt angewendet.
+    </p>
+    <div class="grid two">
+      <form method="post" action="/system/backup/inspect" enctype="multipart/form-data" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Archivdatei (<code>.tar.gz</code>, max. 12 MB)
+          <input type="file" name="archive" accept=".tar.gz,.tgz" required>
+        </label>
+        <button class="btn" type="submit">Archiv nur prüfen</button>
+      </form>
+      <form method="post" action="/system/backup/restore" enctype="multipart/form-data" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Archivdatei (<code>.tar.gz</code>, max. 12&nbsp;MB)
+          <input type="file" name="archive" accept=".tar.gz,.tgz" required>
+        </label>
+        <label class="check"><input type="checkbox" name="restore_secrets" checked> Geheimnisse aus dem Archiv übernehmen (Passwörter/Keys/Secrets)</label>
+        <label class="check"><input type="checkbox" name="confirm" required> Ich bestätige die Wiederherstellung und den Neustart betroffener Dienste</label>
+        <button class="btn primary" type="submit" data-confirm="Konfiguration wirklich wiederherstellen? Ein Pre-Restore-Backup wird automatisch erstellt. Betroffene Dienste werden neu gestartet.">Wiederherstellen</button>
+      </form>
+    </div>
+  </section>
+</div>
+
+<div data-sys-panel="pki" {% if active_tab != 'pki' %}hidden{% endif %}>
+  {% if pki_error %}<div class="flash err">PKI-Status nicht verfügbar: {{ pki_error }}</div>{% endif %}
+  <section class="card">
+    <div class="card-head">
+      <h2>Interne CA</h2>
+      <span class="muted small">Dateien unter <code>/etc/scutarius/pki/ca</code> (0700 root)</span>
+    </div>
+    {% if pki_status.ca_exists %}
+      <dl class="kv">
+        <dt>CA</dt>
+        <dd>{% if pki_status.ca %}<code>{{ pki_status.ca.common_name }}</code> · {{ pki_status.ca.key_bits }} Bit · {{ pki_status.ca.days }} Tage{% else %}-{% endif %}</dd>
+        <dt>Betreff</dt><dd>{{ pki_status.ca_info.subject or '-' }}</dd>
+        <dt>Aussteller</dt><dd>{{ pki_status.ca_info.issuer or '-' }}</dd>
+        <dt>Gültig</dt><dd>{{ pki_status.ca_info.not_before or '-' }} bis {{ pki_status.ca_info.not_after or '-' }}</dd>
+        <dt>Fingerabdruck (SHA-256)</dt><dd><code class="small">{{ pki_status.ca_info.fingerprint_sha256 or '-' }}</code></dd>
+        <dt>CRL</dt><dd>{% if pki_status.crl_exists %}<span class="badge ok">vorhanden</span>{% else %}<span class="muted">keine (noch kein Widerruf)</span>{% endif %}</dd>
+      </dl>
+      <p>
+        <a class="btn tiny" href="/system/pki/download?kind=ca">CA-Zertifikat herunterladen</a>
+        <span class="muted small">Den CA-Schlüssel gibt es nur über die CLI auf der VM (bewusst kein Download-Button in der GUI-Liste unten; direkter Download über <code>kind=ca-key</code> wird auditiert).</span>
+      </p>
+    {% else %}
+      <p class="muted">Noch keine CA erstellt. Die Erstellung legt CA-Zertifikat/-Schlüssel, Index und Seriennummer an.</p>
+      <details class="add-rule">
+        <summary class="btn primary">+ Hinzufügen</summary>
+        <form method="post" action="/system/pki/ca" class="form-grid" data-confirm="Jetzt eine interne CA erstellen? Der private CA-Schlüssel wird auf dieser VM gespeichert.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Common Name (CN)
+          <input name="common_name" value="fw01 CA" maxlength="253" required>
+        </label>
+        <label>Gültigkeit (Tage, 1–36500)
+          <input name="days" type="number" min="1" max="36500" value="3650" required>
+        </label>
+        <label>Schlüsselbits
+          <select name="key_bits">
+            <option value="4096" selected>4096</option>
+            <option value="3072">3072</option>
+            <option value="2048">2048</option>
+          </select>
+        </label>
+          <div class="right"><button class="btn primary" type="submit">CA erstellen</button></div>
+        </form>
+      </details>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <div class="grid two">
+      <form method="post" action="/system/pki/issue" class="stack" data-confirm="Zertifikat mit neuem Schlüssel ausstellen?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="mode" value="direct">
+        <label>Name
+          <input name="name" maxlength="64" placeholder="z. B. gui-tls" required>
+        </label>
+        <label>Common Name (CN)
+          <input name="cn" maxlength="253" placeholder="fw01 oder 192.168.56.10" required>
+        </label>
+        <label>SANs (DNS/IP, kommagetrennt; leer = aus CN)
+          <input name="sans" maxlength="500" placeholder="fw01, 192.168.56.10">
+        </label>
+        <label>Typ
+          <select name="type">
+            {% for t in pki_cert_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Gültigkeit (Tage, 1–3650)
+          <input name="days" type="number" min="1" max="3650" value="825" required>
+        </label>
+        <label>Schlüsselbits
+          <select name="key_bits"><option value="2048" selected>2048</option><option value="3072">3072</option><option value="4096">4096</option></select>
+        </label>
+        <button class="btn primary" type="submit" {% if not pki_status.ca_exists %}disabled{% endif %}>Zertifikat ausstellen</button>
+      </form>
+      <div class="stack">
+        <form method="post" action="/system/pki/issue" class="stack" data-confirm="CSR mit neuem Schlüssel erzeugen (noch nicht signiert)?">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="mode" value="csr-create">
+          <label>Name
+            <input name="name" maxlength="64" placeholder="z. B. peer-extern" required>
+          </label>
+          <label>Common Name (CN)
+            <input name="cn" maxlength="253" required>
+          </label>
+          <label>SANs (kommagetrennt)
+            <input name="sans" maxlength="500">
+          </label>
+          <label>Typ
+            <select name="type">
+              {% for t in pki_cert_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Gültigkeit (Tage, bei Signierung)
+            <input name="days" type="number" min="1" max="3650" value="825" required>
+          </label>
+          <button class="btn" type="submit" {% if not pki_status.ca_exists %}disabled{% endif %}>CSR erzeugen (pending)</button>
+        </form>
+        <form method="post" action="/system/pki/issue" class="stack" data-confirm="Externe CSR mit der internen CA signieren?">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="mode" value="csr-sign">
+          <label>Name
+            <input name="name" maxlength="64" required>
+          </label>
+          <label>Common Name (CN, Info)
+            <input name="cn" maxlength="253" required>
+          </label>
+          <label>SANs (kommagetrennt; leer = aus CN)
+            <input name="sans" maxlength="500">
+          </label>
+          <label>Typ
+            <select name="type">
+              {% for t in pki_cert_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Gültigkeit (Tage)
+            <input name="days" type="number" min="1" max="3650" value="825" required>
+          </label>
+          <label>CSR (PEM)
+            <textarea name="csr_pem" rows="6" required style="font-family: Consolas, monospace; font-size: 12px;" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
+          </label>
+          <button class="btn" type="submit" {% if not pki_status.ca_exists %}disabled{% endif %}>Externe CSR signieren</button>
+        </form>
+      </div>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Ausgestellte Zertifikate</h2>
+    <p class="muted small">Dateien unter <code>/etc/scutarius/pki/issued/&lt;id&gt;/</code> (0600 root). Widerrufen aktualisiert Index und CRL
+    (<code>/etc/scutarius/pki/ca/ca.crl</code>). Zertifikate lassen sich der WebGUI (TLS, Neustart) oder OpenConnect zuweisen.</p>
+    {% if pki_status.certificates %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Name</th><th>CN / SANs</th><th>Typ</th><th>Status</th><th>Gültig bis</th><th>Serial / Fingerabdruck</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for c in pki_status.certificates %}
+        <tr>
+          <td><strong>{{ c.name }}</strong><br><code class="small">{{ c.id }}</code>{% if c.has_key %}<br><span class="muted small">mit Schlüssel</span>{% else %}<br><span class="muted small">ohne Schlüssel (extern)</span>{% endif %}</td>
+          <td><code>{{ c.cn }}</code>{% if c.sans %}<br><span class="muted small">{{ c.sans|join(', ') }}</span>{% endif %}</td>
+          <td><code>{{ c.type }}</code></td>
+          <td>
+            {% if c.status == 'active' %}<span class="badge ok">aktiv</span>
+            {% elif c.status == 'revoked' %}<span class="badge bad">widerrufen</span>
+            {% else %}<span class="badge warn">CSR pending</span>{% endif %}
+            {% if c.revoked_at %}<br><span class="muted small">{{ c.revoked_at|ts }}</span>{% endif %}
+          </td>
+          <td class="small">{{ c.not_after or '-' }}</td>
+          <td class="small"><code>{{ c.serial or '-' }}</code>{% if c.fingerprint_sha256 %}<br><code>{{ c.fingerprint_sha256[:24] }}…</code>{% endif %}</td>
+          <td class="right nowrap">
+            {% if c.cert_exists %}<a class="btn tiny" href="/system/pki/download?kind=cert&id={{ c.id|urlencode }}">Zertifikat</a>{% endif %}
+            {% if c.key_exists %}<a class="btn tiny" href="/system/pki/download?kind=key&id={{ c.id|urlencode }}">Schlüssel</a>{% endif %}
+            {% if c.csr_exists %}<a class="btn tiny" href="/system/pki/download?kind=csr&id={{ c.id|urlencode }}">CSR</a>{% endif %}
+            {% if c.status == 'csr-pending' %}
+            <form method="post" action="/system/pki/issue" class="inline" data-confirm="Gespeicherte CSR für {{ c.name }} signieren?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="mode" value="csr-sign">
+              <input type="hidden" name="id" value="{{ c.id }}">
+              <input type="hidden" name="name" value="{{ c.name }}">
+              <input type="hidden" name="cn" value="{{ c.cn }}">
+              <input type="hidden" name="sans" value="{{ c.sans|join(', ') }}">
+              <input type="hidden" name="type" value="{{ c.type }}">
+              <input type="hidden" name="days" value="{{ c.days }}">
+              <button class="btn tiny primary" type="submit">Signieren</button>
+            </form>
+            {% endif %}
+            {% if c.status == 'active' and c.key_exists %}
+            <form method="post" action="/system/pki/assign" class="inline" data-confirm="Zertifikat {{ c.name }} der WebGUI zuweisen? Die GUI startet in ~2 s neu.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ c.id }}">
+              <input type="hidden" name="target" value="gui">
+              <button class="btn tiny" type="submit">GUI-TLS</button>
+            </form>
+            <form method="post" action="/system/pki/assign" class="inline" data-confirm="Zertifikat {{ c.name }} OpenConnect zuweisen und ocserv neu starten?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ c.id }}">
+              <input type="hidden" name="target" value="ocserv">
+              <button class="btn tiny" type="submit">ocserv</button>
+            </form>
+            {% endif %}
+            {% if c.status == 'active' %}
+            <form method="post" action="/system/pki/revoke" class="inline" data-confirm="Zertifikat {{ c.name }} wirklich widerrufen? Die CRL wird neu erzeugt.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ c.id }}">
+              <input type="hidden" name="reason" value="keyCompromise">
+              <button class="btn tiny danger" type="submit">Widerrufen</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Zertifikate ausgestellt.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Let’s Encrypt (ACME, HTTP-01)</h2>
+      <span class="muted small">Zertifikat für WebGUI und/oder OpenConnect (Deploy)</span>
+    </div>
+    {% if acme_error %}<div class="flash err">ACME-Status nicht verfügbar: {{ acme_error }}</div>{% endif %}
+    {% set acme = acme_status.summary %}
+    {% set cert_info = acme_status.cert_info or {} %}
+    <dl class="kv">
+      <dt>Domains</dt><dd>{% if acme.domains %}{{ acme.domains|join(', ') }}{% else %}<span class="muted">keine konfiguriert</span>{% endif %}</dd>
+      <dt>Server / Schlüssel</dt><dd>{{ acme.server }} · {{ acme.key_type }}</dd>
+      <dt>Ziele</dt><dd>GUI {{ 'ja' if acme.targets.get('gui') else 'nein' }} · ocserv {{ 'ja' if acme.targets.get('ocserv') else 'nein' }}</dd>
+      <dt>Zertifikat</dt>
+      <dd>
+        {% if cert_info %}<span class="badge {{ 'ok' if cert_info.valid else 'bad' }}">{{ 'gültig' if cert_info.valid else 'abgelaufen' }}</span>
+        <span class="muted small">bis {{ cert_info.not_after or '-' }} · {{ cert_info.issuer or '' }} · Serial {{ cert_info.serial or '-' }}</span>
+        {% else %}<span class="muted">kein Zertifikat vorhanden</span>{% endif %}
+      </dd>
+      <dt>Erneuerungs-Timer</dt><dd><code>{{ acme_status.timer or '-' }}</code> <span class="muted small">(täglich, <code>scutarius-acme-renew.timer</code>)</span></dd>
+      <dt>Letzter Lauf</dt><dd>{% if acme.last_run %}{{ acme.last_run|ts }}{% else %}-{% endif %}{% if acme.last_error %}<br><span class="badge bad">Fehler</span> <span class="muted small">{{ acme.last_error[:200] }}</span>{% endif %}</dd>
+    </dl>
+    <p class="muted small">
+      Voraussetzungen für HTTP-01: Die Domain(s) müssen öffentlich auf die WAN-IP von fw01 zeigen und TCP 80 muss aus dem
+      Internet erreichbar sein (die Ausstellung öffnet Port 80 vorübergehend per nftables-Regel; Certbot-Standalone lauscht
+      während der Ausstellung). Zertifikate liegen unter <code>/etc/letsencrypt/live/&lt;Domain&gt;/</code>; „Jetzt bereitstellen“
+      kopiert sie bei Änderung nach <code>/etc/scutarius/tls</code> (WebGUI-Neustart) und/oder <code>/etc/ocserv/ssl</code> (ocserv-Neustart).
+      Erneuerung läuft täglich per Timer (Deploy nur bei neuem Zertifikat). Staging dient zum Testen (nicht vertraut).
+    </p>
+    <form method="post" action="/system/acme/issue" class="form-grid" data-confirm="Jetzt ein Let's-Encrypt-Zertifikat ausstellen (HTTP-01 über Port 80)?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Domain(s) (eine pro Zeile)
+        <textarea name="domains" rows="3" placeholder="vpn.example.org&#10;fw01.example.org" required style="font-family: Consolas, monospace; font-size: 12px;">{{ acme.domains|join('\n') }}</textarea>
+      </label>
+      <label>E-Mail (Ablaufwarnungen)
+        <input name="email" type="email" value="{{ acme.email }}" maxlength="254" placeholder="admin@example.org" required>
+      </label>
+      <label>Server
+        <select name="server">
+          {% for key in acme_servers %}<option value="{{ key }}" {% if acme.server == key %}selected{% endif %}>{{ key }} ({{ acme_servers[key] }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Schlüsseltyp
+        <select name="key_type">
+          {% for key in acme_key_types %}<option value="{{ key }}" {% if acme.key_type == key %}selected{% endif %}>{{ key }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="target_gui" {% if acme.targets.get('gui', true) %}checked{% endif %}> Als WebGUI-TLS bereitstellen</label>
+      <label class="check"><input type="checkbox" name="target_ocserv" {% if acme.targets.get('ocserv', true) %}checked{% endif %}> Als OpenConnect-Zertifikat bereitstellen</label>
+      <label class="check span2"><input type="checkbox" name="agree_tos" {% if acme.agree_tos %}checked{% endif %}> Let’s-Encrypt-AGB akzeptieren (für Ausstellung erforderlich)</label>
+      <div class="span2 right">
+        <button class="btn" type="submit" formaction="/system/acme/save" formmethod="post" formnovalidate>Einstellungen speichern</button>
+        <button class="btn primary" type="submit">Zertifikat ausstellen</button>
+      </div>
+    </form>
+    <div class="inline-row" style="margin-top: 10px;">
+      <form method="post" action="/system/acme/deploy" class="inline" data-confirm="Vorhandenes Let's-Encrypt-Zertifikat jetzt auf GUI/ocserv bereitstellen?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn tiny" type="submit" {% if not acme.cert_exists %}disabled{% endif %}>Jetzt bereitstellen</button>
+      </form>
+      <form method="post" action="/system/acme/renew" class="inline" data-confirm="Erneuerung jetzt prüfen (certbot renew, Deploy bei neuem Zertifikat)?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn tiny" type="submit" {% if not acme.cert_exists %}disabled{% endif %}>Jetzt erneuern</button>
+      </form>
+      <form method="post" action="/system/acme/renew" class="inline" data-confirm="Trockenlauf der Erneuerung (Staging-Test ohne echtes Zertifikat) ausführen?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="dry_run" value="on">
+        <button class="btn tiny" type="submit" {% if not acme.cert_exists %}disabled{% endif %}>Trockenlauf</button>
+      </form>
+    </div>
+  </section>
+</div>
+
+<div data-sys-panel="certs" {% if active_tab != 'certs' %}hidden{% endif %}>
+  {% if cert_error %}<div class="flash err">Zertifikatsspeicher nicht verfügbar: {{ cert_error }}</div>{% endif %}
+  <section class="card">
+    <div class="card-head">
+      <h2>Zertifikate</h2>
+    </div>
+    <p class="muted small">Selbstsignierte Zertifikate oder eigene Zertifikate (CSR, Private-Key, Zertifikat und Intermediate-Zertifikat) werden root-geschützt unter <code>/etc/scutarius/certificates</code> gespeichert.</p>
+    {% if certificates %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Name</th><th>Typ</th><th>Subject / Issuer</th><th>SAN</th><th>Gültig bis</th><th>Fingerprint (SHA-256)</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for c in certificates %}
+        <tr>
+          <td><strong>{{ c.name }}</strong><br><span class="muted small"><code>{{ c.id }}</code></span></td>
+          <td>
+            {% if c.source == 'generated' %}<span class="badge ok">Selbstsigniert</span>
+            {% else %}<span class="badge warn">Eigenes Zertifikat</span>{% endif %}
+            {% if c.has_csr %}<br><span class="muted small">CSR gespeichert</span>{% endif %}
+            {% if c.has_chain %}<br><span class="muted small">Intermediate ({{ c.chain_count }})</span>{% endif %}
+          </td>
+          <td class="small">{{ c.subject }}<br><span class="muted">{{ c.issuer }}</span></td>
+          <td class="small"><code>{{ c.san or '-' }}</code></td>
+          <td class="small">{{ c.not_after or '-' }}</td>
+          <td class="small"><code>{{ c.fingerprint_sha256 or '-' }}</code></td>
+          <td class="right">
+            <form method="post" action="/system/certificates/delete" class="inline" data-confirm="Zertifikat {{ c.name }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ c.id }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Zertifikate vorhanden.</p>
+    {% endif %}
+  </section>
+
+  <details class="add-rule" id="add-cert-panel">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <div data-cert-chooser>
+      <p class="muted small">Art des Zertifikats wählen:</p>
+      <div class="inline-row">
+        <button class="btn primary" type="button" data-cert-open="selfsigned">+ Selbstsigniert hinzufügen</button>
+        <button class="btn" type="button" data-cert-open="own">+ Eigenes Zertifikat hinzufügen</button>
+      </div>
+    </div>
+
+    <form method="post" action="/system/certificates/generate" class="stack" data-cert-form="selfsigned" hidden>
+      <p class="muted small">Erzeugt einen neuen RSA-3072-Schlüssel und ein selbstsigniertes X.509-Zertifikat.</p>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Anzeigename
+        <input name="name" maxlength="64" placeholder="z. B. vpn-gui" required>
+      </label>
+      <label>Common Name (CN)
+        <input name="cn" maxlength="64" placeholder="fw01" required>
+      </label>
+      <label>SANs (DNS/IP, kommagetrennt; leer = DNS:&lt;CN&gt;)
+        <input name="sans" maxlength="500" placeholder="fw01, 192.168.56.10, vpn.example.local">
+      </label>
+      <label>Gültigkeit (Tage, 1-3650)
+        <input name="days" type="number" min="1" max="3650" value="825" required>
+      </label>
+      <div class="right"><button class="btn primary" type="submit">Selbstsigniert hinzufügen</button></div>
+    </form>
+
+    <form method="post" action="/system/certificates/import" class="stack" data-cert-form="own" hidden>
+      <p class="muted small">Für ein eigenes Zertifikat werden CSR, Private-Key, Zertifikat und Intermediate-Zertifikat benötigt. Cert, Key und CSR müssen zusammenpassen; die Kette wird gegen das Intermediate geprüft.</p>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Anzeigename
+        <input name="name" maxlength="64" placeholder="z. B. vpn.example.org" required>
+      </label>
+      <label>CSR (PEM)
+        <textarea name="csr_pem" rows="3" required style="font-family: Consolas, monospace; font-size: 12px;" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
+      </label>
+      <label>Private-Key (PEM, unverschlüsselt)
+        <textarea name="key_pem" rows="3" required style="font-family: Consolas, monospace; font-size: 12px;" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+      </label>
+      <label>Zertifikat (PEM)
+        <textarea name="cert_pem" rows="3" required style="font-family: Consolas, monospace; font-size: 12px;" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+      </label>
+      <label>Intermediate-Zertifikat(er) (PEM, ein oder mehrere)
+        <textarea name="chain_pem" rows="3" required style="font-family: Consolas, monospace; font-size: 12px;" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+      </label>
+      <div class="right"><button class="btn primary" type="submit">Eigenes Zertifikat hinzufügen</button></div>
+    </form>
+  </details>
+</div>
+
+<div data-sys-panel="control" {% if active_tab != 'control' %}hidden{% endif %}>
+  <div class="grid two">
+    <section class="card">
+      <h2>Reboot / Shutdown</h2>
+      <p class="muted small">Aktionen werden mit 2 Sekunden Verzögerung über systemd ausgeführt und im Audit-Log protokolliert. Vorher Snapshot/Backup prüfen.</p>
+      <div class="inline-row">
+        <form method="post" action="/system/power" class="inline" data-confirm="VM fw01 wirklich neu starten?">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="action" value="reboot">
+          <button class="btn primary" type="submit">Reboot</button>
+        </form>
+        <form method="post" action="/system/power" class="inline" data-confirm="VM fw01 wirklich herunterfahren? SSH/WebGUI werden getrennt.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="action" value="poweroff">
+          <button class="btn danger" type="submit">Shutdown</button>
+        </form>
+      </div>
+      <p class="muted small">Alternativ auf der VirtualBox-Konsole/Snapshot verwalten.</p>
+    </section>
+
+    <section class="card">
+      <h2>Audit-Log (letzte 80 Einträge)</h2>
+      <p class="muted small">Datei: <code>/var/log/scutarius/audit.log</code> · Logins, POST-Aktionen und Systemänderungen.</p>
+      <pre class="code tall">{{ audit|join('\n') if audit else 'Noch keine Audit-Einträge.' }}</pre>
+    </section>
+  </div>
+</div>
+{% endblock %}

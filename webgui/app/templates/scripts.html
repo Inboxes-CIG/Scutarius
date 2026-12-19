@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block content %}
+{% for e in scripts_errors %}<div class="flash err">{{ e }}</div>{% endfor %}
+
+{% if run_result %}
+<section class="card">
+  <h2>Skript-Ausführung: {{ run_result.name }} <code>{{ run_result.script_id }}</code></h2>
+  <p class="small">
+    <span class="badge {{ 'ok' if run_result.success else 'bad' }}">{{ 'Erfolg' if run_result.success else 'Fehlgeschlagen' }}</span>
+    Exit {{ run_result.exit_code }} · {{ run_result.duration_ms }} ms · Quelle {{ run_result.source }}
+    {% if run_result.timed_out %}<span class="badge warn">Timeout</span>{% endif %}
+  </p>
+  <pre class="code tall">{{ run_result.output or '(keine Ausgabe)' }}</pre>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Skripte</h2>
+  <p class="muted small">
+    Verwaltete Shell-Skripte für manuelle Ausführung, Cron-Jobs und Netwatch-Trigger. Nur für Administratoren sichtbar/änderbar.
+    Speichern prüft mit <code>bash -n</code> und wendet sofort an; Ausführen erfolgt als <code>root</code> mit festem Timeout
+    (1–300 s), Lock gegen Parallelstart und Ausgabe im Audit-/Skript-Log. Jede Aktion muss in der GUI bestätigt werden.
+  </p>
+  {% if scripts %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Name</th><th>Beschreibung</th><th class="right">Timeout</th><th>Letzte Ausführung</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for s in scripts %}
+      {% set rt = runtimes.get(s.id, {}) %}
+      <tr>
+        <td><strong>{{ s.name }}</strong><br><code class="small">{{ s.id }}</code></td>
+        <td>{{ s.description or '-' }}</td>
+        <td class="right">{{ s.timeout_s }} s</td>
+        <td class="small">
+          {% if rt %}
+            <span class="badge {{ 'ok' if rt.get('success') else 'bad' }}">{{ 'OK' if rt.get('success') else 'Fehler' }}</span>
+            {{ rt.get('time')|ts }}<br>
+            <span class="muted">Quelle {{ rt.get('source', '-') }} · Exit {{ rt.get('exit_code', '-') }} · {{ rt.get('duration_ms', 0) }} ms</span>
+            {% if rt.get('output_tail') %}<details><summary class="muted small">Ausgabe (Ende)</summary><pre class="code small">{{ rt.get('output_tail') }}</pre></details>{% endif %}
+          {% else %}<span class="muted">noch nicht ausgeführt</span>{% endif %}
+        </td>
+        <td class="right nowrap">
+          <form method="post" action="/scripts/run" class="inline" data-confirm="Skript {{ s.name }} jetzt als root ausführen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ s.id }}">
+            <button class="btn tiny primary" type="submit">Ausführen</button>
+          </form>
+          <a class="btn tiny" href="/scripts?edit_script={{ s.id|urlencode }}#edit-script">Bearbeiten</a>
+          <form method="post" action="/scripts/script/delete" class="inline" data-confirm="Skript {{ s.name }} wirklich löschen? Referenzen in Cron/Netwatch blockieren das Löschen.">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ s.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Skripte angelegt.</p>
+  {% endif %}
+
+  {% if edit_script %}
+  <section class="card edit-card" id="edit-script">
+    <h2>Skript bearbeiten: {{ edit_script.name }} <code>{{ edit_script.id }}</code></h2>
+    <form method="post" action="/scripts/script/update" class="form-grid" data-confirm="Skript {{ edit_script.name }} speichern und anwenden? Änderungen wirken sofort bei manuellen Läufen, Cron und Netwatch.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_script.id }}">
+      <label>Name
+        <input name="name" value="{{ edit_script.name }}" maxlength="64" required>
+      </label>
+      <label>Timeout Sekunden (1–300)
+        <input name="timeout_s" type="number" min="1" max="300" value="{{ edit_script.timeout_s }}" required>
+      </label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" value="{{ edit_script.description }}" maxlength="160">
+      </label>
+      <label class="span2">Skript-Inhalt (Bash; max. 16 KB, wird als root ausgeführt)
+        <textarea name="body" rows="12" required style="font-family: Consolas, monospace; font-size: 12px;">{{ edit_script.body }}</textarea>
+      </label>
+      <div class="span2 right">
+        <a class="btn" href="/scripts">Abbrechen</a>
+        <button class="btn primary" type="submit">Skript speichern und anwenden</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <form method="post" action="/scripts/script/add" class="form-grid" data-confirm="Neues Skript als root speichern und anwenden? Der Inhalt wird mit bash -n geprüft.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name
+        <input name="name" maxlength="64" placeholder="z. B. VPN-Neustart" required>
+      </label>
+      <label>Timeout Sekunden (1–300)
+        <input name="timeout_s" type="number" min="1" max="300" value="30" required>
+      </label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" maxlength="160" placeholder="z. B. startet ocserv neu">
+      </label>
+      <label class="span2">Skript-Inhalt (Bash; Ausführung als root, max. 16 KB)
+        <textarea name="body" rows="9" placeholder="#!/bin/bash&#10;set -e&#10;echo &quot;Hallo von fw01&quot;" required style="font-family: Consolas, monospace; font-size: 12px;"></textarea>
+      </label>
+      <div class="span2 right"><button class="btn primary" type="submit">Skript speichern und anwenden</button></div>
+    </form>
+  </details>
+</section>
+
+<section class="card">
+  <h2>Cron-Jobs</h2>
+  <p class="muted small">
+    5-Feld-Cron oder Makros <code>@hourly</code>, <code>@daily</code>, <code>@weekly</code>, <code>@monthly</code> (werden in
+    Standardfelder übersetzt), z. B. <code>*/5 * * * *</code> (alle 5 Minuten). Generiert <code>/etc/cron.d/scutarius-scripts</code>;
+    Ausführung als root über <code>scutarius-root script-run &lt;id&gt; cron</code> mit Skript-Timeout/Lock, Protokoll im Skript-Log.
+  </p>
+  {% if jobs %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Name</th><th>Zeitplan</th><th>Skript</th><th>Status</th><th>Beschreibung</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td><strong>{{ j.name }}</strong><br><code class="small">{{ j.id }}</code></td>
+        <td><code>{{ j.schedule }}</code></td>
+        <td><code>{{ script_names.get(j.script_id, j.script_id) }}</code><br><span class="muted small">{{ j.script_id }}</span></td>
+        <td><span class="badge {{ 'ok' if j.enabled else 'bad' }}">{{ 'aktiv' if j.enabled else 'aus' }}</span></td>
+        <td>{{ j.description or '-' }}</td>
+        <td class="right nowrap">
+          <a class="btn tiny" href="/scripts?edit_job={{ j.id|urlencode }}#edit-job">Bearbeiten</a>
+          <form method="post" action="/scripts/job/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ j.id }}">
+            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if j.enabled else 'Aktivieren' }}</button>
+          </form>
+          <form method="post" action="/scripts/job/delete" class="inline" data-confirm="Cron-Job {{ j.name }} wirklich löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ j.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Cron-Jobs angelegt.</p>
+  {% endif %}
+
+  {% if edit_job %}
+  <section class="card edit-card" id="edit-job">
+    <h2>Cron-Job bearbeiten: {{ edit_job.name }} <code>{{ edit_job.id }}</code></h2>
+    <form method="post" action="/scripts/job/update" class="form-grid" data-confirm="Cron-Job {{ edit_job.name }} speichern und anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_job.id }}">
+      <label>Name
+        <input name="name" value="{{ edit_job.name }}" maxlength="64" required>
+      </label>
+      <label>Skript
+        <select name="script_id" required>
+          {% for s in scripts %}<option value="{{ s.id }}" {% if edit_job.script_id == s.id %}selected{% endif %}>{{ s.name }} ({{ s.id }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Zeitplan (Cron 5 Felder oder @hourly/@daily/@weekly/@monthly)
+        <input name="schedule" value="{{ edit_job.schedule }}" placeholder="*/5 * * * *" required>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {% if edit_job.enabled %}checked{% endif %}> Job aktiv</label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" value="{{ edit_job.description }}" maxlength="160">
+      </label>
+      <div class="span2 right">
+        <a class="btn" href="/scripts">Abbrechen</a>
+        <button class="btn primary" type="submit">Cron-Job speichern</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if scripts %}
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <form method="post" action="/scripts/job/add" class="form-grid" data-confirm="Neuen Cron-Job speichern und in /etc/cron.d/scutarius-scripts anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name
+        <input name="name" maxlength="64" placeholder="z. B. Wöchentlicher Report" required>
+      </label>
+      <label>Skript
+        <select name="script_id" required>
+          {% for s in scripts %}<option value="{{ s.id }}">{{ s.name }} ({{ s.id }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Zeitplan (Cron 5 Felder oder @hourly/@daily/@weekly/@monthly)
+        <input name="schedule" placeholder="*/5 * * * *" value="*/5 * * * *" required>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" checked> Job aktiv</label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" maxlength="160">
+      </label>
+      <div class="span2 right"><button class="btn primary" type="submit">Cron-Job anlegen</button></div>
+    </form>
+  </details>
+  {% else %}
+    <p class="muted small">Zuerst ein Skript anlegen, um einen Cron-Job zuweisen zu können.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Skript-Ausführungsprotokoll</h2>
+  <pre class="code tall">{{ script_log|join('\n') if script_log else 'Noch keine Skript-Ausführungen protokolliert.' }}</pre>
+  <p class="muted small">Datei: <code>/var/log/scutarius/scripts.log</code> (root:scutarius 0640), Laufzeitstatus unter <code>/run/scutarius-script-runtime.json</code>.</p>
+</section>
+{% endblock %}

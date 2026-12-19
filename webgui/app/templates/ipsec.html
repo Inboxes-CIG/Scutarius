@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% block actions %}
+<form method="post" action="/ipsec/reload" data-confirm="strongSwan-Konfiguration neu laden?">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn" type="submit">Konfiguration neu laden</button>
+</form>
+{% endblock %}
+{% block content %}
+<div class="tabs" data-ipsec-tabs>
+  <button class="tab {{ 'active' if active_tab == 's2s' }}" type="button" data-ipsec-tab="s2s">Site-to-Site</button>
+  <button class="tab {{ 'active' if active_tab == 'profiles' }}" type="button" data-ipsec-tab="profiles">Proposals &amp; Profile</button>
+</div>
+
+<div data-ipsec-panel="s2s" {% if active_tab != 's2s' %}hidden{% endif %}>
+<div class="grid two">
+  <section class="card">
+    <h2>Authentifizierung</h2>
+    <p class="muted small">
+      Aktuell ist <strong>PSK</strong> für IKEv1 und IKEv2 aktiv (Roadwarrior + Site-to-Site).
+      Der PSK gilt für alle PSK-Verbindungen. Zertifikats-Authentifizierung ist vorbereitet,
+      siehe <code>docs/OPERATIONS.md</code>.
+    </p>
+    <p>Status: {% if psk_set %}<span class="badge ok">PSK gesetzt</span>{% else %}<span class="badge bad">kein PSK</span>{% endif %}</p>
+    <form method="post" action="/ipsec/psk" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Neuer Pre-Shared-Key
+        <input name="psk" type="password" minlength="8" maxlength="128" required autocomplete="new-password" placeholder="mindestens 8 Zeichen">
+      </label>
+      <button class="btn primary" type="submit">PSK speichern und laden</button>
+    </form>
+    <p class="muted small">Der PSK wird in <code>/etc/swanctl/conf.d/10-psk.conf</code> (0600) gespeichert und beim Laden an charon übergeben. Bestehende SAs müssen ggf. neu aufgebaut werden.</p>
+  </section>
+
+  <section class="card">
+    <h2>Vorbereitete Verbindungen</h2>
+    <dl class="kv">
+      <dt>rw-ikev2</dt><dd>Roadwarrior, IKEv2, PSK, Pool <code>{{ cfg.ipsec_pool }}</code></dd>
+      <dt>rw-ikev1</dt><dd>Legacy-Roadwarrior, IKEv1 Main Mode, PSK</dd>
+      <dt>site-a-site (unten)</dt><dd>Verwaltete Site-to-Site-Verbindungen (PSK oder Zertifikate aus der PKI)</dd>
+    </dl>
+    <p class="muted small">Darunter werden Site-to-Site-Verbindungen in der GUI verwaltet und per <code>swanctl --load-all</code> angewendet. Wiederverwendbare Krypto-Profile liegen im Tab <a href="/ipsec?tab=profiles">Proposals &amp; Profile</a>.</p>
+  </section>
+</div>
+
+{% for e in [s2s_error] if s2s_error %}<div class="flash err">Site-to-Site-State: {{ e }}</div>{% endfor %}
+<section class="card">
+  <div class="card-head">
+    <h2>Site-to-Site-Verbindungen</h2>
+    <span class="muted small">Generiert <code>/etc/swanctl/conf.d/30-scutarius-s2s.conf</code> + Secrets; Zertifikate aus der <a href="/system?tab=pki">PKI</a></span>
+  </div>
+  {% if s2s_state.connections %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Name</th><th>Remote</th><th>IKE / Auth</th><th>Traffic-Selector (lokal → remote)</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for c in s2s_state.connections %}
+      <tr>
+        <td><strong>{{ c.name }}</strong><br><code class="small">{{ c.id }}</code><br><span class="muted small">lokal {{ c.local_id }} · remote {{ c.remote_id }}</span></td>
+        <td><code>{{ c.remote_host }}</code></td>
+        <td>IKEv{{ c.version }} · {{ c.auth }}{% if c.profile_id %}<br><span class="muted small">Profil: {{ profile_names.get(c.profile_id) or c.profile_id }}</span>{% endif %}{% if c.auth == 'pubkey' %}<br><span class="muted small">lokal: {{ c.local_cert_id or '-' }} · remote: {{ c.remote_cert_id or '-' }}</span>{% endif %}</td>
+        <td class="small">{{ (c.local_ts or [])|join(', ') or '0.0.0.0/0' }} → {{ (c.remote_ts or [])|join(', ') or '0.0.0.0/0' }}</td>
+        <td><span class="badge {{ 'ok' if c.enabled else 'bad' }}">{{ 'aktiv' if c.enabled else 'aus' }}</span></td>
+        <td class="right nowrap">
+          <a class="btn tiny" href="/ipsec?edit_conn={{ c.id|urlencode }}#edit-s2s">Bearbeiten</a>
+          <form method="post" action="/ipsec/s2s/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ c.id }}">
+            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if c.enabled else 'Aktivieren' }}</button>
+          </form>
+          <form method="post" action="/ipsec/s2s/delete" class="inline" data-confirm="Verbindung {{ c.name }} wirklich löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ c.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Site-to-Site-Verbindungen angelegt.</p>
+  {% endif %}
+
+  {% if edit_conn %}
+  <section class="card edit-card" id="edit-s2s">
+    <h2>Verbindung bearbeiten: {{ edit_conn.name }}</h2>
+    <form method="post" action="/ipsec/s2s/update" class="form-grid" data-confirm="Verbindung {{ edit_conn.name }} speichern und strongSwan-Konfiguration laden?" data-s2s-form>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_conn.id }}">
+      {% include "s2s_form.html" %}
+    </form>
+  </section>
+  {% endif %}
+
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <form method="post" action="/ipsec/s2s/add" class="form-grid" data-confirm="Neue Site-to-Site-Verbindung anlegen und strongSwan-Konfiguration laden?" data-s2s-form>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% set edit_conn = none %}
+      {% include "s2s_form.html" %}
+    </form>
+  </details>
+</section>
+
+<section class="card">
+  <h2>Status</h2>
+  {% if ipsec_error %}<div class="flash err">{{ ipsec_error }}</div>{% endif %}
+  <pre class="code">{{ status or 'Keine Verbindungen aktiv.' }}</pre>
+  <p class="muted small">Ports im WAN: UDP 500, UDP 4500, ESP, AH (bereits in der Firewall freigegeben).</p>
+</section>
+</div>
+
+<div data-ipsec-panel="profiles" {% if active_tab != 'profiles' %}hidden{% endif %}>
+  {% for e in profiles_errors %}<div class="flash err">IPsec-Profile-State: {{ e }}</div>{% endfor %}
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Proposals</h2>
+      <span class="muted small">Wiederverwendbare IKE-/ESP-Proposal-Strings (strongSwan-Syntax)</span>
+    </div>
+    <p class="muted small">Proposals werden als Alternativen kommagetrennt angegeben; die Reihenfolge bestimmt die Priorität. Sie werden in Profilen referenziert und von Site-to-Site-Verbindungen über das gewählte Profil verwendet.</p>
+    {% if proposals_view %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Name</th><th>Typ</th><th>Proposal</th><th>Beschreibung</th><th>Verwendet</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for p in proposals_view %}
+        <tr>
+          <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code></td>
+          <td><span class="badge {{ 'ok' if p.kind == 'ike' else 'warn' }}">{{ 'IKE' if p.kind == 'ike' else 'ESP' }}</span></td>
+          <td class="small"><code>{{ p.value }}</code></td>
+          <td class="small">{{ p.description or '-' }}</td>
+          <td>{% if p.used_by %}<span class="badge warn">{{ p.used_by }} Profil(e)</span>{% else %}<span class="muted small">-</span>{% endif %}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/ipsec?tab=profiles&edit_proposal={{ p.id|urlencode }}#edit-proposal">Bearbeiten</a>
+            <form method="post" action="/ipsec/proposals/delete" class="inline" data-confirm="Proposal {{ p.name }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ p.id }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Proposals angelegt.</p>
+    {% endif %}
+
+    {% if edit_proposal %}
+    <section class="card edit-card" id="edit-proposal">
+      <h2>Proposal bearbeiten: {{ edit_proposal.name }}</h2>
+      <form method="post" action="/ipsec/proposals/update" class="form-grid" data-confirm="Proposal speichern? Verwendende Profile und Site-to-Site-Verbindungen werden aktualisiert.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="id" value="{{ edit_proposal.id }}">
+        {% set p = edit_proposal %}
+        {% include "ipsec_proposal_form.html" %}
+      </form>
+    </section>
+    {% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/ipsec/proposals/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% set p = none %}
+        {% include "ipsec_proposal_form.html" %}
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Profile</h2>
+      <span class="muted small">Kombination aus IKE-Proposal, ESP-Proposal, IKE-Version und Verbindungs-Standardwerten</span>
+    </div>
+    <p class="muted small">Ein Profil bündelt ein IKE- und ein ESP-Proposal sowie IKE-Version, DPD, Start-Aktion und MOBIKE. Im Tab <a href="/ipsec">Site-to-Site</a> wird es pro Verbindung ausgewählt; Änderungen an Profilen oder referenzierten Proposals werden auf bestehende Verbindungen übertragen und neu geladen.</p>
+    {% if profiles_view %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Name</th><th>IKE / ESP</th><th>DPD / Start / MOBIKE</th><th>Verwendet</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for p in profiles_view %}
+        <tr>
+          <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code>{% if p.description %}<br><span class="muted small">{{ p.description }}</span>{% endif %}</td>
+          <td class="small">IKEv{{ p.version }}<br><code>{{ p.ike_name }}</code>: <code>{{ p.ike_value }}</code><br><code>{{ p.esp_name }}</code>: <code>{{ p.esp_value }}</code></td>
+          <td class="small">DPD {{ p.dpd_delay }} · {{ p.dpd_action }}<br>Start {{ p.start_action }} · MOBIKE {{ 'an' if p.mobike else 'aus' }}</td>
+          <td>{% if p.used_by %}<span class="badge ok">{{ p.used_by }} Verbindung(en)</span>{% else %}<span class="muted small">-</span>{% endif %}</td>
+          <td class="right nowrap">
+            <a class="btn tiny" href="/ipsec?tab=profiles&edit_profile={{ p.id|urlencode }}#edit-profile">Bearbeiten</a>
+            <form method="post" action="/ipsec/profiles/delete" class="inline" data-confirm="Profil {{ p.name }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ p.id }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Noch keine Profile angelegt.</p>
+    {% endif %}
+
+    {% if edit_profile %}
+    <section class="card edit-card" id="edit-profile">
+      <h2>Profil bearbeiten: {{ edit_profile.name }}</h2>
+      <form method="post" action="/ipsec/profiles/update" class="form-grid" data-confirm="Profil speichern? Verwendende Site-to-Site-Verbindungen werden aktualisiert und strongSwan neu geladen.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="id" value="{{ edit_profile.id }}">
+        {% set p = edit_profile %}
+        {% include "ipsec_profile_form.html" %}
+      </form>
+    </section>
+    {% endif %}
+
+    {% if ike_proposals and esp_proposals %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/ipsec/profiles/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% set p = none %}
+        {% include "ipsec_profile_form.html" %}
+      </form>
+    </details>
+    {% else %}
+    <p class="muted small">Zum Anlegen eines Profils werden mindestens ein IKE- und ein ESP-Proposal benötigt.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

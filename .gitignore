@@ -1,0 +1,15 @@
+# VM artifacts (large / machine specific)
+vm/cache/
+vm/keys/
+vm/autoinstall/user-data
+*.vdi
+*.iso
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# Logs
+*.log

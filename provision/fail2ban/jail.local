@@ -1,0 +1,19 @@
+# fail2ban jails for fw01
+[DEFAULT]
+backend = systemd
+bantime = 1h
+findtime = 10m
+maxretry = 5
+
+[sshd]
+enabled = true
+maxretry = 4
+
+[scutarius]
+enabled = true
+port = 8443
+filter = scutarius
+backend = polling
+logpath = /var/log/scutarius/auth.log
+maxretry = 5
+bantime = 1h

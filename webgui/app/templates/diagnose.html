@@ -1,0 +1,346 @@
+{% extends "base.html" %}
+{% block content %}
+{% for e in netwatch_errors %}<div class="flash err">{{ e }}</div>{% endfor %}
+{% set tv = term_values if term_values is defined else {} %}
+{% set sv = scan_values if scan_values is defined else {} %}
+{% set cv = capture_values if capture_values is defined else {} %}
+
+<div class="tabs" data-fw-tabs>
+  <button class="tab {{ 'active' if active_tab == 'terminal' }}" type="button" data-fw-tab="terminal">Terminal</button>
+  <button class="tab {{ 'active' if active_tab == 'active' }}" type="button" data-fw-tab="active">IP-Scan &amp; Capture</button>
+  <button class="tab {{ 'active' if active_tab == 'torch' }}" type="button" data-fw-tab="torch">Torch / Live-Traffic</button>
+  <button class="tab {{ 'active' if active_tab == 'netwatch' }}" type="button" data-fw-tab="netwatch">Netwatch</button>
+</div>
+
+<!-- ------------------------------------------------------------- Terminal -->
+<section data-fw-panel="terminal" {% if active_tab != 'terminal' %}hidden{% endif %}>
+  <div class="grid two">
+    <section class="card">
+      <h2>Diagnose-Terminal (Allowlist)</h2>
+      <p class="muted small">
+        Eingeschränkte Diagnosekonsole ohne Shell: Es stehen nur fest definierte Befehle mit geprüften Parametern zur Verfügung
+        (Ausführung über Root-Helfer, feste Timeouts, Ausgabe auf 64 KB begrenzt, Audit-Log). Keine freien Befehle/Pipes/Dateizugriffe.
+      </p>
+      <form method="post" action="/diagnose/terminal" class="form-grid" data-diag-form>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Befehl
+          <select name="kind" data-diag-kind>
+            {% for kind, label in terminal_commands.items() %}
+              <option value="{{ kind }}" {% if tv.get('kind', 'ping') == kind %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label data-diag-for="ping trace dns">Ziel / Host
+          <input name="target" value="{{ tv.get('target', '') }}" placeholder="z. B. 192.168.56.1, 1.1.1.1 oder example.com">
+        </label>
+        <label data-diag-for="ping">Anzahl Pakete (1–20)
+          <input name="count" type="number" min="1" max="20" value="{{ tv.get('count') or '4' }}">
+        </label>
+        <label data-diag-for="dns">DNS-Typ
+          <select name="record">
+            {% for r in dns_types %}<option value="{{ r }}" {% if tv.get('record', 'A') == r %}selected{% endif %}>{{ r }}</option>{% endfor %}
+          </select>
+        </label>
+        <label data-diag-for="routes">IP-Familie
+          <select name="family">
+            <option value="v4" {% if tv.get('family', 'v4') == 'v4' %}selected{% endif %}>IPv4</option>
+            <option value="v6" {% if tv.get('family') == 'v6' %}selected{% endif %}>IPv6</option>
+          </select>
+        </label>
+        <label data-diag-for="journal">Dienst (journalctl)
+          <select name="unit">
+            {% for u in journal_units %}<option value="{{ u }}" {% if tv.get('unit', 'scutarius') == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
+          </select>
+        </label>
+        <label data-diag-for="journal">Log-Zeilen (10–200)
+          <input name="lines" type="number" min="10" max="200" value="{{ tv.get('lines') or '50' }}">
+        </label>
+        <label data-diag-for="sockets">Socket-Modus
+          <select name="sockets_mode">
+            <option value="listening" {% if tv.get('sockets_mode', 'listening') == 'listening' %}selected{% endif %}>nur Listener (ss -tulpn)</option>
+            <option value="all" {% if tv.get('sockets_mode') == 'all' %}selected{% endif %}>alle Sockets (ss -tunap)</option>
+          </select>
+        </label>
+        <label data-diag-for="conntrack">Conntrack-Modus
+          <select name="conntrack_mode">
+            <option value="list" {% if tv.get('conntrack_mode', 'list') == 'list' %}selected{% endif %}>Liste (-L)</option>
+            <option value="count" {% if tv.get('conntrack_mode') == 'count' %}selected{% endif %}>Anzahl (-C)</option>
+          </select>
+        </label>
+        <div class="span2 right"><button class="btn primary" type="submit">Befehl ausführen</button></div>
+      </form>
+      <p class="muted small">Jeder Aufruf wird im Audit-Log protokolliert (Befehlstyp, Ziel ohne Ausgabe).</p>
+    </section>
+
+    <section class="card">
+      <h2>Ergebnis</h2>
+      {% if term_result %}
+        <p class="small">
+          <code>{{ term_result.command }}</code><br>
+          <span class="badge {{ 'ok' if term_result.exit_code == 0 and not term_result.timed_out else 'warn' }}">
+            Exit {{ term_result.exit_code }}</span>
+          <span class="muted small">{{ term_result.duration_ms }} ms</span>
+          {% if term_result.timed_out %}<span class="badge warn">Timeout</span>{% endif %}
+        </p>
+        <pre class="code tall">{{ term_result.output or '(keine Ausgabe)' }}</pre>
+      {% else %}
+        <p class="muted">Noch kein Befehl ausgeführt.</p>
+      {% endif %}
+    </section>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------ IP-Scan / Capture -->
+<section data-fw-panel="active" {% if active_tab != 'active' %}hidden{% endif %}>
+  <div class="grid two">
+    <section class="card">
+      <h2>IP-Scan (nmap)</h2>
+      <p class="muted small">
+        Aktive Host-Erkennung oder TCP-Connect-Scan aus Sicht von fw01. Ziel: einzelne IP oder CIDR (IPv4 max. /24, IPv6 max. /120,
+        höchstens 256 Adressen). Kein Roh-SYN-Scan, feste Timeouts, Ausgabe begrenzt.
+      </p>
+      <form method="post" action="/diagnose/scan" class="stack" data-confirm="IP-Scan jetzt ausführen?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Ziel (IP oder CIDR)
+          <input name="target" value="{{ sv.get('target', '192.168.56.10/32') }}" placeholder="z. B. 192.168.56.10/32 oder 192.168.56.0/24" required>
+        </label>
+        <label>Profil
+          <select name="profile">
+            {% for key, label in scan_profiles.items() %}
+              <option value="{{ key }}" {% if sv.get('profile', 'discovery') == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Eigene TCP-Ports (nur Profil „ports“; z. B. <code>22,80,443,8000-8010</code>)
+          <input name="ports" value="{{ sv.get('ports', '') }}" placeholder="22,80,443,8443">
+        </label>
+        <button class="btn primary" type="submit">IP-Scan ausführen</button>
+      </form>
+      {% if scan_result %}
+        <h3 class="subhead">Ergebnis</h3>
+        <p class="small">
+          <code>{{ scan_result.command }}</code><br>
+          <span class="badge {{ 'ok' if scan_result.exit_code == 0 and not scan_result.timed_out else 'warn' }}">Exit {{ scan_result.exit_code }}</span>
+          <span class="muted small">{{ scan_result.duration_ms }} ms</span>
+          {% if scan_result.timed_out %}<span class="badge warn">Timeout</span>{% endif %}
+        </p>
+        <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <h2>Packet Capture (tcpdump)</h2>
+      <p class="muted small">
+        Kurzer Paket-Mitschnitt (Textausgabe, kein Pcap-Download) über den Root-Helfer. Filter werden aus den Feldern sicher gebaut;
+        Ende nach Paketanzahl oder Zeitlimit.
+      </p>
+      <form method="post" action="/diagnose/capture" class="form-grid" data-confirm="Packet Capture jetzt starten?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Interface
+          <select name="iface">
+            {% for iface in interfaces %}<option value="{{ iface }}" {% if cv.get('iface', 'wan0') == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Protokoll
+          <select name="proto">
+            {% for p in capture_protos %}<option value="{{ p }}" {% if cv.get('proto', 'any') == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Host (optional, IPv4/IPv6)
+          <input name="host" value="{{ cv.get('host', '') }}" placeholder="z. B. 192.168.56.1">
+        </label>
+        <label>Port (optional, nur TCP/UDP)
+          <input name="port" type="number" min="1" max="65535" value="{{ cv.get('port', '') }}" placeholder="z. B. 443">
+        </label>
+        <label>Paketanzahl (1–100)
+          <input name="count" type="number" min="1" max="100" value="{{ cv.get('count') or '10' }}" required>
+        </label>
+        <label>Zeitlimit Sekunden (3–15)
+          <input name="timeout_s" type="number" min="3" max="15" value="{{ cv.get('timeout_s') or '8' }}" required>
+        </label>
+        <div class="span2 right"><button class="btn primary" type="submit">Capture starten</button></div>
+      </form>
+      {% if capture_result %}
+        <h3 class="subhead">Ergebnis</h3>
+        <p class="small">
+          <code>{{ capture_result.command }}</code><br>
+          <span class="badge {{ 'ok' if capture_result.exit_code == 0 and not capture_result.timed_out else 'warn' }}">Exit {{ capture_result.exit_code }}</span>
+          <span class="muted small">{{ capture_result.duration_ms }} ms</span>
+          {% if capture_result.timed_out %}<span class="badge warn">Zeitlimit erreicht</span>{% endif %}
+        </p>
+        <pre class="code tall">{{ capture_result.output or '(keine Pakete mitgeschneidert)' }}</pre>
+      {% endif %}
+    </section>
+  </div>
+</section>
+
+<!-- ---------------------------------------------------------------- Torch -->
+<section data-fw-panel="torch" {% if active_tab != 'torch' %}hidden{% endif %}>
+  <section class="card">
+    <h2>Torch — Live-Traffic &amp; Verbindungen</h2>
+    <p class="muted small">
+      Live-Ansicht (Aktualisierung alle 2 s): Durchsatz/Paketraten je Interface (aus <code>/sys/class/net/*/statistics</code>) und
+      Top-Verbindungen aus Conntrack (nach Bytes sortiert). Nur lesend, keine Konfigurationsänderung.
+    </p>
+    <div data-torch-root>
+      <p class="small">
+        <span class="badge ok" data-torch-state>Aktualisierung aktiv</span>
+        <span class="muted small" data-torch-time></span>
+      </p>
+      <h3 class="subhead">Interfaces</h3>
+      <div class="table-scroll">
+      <table class="table">
+        <thead><tr><th>Interface</th><th>Status</th><th class="right">RX-Rate</th><th class="right">TX-Rate</th><th class="right">RX-PPS</th><th class="right">TX-PPS</th><th class="right">RX gesamt</th><th class="right">TX gesamt</th></tr></thead>
+        <tbody data-torch-ifaces><tr><td colspan="8" class="muted">Lade Live-Daten…</td></tr></tbody>
+      </table>
+      </div>
+      <h3 class="subhead">Top-Verbindungen (Conntrack)</h3>
+      <p class="muted small" data-torch-flows-note></p>
+      <div class="table-scroll">
+      <table class="table">
+        <thead><tr><th>Proto</th><th>Status</th><th>Quelle</th><th>Ziel</th><th class="right">Pakete</th><th class="right">Bytes</th></tr></thead>
+        <tbody data-torch-flows><tr><td colspan="6" class="muted">Lade Verbindungen…</td></tr></tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+</section>
+
+<!-- -------------------------------------------------------------- Netwatch -->
+<section data-fw-panel="netwatch" {% if active_tab != 'netwatch' %}hidden{% endif %}>
+  <section class="card">
+    <h2>Netwatch-Monitore</h2>
+    <p class="muted small">
+      Periodische Erreichbarkeitsprüfung (ICMP-Ping oder TCP-Connect) durch <code>scutarius-netwatch.timer</code> (alle 10 s; Intervall pro
+      Monitor). Statuswechsel <strong>up ↔ down</strong> können optional je ein verwaltetes Skript ausführen (Admin: Skripte &amp; Cron);
+      der erste Status (unbekannt → up/down) löst noch kein Skript aus. Laufzeitstatus liegt unter <code>/run/scutarius-netwatch-state.json</code>.
+    </p>
+    {% if role == 'admin' %}
+    <form method="post" action="/diagnose/netwatch/check" class="inline" data-confirm="Alle aktivierten Netwatch-Monitore sofort prüfen?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Jetzt prüfen</button>
+    </form>
+    {% else %}
+    <p class="muted small">Netwatch-Konfiguration und Sofortprüfung sind Administratoren vorbehalten (Skript-Trigger).</p>
+    {% endif %}
+    {% if netwatch_runtime.get('last_run') %}
+      <span class="muted small">letzter Lauf: {{ netwatch_runtime.get('last_run')|ts }}</span>
+    {% endif %}
+
+    {% if monitors %}
+    <div class="table-scroll" style="margin-top: 10px;">
+    <table class="table">
+      <thead><tr><th>Name</th><th>Host</th><th>Probe</th><th>Intervall</th><th>Timeout</th><th>Status</th><th>Latenz</th><th>Letzte Prüfung</th><th>Letzter Wechsel</th><th>Letzter Trigger</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for m in monitors %}
+        {% set rt = netwatch_runtime.get('monitors', {}).get(m.id, {}) %}
+        <tr>
+          <td><strong>{{ m.name }}</strong>{% if m.description %}<br><span class="muted small">{{ m.description }}</span>{% endif %}</td>
+          <td><code>{{ m.host }}</code></td>
+          <td><code>{{ m.probe }}{% if m.probe == 'tcp' %}:{{ m.port }}{% endif %}</code></td>
+          <td>{{ m.interval_s }} s</td>
+          <td>{{ m.timeout_ms }} ms</td>
+          <td>
+            {% if rt.get('status') == 'up' %}<span class="badge ok">UP</span>
+            {% elif rt.get('status') == 'down' %}<span class="badge bad">DOWN</span>
+            {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+            {% if rt.get('last_error') %}<br><span class="muted small">{{ (rt.get('last_error') or '')[:80] }}</span>{% endif %}
+          </td>
+          <td>{% if rt.get('latency_ms') is not none %}{{ rt.get('latency_ms') }} ms{% else %}-{% endif %}</td>
+          <td class="small">{% if rt.get('last_check') %}{{ rt.get('last_check')|ts }}{% else %}-{% endif %}</td>
+          <td class="small">{% if rt.get('last_change') %}{{ rt.get('last_change')|ts }}{% else %}-{% endif %}</td>
+          <td class="small">
+            {% set tr = rt.get('last_trigger') %}
+            {% if tr %}
+              {{ tr.direction|upper }} ({{ tr.from }}→{{ tr.to }}) {{ tr.time|ts }}
+              {% if tr.script_id %}<br>Skript <code>{{ script_names.get(tr.script_id, tr.script_id) }}</code>
+                {% if tr.success %}<span class="badge ok">OK</span>{% else %}<span class="badge bad">Fehler</span>{% endif %}
+                {% if tr.error %}<br><span class="muted small">{{ (tr.get('error') or '')[:80] }}</span>{% endif %}
+              {% else %}<br><span class="muted small">kein Skript</span>{% endif %}
+            {% else %}<span class="muted small">-</span>{% endif %}
+          </td>
+          <td><span class="badge {{ 'ok' if m.enabled else 'bad' }}">{{ 'ja' if m.enabled else 'nein' }}</span></td>
+          <td class="right nowrap">
+            {% if role == 'admin' %}
+            <a class="btn tiny" href="/diagnose?tab=netwatch&amp;edit_monitor={{ m.id|urlencode }}#edit-monitor">Bearbeiten</a>
+            <form method="post" action="/diagnose/netwatch/toggle" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ m.id }}">
+              <button class="btn tiny" type="submit">{{ 'Deaktivieren' if m.enabled else 'Aktivieren' }}</button>
+            </form>
+            <form method="post" action="/diagnose/netwatch/delete" class="inline" data-confirm="Netwatch-Monitor {{ m.name }} wirklich löschen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ m.id }}">
+              <button class="btn tiny danger" type="submit">Löschen</button>
+            </form>
+            {% else %}<span class="muted small">nur Ansicht</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted" style="margin-top: 10px;">Noch keine Netwatch-Monitore konfiguriert.</p>
+    {% endif %}
+  </section>
+
+  {% if role == 'admin' %}
+  <section class="card" id="edit-monitor">
+    <details class="add-rule" {% if edit_monitor %}open{% endif %}>
+      <summary class="btn primary">+ Hinzufügen</summary>
+      {% if edit_monitor %}<h2>Monitor bearbeiten: {{ edit_monitor.name }}</h2>{% endif %}
+    <form method="post" action="{{ '/diagnose/netwatch/update' if edit_monitor else '/diagnose/netwatch/add' }}" class="form-grid" data-confirm="Netwatch-Monitor speichern und anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if edit_monitor %}<input type="hidden" name="id" value="{{ edit_monitor.id }}">{% endif %}
+      <label>Name
+        <input name="name" value="{{ edit_monitor.name if edit_monitor else '' }}" maxlength="64" placeholder="z. B. Gateway" required>
+      </label>
+      <label>Host (IP oder Hostname)
+        <input name="host" value="{{ edit_monitor.host if edit_monitor else '' }}" maxlength="253" placeholder="z. B. 192.168.56.1" required>
+      </label>
+      <label>Probe
+        <select name="probe">
+          <option value="icmp" {% if not edit_monitor or edit_monitor.probe == 'icmp' %}selected{% endif %}>ICMP-Ping</option>
+          <option value="tcp" {% if edit_monitor and edit_monitor.probe == 'tcp' %}selected{% endif %}>TCP-Connect</option>
+        </select>
+      </label>
+      <label>TCP-Port (nur Probe TCP)
+        <input name="port" type="number" min="1" max="65535" value="{{ edit_monitor.port if edit_monitor and edit_monitor.port else '' }}" placeholder="z. B. 443">
+      </label>
+      <label>Intervall Sekunden (5–3600)
+        <input name="interval_s" type="number" min="5" max="3600" value="{{ edit_monitor.interval_s if edit_monitor else 30 }}" required>
+      </label>
+      <label>Timeout Millisekunden (100–5000)
+        <input name="timeout_ms" type="number" min="100" max="5000" value="{{ edit_monitor.timeout_ms if edit_monitor else 1000 }}" required>
+      </label>
+      <label>Skript bei Statuswechsel → UP (optional)
+        <select name="up_script_id">
+          <option value="">- keines -</option>
+          {% for s in scripts %}<option value="{{ s.id }}" {% if edit_monitor and edit_monitor.up_script_id == s.id %}selected{% endif %}>{{ s.name }} ({{ s.id }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Skript bei Statuswechsel → DOWN (optional)
+        <select name="down_script_id">
+          <option value="">- keines -</option>
+          {% for s in scripts %}<option value="{{ s.id }}" {% if edit_monitor and edit_monitor.down_script_id == s.id %}selected{% endif %}>{{ s.name }} ({{ s.id }})</option>{% endfor %}
+        </select>
+      </label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" value="{{ edit_monitor.description if edit_monitor else '' }}" maxlength="160">
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {% if not edit_monitor or edit_monitor.enabled %}checked{% endif %}> Monitor aktiv</label>
+      <div class="span2 right">
+        {% if edit_monitor %}<a class="btn" href="/diagnose?tab=netwatch">Abbrechen</a>{% endif %}
+        <button class="btn primary" type="submit">{{ 'Monitor speichern' if edit_monitor else 'Monitor anlegen' }}</button>
+      </div>
+    </form>
+    <p class="muted small">
+      Netwatch-Skripte werden nur von Admins unter <a href="/scripts">Skripte &amp; Cron</a> angelegt/bearbeitet.
+      {% if not scripts %}Aktuell sind keine Skripte definiert – Trigger sind daher leer.{% endif %}
+    </p>
+      </details>
+  </section>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anmelden · {{ cfg.site_name }}</title>
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+</head>
+<body class="login-body">
+  <button class="btn theme-toggle login-theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln">Hellmodus</button>
+  <div class="login-wrap">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark big">S</div>
+        <div>
+          <h1>{{ cfg.site_name }}</h1>
+          <p>{{ product_name }} by {{ product_vendor }} · {{ product_version }}</p>
+        </div>
+      </div>
+
+      {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+      <form method="post" action="/login" autocomplete="off">
+        <label for="username">Benutzername</label>
+        <input id="username" name="username" type="text" required autofocus autocomplete="username">
+
+        <label for="password">Passwort</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password">
+
+        <button class="btn primary full" type="submit">Anmelden</button>
+      </form>
+
+      <p class="login-note">Zugriff nur aus dem LAN oder über VPN. Fehlversuche werden protokolliert.</p>
+    </div>
+  </div>
+</body>
+</html>

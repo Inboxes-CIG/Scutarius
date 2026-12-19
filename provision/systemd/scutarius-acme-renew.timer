@@ -1,0 +1,12 @@
+[Unit]
+Description=scutarius Let's Encrypt renewal timer
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=12h
+AccuracySec=1h
+Unit=scutarius-acme-renew.service
+
+[Install]
+WantedBy=timers.target

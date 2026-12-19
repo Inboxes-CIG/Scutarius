@@ -1,0 +1,87 @@
+{% set c = edit_conn %}
+<label>Name (swanctl, Kleinbuchstaben)
+  <input name="name" value="{{ c.name if c else 'site-a-site' }}" maxlength="32" pattern="[a-z0-9][a-z0-9_-]{1,31}" required>
+</label>
+<label>Remote-Host (IP/Hostname)
+  <input name="remote_host" value="{{ c.remote_host if c else '' }}" maxlength="253" placeholder="198.51.100.10 oder vpn.remote.example" required>
+</label>
+<label>Lokale ID
+  <input name="local_id" value="{{ c.local_id if c else 'fw01' }}" maxlength="128">
+</label>
+<label>Remote-ID (leer = Remote-Host)
+  <input name="remote_id" value="{{ c.remote_id if c and c.remote_id != c.remote_host else '' }}" maxlength="128">
+</label>
+<label>Profil (überschreibt IKE-Version, Proposals, DPD, Start, MOBIKE)
+  <select name="profile_id" data-s2s-profile>
+    <option value="">Kein Profil (manuell)</option>
+    {% for prof in profiles_view %}
+      <option value="{{ prof.id }}"
+        data-version="{{ prof.version }}"
+        data-proposals="{{ prof.ike_value }}"
+        data-esp-proposals="{{ prof.esp_value }}"
+        data-dpd-delay="{{ prof.dpd_delay }}"
+        data-dpd-action="{{ prof.dpd_action }}"
+        data-start-action="{{ prof.start_action }}"
+        data-mobike="{{ 1 if prof.mobike else 0 }}"
+        {% if c and c.profile_id == prof.id %}selected{% endif %}>{{ prof.name }} (IKEv{{ prof.version }} · {{ prof.ike_name }} / {{ prof.esp_name }})</option>
+    {% endfor %}
+  </select>
+</label>
+<label>Authentifizierung
+  <select name="auth">
+    <option value="psk" {% if not c or c.auth == 'psk' %}selected{% endif %}>PSK</option>
+    <option value="pubkey" {% if c and c.auth == 'pubkey' %}selected{% endif %}>Zertifikate (PKI)</option>
+  </select>
+</label>
+<label>PSK für diese Verbindung (optional; leer = globaler PSK)
+  <input name="psk" type="password" value="" maxlength="128" autocomplete="new-password" placeholder="{{ 'gesetzt für diese Verbindung' if c and c.psk else 'leer = globaler PSK' }}">
+</label>
+<label>IKE-Version
+  <select name="version" data-s2s-field="version">
+    <option value="2" {% if not c or c.version == 2 %}selected{% endif %}>IKEv2</option>
+    <option value="1" {% if c and c.version == 1 %}selected{% endif %}>IKEv1</option>
+  </select>
+</label>
+<label>Lokales Zertifikat (PKI, nur pubkey; mit Schlüssel)
+  <select name="local_cert_id">
+    <option value="">- keines -</option>
+    {% for cert in pki_certs %}{% if cert.status == 'active' and cert.has_key %}<option value="{{ cert.id }}" {% if c and c.local_cert_id == cert.id %}selected{% endif %}>{{ cert.name }} ({{ cert.cn }})</option>{% endif %}{% endfor %}
+  </select>
+</label>
+<label>Remote-Zertifikat (PKI, optional)
+  <select name="remote_cert_id">
+    <option value="">- keines -</option>
+    {% for cert in pki_certs %}{% if cert.status == 'active' %}<option value="{{ cert.id }}" {% if c and c.remote_cert_id == cert.id %}selected{% endif %}>{{ cert.name }} ({{ cert.cn }})</option>{% endif %}{% endfor %}
+  </select>
+</label>
+<label>IKE-Proposals (leer = Standard)
+  <input name="proposals" value="{{ c.proposals if c else '' }}" maxlength="200" data-s2s-field="proposals">
+</label>
+<label>ESP-Proposals (leer = Standard)
+  <input name="esp_proposals" value="{{ c.esp_proposals if c else '' }}" maxlength="200" data-s2s-field="esp_proposals">
+</label>
+<label>Lokale Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0)
+  <input name="local_ts" value="{{ (c.local_ts or [])|join(', ') if c else '' }}" placeholder="192.168.56.0/24">
+</label>
+<label>Remote-Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0)
+  <input name="remote_ts" value="{{ (c.remote_ts or [])|join(', ') if c else '' }}" placeholder="192.168.77.0/24">
+</label>
+<label>DPD-Verzögerung (z. B. 30s)
+  <input name="dpd_delay" value="{{ c.dpd_delay if c else '30s' }}" maxlength="8" data-s2s-field="dpd_delay">
+</label>
+<label>DPD-Aktion
+  <select name="dpd_action" data-s2s-field="dpd_action">
+    {% for a in ('restart','clear','trap') %}<option value="{{ a }}" {% if (c and c.dpd_action == a) or (not c and a == 'restart') %}selected{% endif %}>{{ a }}</option>{% endfor %}
+  </select>
+</label>
+<label>Start-Aktion
+  <select name="start_action" data-s2s-field="start_action">
+    {% for a in ('trap','none','start') %}<option value="{{ a }}" {% if (c and c.start_action == a) or (not c and a == 'trap') %}selected{% endif %}>{{ a }}</option>{% endfor %}
+  </select>
+</label>
+<label class="check"><input type="checkbox" name="mobike" data-s2s-field="mobike" {% if not c or c.mobike %}checked{% endif %}> MOBIKE (nur IKEv2)</label>
+<label class="check"><input type="checkbox" name="enabled" {% if not c or c.enabled %}checked{% endif %}> Verbindung aktiv</label>
+<div class="span2 right">
+  {% if c %}<a class="btn" href="/ipsec">Abbrechen</a>{% endif %}
+  <button class="btn primary" type="submit">{{ 'Verbindung speichern' if c else 'Verbindung anlegen' }}</button>
+</div>

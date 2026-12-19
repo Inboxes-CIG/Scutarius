@@ -1,0 +1,210 @@
+"""Phase 23 unit tests: Scutarius branding, technical rename and unified add panels."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+repo = Path(__file__).resolve().parent.parent
+legacy = "fw" + "dash"
+failures: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    if cond:
+        print(f"OK   {name}")
+    else:
+        print(f"FAIL {name} {detail}")
+        failures.append(name)
+
+
+# ------------------------------------------------------------------- branding
+sys.path.insert(0, str(repo / "webgui" / "app"))
+import config  # noqa: E402
+
+check("Produktname Scutarius", config.PRODUCT_NAME == "Scutarius")
+check("Hersteller Inboxes", config.PRODUCT_VENDOR == "Inboxes")
+check("Versionsplatzhalter 0.0.1_dev", config.PRODUCT_VERSION == "0.0.1_dev")
+check("Technischer State-Pfad /etc/scutarius", config.STATE_DIR.as_posix() == "/etc/scutarius")
+check("Technischer Root-Helfer scutarius-root", config.ROOT_HELPER == "/usr/local/sbin/scutarius-root")
+check("Dienstname im Service-Modell", "scutarius" in config.SERVICES)
+
+base = (repo / "webgui" / "app" / "templates" / "base.html").read_text(encoding="utf-8")
+login = (repo / "webgui" / "app" / "templates" / "login.html").read_text(encoding="utf-8")
+main_py = (repo / "webgui" / "app" / "main.py").read_text(encoding="utf-8")
+check(
+    "Sidebar: Logo S, Hostname, Scutarius by Inboxes, Version",
+    '<div class="brand-mark">S</div>' in base
+    and '<div class="brand-name">{{ cfg.site_name }}</div>' in base
+    and "{{ product_name }} by {{ product_vendor }}" in base
+    and '<div class="brand-version">{{ product_version }}</div>' in base,
+)
+check(
+    "Sidebar: alte Tagline und Phasen-Footer entfernt",
+    "Router · Firewall · VPN" not in base
+    and "Phase 13" not in base
+    and "WebGUI nur im LAN/VPN erreichbar" in base,
+)
+check(
+    "Login: Logo S, Produktzeile und Version",
+    '<div class="brand-mark big">S</div>' in login
+    and "{{ product_name }} by {{ product_vendor }} · {{ product_version }}" in login
+    and "Firewall · VPN · IDS/IPS" not in login,
+)
+check(
+    "Main stellt Produkt-Konstanten allen Templates bereit",
+    "product_name=appconfig.PRODUCT_NAME" in main_py
+    and "product_vendor=appconfig.PRODUCT_VENDOR" in main_py
+    and "product_version=appconfig.PRODUCT_VERSION" in main_py,
+)
+
+# ---------------------------------------------------------- technical rename
+check(
+    "Root-Helfer umbenannt",
+    all((repo / "provision" / "helper" / f"scutarius-{n}").is_file() for n in ("root", "serve", "vpn-auth", "ctl", "netrollback")),
+)
+check(
+    "Systemd- und Konfigurationsdateien umbenannt",
+    (repo / "provision" / "systemd" / "scutarius.service").is_file()
+    and (repo / "provision" / "fail2ban" / "scutarius.conf").is_file()
+    and (repo / "provision" / "logrotate" / "scutarius").is_file(),
+)
+check(
+    "Keine alten Dateinamen im Provisioning",
+    not any(legacy in p.name.lower() for p in (repo / "provision").rglob("*")),
+)
+scan_dirs = [repo / "webgui", repo / "provision", repo / "tests", repo / "scripts", repo / "docs"]
+scan_files = [repo / "README.md"]
+legacy_hits: list[str] = []
+for root in scan_dirs:
+    for p in root.rglob("*"):
+        if p.is_file() and p.suffix.lower() not in {".png", ".svg", ".gz", ".pyc", ".iso", ".deb"}:
+            scan_files.append(p)
+for p in scan_files:
+    if not p.exists() or "__pycache__" in p.parts:
+        continue
+    data = p.read_bytes()
+    if b"\x00" in data:
+        continue
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        continue
+    if legacy in text.lower():
+        legacy_hits.append(str(p.relative_to(repo)))
+check("Keine alten Branding-Namen mehr im Quellbaum", not legacy_hits, ", ".join(legacy_hits[:5]))
+check(
+    "Session-Cookie umbenannt",
+    'scutarius_session' in main_py and 'scutarius_session' in (repo / "tests" / "app_smoke.py").read_text(encoding="utf-8"),
+)
+
+# --------------------------------------------------------- unified add panels
+templates = {p.name: p.read_text(encoding="utf-8") for p in (repo / "webgui" / "app" / "templates").glob("*.html")}
+all_html = "\n".join(templates.values())
+check("Keine modalen Dialoge mehr in Templates", "<dialog" not in all_html)
+blocks_by_file: dict[str, list[str]] = {}
+good_edit_attrs = re.compile(r"\{% if edit_[a-z_]+ %\}open\{% endif %\}")
+bad_open: list[str] = []
+bad_condition: list[str] = []
+bad_summary: list[str] = []
+bad_form: list[str] = []
+total_blocks = 0
+for name, text in templates.items():
+    blocks = re.findall(r'<details class="add-rule"([^>]*)>(.*?)</details>', text, re.S)
+    if blocks:
+        blocks_by_file[name] = [body for _attrs, body in blocks]
+    for attrs, body in blocks:
+        total_blocks += 1
+        stripped = attrs.strip()
+        if "open" in attrs and not good_edit_attrs.fullmatch(stripped):
+            bad_open.append(name)
+        if "not " in attrs:
+            bad_condition.append(name)
+        if '<summary class="btn primary">+ Hinzufügen</summary>' not in body:
+            bad_summary.append(name)
+        if "<form" not in body:
+            bad_form.append(name)
+check("Alle Add-Panels standardmäßig geschlossen", not bad_open and not bad_condition, str(bad_open + bad_condition))
+check("Alle Add-Panels haben einheitlichen Button + Hinzufügen", not bad_summary, str(bad_summary))
+check("Alle Add-Panels enthalten ein Formular", not bad_form, str(bad_form))
+check("Add-Panel-Anzahl plausibel", total_blocks >= 45, str(total_blocks))
+
+expected_markers = {
+    "ddns_panel.html": ["/ddns/add"],
+    "diagnose.html": ["'/diagnose/netwatch/add'"],
+    "dns_server_panel.html": ["/interfaces/dns-static/add"],
+    "dnsfilter_panel.html": ["/dnsfilter/custom/add", "/dnsfilter/source/add"],
+    "firewall.html": [
+        "/firewall/chain/add", "/firewall/filter/add",
+        "/firewall/nat/srcnat/add", "/firewall/nat/dstnat/add", "/firewall/lists/add",
+    ],
+    "ids.html": ["/ids/rules/add"],
+    "interfaces.html": [
+        "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add", "/interfaces/dhcp-static/add",
+    ],
+    "ipsec.html": ["/ipsec/s2s/add", "/ipsec/proposals/add", "/ipsec/profiles/add"],
+    "multiwan.html": ["'/multiwan/provider/add'"],
+    "openconnect.html": [
+        "/openconnect/users", "/openconnect/groups/add", "/openconnect/groups/filter/add",
+        "/openconnect/ldap/users/add", "/openconnect/radius/users/add", "/openconnect/totp/add",
+    ],
+    "qos.html": ["/qos/interface/add", "/qos/class/add"],
+    "routing.html": [
+        "/routing/bgp/neighbor/add", "/routing/bgp/network/add", "/routing/bgp/redistribute/add",
+        "/routing/ospf/network/add", "/routing/ospf/redistribute/add",
+        "/routing/ospf6/interface/add", "/routing/ospf6/redistribute/add",
+        "/routing/static/add", "/routing/kernel/add", "/routing/prefix-list/add",
+        "/routing/community-list/add", "/routing/route-map/add", "/routing/route-map/seq/add",
+        "'/routing/policy/add'",
+    ],
+    "scripts.html": ["/scripts/script/add", "/scripts/job/add"],
+    "system.html": [
+        "/system/users/add", "/system/certificates/generate", "/system/certificates/import",
+        "/system/pki/ca", "/system/pki/issue",
+    ],
+    "wireguard.html": ["/wireguard/interface/add", "/wireguard/add"],
+}
+missing: list[str] = []
+for name, markers in expected_markers.items():
+    blocks = blocks_by_file.get(name, [])
+    for marker in markers:
+        if not any(marker in body for body in blocks):
+            missing.append(f"{name}:{marker}")
+check("Alle Anlegeformulare liegen in geschlossenen Add-Panels", not missing, ", ".join(missing[:6]))
+check(
+    "DNS-Filter hat zwei Custom-Add-Panels (Block + Allow)",
+    sum(1 for body in blocks_by_file.get("dnsfilter_panel.html", []) if "/dnsfilter/custom/add" in body) == 2,
+)
+
+interfaces_html = templates["interfaces.html"]
+check(
+    "Interfaces: einheitliches Add-Panel mit Typauswahl statt Dialog",
+    '<details class="add-rule" id="add-iface-panel">' in interfaces_html
+    and '<summary class="btn primary">+ Hinzufügen</summary>' in interfaces_html
+    and "data-add-chooser" in interfaces_html
+    and interfaces_html.count("data-add-form=") >= 5,
+)
+system_html = templates["system.html"]
+check(
+    "Zertifikate: einheitliches Add-Panel mit Typauswahl statt Dialog",
+    '<details class="add-rule" id="add-cert-panel">' in system_html
+    and "data-cert-chooser" in system_html
+    and 'data-cert-open="selfsigned"' in system_html
+    and 'data-cert-open="own"' in system_html
+    and system_html.count("data-cert-form=") == 2,
+)
+app_js = (repo / "webgui" / "app" / "static" / "app.js").read_text(encoding="utf-8")
+check(
+    "app.js steuert beide Add-Panels",
+    'getElementById("add-iface-panel")' in app_js
+    and 'getElementById("add-cert-panel")' in app_js
+    and "add-iface-dialog" not in app_js
+    and "add-cert-dialog" not in app_js,
+)
+
+print()
+if failures:
+    print(f"FAILURES ({len(failures)}): " + "; ".join(failures))
+    raise SystemExit(1)
+print("All Phase 23 unit tests passed.")

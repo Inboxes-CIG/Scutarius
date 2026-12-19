@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block content %}
+{% for e in mw_errors %}<div class="flash err">Multi-WAN-State: {{ e }}</div>{% endfor %}
+{% if mw_status_error %}<div class="flash err">Multi-WAN-Status: {{ mw_status_error }}</div>{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Multi-WAN (Failover / Balance)</h2>
+    <span class="muted small">Policy-Routing je Provider (eigene Routing-Tabelle), Connmark-Sticky, NAT je Ausgang</span>
+  </div>
+  <dl class="kv">
+    <dt>Modus</dt>
+    <dd><code>{{ mw_state.mode }}</code>
+      <span class="muted small">
+        {% if mw_state.mode == 'balance' %}gesunde Provider werden gewichtet per Zufall ausgewählt (nft <code>meta random</code>){% else %}höchste Priorität (kleinste Zahl) mit gesundem Provider gewinnt{% endif %}
+      </span>
+    </dd>
+    <dt>Provider</dt><dd>{{ mw_state.providers|length }} konfiguriert (max. 8)</dd>
+    <dt>Timer</dt>
+    <dd>
+      {% if mw_services %}<span class="badge {{ 'ok' if mw_services.get('timer') == 'active' else 'warn' }}">{{ mw_services.get('timer', '?') }}</span>
+      <span class="muted small">· Dienst {{ mw_services.get('service', '?') }}</span>{% else %}-{% endif %}
+    </dd>
+    <dt>Letzter Lauf</dt>
+    <dd>{% if mw_runtime.get('last_run') %}{{ mw_runtime.get('last_run')|ts }}{% else %}<span class="muted">noch nicht geprüft</span>{% endif %}</dd>
+  </dl>
+  <form method="post" action="/multiwan/settings" class="form-grid" data-confirm="Multi-WAN-Modus speichern und Policy-Routing neu anwenden?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Modus
+      <select name="mode">
+        <option value="failover" {% if mw_state.mode == 'failover' %}selected{% endif %}>Failover (Priorität)</option>
+        <option value="balance" {% if mw_state.mode == 'balance' %}selected{% endif %}>Balance (gewichtet, Zufall)</option>
+      </select>
+    </label>
+    <div class="right"><button class="btn primary" type="submit">Modus speichern &amp; anwenden</button></div>
+  </form>
+  <form method="post" action="/multiwan/check" class="inline" data-confirm="Alle aktivierten Provider jetzt prüfen?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn" type="submit">Jetzt prüfen</button>
+  </form>
+  <span class="muted small">Der Timer <code>scutarius-multiwan.timer</code> prüft alle 10 s (Intervall je Provider) und wendet bei
+  Statuswechseln das Policy-Routing neu an. Firewall (Ausgang je WAN, Masquerade je WAN) wird aus den Interface-Zonen erzeugt.</span>
+</section>
+
+<section class="card">
+  <h2>Provider</h2>
+  {% if mw_state.providers %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Name</th><th>Interface</th><th>Priorität</th><th>Gewicht</th><th>Gateway</th><th>Probe</th><th>Status</th><th>Latenz</th><th>Letzte Prüfung</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for p in mw_state.providers %}
+      {% set rt = mw_runtime.get('providers', {}).get(p.id, {}) %}
+      <tr>
+        <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code>{% if p.description %}<br><span class="muted small">{{ p.description }}</span>{% endif %}</td>
+        <td><code>{{ p.iface }}</code></td>
+        <td>{{ p.priority }}</td>
+        <td>{{ p.weight }}</td>
+        <td><code>{{ p.gateway or 'auto (DHCP/Route)' }}</code></td>
+        <td><code>{{ p.probe_type }}{% if p.probe_type == 'tcp' %}:{{ p.probe_port }}{% endif %}</code>
+          {% if p.probe_host %}<br><span class="muted small">{{ p.probe_host }}</span>{% endif %}
+          <br><span class="muted small">alle {{ p.probe_interval_s }} s / {{ p.probe_timeout_ms }} ms</span></td>
+        <td>
+          {% if rt.get('status') == 'up' %}<span class="badge ok">UP</span>
+          {% elif rt.get('status') == 'down' %}<span class="badge bad">DOWN</span>
+          {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+          {% if rt.get('last_error') %}<br><span class="muted small">{{ (rt.get('last_error') or '')[:80] }}</span>{% endif %}
+        </td>
+        <td>{% if rt.get('latency_ms') is not none and rt.get('latency_ms') is defined %}{{ rt.get('latency_ms') }} ms{% else %}-{% endif %}</td>
+        <td class="small">{% if rt.get('last_check') %}{{ rt.get('last_check')|ts }}{% else %}-{% endif %}</td>
+        <td><span class="badge {{ 'ok' if p.enabled else 'bad' }}">{{ 'ja' if p.enabled else 'nein' }}</span></td>
+        <td class="right nowrap">
+          <a class="btn tiny" href="/multiwan?edit_provider={{ p.id|urlencode }}#edit-provider">Bearbeiten</a>
+          <form method="post" action="/multiwan/provider/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ p.id }}">
+            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if p.enabled else 'Aktivieren' }}</button>
+          </form>
+          <form method="post" action="/multiwan/provider/delete" class="inline" data-confirm="Provider {{ p.name }} wirklich löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ p.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Provider konfiguriert. Ohne Provider bleibt das bisherige Ein-WAN-Verhalten unverändert.</p>
+  {% endif %}
+</section>
+
+<section class="card" id="edit-provider">
+  <details class="add-rule" {% if edit_provider %}open{% endif %}>
+    <summary class="btn primary">+ Hinzufügen</summary>
+    {% if edit_provider %}<h2>Provider bearbeiten: {{ edit_provider.name }}</h2>{% endif %}
+  <form method="post" action="{{ '/multiwan/provider/update' if edit_provider else '/multiwan/provider/add' }}" class="form-grid" data-confirm="Provider speichern und Multi-WAN anwenden?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if edit_provider %}<input type="hidden" name="id" value="{{ edit_provider.id }}">{% endif %}
+    <label>Name
+      <input name="name" value="{{ edit_provider.name if edit_provider else '' }}" maxlength="64" placeholder="z. B. WAN1 Glasfaser" required>
+    </label>
+    <label>Interface (WAN)
+      <select name="iface" required>
+        {% for iface in interfaces %}<option value="{{ iface }}" {% if edit_provider and edit_provider.iface == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Priorität (1 = primär, kleiner = höher)
+      <input name="priority" type="number" min="1" max="100" value="{{ edit_provider.priority if edit_provider else (mw_state.providers|length + 1) }}" required>
+    </label>
+    <label>Gewicht (nur Balance, 1–10)
+      <input name="weight" type="number" min="1" max="10" value="{{ edit_provider.weight if edit_provider else 1 }}" required>
+    </label>
+    <label>Gateway (IPv4, optional = automatisch aus Route/DHCP)
+      <input name="gateway" value="{{ edit_provider.gateway if edit_provider else '' }}" maxlength="45" placeholder="z. B. 203.0.113.1">
+    </label>
+    <label>Probe-Typ
+      <select name="probe_type">
+        {% for t in probe_types %}
+          <option value="{{ t }}" {% if edit_provider and edit_provider.probe_type == t %}selected{% endif %}>
+            {% if t == 'ping' %}Ping (ICMP){% elif t == 'tcp' %}TCP-Connect{% else %}Nur Linkstatus{% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Probe-Host (leer = Gateway, sonst 1.1.1.1)
+      <input name="probe_host" value="{{ edit_provider.probe_host if edit_provider else '' }}" maxlength="253" placeholder="z. B. 1.1.1.1">
+    </label>
+    <label>Probe-Port (nur TCP)
+      <input name="probe_port" type="number" min="1" max="65535" value="{{ edit_provider.probe_port if edit_provider else 53 }}">
+    </label>
+    <label>Intervall Sekunden (10–3600)
+      <input name="probe_interval_s" type="number" min="10" max="3600" value="{{ edit_provider.probe_interval_s if edit_provider else 30 }}" required>
+    </label>
+    <label>Timeout Millisekunden (100–5000)
+      <input name="probe_timeout_ms" type="number" min="100" max="5000" value="{{ edit_provider.probe_timeout_ms if edit_provider else 1000 }}" required>
+    </label>
+    <label class="check"><input type="checkbox" name="enabled" {% if not edit_provider or edit_provider.enabled %}checked{% endif %}> Provider aktiv</label>
+    <div class="span2 right">
+      {% if edit_provider %}<a class="btn" href="/multiwan">Abbrechen</a>{% endif %}
+      <button class="btn primary" type="submit">{{ 'Provider speichern' if edit_provider else 'Provider anlegen' }}</button>
+    </div>
+  </form>
+  </details>
+</section>
+{% endblock %}

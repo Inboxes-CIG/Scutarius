@@ -1,0 +1,377 @@
+{% extends "base.html" %}
+{% block actions %}
+<form method="post" action="/ids/update" data-confirm="Suricata-Regeln jetzt aktualisieren? Das kann einige Minuten dauern.">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn primary" type="submit">Regeln aktualisieren</button>
+</form>
+{% endblock %}
+{% block content %}
+{% for e in sur_errors %}<div class="flash err">Suricata-State: {{ e }}</div>{% endfor %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>IDS/IPS-Status</h2>
+    {% if status %}
+      <dl class="kv">
+        <dt>Dienst</dt>
+        <dd><span class="badge {{ 'ok' if status.services.suricata == 'active' else 'bad' }}">{{ status.services.suricata }}</span></dd>
+        <dt>Betriebsmodus</dt>
+        <dd>
+          {% if sur_cfg.mode == 'ips' %}<span class="badge ok">IPS — Inline (NFQUEUE 0)</span>
+          {% else %}<span class="badge warn">IDS — AF_PACKET (alert-only)</span>{% endif %}
+        </dd>
+        <dt>IDS-Interface</dt><dd><code>{{ sur_cfg.ids_interface }}</code> <span class="muted small">(nur im IDS-Modus relevant)</span></dd>
+        <dt>Basisregeln</dt><dd>{{ status.suricata.rules }} <span class="muted small">(ET Open / suricata.rules)</span></dd>
+        <dt>Custom-Regeln</dt>
+        <dd>{{ sur_cfg.rules|length }} gesamt, {{ status.suricata.custom_enabled if status.suricata.custom_enabled is defined else sur_cfg.rules|selectattr('enabled')|list|length }} aktiv</dd>
+        <dt>Deaktivierte SIDs</dt>
+        <dd>{{ sur_cfg.disabled_sids|length }} <span class="muted small">(Basissatz, <code>/etc/suricata/disable.conf</code>)</span></dd>
+        <dt>Regelstand</dt><dd>{{ status.suricata.rules_mtime|ts }}</dd>
+        <dt>Version</dt><dd class="small">{{ status.suricata.version }}</dd>
+      </dl>
+    {% else %}
+      <p class="muted">Status nicht verfügbar.</p>
+    {% endif %}
+    <p class="muted small">
+      {% if sur_cfg.mode == 'ips' %}
+        Der gesamte weitergeleitete Traffic läuft über NFQUEUE 0 durch Suricata. Regeln mit <code>drop</code>/<code>reject</code>
+        blockieren Pakete inline; bei Ausfall greift der nftables-Bypass.
+      {% else %}
+        Suricata analysiert den Traffic auf <code>{{ sur_cfg.ids_interface }}</code> per AF_PACKET und erzeugt nur Alerts.
+        Es gibt keine NFQUEUE-Regel; <code>drop</code>/<code>reject</code>-Regeln blockieren im IDS-Modus nicht.
+      {% endif %}
+      Alerts stehen in <code>/var/log/suricata/eve.json</code> und im Logs-Bereich.
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>Betriebsmodus &amp; Capture</h2>
+    <form method="post" action="/ids/mode" class="stack" data-confirm="Suricata-Modus wechseln? Der Dienst wird neu gestartet (ca. 10–15 s Regel-Ladezeit).">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Modus
+        <select name="mode">
+          <option value="ips" {% if sur_cfg.mode == 'ips' %}selected{% endif %}>IPS — Inline (NFQUEUE 0; drop/reject blockieren)</option>
+          <option value="ids" {% if sur_cfg.mode == 'ids' %}selected{% endif %}>IDS — AF_PACKET (nur Alerts, kein Blockieren)</option>
+        </select>
+      </label>
+      <label>IDS-Capture-Interface (nur im Modus IDS)
+        <select name="ids_interface">
+          {% for iface in interfaces %}
+            <option value="{{ iface }}" {% if sur_cfg.ids_interface == iface %}selected{% endif %}>{{ iface }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn primary" type="submit">Modus speichern und anwenden</button>
+      <p class="muted small">
+        <strong>IPS:</strong> nftables-Chain <code>ips</code> (Hook forward, Priorität -10) stellt weitergeleitete Pakete in NFQUEUE 0;
+        Suricata entscheidet inline, die Firewall-Policy bleibt zusätzlich aktiv.<br>
+        <strong>IDS:</strong> keine NFQUEUE-Chain; Suricata sniffed <code>--af-packet=&lt;interface&gt;</code> und loggt nur.
+        Umschalten wird mit Datei-Rollback und Firewall-Neuanwendung abgesichert.
+      </p>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Custom-Regeln ({{ sur_cfg.rules|length }})</h2>
+  <p class="muted small">
+    Eigene Suricata-Regeln im lokalen SID-Bereich <code>1000000–1999999</code>. Felder werden zu
+    <code>action proto src sport direction dst dport (msg:"…"; options sid:…; rev:…;)</code> gerendert.
+    Jede Änderung wird mit <code>suricata -T -c suricata.yaml -S &lt;Kandidat&gt;</code> geprüft, auf SID-Kollisionen
+    mit dem Basissatz geprüft und nach <code>/etc/suricata/rules/scutarius-custom.rules</code> geschrieben; der Dienst
+    wird neu gestartet und wartet auf <code>Engine started.</code> Die Basissatz-Regeln werden weiterhin über
+    <strong>Regeln aktualisieren</strong> (<code>suricata-update</code>) gepflegt.
+  </p>
+  {% if sur_cfg.rules %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>SID</th><th>Aktion</th><th>Proto</th><th>Quelle → Ziel</th><th>Meldung</th><th>Optionen</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for r in sur_cfg.rules %}
+      <tr>
+        <td><code>{{ r.sid }}</code> <span class="muted small">rev {{ r.rev }}</span></td>
+        <td><span class="badge {{ 'bad' if r.action in ('drop','reject') else ('warn' if r.action == 'pass' else 'ok') }}">{{ r.action }}</span></td>
+        <td><code>{{ r.proto }}</code></td>
+        <td class="small"><code>{{ r.src }}:{{ r.sport }} {{ r.direction }} {{ r.dst }}:{{ r.dport }}</code></td>
+        <td>{{ r.msg }}</td>
+        <td class="small"><code>{{ r.options or '-' }}</code></td>
+        <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
+        <td class="right nowrap">
+          <a class="btn tiny" href="/ids?edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
+          <form method="post" action="/ids/rules/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ r.id }}">
+            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
+          </form>
+          <form method="post" action="/ids/rules/delete" class="inline" data-confirm="Custom-Regel SID {{ r.sid }} ({{ r.msg }}) wirklich löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ r.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Custom-Regeln angelegt.</p>
+  {% endif %}
+
+  {% if edit_rule %}
+  <section class="card edit-card" id="edit-rule">
+    <h2>Custom-Regel SID {{ edit_rule.sid }} bearbeiten</h2>
+    <form method="post" action="/ids/rules/update" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_rule.id }}">
+      <label>Aktion
+        <select name="action">
+          {% for a in ['alert', 'drop', 'reject', 'pass'] %}
+            <option value="{{ a }}" {% if edit_rule.action == a %}selected{% endif %}>{{ a }}{% if a == 'drop' or a == 'reject' %} (blockiert nur im IPS-Modus){% elif a == 'pass' %}{% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Protokoll
+        <select name="proto">
+          {% for p in protos %}<option value="{{ p }}" {% if edit_rule.proto == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Quelle (any, CIDR, $HOME_NET, $EXTERNAL_NET)
+        <input name="src" value="{{ edit_rule.src }}" placeholder="any" required>
+      </label>
+      <label>Quellport (any, Port oder a-b)
+        <input name="sport" value="{{ edit_rule.sport }}" placeholder="any" required>
+      </label>
+      <label>Richtung
+        <select name="direction">
+          <option value="->" {% if edit_rule.direction == '->' %}selected{% endif %}>-&gt; (gerichtet)</option>
+          <option value="<>" {% if edit_rule.direction == '<>' %}selected{% endif %}>&lt;-&gt; (bidirektional)</option>
+        </select>
+      </label>
+      <label>Ziel (any, CIDR, $HOME_NET, $EXTERNAL_NET)
+        <input name="dst" value="{{ edit_rule.dst }}" placeholder="any" required>
+      </label>
+      <label>Zielport (any, Port oder a-b)
+        <input name="dport" value="{{ edit_rule.dport }}" placeholder="any" required>
+      </label>
+      <label>Meldung (msg, max. 160; keine " ; \)
+        <input name="msg" value="{{ edit_rule.msg }}" maxlength="160" required>
+      </label>
+      <label>SID (1000000–1999999)
+        <input name="sid" type="number" min="1000000" max="1999999" value="{{ edit_rule.sid }}" required>
+      </label>
+      <label>Revision (1–65535)
+        <input name="rev" type="number" min="1" max="65535" value="{{ edit_rule.rev }}" required>
+      </label>
+      <label class="span2">Signatur-Optionen (ohne msg/sid/rev; mit Semikolon getrennt)
+        <textarea name="options" rows="2" placeholder='z. B. content:"GET"; http.uri; nocase;'>{{ edit_rule.options }}</textarea>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" {% if edit_rule.enabled %}checked{% endif %}> Regel aktiv</label>
+      <div class="span2">
+        <p class="muted small">Gerenderte Regel:</p>
+        <pre class="code">{{ edit_preview }}</pre>
+      </div>
+      <div class="span2 right">
+        <a class="btn" href="/ids">Abbrechen</a>
+        <button class="btn primary" type="submit">Regel speichern und anwenden</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <form method="post" action="/ids/rules/add" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Aktion
+        <select name="action">
+          <option value="alert">alert (melden)</option>
+          <option value="drop">drop (verwerfen; nur IPS)</option>
+          <option value="reject">reject (ablehnen; nur IPS)</option>
+          <option value="pass">pass (Whitelist)</option>
+        </select>
+      </label>
+      <label>Protokoll
+        <select name="proto">
+          {% for p in protos %}<option value="{{ p }}" {% if p == 'ip' %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Quelle (any, CIDR, $HOME_NET, $EXTERNAL_NET)
+        <input name="src" value="any" placeholder="any" required>
+      </label>
+      <label>Quellport (any, Port oder a-b)
+        <input name="sport" value="any" placeholder="any" required>
+      </label>
+      <label>Richtung
+        <select name="direction">
+          <option value="->" selected>-&gt; (gerichtet)</option>
+          <option value="<>">&lt;-&gt; (bidirektional)</option>
+        </select>
+      </label>
+      <label>Ziel (any, CIDR, $HOME_NET, $EXTERNAL_NET)
+        <input name="dst" value="any" placeholder="any" required>
+      </label>
+      <label>Zielport (any, Port oder a-b)
+        <input name="dport" value="any" placeholder="any" required>
+      </label>
+      <label>Meldung (msg, max. 160; keine " ; \)
+        <input name="msg" maxlength="160" placeholder="z. B. SCUTARIUS TEST ALERT" required>
+      </label>
+      <label>SID (1000000–1999999, lokal)
+        <input name="sid" type="number" min="1000000" max="1999999" value="{{ suggested_sid }}" required>
+      </label>
+      <label>Revision (1–65535)
+        <input name="rev" type="number" min="1" max="65535" value="1" required>
+      </label>
+      <label class="span2">Signatur-Optionen (optional; ohne msg/sid/rev, z. B. <code>content:"TEST"; nocase;</code>)
+        <textarea name="options" rows="2" placeholder='content:"SCUTARIUS-TEST"; nocase;'></textarea>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" checked> Regel aktiv</label>
+      <div class="span2 right"><button class="btn primary" type="submit">Regel anlegen und anwenden</button></div>
+    </form>
+  </details>
+</section>
+
+<section class="card" id="sid-disable">
+  <h2>SID-Deaktivierung (Basissatz)</h2>
+  <p class="muted small">
+    Deaktiviert einzelne Regeln des Basissatzes (<code>/var/lib/suricata/rules/suricata.rules</code>) über
+    <code>/etc/suricata/disable.conf</code> (<code>suricata-update</code>). Anwenden erzeugt den Basissatz offline aus dem
+    <code>suricata-update</code>-Cache neu (deaktivierte Regeln werden auskommentiert) und startet Suricata neu
+    (ca. 15–20 s). Der Button <strong>Regeln aktualisieren</strong> respektiert <code>disable.conf</code> weiterhin.
+    Custom-Regeln werden stattdessen über deren Aktiv-Schalter gesteuert.
+  </p>
+
+  {% if disabled_view %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>SID</th><th>Regel</th><th>Notiz</th><th>Angelegt</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for e in disabled_view %}
+      <tr>
+        <td><code>{{ e.sid }}</code></td>
+        <td>
+          {% if e.rule %}
+            <span class="badge {{ 'bad' if e.rule.action in ('drop','reject') else 'ok' }}">{{ e.rule.action }}</span>
+            {{ e.rule.msg or '(ohne Meldung)' }}
+          {% else %}
+            <span class="badge warn">nicht im Basissatz gefunden</span>
+          {% endif %}
+        </td>
+        <td>{{ e.note or '-' }}</td>
+        <td>{% if e.created_at %}{{ e.created_at|ts }}{% else %}-{% endif %}</td>
+        <td>
+          {% if not e.found %}<span class="badge warn">fehlt</span>
+          {% elif e.currently_active %}<span class="badge bad">noch aktiv?</span>
+          {% else %}<span class="badge">deaktiviert</span>{% endif %}
+        </td>
+        <td class="right">
+          <form method="post" action="/ids/sids/enable" class="inline" data-confirm="SID {{ e.sid }} wieder aktivieren und Regelwerk neu laden (ca. 15–20 s)?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="sid" value="{{ e.sid }}">
+            <button class="btn tiny" type="submit">Aktivieren</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Keine SIDs deaktiviert.</p>
+  {% endif %}
+
+  <h3>SID deaktivieren</h3>
+  <form method="post" action="/ids/sids/disable" class="form-grid" data-confirm="SID deaktivieren und Regelwerk neu laden (ca. 15–20 s)?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>SID (Basissatz, z. B. 2260000)
+      <input name="sid" type="number" min="1" max="4294967295" placeholder="z. B. 2260000" required>
+    </label>
+    <label>Notiz (optional, max. 160 Zeichen)
+      <input name="note" maxlength="160" placeholder="z. B. zu viele False Positives">
+    </label>
+    <div class="span2 right"><button class="btn primary" type="submit">SID deaktivieren</button></div>
+  </form>
+
+  <h3>Basissatz durchsuchen</h3>
+  <form method="get" action="/ids#sid-disable" class="inline-row">
+    <label class="check">SID oder Text in der Signatur
+      <input name="sid_q" value="{{ sid_q }}" placeholder="z. B. 2260000 oder Applayer Mismatch" style="min-width: 280px;">
+    </label>
+    <button class="btn" type="submit">Suchen</button>
+    {% if sid_q %}<a class="btn" href="/ids#sid-disable">Zurücksetzen</a>{% endif %}
+  </form>
+  {% if sid_search_error %}<div class="flash err">Basissatz-Suche: {{ sid_search_error }}</div>{% endif %}
+  {% if sid_q %}
+    <p class="muted small" style="margin-top: 8px;">{{ sid_results|length }} Treffer (max. 50) für <code>{{ sid_q }}</code> in {{ '/var/lib/suricata/rules/suricata.rules' }}.</p>
+    {% if sid_results %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>SID</th><th>Aktion</th><th>Status</th><th>Meldung</th><th class="right">Aktion</th></tr></thead>
+      <tbody>
+      {% for r in sid_results %}
+        <tr>
+          <td><code>{{ r.sid }}</code></td>
+          <td><span class="badge {{ 'bad' if r.action in ('drop','reject') else 'ok' }}">{{ r.action }}</span></td>
+          <td>
+            {% if r.managed_disabled %}<span class="badge">deaktiviert (scutarius)</span>
+            {% elif r.active %}<span class="badge ok">aktiv</span>
+            {% else %}<span class="badge warn">aus (Quelle)</span>{% endif %}
+          </td>
+          <td>{{ r.msg or '(ohne Meldung)' }}</td>
+          <td class="right">
+            {% if r.managed_disabled %}
+            <form method="post" action="/ids/sids/enable" class="inline" data-confirm="SID {{ r.sid }} wieder aktivieren und Regelwerk neu laden (ca. 15–20 s)?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="sid" value="{{ r.sid }}">
+              <button class="btn tiny" type="submit">Aktivieren</button>
+            </form>
+            {% elif r.active %}
+            <form method="post" action="/ids/sids/disable" class="inline" data-confirm="SID {{ r.sid }} deaktivieren und Regelwerk neu laden (ca. 15–20 s)?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="sid" value="{{ r.sid }}">
+              <button class="btn tiny danger" type="submit">Deaktivieren</button>
+            </form>
+            {% else %}
+            <span class="muted small">-</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">Keine Regeln gefunden.</p>
+    {% endif %}
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Letzte Alerts</h2>
+  {% if alerts_error %}<div class="flash err">{{ alerts_error }}</div>{% endif %}
+  {% if alerts %}
+  <div class="table-scroll">
+  <table class="table alerts">
+    <thead><tr><th>Zeit</th><th>Schwere</th><th>Signatur</th><th>Aktion</th><th>Quelle</th><th>Ziel</th><th>Proto</th><th>Interface</th></tr></thead>
+    <tbody>
+    {% for a in alerts %}
+      <tr>
+        <td class="nowrap small">{{ a.time }}</td>
+        <td><span class="badge sev{{ a.severity }}">S{{ a.severity }}</span></td>
+        <td>{{ a.signature }}</td>
+        <td><span class="badge {{ 'bad' if a.action == 'blocked' else 'ok' }}">{{ a.action or '-' }}</span></td>
+        <td class="small"><code>{{ a.src }}</code></td>
+        <td class="small"><code>{{ a.dst }}</code></td>
+        <td class="small">{{ a.proto }}</td>
+        <td class="small"><code>{{ a.in_iface or '-' }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Keine Alerts in den letzten Logzeilen.</p>
+  {% endif %}
+</section>
+{% endblock %}

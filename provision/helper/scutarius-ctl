@@ -1,0 +1,51 @@
+#!/bin/bash
+# Console fallback for network changes: confirm or roll back a pending apply.
+# Usage: sudo scutarius-ctl net status|confirm <TOKEN>|rollback|plan
+set -euo pipefail
+
+PY=/opt/scutarius/venv/bin/python
+HELPER=/usr/local/sbin/scutarius-root
+
+if [[ $EUID -ne 0 ]]; then
+    echo "Bitte mit sudo ausfuehren: sudo scutarius-ctl $*" >&2
+    exit 1
+fi
+
+usage() {
+    cat <<EOF
+Usage: sudo scutarius-ctl net <command>
+
+  status            Zeigt Interfaces, Management-IP und offene Bestaetigung
+  confirm <TOKEN>   Bestaetigt eine ausstehende Netzwerk-Aenderung
+  rollback          Rollt eine ausstehende Aenderung sofort zurueck
+  plan              Zeigt Netplan, dnsmasq und Firewall der gewuenschten Konfiguration
+EOF
+}
+
+case "${1:-}" in
+    net)
+        case "${2:-status}" in
+            status)
+                "$HELPER" interfaces-status | "$PY" -m json.tool
+                ;;
+            confirm)
+                [[ -n "${3:-}" ]] || { echo "Token fehlt" >&2; exit 2; }
+                "$HELPER" interfaces-confirm "$3" | "$PY" -m json.tool
+                ;;
+            rollback)
+                "$HELPER" interfaces-rollback | "$PY" -m json.tool
+                ;;
+            plan)
+                "$HELPER" interfaces-plan | "$PY" -m json.tool
+                ;;
+            *)
+                usage
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        usage
+        exit 2
+        ;;
+esac

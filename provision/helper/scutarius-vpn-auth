@@ -1,0 +1,838 @@
+#!/usr/bin/python3
+"""scutarius OpenConnect PAM helper.
+
+Called by pam_exec (see /etc/pam.d/ocserv) with PAM_USER in the environment
+and the password on stdin. It authenticates:
+
+  * local VPN users from /etc/ocserv/ocpasswd (bcrypt/crypt hash), or
+  * RADIUS users (RFC 2865 Access-Request, User-Password/PAP), or
+  * LDAP / Active Directory users using python3-ldap3 (fallback),
+
+determines the VPN group (explicit mapping, RADIUS Filter-Id/Class, LDAP
+groups or default group), enforces TOTP (RFC 6238, per group) when enabled
+(client sends password + 6-digit code) and keeps a minimal NSS "extrausers"
+stub account (primary group = vpn-<group>) so ocserv's PAM group lookup
+selects the right per-group configuration. It never logs passwords/secrets.
+"""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import ctypes.util
+import fcntl
+import grp
+import hashlib
+import hmac
+import json
+import os
+import pwd
+import re
+import socket
+import ssl
+import struct
+import sys
+import syslog
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+try:
+    import ldap3
+except ImportError:  # pragma: no cover - handled at runtime with a clear error
+    ldap3 = None
+
+AUTH_JSON = Path("/etc/ocserv/auth.json")
+EXTRAUSERS_DIR = Path("/var/lib/extrausers")
+EXTRAUSERS_PASSWD = EXTRAUSERS_DIR / "passwd"
+EXTRAUSERS_GROUP = EXTRAUSERS_DIR / "group"
+LOCK_FILE = Path("/run/scutarius-extrausers.lock")
+SYSTEM_PASSWD = Path("/etc/passwd")
+USERNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}")
+DYNAMIC_UID_START = 60000
+
+_libcrypt = None
+
+
+def log(level: int, message: str) -> None:
+    try:
+        syslog.syslog(level, message)
+    except Exception:  # pragma: no cover
+        pass
+
+
+def load_auth_config() -> dict | None:
+    try:
+        data = json.loads(AUTH_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log(syslog.LOG_ERR, f"auth.json nicht lesbar: {exc}")
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), dict):
+        log(syslog.LOG_ERR, "auth.json hat ein ungueltiges Format")
+        return None
+    return data
+
+
+def _crypt_lib():
+    global _libcrypt
+    if _libcrypt is None:
+        name = ctypes.util.find_library("crypt") or "libcrypt.so.1"
+        lib = ctypes.CDLL(name)
+        lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        lib.crypt.restype = ctypes.c_char_p
+        _libcrypt = lib
+    return _libcrypt
+
+
+def verify_crypt(password: str, stored: str) -> bool:
+    if not stored or stored.startswith("!"):
+        return False
+    try:
+        lib = _crypt_lib()
+        result = lib.crypt(password.encode("utf-8"), stored.encode("utf-8"))
+    except Exception:
+        return False
+    if not result:
+        return False
+    return hmac.compare_digest(result.decode("ascii", "ignore"), stored)
+
+
+def find_local_user(path_text: str, username: str) -> tuple[str, str] | None:
+    try:
+        lines = Path(path_text).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":", 2)
+        if len(parts) != 3 or parts[0] != username:
+            continue
+        return parts[1], parts[2]
+    return None
+
+
+def local_group_for(cfg: dict, group_field: str) -> str | None:
+    groups = cfg.get("groups") or {}
+    default_group = str(cfg.get("default_unix_group") or "")
+    field = (group_field or "").strip()
+    if not field or field == "*":
+        candidates = [default_group]
+    else:
+        candidates = [part.strip() for part in field.split(",") if part.strip()]
+    for candidate in candidates:
+        if candidate in groups:
+            return candidate
+    return None
+
+
+def system_usernames() -> set[str]:
+    names: set[str] = set()
+    try:
+        for line in SYSTEM_PASSWD.read_text(encoding="utf-8", errors="replace").splitlines():
+            name = line.split(":", 1)[0].strip()
+            if name:
+                names.add(name)
+    except OSError:
+        pass
+    return names
+
+
+def system_uids() -> set[int]:
+    uids: set[int] = set()
+    try:
+        for line in SYSTEM_PASSWD.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split(":")
+            if len(parts) >= 3 and parts[2].isdigit():
+                uids.add(int(parts[2]))
+    except OSError:
+        pass
+    return uids
+
+
+@contextmanager
+def extrausers_lock():
+    fd = os.open(str(LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o644)
+        try:
+            os.chown(tmp_name, 0, 0)
+        except PermissionError:
+            pass
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def ensure_extrauser(username: str, group_name: str, gid: int) -> bool:
+    """Create/update the extrausers NSS stub so getpwnam() returns the VPN group."""
+    if username in system_usernames():
+        log(syslog.LOG_WARNING, f"username '{username}' kollidiert mit /etc/passwd")
+        return False
+    try:
+        EXTRAUSERS_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(EXTRAUSERS_DIR, 0o755)
+    except OSError as exc:
+        log(syslog.LOG_ERR, f"extrausers-Verzeichnis nicht anlegbar: {exc}")
+        return False
+
+    with extrausers_lock():
+        try:
+            group_lines = (
+                EXTRAUSERS_GROUP.read_text(encoding="utf-8", errors="replace").splitlines()
+                if EXTRAUSERS_GROUP.exists()
+                else []
+            )
+            passwd_lines = (
+                EXTRAUSERS_PASSWD.read_text(encoding="utf-8", errors="replace").splitlines()
+                if EXTRAUSERS_PASSWD.exists()
+                else []
+            )
+        except OSError as exc:
+            log(syslog.LOG_ERR, f"extrausers nicht lesbar: {exc}")
+            return False
+
+        group_changed = False
+        found_group = False
+        for line in group_lines:
+            parts = line.split(":")
+            if len(parts) >= 3 and parts[0] == group_name and parts[2] == str(gid):
+                found_group = True
+                break
+        if not found_group:
+            group_lines = [
+                line
+                for line in group_lines
+                if not (line.split(":")[0] == group_name)
+            ]
+            group_lines.append(f"{group_name}:x:{gid}:")
+            group_changed = True
+
+        used_uids = system_uids()
+        new_lines: list[str] = []
+        found_user = False
+        for line in passwd_lines:
+            parts = line.split(":")
+            if len(parts) < 7:
+                continue
+            if parts[2].isdigit():
+                used_uids.add(int(parts[2]))
+            if parts[0] == username:
+                found_user = True
+                parts[3] = str(gid)
+                parts[4] = "scutarius-vpn"
+                parts[5] = "/nonexistent"
+                parts[6] = "/usr/sbin/nologin"
+                line = ":".join(parts[:7])
+            new_lines.append(line)
+        passwd_changed = False
+        if not found_user:
+            uid = DYNAMIC_UID_START
+            while uid in used_uids:
+                uid += 1
+            new_lines.append(f"{username}:x:{uid}:{gid}:scutarius-vpn:/nonexistent:/usr/sbin/nologin")
+            passwd_changed = True
+
+        # Detect whether the user line was actually modified.
+        if found_user:
+            old_line = next(
+                (
+                    line
+                    for line in (
+                        EXTRAUSERS_PASSWD.read_text(encoding="utf-8", errors="replace").splitlines()
+                        if EXTRAUSERS_PASSWD.exists()
+                        else []
+                    )
+                    if line.split(":", 1)[0] == username
+                ),
+                "",
+            )
+            new_line = next(
+                (line for line in new_lines if line.split(":", 1)[0] == username), ""
+            )
+            passwd_changed = old_line != new_line
+
+        try:
+            if group_changed:
+                _atomic_write(EXTRAUSERS_GROUP, "\n".join(group_lines) + "\n")
+            if passwd_changed:
+                _atomic_write(EXTRAUSERS_PASSWD, "\n".join(new_lines) + "\n")
+        except OSError as exc:
+            log(syslog.LOG_ERR, f"extrausers nicht schreibbar: {exc}")
+            return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# TOTP (RFC 6238: SHA1, 6 digits, 30 s) and password+code splitting
+# ---------------------------------------------------------------------------
+TOTP_STEP = 30
+TOTP_DIGITS = 6
+
+
+def _totp_raw_secret(secret: str) -> bytes:
+    text = re.sub(r"[\s-]+", "", str(secret or "")).upper().rstrip("=")
+    if len(text) < 16 or len(text) > 128 or not re.fullmatch(r"[A-Z2-7]+", text):
+        raise ValueError("ungueltiges TOTP-Secret")
+    padded = text + "=" * ((8 - len(text) % 8) % 8)
+    raw = base64.b32decode(padded, casefold=False)
+    if len(raw) < 10:
+        raise ValueError("TOTP-Secret zu kurz")
+    return raw
+
+
+def verify_totp(secret: str, code: str, now: float | None = None, window: int = 1) -> bool:
+    text = str(code or "").strip()
+    if not re.fullmatch(r"\d{6}", text):
+        return False
+    try:
+        raw = _totp_raw_secret(secret)
+    except Exception:  # noqa: BLE001
+        return False
+    stamp = time.time() if now is None else float(now)
+    counter = int(stamp // TOTP_STEP)
+    for delta in range(-int(window), int(window) + 1):
+        digest = hmac.new(
+            raw, struct.pack(">Q", max(0, counter + delta)), hashlib.sha1
+        ).digest()
+        offset = digest[-1] & 0x0F
+        value = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+        candidate = str(value % (10**TOTP_DIGITS)).zfill(TOTP_DIGITS)
+        if hmac.compare_digest(candidate, text):
+            return True
+    return False
+
+
+def split_totp_password(password: str, secret: str) -> tuple[str, bool]:
+    """Split trailing 6-digit TOTP code from password if it verifies.
+
+    Returns (password_without_code, verified). If the suffix is missing or
+    invalid the original password is returned unchanged.
+    """
+    if not secret or len(password) < 7 or not password[-6:].isdigit():
+        return password, False
+    base = password[:-6]
+    if not base:
+        return password, False
+    if verify_totp(secret, password[-6:]):
+        return base, True
+    return password, False
+
+
+# ---------------------------------------------------------------------------
+# RADIUS client (RFC 2865 Access-Request with User-Password/PAP)
+# ---------------------------------------------------------------------------
+RADIUS_ACCESS_REQUEST = 1
+RADIUS_ACCESS_ACCEPT = 2
+RADIUS_ACCESS_REJECT = 3
+RADIUS_ACCESS_CHALLENGE = 11
+
+
+def _radius_attr(typ: int, value: bytes) -> bytes:
+    if len(value) > 253:
+        raise ValueError("RADIUS-Attribut zu lang")
+    return bytes((typ, len(value) + 2)) + value
+
+
+def encode_radius_password(password: str, secret: bytes, request_auth: bytes) -> bytes:
+    data = password.encode("utf-8")
+    if not data or len(data) > 128:
+        raise ValueError("RADIUS-Passwort ungueltig")
+    if len(request_auth) != 16:
+        raise ValueError("Request-Authenticator muss 16 Byte sein")
+    padded = data + b"\x00" * ((16 - len(data) % 16) % 16)
+    out = b""
+    prev = request_auth
+    for index in range(0, len(padded), 16):
+        block = padded[index : index + 16]
+        digest = hashlib.md5(secret + prev).digest()
+        encoded = bytes(a ^ b for a, b in zip(block, digest))
+        out += encoded
+        prev = encoded
+    return out
+
+
+def build_radius_request(
+    ident: int,
+    username: str,
+    password: str,
+    secret: bytes,
+    nas_id: str,
+    request_auth: bytes | None = None,
+    nas_ip: str = "",
+) -> tuple[bytes, bytes]:
+    if request_auth is None:
+        request_auth = os.urandom(16)
+    attrs = b"".join(
+        [
+            _radius_attr(1, username.encode("utf-8")),
+            _radius_attr(2, encode_radius_password(password, secret, request_auth)),
+            _radius_attr(6, struct.pack(">I", 1)),  # Service-Type = Login
+            _radius_attr(32, nas_id.encode("utf-8")),
+        ]
+    )
+    if nas_ip:
+        try:
+            attrs += _radius_attr(4, socket.inet_aton(nas_ip))
+        except OSError:
+            pass
+    length = 20 + len(attrs)
+    packet = struct.pack(">BBH", RADIUS_ACCESS_REQUEST, ident & 0xFF, length) + request_auth + attrs
+    return packet, request_auth
+
+
+def parse_radius_response(
+    packet: bytes, secret: bytes, request_auth: bytes, ident: int
+) -> tuple[int, dict]:
+    if len(packet) < 20:
+        raise ValueError("RADIUS-Antwort zu kurz")
+    code, rid, length = struct.unpack(">BBH", packet[:4])
+    if length < 20 or length > len(packet):
+        raise ValueError("RADIUS-Laenge ungueltig")
+    if rid != (ident & 0xFF):
+        raise ValueError("RADIUS-Identifier passt nicht")
+    packet = packet[:length]
+    response_auth = packet[4:20]
+    attrs_raw = packet[20:]
+    expected = hashlib.md5(
+        packet[:4] + request_auth + attrs_raw + secret
+    ).digest()
+    if not hmac.compare_digest(response_auth, expected):
+        raise ValueError("RADIUS-Response-Authenticator ungueltig (Shared Secret?)")
+    attrs: dict[str, list[str]] = {"filter_id": [], "class": [], "reply_message": []}
+    pos = 0
+    while pos < len(attrs_raw):
+        if pos + 2 > len(attrs_raw):
+            raise ValueError("RADIUS-Attribut abgeschnitten")
+        typ = attrs_raw[pos]
+        alen = attrs_raw[pos + 1]
+        if alen < 2 or pos + alen > len(attrs_raw):
+            raise ValueError("RADIUS-Attributlaenge ungueltig")
+        value = attrs_raw[pos + 2 : pos + alen]
+        pos += alen
+        if typ == 11:
+            attrs["filter_id"].append(value.decode("utf-8", "replace"))
+        elif typ == 25:
+            attrs["class"].append(value.decode("utf-8", "replace"))
+        elif typ == 18:
+            attrs["reply_message"].append(value.decode("utf-8", "replace"))
+    return code, attrs
+
+
+def radius_exchange(
+    rc: dict, username: str, password: str
+) -> tuple[str, dict, str]:
+    """Authenticate via RADIUS; returns (status, attrs, error_detail)."""
+    host = str(rc.get("server") or "").strip()
+    secret = str(rc.get("secret") or "").encode("utf-8")
+    nas_id = str(rc.get("nas_id") or "scutarius").strip() or "scutarius"
+    if not host or not secret:
+        return "error", {}, "RADIUS-Server oder Secret fehlt"
+    try:
+        port = int(rc.get("port") or 1812)
+        timeout = max(0.2, float(rc.get("timeout") or 5))
+        attempts = max(1, min(5, int(rc.get("retries") or 2)))
+    except (TypeError, ValueError):
+        return "error", {}, "RADIUS-Parameter ungueltig"
+    try:
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_DGRAM)
+    except OSError as exc:
+        return "error", {}, f"RADIUS-Server nicht aufloesbar: {exc}"
+    last_error = "keine Antwort"
+    for _attempt in range(attempts):
+        for family, socktype, proto, _canon, sockaddr in infos[:3]:
+            sock = None
+            try:
+                sock = socket.socket(family, socktype, proto)
+                sock.settimeout(timeout)
+                ident = os.urandom(1)[0]
+                packet, request_auth = build_radius_request(
+                    ident, username, password, secret, nas_id
+                )
+                sock.sendto(packet, sockaddr)
+                data, _source = sock.recvfrom(4096)
+                code, attrs = parse_radius_response(data, secret, request_auth, ident)
+                if code == RADIUS_ACCESS_ACCEPT:
+                    return "accept", attrs, ""
+                if code == RADIUS_ACCESS_REJECT:
+                    return "reject", attrs, ""
+                if code == RADIUS_ACCESS_CHALLENGE:
+                    return "reject", attrs, "Access-Challenge nicht unterstuetzt"
+                return "error", attrs, f"unerwarteter RADIUS-Code {code}"
+            except socket.timeout:
+                last_error = f"Timeout nach {timeout:g}s"
+            except ValueError as exc:
+                return "error", {}, str(exc)
+            except OSError as exc:
+                last_error = f"Netzwerkfehler: {exc}"
+            finally:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+    return "error", {}, last_error
+
+
+def radius_group_for(cfg: dict, username: str, attrs: dict) -> str | None:
+    groups = cfg.get("groups") or {}
+    rc = cfg.get("radius") or {}
+    explicit = (rc.get("user_groups") or {}).get(username.casefold())
+    if explicit and explicit in groups:
+        return explicit
+    values: set[str] = set()
+    for key in ("filter_id", "class"):
+        for value in attrs.get(key) or []:
+            token = str(value).strip().casefold()
+            if token:
+                values.add(token)
+    order = cfg.get("group_order") or list(groups.keys())
+    for unix_group in order:
+        info = groups.get(unix_group)
+        if not isinstance(info, dict):
+            continue
+        for token in info.get("radius_groups") or []:
+            if str(token).strip().casefold() in values:
+                return unix_group
+    default = str(rc.get("default_group") or "")
+    if default and default in groups:
+        return default
+    return None
+
+
+# ---------------------------------------------------------------------------
+# LDAP / AD
+# ---------------------------------------------------------------------------
+def ldap_server(lc: dict, timeout: int = 8):
+    if ldap3 is None:
+        raise RuntimeError("python3-ldap3 ist nicht installiert")
+    encryption = str(lc.get("encryption") or "none").lower()
+    use_ssl = encryption == "ldaps"
+    tls = None
+    if encryption in ("ldaps", "starttls"):
+        validate = ssl.CERT_REQUIRED if lc.get("verify_tls", True) else ssl.CERT_NONE
+        ca = lc.get("ca_cert") or None
+        tls = ldap3.Tls(validate=validate, ca_certs_file=ca)
+    return ldap3.Server(
+        str(lc.get("server") or ""),
+        port=int(lc.get("port") or 389),
+        use_ssl=use_ssl,
+        tls=tls,
+        connect_timeout=timeout,
+    )
+
+
+def ldap_connect(lc: dict, server, user: str | None, password: str | None, timeout: int = 8):
+    if ldap3 is None:
+        raise RuntimeError("python3-ldap3 ist nicht installiert")
+    encryption = str(lc.get("encryption") or "none").lower()
+    if user:
+        auth = ldap3.SIMPLE
+    else:
+        auth = ldap3.ANONYMOUS
+        password = None
+    conn = ldap3.Connection(
+        server,
+        user=user or None,
+        password=password,
+        authentication=auth,
+        receive_timeout=timeout,
+        raise_exceptions=False,
+    )
+    conn.open()
+    if conn.closed:
+        raise RuntimeError(f"LDAP-Verbindung fehlgeschlagen: {conn.result}")
+    if encryption == "starttls":
+        if not conn.start_tls():
+            raise RuntimeError(f"LDAP StartTLS fehlgeschlagen: {conn.result}")
+    if not conn.bind():
+        desc = (conn.result or {}).get("description") or str(conn.result)
+        raise RuntimeError(f"LDAP-Bind fehlgeschlagen: {desc}")
+    return conn
+
+
+def _escape_ldap(value: str) -> str:
+    return ldap3.utils.conv.escape_filter_chars(value)
+
+
+def _match_ldap_group(cfg: dict, lc: dict, user_dn: str, username: str, search_conn, user_conn) -> str | None:
+    groups = cfg.get("groups") or {}
+    order = cfg.get("group_order") or list(groups.keys())
+    if not any((groups[name] or {}).get("ldap_groups") for name in order if name in groups):
+        return None
+    group_filter = str(lc.get("group_filter") or "")
+    escaped_dn = _escape_ldap(user_dn)
+    escaped_user = _escape_ldap(username)
+    flt = group_filter.replace("{dn}", escaped_dn).replace("{username}", escaped_user)
+    base = str(lc.get("group_base_dn") or lc.get("base_dn") or "")
+    conn = search_conn if lc.get("bind_dn") else user_conn
+    try:
+        conn.search(base, flt, search_scope=ldap3.SUBTREE, attributes=["cn"])
+    except Exception as exc:  # noqa: BLE001
+        log(syslog.LOG_WARNING, f"LDAP-Gruppensuche fehlgeschlagen: {exc}")
+        return None
+    found: set[str] = set()
+    for entry in conn.entries:
+        try:
+            dn = str(entry.entry_dn)
+            found.add(dn.casefold())
+            rdn = dn.split(",", 1)[0]
+            if "=" in rdn:
+                found.add(rdn.split("=", 1)[1].strip().casefold())
+            attrs = entry.entry_attributes_as_dict
+            for value in attrs.get("cn", []) or []:
+                if value is not None:
+                    found.add(str(value).strip().casefold())
+        except Exception:  # noqa: BLE001
+            continue
+    for unix_group in order:
+        info = groups.get(unix_group)
+        if not info:
+            continue
+        for wanted in info.get("ldap_groups") or []:
+            if str(wanted).strip().casefold() in found:
+                return unix_group
+    return None
+
+
+def ldap_authenticate(cfg: dict, username: str, password: str) -> str | None:
+    lc = cfg.get("ldap") or {}
+    if not lc.get("enabled"):
+        return None
+    if ldap3 is None:
+        log(syslog.LOG_ERR, "python3-ldap3 fehlt - LDAP/AD nicht verfuegbar")
+        return None
+    if not password:
+        return None
+    try:
+        search_conn = ldap_connect(
+            lc,
+            ldap_server(lc),
+            str(lc.get("bind_dn") or "") or None,
+            str(lc.get("bind_password") or "") or None,
+        )
+        user_filter = str(lc.get("user_filter") or "").replace("{username}", _escape_ldap(username))
+        ok = search_conn.search(
+            str(lc.get("base_dn") or ""),
+            user_filter,
+            search_scope=ldap3.SUBTREE,
+            attributes=[],
+            size_limit=2,
+        )
+        if not ok or len(search_conn.entries) == 0:
+            log(syslog.LOG_NOTICE, f"LDAP user '{username}' nicht gefunden")
+            return None
+        if len(search_conn.entries) > 1:
+            log(syslog.LOG_WARNING, f"LDAP user '{username}' nicht eindeutig")
+            return None
+        user_dn = str(search_conn.entries[0].entry_dn)
+        # Separate bind with the user's credentials verifies the password.
+        user_conn = ldap_connect(lc, ldap_server(lc), user_dn, password)
+    except Exception as exc:  # noqa: BLE001
+        log(syslog.LOG_NOTICE, f"LDAP-Authentifizierung fuer '{username}' fehlgeschlagen: {exc}")
+        return None
+
+    groups = cfg.get("groups") or {}
+    group = (lc.get("user_groups") or {}).get(username.casefold())
+    if not group or group not in groups:
+        group = _match_ldap_group(cfg, lc, user_dn, username, search_conn, user_conn)
+    if not group:
+        group = str(lc.get("default_group") or "")
+    if not group or group not in groups:
+        log(syslog.LOG_NOTICE, f"LDAP user '{username}' hat keine VPN-Gruppe")
+        return None
+    return group
+
+
+def ldap_test() -> int:
+    cfg = load_auth_config()
+    if cfg is None:
+        print("auth.json nicht lesbar")
+        return 1
+    lc = cfg.get("ldap") or {}
+    if not lc.get("enabled"):
+        print("LDAP/AD ist deaktiviert")
+        return 1
+    try:
+        conn = ldap_connect(
+            lc,
+            ldap_server(lc),
+            str(lc.get("bind_dn") or "") or None,
+            str(lc.get("bind_password") or "") or None,
+        )
+        ok = conn.search(
+            str(lc.get("base_dn") or ""),
+            "(objectClass=*)",
+            search_scope=ldap3.BASE,
+            attributes=[],
+            size_limit=1,
+        )
+        if not ok:
+            raise RuntimeError(f"Basis-DN nicht lesbar: {conn.result}")
+        print(
+            f"Verbindung erfolgreich ({lc.get('server')}:{lc.get('port')}, {lc.get('encryption')}), Basis-DN erreichbar"
+        )
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        print(f"Verbindung fehlgeschlagen: {exc}")
+        return 1
+
+
+def radius_test() -> int:
+    cfg = load_auth_config()
+    if cfg is None:
+        print("auth.json nicht lesbar")
+        return 1
+    rc = cfg.get("radius") or {}
+    if not rc.get("enabled"):
+        print("RADIUS ist deaktiviert")
+        return 1
+    if not rc.get("server") or not rc.get("secret"):
+        print("RADIUS-Server oder Secret fehlt")
+        return 1
+    status, _attrs, detail = radius_exchange(
+        rc, "scutarius-radius-test", os.urandom(16).hex()
+    )
+    if status == "accept":
+        print("RADIUS erreichbar (Access-Accept fuer Testbenutzer)")
+        return 0
+    if status == "reject":
+        print("RADIUS erreichbar (Access-Reject, Shared Secret gueltig)")
+        return 0
+    print(f"RADIUS-Test fehlgeschlagen: {detail or status}")
+    return 1
+
+
+def authenticate() -> int:
+    if os.geteuid() != 0:
+        log(syslog.LOG_ERR, "scutarius-vpn-auth muss als root laufen")
+        return 1
+    username = os.environ.get("PAM_USER", "").strip()
+    raw = sys.stdin.buffer.read()
+    try:
+        password = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        log(syslog.LOG_WARNING, f"ungueltige Passwortkodierung fuer '{username}'")
+        return 1
+    if password.endswith("\n"):
+        password = password[:-1]
+    if password.endswith("\r"):
+        password = password[:-1]
+    if not USERNAME_RE.fullmatch(username) or not password or "\x00" in password:
+        log(syslog.LOG_WARNING, f"ungueltiger Login-Versuch fuer '{username or '-'}'")
+        return 1
+    cfg = load_auth_config()
+    if cfg is None:
+        return 1
+    groups = cfg.get("groups") or {}
+    totp_secrets = (cfg.get("totp") or {}).get("secrets") or {}
+    if not isinstance(totp_secrets, dict):
+        totp_secrets = {}
+    auth_password = password
+    totp_verified = False
+    secret = totp_secrets.get(username.casefold())
+    if isinstance(secret, str) and secret:
+        candidate, verified = split_totp_password(password, secret)
+        if verified:
+            auth_password = candidate
+            totp_verified = True
+
+    def finish_login(unix_group: str, source: str) -> int:
+        info = groups.get(unix_group)
+        if not isinstance(info, dict):
+            log(syslog.LOG_WARNING, f"{source}-Login: unbekannte Gruppe '{unix_group}'")
+            return 1
+        if info.get("totp_required") and not totp_verified:
+            log(
+                syslog.LOG_NOTICE,
+                f"{source}-Login abgelehnt: TOTP erforderlich fuer user='{username}' group='{unix_group}'",
+            )
+            return 1
+        if not ensure_extrauser(username, unix_group, int(info.get("gid") or 0)):
+            return 1
+        log(
+            syslog.LOG_INFO,
+            f"{source}-Login OK user='{username}' group='{unix_group}' totp={'yes' if totp_verified else 'no'}",
+        )
+        return 0
+
+    local = find_local_user(str(cfg.get("local_passwd_file") or "/etc/ocserv/ocpasswd"), username)
+    if local is not None:
+        group_field, stored_hash = local
+        if not verify_crypt(auth_password, stored_hash):
+            log(syslog.LOG_NOTICE, f"lokaler Login fehlgeschlagen fuer '{username}'")
+            return 1
+        unix_group = local_group_for(cfg, group_field)
+        if not unix_group:
+            log(syslog.LOG_WARNING, f"lokaler Benutzer '{username}' hat keine gueltige VPN-Gruppe")
+            return 1
+        return finish_login(unix_group, "lokaler")
+
+    if username in system_usernames():
+        log(syslog.LOG_WARNING, f"Login fuer Systembenutzer '{username}' abgelehnt")
+        return 1
+
+    rc = cfg.get("radius") or {}
+    if rc.get("enabled"):
+        status, attrs, detail = radius_exchange(rc, username, auth_password)
+        if status == "accept":
+            unix_group = radius_group_for(cfg, username, attrs)
+            if not unix_group:
+                log(
+                    syslog.LOG_NOTICE,
+                    f"RADIUS-Login abgelehnt: keine VPN-Gruppe fuer '{username}'",
+                )
+                return 1
+            return finish_login(unix_group, "RADIUS")
+        if status == "reject":
+            log(syslog.LOG_NOTICE, f"RADIUS-Login fehlgeschlagen fuer '{username}'")
+        else:
+            log(syslog.LOG_WARNING, f"RADIUS-Fehler fuer '{username}': {detail}")
+
+    lc = cfg.get("ldap") or {}
+    if lc.get("enabled"):
+        unix_group = ldap_authenticate(cfg, username, auth_password)
+        if unix_group:
+            return finish_login(unix_group, "LDAP")
+        log(syslog.LOG_NOTICE, f"LDAP-Login fehlgeschlagen fuer '{username}'")
+    log(syslog.LOG_NOTICE, f"Login fehlgeschlagen fuer '{username}'")
+    return 1
+
+
+def main() -> int:
+    try:
+        syslog.openlog("scutarius-vpn-auth", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
+    except Exception:  # pragma: no cover
+        pass
+    if len(sys.argv) > 1 and sys.argv[1] == "--test":
+        return ldap_test()
+    if len(sys.argv) > 1 and sys.argv[1] == "--test-radius":
+        return radius_test()
+    try:
+        return authenticate()
+    except Exception as exc:  # noqa: BLE001 - never expose a traceback/password
+        log(syslog.LOG_ERR, f"interner Fehler: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="tabs" data-dns-tabs>
+  <button class="tab {{ 'active' if active_tab == 'server' }}" type="button" data-dns-tab="server">DNS-Server</button>
+  <button class="tab {{ 'active' if active_tab == 'filter' }}" type="button" data-dns-tab="filter">DNS-Filter</button>
+  <button class="tab {{ 'active' if active_tab == 'ddns' }}" type="button" data-dns-tab="ddns">Dynamic DNS</button>
+</div>
+
+<div data-dns-panel="server" {% if active_tab != 'server' %}hidden{% endif %}>
+  {% include "dns_server_panel.html" %}
+</div>
+
+<div data-dns-panel="filter" {% if active_tab != 'filter' %}hidden{% endif %}>
+  {% include "dnsfilter_panel.html" %}
+</div>
+
+<div data-dns-panel="ddns" {% if active_tab != 'ddns' %}hidden{% endif %}>
+  {% include "ddns_panel.html" %}
+</div>
+{% endblock %}

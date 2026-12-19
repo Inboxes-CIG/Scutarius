@@ -1,0 +1,8156 @@
+"""scutarius - WebGUI for the fw01 firewall gateway."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hmac
+import io
+import ipaddress
+import json
+import re
+import secrets
+import subprocess
+import threading
+import time
+import urllib.parse
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
+from fastapi import UploadFile
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+
+import acme as acmemod
+import automation as autmod
+import config as appconfig
+import configbackup as cfgmod
+import ddns as ddnsmod
+import diagnostics as diagmod
+import dnsfilter as dnsfmod
+import interfaces as ifaces
+import ipsecprofiles as ipsecprofmod
+import kernelroutes as kernmod
+import migrations
+import monitoring as monmod
+import multiwan as mwmod
+import openconnect as ocmod
+import pbr as pbrmod
+import pki as pkimod
+import qos as qosmod
+import routing as routingmod
+import rules as fwrules
+import s2s as s2smod
+import suricata as surmod
+import wireguard as wgmod
+import security
+import state as store
+import systemconf
+from config import (
+    SERVICES,
+    SESSION_HOURS,
+    STATIC_DIR,
+    STATE_DIR,
+    TEMPLATE_DIR,
+    UNITS,
+    load_config,
+)
+from runner import HelperError, json_call, local_cmd, text_call
+
+try:
+    import qrcode
+
+    HAVE_QR = True
+except ImportError:  # pragma: no cover - GUI still works without QR
+    HAVE_QR = False
+
+app = FastAPI(title="scutarius", docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+
+try:
+    migrations.ensure_current()
+except Exception:  # noqa: BLE001 - a broken migration must not hide the login page
+    pass
+
+SERVICE_ACTIONS = {"start", "stop", "restart", "reload", "try-restart"}
+
+
+# --------------------------------------------------------------------------
+# template helpers
+# --------------------------------------------------------------------------
+def human_bytes(value: Any) -> str:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "?"
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(num) < 1024 or unit == "TiB":
+            return f"{num:.1f} {unit}" if unit != "B" else f"{int(num)} B"
+        num /= 1024
+    return f"{num:.1f} TiB"
+
+
+def human_duration(value: Any) -> str:
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        return "?"
+    if seconds <= 0:
+        return "-"
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, _ = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+def fmt_ts(value: Any) -> str:
+    try:
+        return datetime.fromtimestamp(int(value)).strftime("%d.%m.%Y %H:%M")
+    except (TypeError, ValueError, OSError):
+        return "-"
+
+
+templates.env.globals.update(
+    product_name=appconfig.PRODUCT_NAME,
+    product_vendor=appconfig.PRODUCT_VENDOR,
+    product_version=appconfig.PRODUCT_VERSION,
+)
+templates.env.filters["bytes"] = human_bytes
+templates.env.filters["duration"] = human_duration
+templates.env.filters["ts"] = fmt_ts
+templates.env.filters["ipv4"] = lambda values: next(
+    (value for value in (values or []) if ":" not in value), ""
+)
+templates.env.filters["ipv6"] = lambda values: next(
+    (value for value in (values or []) if ":" in value), ""
+)
+
+
+def page(request: Request, name: str, title: str, page_name: str, **ctx):
+    session = getattr(request.state, "session", None) or {}
+    role = session.get("role", "")
+    context = {
+        "request": request,
+        "title": title,
+        "page": page_name,
+        "csrf": session.get("csrf", ""),
+        "user": session.get("u", ""),
+        "role": role,
+        "role_label": security.ROLES.get(role, role),
+        "cfg": load_config(),
+        "ok": request.query_params.get("ok", "")[:300],
+        "err": request.query_params.get("err", "")[:300],
+        **ctx,
+    }
+    return templates.TemplateResponse(request=request, name=name, context=context)
+
+
+def back(url: str, ok: str | None = None, err: str | None = None) -> RedirectResponse:
+    params = {}
+    if ok:
+        params["ok"] = ok
+    if err:
+        params["err"] = err
+    base_url, _hash, fragment = url.partition("#")
+    if params:
+        sep = "&" if "?" in base_url else "?"
+        base_url += sep + urllib.parse.urlencode(params)
+    if fragment:
+        base_url += "#" + fragment
+    return RedirectResponse(base_url, status_code=303)
+
+
+def safe_next(value: str | None) -> str:
+    value = (value or "/").strip()
+    if not value.startswith("/") or value.startswith("//"):
+        return "/"
+    return value[:200]
+
+
+def check_csrf(session: dict, form) -> bool:
+    token = str(form.get("csrf", ""))
+    expected = str(session.get("csrf", ""))
+    return bool(token and expected and hmac.compare_digest(token, expected))
+
+
+# --------------------------------------------------------------------------
+# interfaces helpers
+# --------------------------------------------------------------------------
+def net_pending() -> dict | None:
+    try:
+        with open(STATE_DIR / "pending.json", "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            return None
+        data["expired"] = int(data.get("expires", 0)) < int(time.time())
+        return data
+    except (OSError, ValueError):
+        return None
+
+
+def net_state() -> dict:
+    return store.load("interfaces.json", ifaces.default_state())
+
+
+def net_save(state: dict) -> str | None:
+    try:
+        try:
+            inv = ifaces.inventory()
+        except Exception:  # noqa: BLE001 - validation can still work without inventory
+            inv = None
+        normalized = ifaces.normalize_state(state, inv, strict=False)
+    except ifaces.InterfaceError as exc:
+        return str(exc)
+    store.save("interfaces.json", normalized)
+    return None
+
+
+def membership_context(state: dict) -> dict:
+    interfaces = state.get("interfaces", []) if isinstance(state, dict) else []
+    maps = ifaces.membership_maps(interfaces)
+    return {
+        "interfaces": interfaces,
+        "bridge_of": maps["bridge_of"],
+        "bond_of": maps["bond_of"],
+        "enslaved": set(maps["bridge_of"]) | set(maps["bond_of"]),
+    }
+
+
+def net_mutation_guard() -> str | None:
+    pending = net_pending()
+    if pending is not None:
+        return "Es laeuft noch eine Bestaetigung. Bitte zuerst bestaetigen oder rollback."
+    return None
+
+
+def csv_list(value) -> list[str]:
+    return [part for part in re.split(r"[,\s;]+", str(value or "").strip()) if part]
+
+
+def dhcp_from_form(form) -> dict:
+    return {
+        "enabled": form.get("dhcp_enabled") == "on",
+        "start": str(form.get("dhcp_start", "")).strip(),
+        "end": str(form.get("dhcp_end", "")).strip(),
+        "lease": str(form.get("dhcp_lease", "12h")).strip() or "12h",
+    }
+
+
+def addresses_from_form(form) -> list[str]:
+    addresses = []
+    if form.get("dhcp4") != "on":
+        address4 = str(form.get("address4", "")).strip()
+        if address4:
+            addresses.append(address4)
+    if form.get("dhcp6") != "on":
+        address6 = str(form.get("address6", "")).strip()
+        if address6:
+            addresses.append(address6)
+    return addresses
+
+
+def interface_common_from_form(form, dns_enabled=None) -> dict:
+    return {
+        "zone": str(form.get("zone", "lan")),
+        "addresses": addresses_from_form(form),
+        "dhcp4": form.get("dhcp4") == "on",
+        "dhcp6": form.get("dhcp6") == "on",
+        "accept_ra": form.get("accept_ra") == "on",
+        "gateway": str(form.get("gateway", "")).strip(),
+        "gateway6": str(form.get("gateway6", "")).strip(),
+        "dns_servers": csv_list(form.get("dns_servers")),
+        "mtu": str(form.get("mtu", "1500")).strip() or "1500",
+        "arp_mode": str(form.get("arp_mode", "enabled")).strip() or "enabled",
+        "dhcp_server": dhcp_from_form(form),
+        "dns": {"enabled": form.get("dns_enabled") == "on"},
+        "managed": True,
+    }
+
+
+def physical_l2_from_form(form) -> dict:
+    autoneg = form.get("autoneg") == "on"
+    return {
+        "mac_override": str(form.get("mac_override", "")).strip(),
+        "autoneg": autoneg,
+        "speed": 0 if autoneg else str(form.get("speed", "0")).strip() or "0",
+        "duplex": "" if autoneg else str(form.get("duplex", "")).strip(),
+        "pause_mode": str(form.get("pause_mode", "auto")).strip() or "auto",
+        "pause_rx": form.get("pause_rx") == "on",
+        "pause_tx": form.get("pause_tx") == "on",
+        "loop_protect": form.get("loop_protect") == "on",
+    }
+
+
+def bond_l2_from_form(form) -> dict:
+    slaves = [str(slave) for slave in form.getlist("slaves") if str(slave).strip()]
+    mode = str(form.get("mode", "active-backup")).strip() or "active-backup"
+    monitor = str(form.get("monitor", "mii")).strip() or "mii"
+    return {
+        "slaves": slaves,
+        "mode": mode,
+        "monitor": monitor,
+        "mii_interval": str(form.get("mii_interval", "100")).strip() or "100",
+        "arp_interval": str(form.get("arp_interval", "0")).strip() or "0",
+        "arp_targets": csv_list(form.get("arp_targets")),
+        "arp_validate": str(form.get("arp_validate", "none")).strip() or "none",
+        "transmit_hash_policy": str(form.get("transmit_hash_policy", "layer2")).strip() or "layer2",
+        "min_links": str(form.get("min_links", "0")).strip() or "0",
+        "lacp_rate": str(form.get("lacp_rate", "slow")).strip() or "slow",
+        "lacp_active": form.get("lacp_active") == "on",
+        "lacp_user_key": str(form.get("lacp_user_key", "0")).strip() or "0",
+        "ad_select": str(form.get("ad_select", "stable")).strip() or "stable",
+        "mac": str(form.get("mac", "")).strip(),
+    }
+
+
+def bridge_from_form(form, existing: dict | None = None) -> tuple[dict | None, str | None]:
+    members = [str(member) for member in form.getlist("members") if str(member).strip()]
+    stp_mode = str(form.get("stp_mode", "none")).strip() or "none"
+    stp_priority = str(form.get("stp_priority", "32768")).strip() or "32768"
+    pvid = str(form.get("pvid", "1")).strip() or "1"
+    ethertype = str(form.get("ethertype", "8100")).strip() or "8100"
+    port_vlans: dict[str, dict] = {}
+    old_ports = (existing or {}).get("port_vlans") if isinstance(existing, dict) else {}
+    old_ports = old_ports if isinstance(old_ports, dict) else {}
+    for member in members:
+        old = old_ports.get(member) if isinstance(old_ports.get(member), dict) else {}
+        port_pvid = str(form.get(f"port_pvid_{member}", "")).strip()
+        if not port_pvid:
+            port_pvid = str(old.get("pvid", pvid))
+        port_tagged = form.get(f"port_tagged_{member}")
+        if port_tagged is None:
+            port_tagged = old.get("tagged", [])
+        port_untagged = form.get(f"port_untagged_{member}")
+        if port_untagged is None:
+            port_untagged = old.get("untagged", [])
+        port_vlans[member] = {
+            "pvid": port_pvid,
+            "tagged": port_tagged if isinstance(port_tagged, str) else list(port_tagged or []),
+            "untagged": port_untagged if isinstance(port_untagged, str) else list(port_untagged or []),
+        }
+    return (
+        {
+            "members": members,
+            "stp_mode": stp_mode,
+            "stp_priority": stp_priority,
+            "vlan_filtering": form.get("vlan_filtering") == "on",
+            "pvid": pvid,
+            "ethertype": ethertype,
+            "port_vlans": port_vlans,
+            "mac": str(form.get("mac", "")).strip(),
+        },
+        None,
+    )
+
+
+def set_vxlan_bridge(
+    state: dict, vxlan_name: str, bridge_name: str, pvid_value: str
+) -> str | None:
+    bridge_name = (bridge_name or "").strip()
+    bridge = None
+    old_cfg = None
+    for entry in state.get("interfaces", []):
+        if entry.get("kind") != "bridge":
+            continue
+        members = entry.get("members") or []
+        if vxlan_name in members:
+            ports = entry.get("port_vlans") if isinstance(entry.get("port_vlans"), dict) else {}
+            if bridge_name and entry.get("name") == bridge_name:
+                old_cfg = ports.get(vxlan_name) if isinstance(ports.get(vxlan_name), dict) else None
+            entry["members"] = [member for member in members if member != vxlan_name]
+            if isinstance(entry.get("port_vlans"), dict):
+                entry["port_vlans"].pop(vxlan_name, None)
+    if bridge_name:
+        bridge = next(
+            (
+                entry
+                for entry in state.get("interfaces", [])
+                if entry.get("kind") == "bridge" and entry.get("name") == bridge_name
+            ),
+            None,
+        )
+        if bridge is None:
+            return f"Bridge {bridge_name} nicht gefunden"
+        members = list(bridge.get("members") or [])
+        if vxlan_name not in members:
+            members.append(vxlan_name)
+        bridge["members"] = members
+        ports = bridge.get("port_vlans")
+        if not isinstance(ports, dict):
+            ports = {}
+        cfg = dict(old_cfg or {"tagged": [], "untagged": []})
+        cfg["pvid"] = str(pvid_value or bridge.get("pvid", 1)).strip() or str(bridge.get("pvid", 1))
+        ports[vxlan_name] = cfg
+        bridge["port_vlans"] = ports
+    return None
+
+
+def vrrp_from_form(form, existing: dict | None = None) -> dict:
+    auth_type = str(form.get("auth_type", "none")).strip().lower() or "none"
+    auth_pass = str(form.get("auth_pass", ""))
+    if auth_type == "none":
+        auth_pass = ""
+    elif not auth_pass and isinstance(existing, dict):
+        auth_pass = str(existing.get("auth_pass", ""))
+    version = str(form.get("version", "2")).strip() or "2"
+    family = str(form.get("family", "ipv4")).strip().lower() or "ipv4"
+    if version == "2":
+        family = "ipv4"
+    return {
+        "name": str(form.get("name", "")).strip(),
+        "interface": str(form.get("interface", "")).strip(),
+        "vrid": str(form.get("vrid", "")).strip(),
+        "priority": str(form.get("priority", "100")).strip() or "100",
+        "advert_int": str(form.get("advert_int", "1")).strip() or "1",
+        "preempt": form.get("preempt") == "on",
+        "version": version,
+        "family": family,
+        "auth_type": auth_type,
+        "auth_pass": auth_pass,
+        "vips": csv_list(form.get("vips")),
+    }
+
+
+def dhcp_static_from_form(form, existing: dict | None = None) -> dict:
+    ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex[:12]
+    return {
+        "id": ident,
+        "interface": str(form.get("interface", "")).strip(),
+        "mac": str(form.get("mac", "")).strip(),
+        "ip": str(form.get("ip", "")).strip(),
+        "hostname": str(form.get("hostname", "")).strip(),
+    }
+
+
+def dns_static_from_form(form, existing: dict | None = None) -> dict:
+    ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex[:12]
+    return {
+        "id": ident,
+        "name": str(form.get("name", "")).strip(),
+        "type": str(form.get("type", "A")).strip().upper() or "A",
+        "value": str(form.get("value", "")).strip(),
+    }
+
+
+# --------------------------------------------------------------------------
+# middleware
+# --------------------------------------------------------------------------
+PUBLIC_PATHS = {"/login", "/healthz"}
+
+
+@app.middleware("http")
+async def session_and_headers(request: Request, call_next):
+    path = request.url.path
+    public = path in PUBLIC_PATHS or path.startswith("/static/")
+    client_ip = request.client.host if request.client else ""
+
+    if not public:
+        session = security.read_session(request.cookies.get("scutarius_session"))
+        if session is None:
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
+        role = security.role_for(str(session.get("u", "")))
+        if role is None:
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            response = RedirectResponse("/login", status_code=303)
+            response.delete_cookie("scutarius_session", path="/")
+            return response
+        session = {**session, "role": role}
+        request.state.session = session
+
+        if (
+            path.startswith("/system")
+            or path.startswith("/scripts")
+            or path.startswith("/diagnose/netwatch")
+        ) and role != "admin":
+            security.audit_log(
+                str(session.get("u", "-")),
+                "access.denied",
+                f"path={path} method={request.method} role={role}",
+                ip=client_ip,
+            )
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "forbidden"}, status_code=403)
+            message = urllib.parse.quote("Keine Berechtigung fuer die Systemverwaltung")
+            return RedirectResponse(f"/?err={message}", status_code=303)
+        if (
+            request.method not in ("GET", "HEAD", "OPTIONS")
+            and role == "readonly"
+            and path not in ("/logout", "/account/password")
+        ):
+            security.audit_log(
+                str(session.get("u", "-")),
+                "access.denied",
+                f"path={path} method={request.method} role={role}",
+                ip=client_ip,
+            )
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "read-only"}, status_code=403)
+            message = urllib.parse.quote("Read-only-Rolle: Aenderungen sind nicht erlaubt")
+            return RedirectResponse(f"/?err={message}", status_code=303)
+
+    response = await call_next(request)
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'"
+    )
+    if not public:
+        response.headers["Cache-Control"] = "no-store"
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    if request.method == "POST" and path != "/login" and not path.startswith("/static/"):
+        session = getattr(request.state, "session", None) or {}
+        security.audit_log(
+            str(session.get("u", "-")),
+            "http.post",
+            f"path={path} status={response.status_code}",
+            ip=client_ip,
+        )
+    return response
+
+
+# --------------------------------------------------------------------------
+# auth
+# --------------------------------------------------------------------------
+@app.get("/login", response_class=HTMLResponse)
+def login_form(request: Request):
+    if security.read_session(request.cookies.get("scutarius_session")):
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"request": request, "error": "", "cfg": load_config()},
+    )
+
+
+@app.post("/login")
+async def login(request: Request):
+    origin = request.headers.get("origin", "")
+    host = request.headers.get("host", "")
+    if origin and host:
+        # Do not reject on a differing Origin: browsers/proxies/hostnames may
+        # legitimately send a different netloc, and login CSRF is already
+        # covered by the SameSite=Strict session cookie. Keep an audit trail.
+        origin_host = (urllib.parse.urlsplit(origin).hostname or "").lower()
+        request_host = (urllib.parse.urlsplit("//" + host).hostname or "").lower()
+        if origin_host != request_host:
+            security.auth_log(f"LOGIN ORIGIN MISMATCH origin={origin} host={host}")
+
+    form = await request.form()
+    ip = request.client.host if request.client else "?"
+    if security.limiter.blocked(ip):
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={
+                "request": request,
+                "error": "Zu viele Fehlversuche. Bitte 5 Minuten warten.",
+                "cfg": load_config(),
+            },
+            status_code=429,
+        )
+
+    username = str(form.get("username", "")).strip()[:64]
+    password = str(form.get("password", ""))[:256]
+    users = security.load_users()
+    record = users.get(username)
+
+    if record and security.verify_password(password, str(record.get("hash", ""))):
+        security.limiter.reset(ip)
+        token, _payload = security.create_session(username)
+        security.auth_log(f"LOGIN OK user={username} ip={ip}")
+        security.audit_log(username, "login.ok", f"role={security.role_of(record)}", ip=ip)
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(
+            "scutarius_session",
+            token,
+            max_age=SESSION_HOURS * 3600,
+            httponly=True,
+            secure=True,
+            samesite="strict",
+            path="/",
+        )
+        return response
+
+    security.limiter.fail(ip)
+    security.auth_log(f"LOGIN FAILED user={username or '-'} ip={ip}")
+    security.audit_log(username or "-", "login.failed", "", ip=ip)
+    time.sleep(0.4)
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"request": request, "error": "Benutzername oder Passwort falsch.", "cfg": load_config()},
+        status_code=401,
+    )
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/", err="CSRF-Token ungueltig")
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie("scutarius_session", path="/")
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    return JSONResponse({"ok": True})
+
+
+# --------------------------------------------------------------------------
+# dashboard
+# --------------------------------------------------------------------------
+_status_cache: dict[str, Any] = {"at": 0.0, "data": None}
+_dash_lock = threading.Lock()
+_dash_prev: dict[str, Any] = {"time": 0.0, "total": 0, "idle": 0, "procs": {}, "net": {}}
+_dash_cache: dict[str, Any] = {"at": 0.0, "data": None}
+
+
+def get_status(max_age: float = 4.0) -> dict:
+    if _status_cache["data"] is not None and time.time() - _status_cache["at"] < max_age:
+        return _status_cache["data"]
+    data = json_call("status", timeout=60)
+    _status_cache.update({"at": time.time(), "data": data})
+    return data
+
+
+def _dashboard_snapshot() -> dict:
+    if _dash_cache["data"] is not None and time.time() - _dash_cache["at"] < 1.0:
+        return _dash_cache["data"]
+    raw = json_call("dashboard-data", timeout=25)
+    now = float(raw.get("time") or time.time())
+    cpu = raw.get("cpu") or {}
+    total = int(cpu.get("total", 0))
+    idle = int(cpu.get("idle", 0)) + int(cpu.get("iowait", 0))
+    ncpu = int(raw.get("cpu_count") or 1)
+    with _dash_lock:
+        prev = _dash_prev
+        dtotal = total - int(prev.get("total", 0))
+        didle = idle - int(prev.get("idle", 0))
+        cpu_pct = (
+            max(0.0, min(100.0, (dtotal - didle) / dtotal * 100.0))
+            if dtotal > 0
+            else 0.0
+        )
+        prev_time = float(prev.get("time") or 0.0)
+        dt = max(0.001, now - prev_time) if prev_time else 0.0
+        prev_net = prev.get("net") or {}
+        net_out: dict[str, dict] = {}
+        for name, stats in (raw.get("net") or {}).items():
+            out = dict(stats)
+            old = prev_net.get(name) or {}
+            if dt > 0:
+                rx_s = max(0, int(stats.get("rx_bytes", 0)) - int(old.get("rx_bytes", stats.get("rx_bytes", 0))))
+                tx_s = max(0, int(stats.get("tx_bytes", 0)) - int(old.get("tx_bytes", stats.get("tx_bytes", 0))))
+                rxp_s = max(0, int(stats.get("rx_packets", 0)) - int(old.get("rx_packets", stats.get("rx_packets", 0))))
+                txp_s = max(0, int(stats.get("tx_packets", 0)) - int(old.get("tx_packets", stats.get("tx_packets", 0))))
+                out["rx_bps"] = round(rx_s / dt, 1)
+                out["tx_bps"] = round(tx_s / dt, 1)
+                out["rx_pps"] = round(rxp_s / dt, 1)
+                out["tx_pps"] = round(txp_s / dt, 1)
+            else:
+                out.update({"rx_bps": 0.0, "tx_bps": 0.0, "rx_pps": 0.0, "tx_pps": 0.0})
+            net_out[name] = out
+
+        prev_procs = prev.get("procs") or {}
+        new_procs: dict[str, int] = {}
+        processes: list[dict] = []
+        for proc in raw.get("processes") or []:
+            key = f"{proc.get('pid')}:{proc.get('starttime')}"
+            ticks = int(proc.get("cpu_ticks", 0))
+            new_procs[key] = ticks
+            old_ticks = prev_procs.get(key)
+            proc_pct = 0.0
+            if old_ticks is not None and dtotal > 0:
+                proc_pct = max(0.0, (ticks - int(old_ticks)) / dtotal * 100.0 * ncpu)
+            item = dict(proc)
+            item["cpu_pct"] = round(min(proc_pct, ncpu * 100.0), 1)
+            processes.append(item)
+        processes.sort(key=lambda item: (-item["cpu_pct"], -int(item.get("rss_kb", 0))))
+        top = processes[:40]
+
+        mem = raw.get("mem") or {}
+        mem_total = int(mem.get("total", 0))
+        mem_used = max(0, mem_total - int(mem.get("available", 0)))
+        swap_total = int(mem.get("swap_total", 0))
+        swap_used = max(0, swap_total - int(mem.get("swap_free", 0)))
+        disk = raw.get("disk") or {}
+        disk_total = int(disk.get("total", 0))
+        disk_used = int(disk.get("used", 0))
+        result = {
+            "ok": True,
+            "time": now,
+            "uptime": raw.get("uptime", 0),
+            "load": raw.get("load", [0, 0, 0]),
+            "cpu_count": ncpu,
+            "cpu_pct": round(cpu_pct, 1),
+            "mem": {
+                "total": mem_total,
+                "used": mem_used,
+                "available": mem.get("available", 0),
+                "percent": round(mem_used / mem_total * 100.0, 1) if mem_total else 0,
+                "swap_total": swap_total,
+                "swap_used": swap_used,
+                "swap_percent": round(swap_used / swap_total * 100.0, 1) if swap_total else 0,
+            },
+            "disk": {
+                "total": disk_total,
+                "used": disk_used,
+                "percent": round(disk_used / disk_total * 100.0, 1) if disk_total else 0,
+            },
+            "net": net_out,
+            "processes": top,
+            "process_count": len(processes),
+        }
+        _dash_prev.clear()
+        _dash_prev.update(
+            {
+                "time": now,
+                "total": total,
+                "idle": idle,
+                "procs": new_procs,
+                "net": {
+                    name: {
+                        "rx_bytes": stats.get("rx_bytes", 0),
+                        "tx_bytes": stats.get("tx_bytes", 0),
+                        "rx_packets": stats.get("rx_packets", 0),
+                        "tx_packets": stats.get("tx_packets", 0),
+                    }
+                    for name, stats in (raw.get("net") or {}).items()
+                },
+            }
+        )
+    _dash_cache.update({"at": time.time(), "data": result})
+    return result
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(request: Request):
+    try:
+        status = get_status(max_age=0)
+        error = ""
+    except HelperError as exc:
+        status = None
+        error = str(exc)
+    try:
+        telemetry = _dashboard_snapshot()
+        telemetry_error = ""
+    except HelperError as exc:
+        telemetry = None
+        telemetry_error = str(exc)
+    return page(
+        request,
+        "dashboard.html",
+        "Dashboard",
+        "dashboard",
+        status=status,
+        status_error=error,
+        telemetry=telemetry,
+        telemetry_error=telemetry_error,
+        units=SERVICES,
+    )
+
+
+@app.get("/api/status")
+def api_status():
+    try:
+        return JSONResponse(get_status())
+    except HelperError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+
+
+@app.get("/api/dashboard")
+def api_dashboard():
+    try:
+        return JSONResponse(_dashboard_snapshot())
+    except HelperError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+
+
+# --------------------------------------------------------------------------
+# firewall
+# --------------------------------------------------------------------------
+def _apply_firewall_or_revert(name: str, before, err_prefix: str) -> str | None:
+    try:
+        json_call("firewall-apply", timeout=60)
+        return None
+    except HelperError as exc:
+        store.save(name, before)
+        return f"{err_prefix}: {exc}"
+
+
+def _wan_name() -> str:
+    net = store.load("interfaces.json", {})
+    for item in net.get("interfaces", []):
+        if item.get("zone") == "wan":
+            return item["name"]
+    return load_config().get("wan_if", "wan0")
+
+
+def firewall_address_lists_raw() -> list[dict]:
+    data = store.load("address-lists.json", {"lists": []})
+    if isinstance(data, dict):
+        lists = data.get("lists") or []
+    elif isinstance(data, list):
+        lists = data
+    else:
+        lists = []
+    return [entry for entry in lists if isinstance(entry, dict)] if isinstance(lists, list) else []
+
+
+def firewall_lists_index() -> dict[str, dict]:
+    return fwrules.address_lists_index(firewall_address_lists_raw())
+
+
+def _wg_interface_names() -> list[str]:
+    cfg = load_config()
+    try:
+        raw = store.load("wireguard.json", {"peers": []})
+        state = wgmod.normalize_state(copy.deepcopy(raw), cfg)
+        return [item["name"] for item in state["interfaces"]]
+    except Exception:  # noqa: BLE001
+        return ["wg0"]
+
+
+def firewall_interfaces() -> list[str]:
+    net = store.load("interfaces.json", {})
+    names = [
+        str(item.get("name"))
+        for item in (net.get("interfaces") or [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    for extra in [*_wg_interface_names(), "wg0", "vpns*"]:
+        if extra and extra not in names:
+            names.append(extra)
+    return sorted(set(names))
+
+
+def filter_rule_from_form(form, existing: dict | None = None) -> dict:
+    ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex
+    return {
+        "id": ident,
+        "chain": str(form.get("chain", "input")),
+        "action": str(form.get("action", "accept")),
+        "target": str(form.get("target", "")),
+        "proto": str(form.get("proto", "any")),
+        "source": str(form.get("source", "")).strip(),
+        "source_list": str(form.get("source_list", "")).strip(),
+        "dest": str(form.get("dest", "")).strip(),
+        "dest_list": str(form.get("dest_list", "")).strip(),
+        "dport": str(form.get("dport", "")).strip(),
+        "iif": str(form.get("iif", "")).strip(),
+        "oif": str(form.get("oif", "")).strip(),
+        "ct_state": [str(value) for value in form.getlist("ct_state")],
+        "log": form.get("log") == "on",
+        "desc": str(form.get("desc", "")),
+        "enabled": form.get("enabled") == "on",
+    }
+
+
+def srcnat_from_form(form, existing: dict | None = None) -> dict:
+    ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex
+    return {
+        "id": ident,
+        "action": str(form.get("action", "masquerade")),
+        "oif": str(form.get("oif", "")),
+        "source": str(form.get("source", "")),
+        "source_list": str(form.get("source_list", "")),
+        "dest": str(form.get("dest", "")),
+        "dest_list": str(form.get("dest_list", "")),
+        "to": str(form.get("to", "")),
+        "desc": str(form.get("desc", "")),
+        "enabled": form.get("enabled") == "on",
+    }
+
+
+def dstnat_from_form(form, existing: dict | None = None) -> dict:
+    ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex
+    return {
+        "id": ident,
+        "proto": str(form.get("proto", "tcp")),
+        "iif": str(form.get("iif", "")),
+        "source": str(form.get("source", "")),
+        "source_list": str(form.get("source_list", "")),
+        "ext_port": str(form.get("ext_port", "")),
+        "int_ip": str(form.get("int_ip", "")),
+        "int_port": str(form.get("int_port", "")),
+        "desc": str(form.get("desc", "")),
+        "enabled": form.get("enabled") == "on",
+    }
+
+
+def _address_list_in_use(name: str) -> bool:
+    for rule in store.load("filter-rules.json", []) or []:
+        if isinstance(rule, dict) and (
+            rule.get("source_list") == name or rule.get("dest_list") == name
+        ):
+            return True
+    nat = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    if isinstance(nat, dict):
+        for rule in (nat.get("srcnat") or []) + (nat.get("dstnat") or []):
+            if isinstance(rule, dict) and (
+                rule.get("source_list") == name or rule.get("dest_list") == name
+            ):
+                return True
+    return False
+
+
+@app.get("/firewall", response_class=HTMLResponse)
+def firewall(request: Request):
+    try:
+        ruleset = text_call("nft-ruleset")
+        ruleset_error = ""
+    except HelperError as exc:
+        ruleset = ""
+        ruleset_error = str(exc)
+
+    active_tab = request.query_params.get("tab", "filter")
+    if active_tab not in ("filter", "nat", "lists"):
+        active_tab = "filter"
+    edit_rule_id = request.query_params.get("edit_rule", "")
+    edit_list_name = request.query_params.get("edit_list", "")
+    edit_srcnat_id = request.query_params.get("edit_srcnat", "")
+    edit_dstnat_id = request.query_params.get("edit_dstnat", "")
+    if edit_list_name and "tab" not in request.query_params:
+        active_tab = "lists"
+    if (edit_srcnat_id or edit_dstnat_id) and "tab" not in request.query_params:
+        active_tab = "nat"
+
+    nat = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    if not isinstance(nat, dict):
+        nat = {}
+    nat = {
+        "srcnat": list(nat.get("srcnat") or []) if isinstance(nat.get("srcnat"), list) else [],
+        "dstnat": list(nat.get("dstnat") or []) if isinstance(nat.get("dstnat"), list) else [],
+    }
+    filter_rules = store.load("filter-rules.json", [])
+    if not isinstance(filter_rules, list):
+        filter_rules = []
+    chains = store.load("filter-chains.json", [])
+    if not isinstance(chains, list):
+        chains = []
+    try:
+        address_lists = fwrules.normalize_address_lists(firewall_address_lists_raw())
+    except fwrules.RuleError:
+        address_lists = firewall_address_lists_raw()
+    edit_rule = next(
+        (entry for entry in filter_rules if entry.get("id") == edit_rule_id), None
+    )
+    edit_list = next(
+        (entry for entry in address_lists if entry.get("name") == edit_list_name), None
+    )
+    edit_srcnat = next(
+        (entry for entry in nat["srcnat"] if entry.get("id") == edit_srcnat_id), None
+    )
+    edit_dstnat = next(
+        (entry for entry in nat["dstnat"] if entry.get("id") == edit_dstnat_id), None
+    )
+    return page(
+        request,
+        "firewall.html",
+        "Firewall",
+        "firewall",
+        filter_rules=filter_rules,
+        chains=chains,
+        nat=nat,
+        wan=_wan_name(),
+        address_lists=address_lists,
+        bridge_interfaces=firewall_interfaces(),
+        edit_rule=edit_rule,
+        edit_list=edit_list,
+        edit_srcnat=edit_srcnat,
+        edit_dstnat=edit_dstnat,
+        active_tab=active_tab,
+        ruleset=ruleset,
+        ruleset_error=ruleset_error,
+    )
+
+
+@app.post("/firewall/filter/add")
+async def firewall_filter_add(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+
+    chains = store.load("filter-chains.json", [])
+    candidate = filter_rule_from_form(form)
+    try:
+        candidate = fwrules.normalize_filter_rule(
+            candidate, chains, firewall_lists_index()
+        )
+    except fwrules.RuleError as exc:
+        return back("/firewall", err=str(exc))
+
+    before = store.load("filter-rules.json", [])
+    store.save("filter-rules.json", before + [candidate])
+    error = _apply_firewall_or_revert("filter-rules.json", before, "Filterregel abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="Filterregel angelegt")
+
+
+@app.post("/firewall/filter/update")
+async def firewall_filter_update(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    rule_id = str(form.get("id", "")).strip()
+    chains = store.load("filter-chains.json", [])
+    before = store.load("filter-rules.json", [])
+    existing = next(
+        (entry for entry in before if isinstance(entry, dict) and entry.get("id") == rule_id),
+        None,
+    )
+    if existing is None:
+        return back("/firewall", err="Filterregel nicht gefunden")
+    candidate = filter_rule_from_form(form, existing)
+    candidate["id"] = rule_id
+    try:
+        candidate = fwrules.normalize_filter_rule(
+            candidate, chains, firewall_lists_index()
+        )
+    except fwrules.RuleError as exc:
+        return back("/firewall", err=str(exc))
+    after = [
+        candidate if isinstance(entry, dict) and entry.get("id") == rule_id else entry
+        for entry in before
+    ]
+    store.save("filter-rules.json", after)
+    error = _apply_firewall_or_revert("filter-rules.json", before, "Filterregel abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="Filterregel gespeichert")
+
+
+@app.post("/firewall/lists/add")
+async def firewall_list_add(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall?tab=lists", err="CSRF-Token ungueltig")
+    candidate = {
+        "name": str(form.get("name", "")).strip(),
+        "family": str(form.get("family", "ipv4")).strip(),
+        "entries": str(form.get("entries", "")),
+        "description": str(form.get("description", "")),
+    }
+    try:
+        normalized = fwrules.normalize_address_list(candidate)
+        before = store.load("address-lists.json", {"lists": []})
+        current = fwrules.normalize_address_lists(before)
+        if any(entry["name"] == normalized["name"] for entry in current):
+            return back("/firewall?tab=lists", err="Adressliste existiert bereits")
+        updated = fwrules.normalize_address_lists(current + [normalized])
+    except fwrules.RuleError as exc:
+        return back("/firewall?tab=lists", err=str(exc))
+    payload = {"lists": updated}
+    store.save("address-lists.json", payload)
+    error = _apply_firewall_or_revert(
+        "address-lists.json", before, "Adressliste abgelehnt"
+    )
+    if error:
+        return back("/firewall?tab=lists", err=error)
+    return back("/firewall?tab=lists", ok=f"Adressliste {normalized['name']} angelegt")
+
+
+@app.post("/firewall/lists/update")
+async def firewall_list_update(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall?tab=lists", err="CSRF-Token ungueltig")
+    name = str(form.get("name", "")).strip().lower()
+    candidate = {
+        "name": name,
+        "family": str(form.get("family", "ipv4")).strip(),
+        "entries": str(form.get("entries", "")),
+        "description": str(form.get("description", "")),
+    }
+    try:
+        normalized = fwrules.normalize_address_list(candidate)
+        before = store.load("address-lists.json", {"lists": []})
+        current = fwrules.normalize_address_lists(before)
+        if not any(entry["name"] == name for entry in current):
+            return back("/firewall?tab=lists", err="Adressliste nicht gefunden")
+        updated = [
+            normalized if entry["name"] == name else entry for entry in current
+        ]
+    except fwrules.RuleError as exc:
+        return back("/firewall?tab=lists", err=str(exc))
+    store.save("address-lists.json", {"lists": updated})
+    error = _apply_firewall_or_revert(
+        "address-lists.json", before, "Adressliste abgelehnt"
+    )
+    if error:
+        return back("/firewall?tab=lists", err=error)
+    return back("/firewall?tab=lists", ok=f"Adressliste {name} gespeichert")
+
+
+@app.post("/firewall/lists/delete")
+async def firewall_list_delete(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall?tab=lists", err="CSRF-Token ungueltig")
+    name = str(form.get("name", "")).strip().lower()
+    if _address_list_in_use(name):
+        return back(
+            "/firewall?tab=lists",
+            err=f"Adressliste {name} wird noch von Filter-/NAT-Regeln verwendet",
+        )
+    try:
+        before = store.load("address-lists.json", {"lists": []})
+        current = fwrules.normalize_address_lists(before)
+    except fwrules.RuleError as exc:
+        return back("/firewall?tab=lists", err=str(exc))
+    updated = [entry for entry in current if entry["name"] != name]
+    if len(updated) == len(current):
+        return back("/firewall?tab=lists", err="Adressliste nicht gefunden")
+    store.save("address-lists.json", {"lists": updated})
+    error = _apply_firewall_or_revert(
+        "address-lists.json", before, "Adressliste abgelehnt"
+    )
+    if error:
+        return back("/firewall?tab=lists", err=error)
+    return back("/firewall?tab=lists", ok=f"Adressliste {name} entfernt")
+
+
+@app.post("/firewall/filter/delete")
+async def firewall_filter_delete(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    rule_id = str(form.get("id", ""))
+    before = store.load("filter-rules.json", [])
+    after = [entry for entry in before if entry.get("id") != rule_id]
+    if len(after) == len(before):
+        return back("/firewall", err="Filterregel nicht gefunden")
+    store.save("filter-rules.json", after)
+    error = _apply_firewall_or_revert("filter-rules.json", before, "Loeschen abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="Filterregel entfernt")
+
+
+@app.post("/firewall/chain/add")
+async def firewall_chain_add(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    try:
+        name = fwrules.normalize_chain_name(form.get("name", ""))
+    except fwrules.RuleError as exc:
+        return back("/firewall", err=str(exc))
+    before = store.load("filter-chains.json", [])
+    if name in before:
+        return back("/firewall", err="Chain existiert bereits")
+    store.save("filter-chains.json", before + [name])
+    error = _apply_firewall_or_revert("filter-chains.json", before, "Chain abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok=f"Chain {name} angelegt")
+
+
+@app.post("/firewall/chain/delete")
+async def firewall_chain_delete(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    name = str(form.get("name", ""))
+    rules = store.load("filter-rules.json", [])
+    if any(r.get("chain") == name or r.get("target") == name for r in rules):
+        return back("/firewall", err="Chain wird noch von Regeln verwendet")
+    before = store.load("filter-chains.json", [])
+    after = [c for c in before if c != name]
+    if len(after) == len(before):
+        return back("/firewall", err="Chain nicht gefunden")
+    store.save("filter-chains.json", after)
+    error = _apply_firewall_or_revert("filter-chains.json", before, "Loeschen abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok=f"Chain {name} entfernt")
+
+
+@app.post("/firewall/nat/srcnat/add")
+async def firewall_srcnat_add(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    candidate = srcnat_from_form(form)
+    try:
+        candidate = fwrules.normalize_srcnat(candidate, firewall_lists_index())
+    except fwrules.RuleError as exc:
+        return back("/firewall", err=str(exc))
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    if not isinstance(before, dict):
+        before = {"srcnat": [], "dstnat": []}
+    state = {"srcnat": list(before.get("srcnat") or []), "dstnat": list(before.get("dstnat") or [])}
+    state["srcnat"].append(candidate)
+    store.save("nat-rules.json", state)
+    error = _apply_firewall_or_revert("nat-rules.json", before, "srcnat-Regel abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="srcnat-Regel angelegt")
+
+
+@app.post("/firewall/nat/srcnat/update")
+async def firewall_srcnat_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    rule_id = str(form.get("id", "")).strip()
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    if not isinstance(before, dict):
+        before = {"srcnat": [], "dstnat": []}
+    src_before = list(before.get("srcnat") or [])
+    existing = next(
+        (entry for entry in src_before if entry.get("id") == rule_id), None
+    )
+    if existing is None:
+        return back("/firewall?tab=nat", err="srcnat-Regel nicht gefunden")
+    candidate = srcnat_from_form(form, existing)
+    candidate["id"] = rule_id
+    try:
+        candidate = fwrules.normalize_srcnat(candidate, firewall_lists_index())
+    except fwrules.RuleError as exc:
+        return back("/firewall?tab=nat", err=str(exc))
+    state = {
+        "srcnat": [candidate if entry.get("id") == rule_id else entry for entry in src_before],
+        "dstnat": list(before.get("dstnat") or []),
+    }
+    store.save("nat-rules.json", state)
+    error = _apply_firewall_or_revert("nat-rules.json", before, "srcnat-Regel abgelehnt")
+    if error:
+        return back("/firewall?tab=nat", err=error)
+    return back("/firewall?tab=nat", ok="srcnat-Regel gespeichert")
+
+
+@app.post("/firewall/nat/srcnat/delete")
+async def firewall_srcnat_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    rule_id = str(form.get("id", ""))
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    state = {"srcnat": [r for r in before.get("srcnat", []) if r.get("id") != rule_id], "dstnat": list(before.get("dstnat", []))}
+    if len(state["srcnat"]) == len(before.get("srcnat", [])):
+        return back("/firewall", err="srcnat-Regel nicht gefunden")
+    store.save("nat-rules.json", state)
+    error = _apply_firewall_or_revert("nat-rules.json", before, "Loeschen abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="srcnat-Regel entfernt")
+
+
+@app.post("/firewall/nat/dstnat/add")
+async def firewall_dstnat_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    candidate = dstnat_from_form(form)
+    try:
+        candidate = fwrules.normalize_dstnat(
+            candidate, _wan_name(), firewall_lists_index()
+        )
+    except fwrules.RuleError as exc:
+        return back("/firewall", err=str(exc))
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    state = {"srcnat": list(before.get("srcnat") or []), "dstnat": list(before.get("dstnat") or [])}
+    state["dstnat"].append(candidate)
+    store.save("nat-rules.json", state)
+    error = _apply_firewall_or_revert("nat-rules.json", before, "dstnat-Regel abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="dstnat-Regel angelegt")
+
+
+@app.post("/firewall/nat/dstnat/update")
+async def firewall_dstnat_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    rule_id = str(form.get("id", "")).strip()
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    if not isinstance(before, dict):
+        before = {"srcnat": [], "dstnat": []}
+    dst_before = list(before.get("dstnat") or [])
+    existing = next(
+        (entry for entry in dst_before if entry.get("id") == rule_id), None
+    )
+    if existing is None:
+        return back("/firewall?tab=nat", err="dstnat-Regel nicht gefunden")
+    candidate = dstnat_from_form(form, existing)
+    candidate["id"] = rule_id
+    try:
+        candidate = fwrules.normalize_dstnat(
+            candidate, _wan_name(), firewall_lists_index()
+        )
+    except fwrules.RuleError as exc:
+        return back("/firewall?tab=nat", err=str(exc))
+    state = {
+        "srcnat": list(before.get("srcnat") or []),
+        "dstnat": [candidate if entry.get("id") == rule_id else entry for entry in dst_before],
+    }
+    store.save("nat-rules.json", state)
+    error = _apply_firewall_or_revert("nat-rules.json", before, "dstnat-Regel abgelehnt")
+    if error:
+        return back("/firewall?tab=nat", err=error)
+    return back("/firewall?tab=nat", ok="dstnat-Regel gespeichert")
+
+
+@app.post("/firewall/nat/dstnat/delete")
+async def firewall_dstnat_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    rule_id = str(form.get("id", ""))
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    state = {"srcnat": list(before.get("srcnat", [])), "dstnat": [r for r in before.get("dstnat", []) if r.get("id") != rule_id]}
+    if len(state["dstnat"]) == len(before.get("dstnat", [])):
+        return back("/firewall", err="dstnat-Regel nicht gefunden")
+    store.save("nat-rules.json", state)
+    error = _apply_firewall_or_revert("nat-rules.json", before, "Loeschen abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    return back("/firewall", ok="dstnat-Regel entfernt")
+
+
+@app.post("/firewall/reorder")
+async def firewall_reorder(request: Request):
+    session = request.state.session
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "Ungueltige Anfrage"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "Ungueltige Anfrage"}, status_code=400)
+    token = str(payload.get("csrf") or request.headers.get("x-csrf-token") or "")
+    if not token or not hmac.compare_digest(token, str(session.get("csrf", ""))):
+        return JSONResponse({"ok": False, "error": "CSRF-Token ungueltig"}, status_code=403)
+    kind = str(payload.get("kind") or "")
+    ids = payload.get("ids")
+    if kind not in ("filter", "srcnat", "dstnat"):
+        return JSONResponse({"ok": False, "error": "Unbekannter Regeltyp"}, status_code=400)
+    if (
+        not isinstance(ids, list)
+        or any(not isinstance(value, str) or not value for value in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        return JSONResponse({"ok": False, "error": "Ungueltige Reihenfolge"}, status_code=400)
+
+    if kind == "filter":
+        before = store.load("filter-rules.json", [])
+        if not isinstance(before, list):
+            return JSONResponse({"ok": False, "error": "Filter-State korrupt"}, status_code=400)
+        by_id = {
+            str(entry.get("id")): entry
+            for entry in before
+            if isinstance(entry, dict) and entry.get("id")
+        }
+        if len(ids) != len(before) or set(ids) != set(by_id):
+            return JSONResponse(
+                {"ok": False, "error": "Regelliste ist nicht mehr aktuell - bitte neu laden"},
+                status_code=409,
+            )
+        after = [by_id[ident] for ident in ids]
+        if after == before:
+            return JSONResponse({"ok": True})
+        store.save("filter-rules.json", after)
+        try:
+            await run_in_threadpool(json_call, "firewall-apply", timeout=60)
+        except HelperError as exc:
+            store.save("filter-rules.json", before)
+            return JSONResponse(
+                {"ok": False, "error": f"Reihenfolge abgelehnt: {exc}"}, status_code=400
+            )
+        return JSONResponse({"ok": True})
+
+    before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
+    if not isinstance(before, dict):
+        before = {"srcnat": [], "dstnat": []}
+    current = list(before.get(kind) or [])
+    by_id = {
+        str(entry.get("id")): entry
+        for entry in current
+        if isinstance(entry, dict) and entry.get("id")
+    }
+    if len(ids) != len(current) or set(ids) != set(by_id):
+        return JSONResponse(
+            {"ok": False, "error": "Regelliste ist nicht mehr aktuell - bitte neu laden"},
+            status_code=409,
+        )
+    new_list = [by_id[ident] for ident in ids]
+    if new_list == current:
+        return JSONResponse({"ok": True})
+    after_nat = {
+        "srcnat": list(before.get("srcnat") or []),
+        "dstnat": list(before.get("dstnat") or []),
+    }
+    after_nat[kind] = new_list
+    store.save("nat-rules.json", after_nat)
+    try:
+        await run_in_threadpool(json_call, "firewall-apply", timeout=60)
+    except HelperError as exc:
+        store.save("nat-rules.json", before)
+        return JSONResponse(
+            {"ok": False, "error": f"Reihenfolge abgelehnt: {exc}"}, status_code=400
+        )
+    return JSONResponse({"ok": True})
+
+
+@app.post("/firewall/reload")
+async def firewall_reload(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    try:
+        json_call("firewall-apply", timeout=60)
+    except HelperError as exc:
+        return back("/firewall", err=str(exc))
+    return back("/firewall", ok="Ruleset validiert und neu geladen")
+
+
+# --------------------------------------------------------------------------
+# routing (FRR)
+# --------------------------------------------------------------------------
+def network_interface_names() -> list[str]:
+    net = store.load("interfaces.json", {})
+    names = set()
+    for item in (net.get("interfaces") or []) if isinstance(net, dict) else []:
+        if isinstance(item, dict) and item.get("name"):
+            names.add(str(item["name"]))
+    for wg_name in [*_wg_interface_names(), "wg0"]:
+        names.add(wg_name)
+    return sorted(names)
+
+
+def _routing_load() -> tuple[dict | None, dict | None, list[str], str | None]:
+    names = network_interface_names()
+    raw = store.load("routing.json", routingmod.default_routing())
+    try:
+        normalized = routingmod.normalize_routing(copy.deepcopy(raw), names)
+        return normalized, copy.deepcopy(normalized), names, None
+    except routingmod.RoutingError as exc:
+        return None, None, names, str(exc)
+
+
+async def _routing_prepare(request: Request, tab: str):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return None, None, None, back(f"/routing?tab={tab}", err="CSRF-Token ungueltig")
+    state, before, names, error = _routing_load()
+    if error or before is None:
+        return None, None, None, back(f"/routing?tab={tab}", err=error or "Routing-State ungueltig")
+    return form, state, (before, names), None
+
+
+def _routing_finish(before: dict, candidate: dict, names: list[str], tab: str, ok_msg: str):
+    try:
+        normalized = routingmod.normalize_routing(candidate, names)
+    except routingmod.RoutingError as exc:
+        return back(f"/routing?tab={tab}", err=str(exc))
+    store.save("routing.json", normalized)
+    try:
+        json_call("routing-apply", timeout=120)
+    except HelperError as exc:
+        store.save("routing.json", before)
+        return back(f"/routing?tab={tab}", err=f"FRR: {exc}")
+    return back(f"/routing?tab={tab}", ok=ok_msg)
+
+
+def _parse_prefix_entries(text: str) -> list[dict]:
+    entries: list[dict] = []
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        tokens = line.split()
+        if len(tokens) < 3:
+            raise routingmod.RoutingError(
+                f"Prefix-Listen-Zeile ungueltig (erwartet: seq action prefix [ge N] [le N]): {raw_line!r}"
+            )
+        entry: dict = {"seq": tokens[0], "action": tokens[1], "prefix": tokens[2], "ge": None, "le": None}
+        rest = tokens[3:]
+        index = 0
+        while index < len(rest):
+            key = rest[index]
+            if key not in ("ge", "le") or index + 1 >= len(rest):
+                raise routingmod.RoutingError(
+                    f"Prefix-Listen-Zeile ungueltig (nur ge/le erlaubt): {raw_line!r}"
+                )
+            entry[key] = rest[index + 1]
+            index += 2
+        entries.append(entry)
+    return entries
+
+
+def _split_entry_lines(text: str) -> list[str]:
+    result = []
+    for line in str(text or "").replace(",", "\n").splitlines():
+        item = line.strip()
+        if item and not item.startswith("#"):
+            result.append(item)
+    return result
+
+
+@app.get("/routing", response_class=HTMLResponse)
+def routing_page(request: Request):
+    tab = request.query_params.get("tab", "bgp")
+    if tab not in ("bgp", "ospf", "static", "kernel", "policies", "policy"):
+        tab = "bgp"
+    names = network_interface_names()
+    raw = store.load("routing.json", routingmod.default_routing())
+    routing_error = ""
+    try:
+        state = routingmod.normalize_routing(copy.deepcopy(raw), names)
+    except routingmod.RoutingError as exc:
+        routing_error = str(exc)
+        state = routingmod.normalize_routing(routingmod.default_routing(), names)
+
+    edit_static_id = request.query_params.get("edit_static", "")
+    edit_prefix_name = request.query_params.get("edit_prefix", "")
+    edit_community_name = request.query_params.get("edit_community", "")
+    edit_route_map_name = request.query_params.get("edit_route_map", "")
+    edit_neighbor_id = request.query_params.get("edit_neighbor", "")
+    edit_pbr_id = request.query_params.get("edit_pbr", "")
+    edit_kernel_id = request.query_params.get("edit_kernel", "")
+    if "tab" not in request.query_params:
+        if edit_static_id:
+            tab = "static"
+        elif edit_kernel_id:
+            tab = "kernel"
+        elif edit_pbr_id:
+            tab = "policy"
+        elif edit_prefix_name or edit_community_name or edit_route_map_name:
+            tab = "policies"
+        elif edit_neighbor_id:
+            tab = "bgp"
+
+    edit_static = next((e for e in state["static_routes"] if e.get("id") == edit_static_id), None)
+    edit_prefix = next((e for e in state["prefix_lists"] if e.get("name") == edit_prefix_name), None)
+    edit_community = next((e for e in state["community_lists"] if e.get("name") == edit_community_name), None)
+    edit_route_map = next((e for e in state["route_maps"] if e.get("name") == edit_route_map_name), None)
+    edit_neighbor = next((e for e in state["bgp"]["neighbors"] if e.get("id") == edit_neighbor_id), None)
+
+    try:
+        live = json_call("routing-status", timeout=30)
+        live_error = ""
+    except HelperError as exc:
+        live = None
+        live_error = str(exc)
+
+    # Phase 15: policy-based routing (own state, Multi-WAN providers as targets)
+    try:
+        mw_raw = store.load(mwmod.STATE_FILE, mwmod.default_state())
+        mw_state_pbr = mwmod.normalize_state(copy.deepcopy(mw_raw), names)
+        mw_error_pbr = ""
+    except Exception as exc:  # noqa: BLE001
+        mw_state_pbr = mwmod.default_state()
+        mw_error_pbr = str(exc)
+    try:
+        pbr_raw = store.load(pbrmod.STATE_FILE, pbrmod.default_state())
+        pbr_state = pbrmod.normalize_state(
+            copy.deepcopy(pbr_raw),
+            {str(p["id"]) for p in mw_state_pbr.get("providers") or []},
+            names,
+        )
+        pbr_error = ""
+    except Exception as exc:  # noqa: BLE001
+        pbr_state = pbrmod.default_state()
+        pbr_error = str(exc)
+    edit_pbr = next((r for r in pbr_state["rules"] if r.get("id") == edit_pbr_id), None)
+    kernel_errors: list[str] = []
+    try:
+        kernel_raw = store.load(kernmod.STATE_FILE, kernmod.default_state())
+        kernel_state = kernmod.normalize_state(copy.deepcopy(kernel_raw), names)
+    except (store.StateError, kernmod.KernelRoutesError) as exc:
+        kernel_state = kernmod.default_state()
+        kernel_errors.append(str(exc))
+    edit_kernel = next((r for r in kernel_state["routes"] if r.get("id") == edit_kernel_id), None)
+    try:
+        kernel_status = json_call("kernel-routes-status", timeout=20)
+        kernel_status_error = ""
+    except HelperError as exc:
+        kernel_status = {"summary": kernmod.summary(kernel_state), "runtime": {"applied": [], "last_run": 0}, "service": "unknown"}
+        kernel_status_error = str(exc)
+    try:
+        mw_status_pbr = json_call("multiwan-status", timeout=20)
+        mw_runtime_pbr = mw_status_pbr.get("runtime") or {}
+    except HelperError:
+        mw_runtime_pbr = {}
+
+    prefix_text = ""
+    if edit_prefix:
+        prefix_text = "\n".join(
+            f"{entry['seq']} {entry['action']} {entry['prefix']}"
+            + (f" ge {entry['ge']}" if entry.get("ge") is not None else "")
+            + (f" le {entry['le']}" if entry.get("le") is not None else "")
+            for entry in edit_prefix["entries"]
+        )
+    return page(
+        request,
+        "routing.html",
+        "Routing",
+        "routing",
+        routing=state,
+        routing_error=routing_error,
+        interfaces=names,
+        active_tab=tab,
+        edit_static=edit_static,
+        edit_prefix=edit_prefix,
+        edit_prefix_text=prefix_text,
+        edit_community=edit_community,
+        edit_route_map=edit_route_map,
+        edit_neighbor=edit_neighbor,
+        live=live,
+        live_error=live_error,
+        pbr_state=pbr_state,
+        pbr_error=pbr_error,
+        mw_state_pbr=mw_state_pbr,
+        mw_error_pbr=mw_error_pbr,
+        mw_runtime_pbr=mw_runtime_pbr,
+        edit_pbr=edit_pbr,
+        kernel_state=kernel_state,
+        kernel_errors=kernel_errors,
+        kernel_status=kernel_status,
+        kernel_status_error=kernel_status_error,
+        edit_kernel=edit_kernel,
+    )
+
+
+@app.post("/routing/static/add")
+async def routing_static_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "static")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["static_routes"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "prefix": str(form.get("prefix", "")),
+            "via": str(form.get("via", "")),
+            "distance": str(form.get("distance", "1")),
+            "desc": str(form.get("desc", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "static", "Statische Route gespeichert")
+
+
+@app.post("/routing/static/update")
+async def routing_static_update(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "static")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    existing = next((e for e in state["static_routes"] if e.get("id") == ident), None)
+    if existing is None:
+        return back("/routing?tab=static", err="Statische Route nicht gefunden")
+    existing.update(
+        {
+            "prefix": str(form.get("prefix", "")),
+            "via": str(form.get("via", "")),
+            "distance": str(form.get("distance", "1")),
+            "desc": str(form.get("desc", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "static", "Statische Route gespeichert")
+
+
+@app.post("/routing/static/delete")
+async def routing_static_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "static")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["static_routes"] = [e for e in state["static_routes"] if e.get("id") != ident]
+    return _routing_finish(before, state, names, "static", "Statische Route entfernt")
+
+
+# --------------------------------------------------------------------------
+# Phase 20: kernel static routes (main table, incl. default)
+# --------------------------------------------------------------------------
+def _kernel_routes_load(interfaces: list[str]) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(kernmod.STATE_FILE, kernmod.default_state())
+        return kernmod.normalize_state(copy.deepcopy(raw), interfaces), errors
+    except (store.StateError, kernmod.KernelRoutesError) as exc:
+        errors.append(str(exc))
+        return kernmod.default_state(), errors
+
+
+def _kernel_route_from_form(form, existing: dict | None = None) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "family": str(form.get("family", "")).strip(),
+        "destination": str(form.get("destination", "")),
+        "gateway": str(form.get("gateway", "")),
+        "device": str(form.get("device", "")),
+        "metric": str(form.get("metric", "100") or "100"),
+        "onlink": form.get("onlink") == "on",
+        "enabled": form.get("enabled") == "on",
+        "description": str(form.get("description", "")),
+    }
+
+
+async def _kernel_routes_apply_commit(before: dict, normalized: dict) -> tuple[dict | None, str | None]:
+    store.save(kernmod.STATE_FILE, normalized)
+    try:
+        result = await run_in_threadpool(json_call, "kernel-routes-apply", timeout=90)
+    except HelperError as exc:
+        store.save(kernmod.STATE_FILE, before)
+        try:
+            await run_in_threadpool(json_call, "kernel-routes-apply", timeout=90)
+        except HelperError:
+            pass
+        return None, str(exc)
+    return result, None
+
+
+@app.post("/routing/kernel/add")
+async def routing_kernel_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
+    interfaces = network_interface_names()
+    before, errors = _kernel_routes_load(interfaces)
+    if errors:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen-State: {errors[0]}")
+    candidate = copy.deepcopy(before)
+    raw_new = _kernel_route_from_form(form)
+    candidate["routes"].append(raw_new)
+    try:
+        normalized = kernmod.normalize_state(candidate, interfaces)
+    except kernmod.KernelRoutesError as exc:
+        return back("/routing?tab=kernel", err=f"Kernel-Route: {exc}")
+    result, error = await _kernel_routes_apply_commit(before, normalized)
+    if error:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen: {error}")
+    record = kernmod.find_route(normalized, raw_new["id"]) or raw_new
+    _audit_action(
+        request,
+        "routing.kernel.add",
+        f"id={record.get('id', '')} dest={record.get('destination', '')} metric={record.get('metric', '')}",
+    )
+    return back(
+        "/routing?tab=kernel",
+        ok=f"Kernel-Route {record.get('destination', '')} gespeichert und angewendet "
+           f"({result.get('applied', 0)} aktiv)",
+    )
+
+
+@app.post("/routing/kernel/update")
+async def routing_kernel_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    error_url = f"/routing?tab=kernel&edit_kernel={urllib.parse.quote(ident)}"
+    interfaces = network_interface_names()
+    before, errors = _kernel_routes_load(interfaces)
+    if errors:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen-State: {errors[0]}")
+    existing = kernmod.find_route(before, ident)
+    if existing is None:
+        return back("/routing?tab=kernel", err="Kernel-Route nicht gefunden")
+    candidate = copy.deepcopy(before)
+    updated = _kernel_route_from_form(form, existing)
+    candidate["routes"] = [updated if r["id"] == ident else r for r in candidate["routes"]]
+    try:
+        normalized = kernmod.normalize_state(candidate, interfaces)
+    except kernmod.KernelRoutesError as exc:
+        return back(error_url, err=f"Kernel-Route: {exc}")
+    result, error = await _kernel_routes_apply_commit(before, normalized)
+    if error:
+        return back(error_url, err=f"Kernel-Routen: {error}")
+    record = kernmod.find_route(normalized, ident) or updated
+    _audit_action(
+        request,
+        "routing.kernel.update",
+        f"id={ident} dest={record.get('destination', '')} metric={record.get('metric', '')}",
+    )
+    return back(
+        "/routing?tab=kernel",
+        ok=f"Kernel-Route {record.get('destination', '')} gespeichert und angewendet "
+           f"({result.get('applied', 0)} aktiv)",
+    )
+
+
+@app.post("/routing/kernel/delete")
+async def routing_kernel_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    interfaces = network_interface_names()
+    before, errors = _kernel_routes_load(interfaces)
+    if errors:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen-State: {errors[0]}")
+    existing = kernmod.find_route(before, ident)
+    if existing is None:
+        return back("/routing?tab=kernel", err="Kernel-Route nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["routes"] = [r for r in candidate["routes"] if r["id"] != ident]
+    try:
+        normalized = kernmod.normalize_state(candidate, interfaces)
+    except kernmod.KernelRoutesError as exc:
+        return back("/routing?tab=kernel", err=f"Kernel-Route: {exc}")
+    result, error = await _kernel_routes_apply_commit(before, normalized)
+    if error:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen: {error}")
+    _audit_action(
+        request, "routing.kernel.delete",
+        f"id={ident} dest={existing.get('destination', '')} metric={existing.get('metric', '')}",
+    )
+    return back(
+        "/routing?tab=kernel",
+        ok=f"Kernel-Route {existing.get('destination', '')} geloescht "
+           f"({result.get('applied', 0)} aktiv, {result.get('removed', 0)} entfernt)",
+    )
+
+
+@app.post("/routing/kernel/toggle")
+async def routing_kernel_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    interfaces = network_interface_names()
+    before, errors = _kernel_routes_load(interfaces)
+    if errors:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen-State: {errors[0]}")
+    existing = kernmod.find_route(before, ident)
+    if existing is None:
+        return back("/routing?tab=kernel", err="Kernel-Route nicht gefunden")
+    candidate = copy.deepcopy(before)
+    new_enabled = False
+    for route in candidate["routes"]:
+        if route["id"] == ident:
+            route["enabled"] = not route.get("enabled", True)
+            new_enabled = route["enabled"]
+            break
+    try:
+        normalized = kernmod.normalize_state(candidate, interfaces)
+    except kernmod.KernelRoutesError as exc:
+        return back("/routing?tab=kernel", err=f"Kernel-Route: {exc}")
+    result, error = await _kernel_routes_apply_commit(before, normalized)
+    if error:
+        return back("/routing?tab=kernel", err=f"Kernel-Routen: {error}")
+    _audit_action(request, "routing.kernel.toggle", f"id={ident} enabled={int(new_enabled)}")
+    return back(
+        "/routing?tab=kernel",
+        ok=f"Kernel-Route {'aktiviert' if new_enabled else 'deaktiviert'} "
+           f"({result.get('applied', 0)} aktiv, {result.get('removed', 0)} entfernt)",
+    )
+
+
+@app.post("/routing/kernel/reapply")
+async def routing_kernel_reapply(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "kernel-routes-apply", timeout=90)
+    except HelperError as exc:
+        _audit_action(request, "routing.kernel.reapply", f"error={str(exc)[:160]}")
+        return back("/routing?tab=kernel", err=f"Kernel-Routen: {exc}")
+    _audit_action(
+        request, "routing.kernel.reapply",
+        f"applied={result.get('applied', 0)} removed={result.get('removed', 0)}",
+    )
+    return back(
+        "/routing?tab=kernel",
+        ok=f"Kernel-Routen angewendet: {result.get('applied', 0)} aktiv, {result.get('removed', 0)} entfernt",
+    )
+
+
+@app.post("/routing/prefix-list/add")
+async def routing_prefix_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    try:
+        entries = _parse_prefix_entries(str(form.get("entries", "")))
+    except routingmod.RoutingError as exc:
+        return back("/routing?tab=policies", err=str(exc))
+    state["prefix_lists"].append(
+        {
+            "name": str(form.get("name", "")),
+            "family": str(form.get("family", "ipv4")),
+            "desc": str(form.get("desc", "")),
+            "entries": entries,
+        }
+    )
+    return _routing_finish(before, state, names, "policies", "Prefix-Liste gespeichert")
+
+
+@app.post("/routing/prefix-list/update")
+async def routing_prefix_update(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    name = str(form.get("name", ""))
+    existing = next((e for e in state["prefix_lists"] if e.get("name") == name), None)
+    if existing is None:
+        return back("/routing?tab=policies", err="Prefix-Liste nicht gefunden")
+    try:
+        entries = _parse_prefix_entries(str(form.get("entries", "")))
+    except routingmod.RoutingError as exc:
+        return back("/routing?tab=policies", err=str(exc))
+    existing.update(
+        {"family": str(form.get("family", "ipv4")), "desc": str(form.get("desc", "")), "entries": entries}
+    )
+    return _routing_finish(before, state, names, "policies", "Prefix-Liste gespeichert")
+
+
+@app.post("/routing/prefix-list/delete")
+async def routing_prefix_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    name = str(form.get("name", ""))
+    state["prefix_lists"] = [e for e in state["prefix_lists"] if e.get("name") != name]
+    return _routing_finish(before, state, names, "policies", "Prefix-Liste entfernt")
+
+
+@app.post("/routing/community-list/add")
+async def routing_community_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["community_lists"].append(
+        {
+            "name": str(form.get("name", "")),
+            "type": str(form.get("type", "standard")),
+            "desc": str(form.get("desc", "")),
+            "entries": _split_entry_lines(str(form.get("entries", ""))),
+        }
+    )
+    return _routing_finish(before, state, names, "policies", "Community-Liste gespeichert")
+
+
+@app.post("/routing/community-list/update")
+async def routing_community_update(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    name = str(form.get("name", ""))
+    existing = next((e for e in state["community_lists"] if e.get("name") == name), None)
+    if existing is None:
+        return back("/routing?tab=policies", err="Community-Liste nicht gefunden")
+    existing.update(
+        {
+            "type": str(form.get("type", "standard")),
+            "desc": str(form.get("desc", "")),
+            "entries": _split_entry_lines(str(form.get("entries", ""))),
+        }
+    )
+    return _routing_finish(before, state, names, "policies", "Community-Liste gespeichert")
+
+
+@app.post("/routing/community-list/delete")
+async def routing_community_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    name = str(form.get("name", ""))
+    state["community_lists"] = [e for e in state["community_lists"] if e.get("name") != name]
+    return _routing_finish(before, state, names, "policies", "Community-Liste entfernt")
+
+
+@app.post("/routing/route-map/add")
+async def routing_rm_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["route_maps"].append(
+        {"name": str(form.get("name", "")), "desc": str(form.get("desc", "")), "entries": []}
+    )
+    return _routing_finish(before, state, names, "policies", "Route-Map angelegt - jetzt Sequenzen hinzufuegen")
+
+
+@app.post("/routing/route-map/update")
+async def routing_rm_update(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    name = str(form.get("name", ""))
+    existing = next((e for e in state["route_maps"] if e.get("name") == name), None)
+    if existing is None:
+        return back("/routing?tab=policies", err="Route-Map nicht gefunden")
+    existing["desc"] = str(form.get("desc", ""))
+    return _routing_finish(before, state, names, "policies", "Route-Map gespeichert")
+
+
+@app.post("/routing/route-map/delete")
+async def routing_rm_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    name = str(form.get("name", ""))
+    state["route_maps"] = [e for e in state["route_maps"] if e.get("name") != name]
+    return _routing_finish(before, state, names, "policies", "Route-Map entfernt")
+
+
+@app.post("/routing/route-map/seq/add")
+async def routing_rm_seq_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    map_name = str(form.get("map_name", ""))
+    route_map = next((e for e in state["route_maps"] if e.get("name") == map_name), None)
+    if route_map is None:
+        return back("/routing?tab=policies", err="Route-Map nicht gefunden")
+    route_map.setdefault("entries", []).append(
+        {
+            "seq": str(form.get("seq", "")),
+            "action": str(form.get("action", "permit")),
+            "match_prefix_list": str(form.get("match_prefix_list", "")),
+            "match_community_list": str(form.get("match_community_list", "")),
+            "set_local_pref": str(form.get("set_local_pref", "")).strip(),
+            "set_metric": str(form.get("set_metric", "")).strip(),
+            "set_community": str(form.get("set_community", "")),
+            "set_community_additive": form.get("set_community_additive") == "on",
+            "set_next_hop": str(form.get("set_next_hop", "")).strip(),
+        }
+    )
+    return _routing_finish(
+        before, state, names, "policies", f"Sequenz fuer Route-Map {map_name} gespeichert"
+    )
+
+
+@app.post("/routing/route-map/seq/delete")
+async def routing_rm_seq_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    if form is None:
+        return redirect
+    before, names = extra
+    map_name = str(form.get("map_name", ""))
+    seq = str(form.get("seq", ""))
+    route_map = next((e for e in state["route_maps"] if e.get("name") == map_name), None)
+    if route_map is None:
+        return back("/routing?tab=policies", err="Route-Map nicht gefunden")
+    route_map["entries"] = [e for e in route_map.get("entries", []) if str(e.get("seq")) != seq]
+    return _routing_finish(before, state, names, "policies", "Sequenz entfernt")
+
+
+@app.post("/routing/bgp/settings")
+async def routing_bgp_settings(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["bgp"]["enabled"] = form.get("enabled") == "on"
+    state["bgp"]["asn"] = str(form.get("asn", "65001"))
+    state["bgp"]["router_id"] = str(form.get("router_id", "")).strip()
+    return _routing_finish(before, state, names, "bgp", "BGP-Einstellungen gespeichert")
+
+
+@app.post("/routing/bgp/neighbor/add")
+async def routing_bgp_neighbor_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["bgp"]["neighbors"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "address": str(form.get("address", "")),
+            "remote_as": str(form.get("remote_as", "")),
+            "description": str(form.get("description", "")),
+            "update_source": str(form.get("update_source", "")),
+            "password": str(form.get("password", "")),
+            "ebgp_multihop": str(form.get("ebgp_multihop", "0") or "0"),
+            "route_map_in": str(form.get("route_map_in", "")),
+            "route_map_out": str(form.get("route_map_out", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor gespeichert")
+
+
+@app.post("/routing/bgp/neighbor/update")
+async def routing_bgp_neighbor_update(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    existing = next((n for n in state["bgp"]["neighbors"] if n.get("id") == ident), None)
+    if existing is None:
+        return back("/routing?tab=bgp", err="BGP-Neighbor nicht gefunden")
+    password = str(form.get("password", ""))
+    if form.get("clear_password") == "on":
+        password = ""
+    elif not password:
+        password = str(existing.get("password", ""))
+    existing.update(
+        {
+            "address": str(form.get("address", "")),
+            "remote_as": str(form.get("remote_as", "")),
+            "description": str(form.get("description", "")),
+            "update_source": str(form.get("update_source", "")),
+            "password": password,
+            "ebgp_multihop": str(form.get("ebgp_multihop", "0") or "0"),
+            "route_map_in": str(form.get("route_map_in", "")),
+            "route_map_out": str(form.get("route_map_out", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor gespeichert")
+
+
+@app.post("/routing/bgp/neighbor/delete")
+async def routing_bgp_neighbor_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["bgp"]["neighbors"] = [n for n in state["bgp"]["neighbors"] if n.get("id") != ident]
+    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor entfernt")
+
+
+@app.post("/routing/bgp/network/add")
+async def routing_bgp_network_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["bgp"]["networks"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "prefix": str(form.get("prefix", "")),
+            "route_map": str(form.get("route_map", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "bgp", "BGP-Network gespeichert")
+
+
+@app.post("/routing/bgp/network/delete")
+async def routing_bgp_network_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["bgp"]["networks"] = [n for n in state["bgp"]["networks"] if n.get("id") != ident]
+    return _routing_finish(before, state, names, "bgp", "BGP-Network entfernt")
+
+
+@app.post("/routing/bgp/redistribute/add")
+async def routing_bgp_redist_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["bgp"]["redistribute"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "family": str(form.get("family", "ipv4")),
+            "source": str(form.get("source", "connected")),
+            "route_map": str(form.get("route_map", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "bgp", "BGP-Redistribution gespeichert")
+
+
+@app.post("/routing/bgp/redistribute/delete")
+async def routing_bgp_redist_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["bgp"]["redistribute"] = [r for r in state["bgp"]["redistribute"] if r.get("id") != ident]
+    return _routing_finish(before, state, names, "bgp", "BGP-Redistribution entfernt")
+
+
+@app.post("/routing/ospf/settings")
+async def routing_ospf_settings(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf"]["enabled"] = form.get("enabled") == "on"
+    state["ospf"]["router_id"] = str(form.get("router_id", "")).strip()
+    state["ospf"]["passive_interfaces"] = [str(v) for v in form.getlist("passive_interfaces")]
+    return _routing_finish(before, state, names, "ospf", "OSPF-Einstellungen gespeichert")
+
+
+@app.post("/routing/ospf/network/add")
+async def routing_ospf_network_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf"]["networks"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "prefix": str(form.get("prefix", "")),
+            "area": str(form.get("area", "0.0.0.0")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "ospf", "OSPF-Network gespeichert")
+
+
+@app.post("/routing/ospf/network/delete")
+async def routing_ospf_network_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["ospf"]["networks"] = [n for n in state["ospf"]["networks"] if n.get("id") != ident]
+    return _routing_finish(before, state, names, "ospf", "OSPF-Network entfernt")
+
+
+@app.post("/routing/ospf/redistribute/add")
+async def routing_ospf_redist_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf"]["redistribute"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "source": str(form.get("source", "connected")),
+            "route_map": str(form.get("route_map", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "ospf", "OSPF-Redistribution gespeichert")
+
+
+@app.post("/routing/ospf/redistribute/delete")
+async def routing_ospf_redist_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["ospf"]["redistribute"] = [r for r in state["ospf"]["redistribute"] if r.get("id") != ident]
+    return _routing_finish(before, state, names, "ospf", "OSPF-Redistribution entfernt")
+
+
+@app.post("/routing/ospf6/settings")
+async def routing_ospf6_settings(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf6"]["enabled"] = form.get("enabled") == "on"
+    state["ospf6"]["router_id"] = str(form.get("router_id", "")).strip()
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Einstellungen gespeichert")
+
+
+@app.post("/routing/ospf6/interface/add")
+async def routing_ospf6_iface_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf6"]["interfaces"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "name": str(form.get("name", "")),
+            "area": str(form.get("area", "0.0.0.0")),
+            "cost": str(form.get("cost", "0") or "0"),
+            "passive": form.get("passive") == "on",
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Interface gespeichert")
+
+
+@app.post("/routing/ospf6/interface/delete")
+async def routing_ospf6_iface_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["ospf6"]["interfaces"] = [i for i in state["ospf6"]["interfaces"] if i.get("id") != ident]
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Interface entfernt")
+
+
+@app.post("/routing/ospf6/redistribute/add")
+async def routing_ospf6_redist_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf6"]["redistribute"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "source": str(form.get("source", "connected")),
+            "route_map": str(form.get("route_map", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Redistribution gespeichert")
+
+
+@app.post("/routing/ospf6/redistribute/delete")
+async def routing_ospf6_redist_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["ospf6"]["redistribute"] = [r for r in state["ospf6"]["redistribute"] if r.get("id") != ident]
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Redistribution entfernt")
+
+
+# --------------------------------------------------------------------------
+# qos (tc)
+# --------------------------------------------------------------------------
+def _qos_load() -> tuple[dict | None, dict | None, list[str], str | None]:
+    names = network_interface_names()
+    raw = store.load("qos.json", qosmod.default_qos())
+    try:
+        normalized = qosmod.normalize_qos(copy.deepcopy(raw), names)
+        return normalized, copy.deepcopy(normalized), names, None
+    except qosmod.QosError as exc:
+        return None, None, names, str(exc)
+
+
+async def _qos_prepare(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return None, None, None, back("/qos", err="CSRF-Token ungueltig")
+    state, before, names, error = _qos_load()
+    if error or before is None:
+        return None, None, None, back("/qos", err=error or "QoS-State ungueltig")
+    return form, state, (before, names), None
+
+
+def _qos_finish(before: dict, candidate: dict, names: list[str], ok_msg: str, redirect: str = "/qos"):
+    try:
+        normalized = qosmod.normalize_qos(candidate, names)
+    except qosmod.QosError as exc:
+        return back(redirect, err=str(exc))
+    store.save("qos.json", normalized)
+    try:
+        json_call("qos-apply", timeout=180)
+    except HelperError as exc:
+        store.save("qos.json", before)
+        return back(redirect, err=f"QoS: {exc}")
+    return back(redirect, ok=ok_msg)
+
+
+@app.get("/qos", response_class=HTMLResponse)
+def qos_page(request: Request):
+    names = network_interface_names()
+    raw = store.load("qos.json", qosmod.default_qos())
+    qos_error = ""
+    try:
+        state = qosmod.normalize_qos(copy.deepcopy(raw), names)
+    except qosmod.QosError as exc:
+        qos_error = str(exc)
+        state = qosmod.normalize_qos(qosmod.default_qos(), names)
+    edit_id = request.query_params.get("edit", "")
+    edit_class_id = request.query_params.get("edit_class", "")
+    edit_item = next((e for e in state["interfaces"] if e.get("id") == edit_id), None)
+    edit_class = None
+    if edit_item:
+        edit_class = next((c for c in edit_item["classes"] if c.get("id") == edit_class_id), None)
+    try:
+        runtime = json_call("qos-runtime", timeout=20)
+        runtime_error = ""
+    except HelperError as exc:
+        runtime = None
+        runtime_error = str(exc)
+    return page(
+        request,
+        "qos.html",
+        "QoS",
+        "qos",
+        qos=state,
+        qos_error=qos_error,
+        interfaces=names,
+        edit_item=edit_item,
+        edit_class=edit_class,
+        runtime=runtime,
+        runtime_error=runtime_error,
+    )
+
+
+@app.post("/qos/interface/add")
+async def qos_interface_add(request: Request):
+    form, state, extra, redirect = await _qos_prepare(request)
+    if form is None:
+        return redirect
+    before, names = extra
+    state["interfaces"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "interface": str(form.get("interface", "")),
+            "enabled": form.get("enabled") == "on",
+            "egress_kbps": str(form.get("egress_kbps", "0") or "0"),
+            "ingress_kbps": str(form.get("ingress_kbps", "0") or "0"),
+            "classes": [],
+        }
+    )
+    return _qos_finish(before, state, names, "QoS-Interface gespeichert")
+
+
+@app.post("/qos/interface/update")
+async def qos_interface_update(request: Request):
+    form, state, extra, redirect = await _qos_prepare(request)
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    existing = next((e for e in state["interfaces"] if e.get("id") == ident), None)
+    if existing is None:
+        return back("/qos", err="QoS-Interface nicht gefunden")
+    existing.update(
+        {
+            "enabled": form.get("enabled") == "on",
+            "egress_kbps": str(form.get("egress_kbps", "0") or "0"),
+            "ingress_kbps": str(form.get("ingress_kbps", "0") or "0"),
+        }
+    )
+    return _qos_finish(before, state, names, "QoS-Interface gespeichert", f"/qos?edit={ident}")
+
+
+@app.post("/qos/interface/delete")
+async def qos_interface_delete(request: Request):
+    form, state, extra, redirect = await _qos_prepare(request)
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["interfaces"] = [e for e in state["interfaces"] if e.get("id") != ident]
+    return _qos_finish(before, state, names, "QoS-Interface entfernt")
+
+
+@app.post("/qos/class/add")
+async def qos_class_add(request: Request):
+    form, state, extra, redirect = await _qos_prepare(request)
+    if form is None:
+        return redirect
+    before, names = extra
+    item_id = str(form.get("interface_id", ""))
+    entry = next((e for e in state["interfaces"] if e.get("id") == item_id), None)
+    if entry is None:
+        return back("/qos", err="QoS-Interface nicht gefunden")
+    entry.setdefault("classes", []).append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "name": str(form.get("name", "")),
+            "priority": str(form.get("priority", "0") or "0"),
+            "rate_kbps": str(form.get("rate_kbps", "")),
+            "ceil_kbps": str(form.get("ceil_kbps", "")),
+            "match_src": str(form.get("match_src", "")),
+            "match_dst": str(form.get("match_dst", "")),
+        }
+    )
+    return _qos_finish(before, state, names, "QoS-Klasse gespeichert", f"/qos?edit={item_id}")
+
+
+@app.post("/qos/class/update")
+async def qos_class_update(request: Request):
+    form, state, extra, redirect = await _qos_prepare(request)
+    if form is None:
+        return redirect
+    before, names = extra
+    item_id = str(form.get("interface_id", ""))
+    class_id = str(form.get("class_id", ""))
+    entry = next((e for e in state["interfaces"] if e.get("id") == item_id), None)
+    if entry is None:
+        return back("/qos", err="QoS-Interface nicht gefunden")
+    existing = next((c for c in entry["classes"] if c.get("id") == class_id), None)
+    if existing is None:
+        return back(f"/qos?edit={item_id}", err="QoS-Klasse nicht gefunden")
+    existing.update(
+        {
+            "name": str(form.get("name", "")),
+            "priority": str(form.get("priority", "0") or "0"),
+            "rate_kbps": str(form.get("rate_kbps", "")),
+            "ceil_kbps": str(form.get("ceil_kbps", "")),
+            "match_src": str(form.get("match_src", "")),
+            "match_dst": str(form.get("match_dst", "")),
+        }
+    )
+    return _qos_finish(before, state, names, "QoS-Klasse gespeichert", f"/qos?edit={item_id}")
+
+
+@app.post("/qos/class/delete")
+async def qos_class_delete(request: Request):
+    form, state, extra, redirect = await _qos_prepare(request)
+    if form is None:
+        return redirect
+    before, names = extra
+    item_id = str(form.get("interface_id", ""))
+    class_id = str(form.get("class_id", ""))
+    entry = next((e for e in state["interfaces"] if e.get("id") == item_id), None)
+    if entry is None:
+        return back("/qos", err="QoS-Interface nicht gefunden")
+    entry["classes"] = [c for c in entry["classes"] if c.get("id") != class_id]
+    return _qos_finish(before, state, names, "QoS-Klasse entfernt", f"/qos?edit={item_id}")
+
+
+# --------------------------------------------------------------------------
+# wireguard
+# --------------------------------------------------------------------------
+def wg_pubkey(private: str) -> str:
+    private = wgmod.validate_key(private, "PrivateKey")
+    proc = subprocess.run(
+        ["wg", "pubkey"], input=private + "\n", capture_output=True, text=True, timeout=15, check=False
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise HelperError("wg pubkey fehlgeschlagen")
+    return wgmod.validate_key(proc.stdout.strip(), "PublicKey")
+
+
+def wg_keypair() -> tuple[str, str]:
+    private = wgmod.validate_key(local_cmd(["wg", "genkey"]), "PrivateKey")
+    return private, wg_pubkey(private)
+
+
+def parse_wg_dump(dump: str) -> dict[str, dict]:
+    peers: dict[str, dict] = {}
+    for line in dump.splitlines()[1:]:
+        fields = line.split("\t")
+        if len(fields) < 8:
+            continue
+        peers[fields[0]] = {
+            "endpoint": fields[2] if fields[2] != "(none)" else "",
+            "handshake": int(fields[4]) if fields[4].isdigit() else 0,
+            "rx": int(fields[5]) if fields[5].isdigit() else 0,
+            "tx": int(fields[6]) if fields[6].isdigit() else 0,
+        }
+    return peers
+
+
+def _wg_load_state(cfg: dict | None = None) -> tuple[dict, list[str]]:
+    cfg = cfg or load_config()
+    errors: list[str] = []
+    try:
+        raw = store.load("wireguard.json", {"peers": []})
+        return wgmod.normalize_state(copy.deepcopy(raw), cfg), errors
+    except (store.StateError, wgmod.WireGuardError) as exc:
+        errors.append(str(exc))
+        try:
+            return wgmod.default_state(cfg), errors
+        except wgmod.WireGuardError:
+            return {"version": 2, "interfaces": [], "peers": []}, errors
+
+
+def _wg_server_pub(interface_name: str) -> str:
+    candidates = [STATE_DIR / f"wg-{interface_name}.pub"]
+    if interface_name == "wg0":
+        candidates.append(STATE_DIR / "wg-server.pub")
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+        except OSError:
+            continue
+    return "<ServerPublicKey fehlt>"
+
+
+def peer_config(peer: dict, cfg: dict, state: dict | None = None) -> str:
+    if state is None:
+        state, _ = _wg_load_state(cfg)
+    interface = wgmod.find_interface(state, peer.get("interface", "wg0"))
+    if interface is None:
+        interface = state["interfaces"][0] if state.get("interfaces") else wgmod.default_interface(cfg)
+    return wgmod.client_config(peer, cfg, interface, _wg_server_pub(interface["name"]))
+
+
+def wg_qr_data_uri(text: str) -> str:
+    if not HAVE_QR:
+        return ""
+    image = qrcode.make(text)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def _wg_iface_keys_from_form(
+    form, existing: dict | None = None, generate_keys: bool = False
+) -> tuple[str, str]:
+    existing_private = str((existing or {}).get("private_key") or "").strip()
+    existing_public = str((existing or {}).get("public_key") or "").strip()
+    private_in = str(form.get("private_key") or "").strip()
+    public_in = str(form.get("public_key") or "").strip()
+    if not private_in and not public_in:
+        if generate_keys and not (existing_private and existing_public):
+            try:
+                return wg_keypair()
+            except HelperError as exc:
+                raise wgmod.WireGuardError(str(exc)) from exc
+        return existing_private, existing_public
+    if not private_in:
+        raise wgmod.WireGuardError("PrivateKey fehlt zum konfigurierten PublicKey")
+    private_key = wgmod.validate_key(private_in, "PrivateKey")
+    try:
+        derived_public = wg_pubkey(private_key)
+    except HelperError as exc:
+        raise wgmod.WireGuardError(str(exc)) from exc
+    if public_in:
+        public_key = wgmod.validate_key(public_in, "PublicKey")
+        if public_key != derived_public:
+            raise wgmod.WireGuardError("PublicKey passt nicht zum PrivateKey")
+    else:
+        public_key = derived_public
+    return private_key, public_key
+
+
+def _wg_iface_from_form(
+    form,
+    existing: dict | None = None,
+    suggested: dict | None = None,
+    generate_keys: bool = False,
+) -> dict:
+    result = {
+        "name": str(form.get("name", "")).strip().lower()
+        or (existing or {}).get("name", "")
+        or (suggested or {}).get("name", ""),
+        "port": str(form.get("port", "") or (existing or {}).get("port", "") or (suggested or {}).get("port", "")),
+        "network": str(form.get("network", "")).strip(),
+        "endpoint": str(form.get("endpoint", "")).strip(),
+        "enabled": form.get("enabled") == "on",
+    }
+    private_key, public_key = _wg_iface_keys_from_form(
+        form, existing=existing, generate_keys=generate_keys
+    )
+    if private_key or public_key:
+        result["private_key"] = private_key
+        result["public_key"] = public_key
+    return result
+
+
+def _wg_peer_keys_from_edit_form(form, existing: dict) -> tuple[str, str, str]:
+    existing_private = str(existing.get("private") or "").strip()
+    existing_public = str(existing.get("pubkey") or "").strip()
+    private_in = str(form.get("private") or "").strip()
+    public_in = str(form.get("pubkey") or "").strip()
+    private_key = existing_private
+    public_key = existing_public
+    if private_in or public_in:
+        base_private = private_in or existing_private
+        if not base_private:
+            raise wgmod.WireGuardError("PrivateKey fehlt zum konfigurierten PublicKey")
+        base_private = wgmod.validate_key(base_private, "PrivateKey")
+        try:
+            derived_public = wg_pubkey(base_private)
+        except HelperError as exc:
+            raise wgmod.WireGuardError(str(exc)) from exc
+        if public_in:
+            candidate_public = wgmod.validate_key(public_in, "PublicKey")
+            if candidate_public != derived_public:
+                if private_in and private_in != existing_private and public_in == existing_public:
+                    candidate_public = derived_public
+                else:
+                    raise wgmod.WireGuardError("PublicKey passt nicht zum PrivateKey")
+            public_key = candidate_public
+        else:
+            public_key = derived_public
+        private_key = base_private
+    preshared = str(existing.get("preshared") or "").strip()
+    if form.get("preshared") is not None:
+        preshared = wgmod.validate_key(form.get("preshared"), "PresharedKey", required=False)
+    return private_key, public_key, preshared
+
+
+async def _wg_apply_commit(before: dict, normalized: dict) -> tuple[dict | None, str | None]:
+    store.save("wireguard.json", normalized)
+    try:
+        result = await run_in_threadpool(json_call, "wg-apply", timeout=90)
+        await run_in_threadpool(json_call, "firewall-apply", timeout=90)
+    except HelperError as exc:
+        store.save("wireguard.json", before)
+        try:
+            await run_in_threadpool(json_call, "wg-apply", timeout=90)
+            await run_in_threadpool(json_call, "firewall-apply", timeout=90)
+        except HelperError:
+            pass
+        return None, str(exc)
+    return result, None
+
+
+@app.get("/wireguard", response_class=HTMLResponse)
+def wireguard(request: Request):
+    cfg = load_config()
+    wg_state, wg_errors = _wg_load_state(cfg)
+    live_errors: list[str] = []
+    live_by_iface: dict[str, dict] = {}
+    intervals: list[dict] = []
+    for iface in wg_state["interfaces"]:
+        live: dict = {}
+        running = False
+        if iface.get("enabled"):
+            try:
+                live = parse_wg_dump(text_call("wg-show", iface["name"], timeout=20))
+                running = True
+            except HelperError as exc:
+                live_errors.append(f"{iface['name']}: {exc}")
+        live_by_iface[iface["name"]] = live
+        intervals.append(
+            {
+                **iface,
+                "running": running,
+                "peer_count": sum(1 for p in wg_state["peers"] if p.get("interface") == iface["name"]),
+            }
+        )
+    enriched = []
+    for peer in wg_state["peers"]:
+        info = live_by_iface.get(peer.get("interface", "wg0"), {}).get(peer.get("pubkey", ""), {})
+        enriched.append(
+            {
+                **peer,
+                "handshake": info.get("handshake", 0),
+                "rx": info.get("rx", 0),
+                "tx": info.get("tx", 0),
+                "endpoint": info.get("endpoint", ""),
+            }
+        )
+    wg_error = "; ".join(wg_errors + live_errors)
+    edit_iface_name = request.query_params.get("edit_iface", "").strip().lower()
+    edit_interface = next((i for i in intervals if i["name"] == edit_iface_name), None)
+    if edit_interface is not None and not (
+        edit_interface.get("private_key") and edit_interface.get("public_key")
+    ):
+        try:
+            key_info = json_call("wg-interface-keys", edit_interface["name"], timeout=20)
+            edit_interface["private_key"] = str(key_info.get("private_key") or "")
+            edit_interface["public_key"] = str(key_info.get("public_key") or "")
+        except HelperError as exc:
+            live_errors.append(f"Schluessel {edit_interface['name']}: {exc}")
+            edit_interface["private_key"] = ""
+            edit_interface["public_key"] = ""
+    edit_peer_id = request.query_params.get("edit_peer", "").strip()
+    edit_peer = wgmod.find_peer(wg_state, edit_peer_id)
+    suggested = None
+    if len(wg_state["interfaces"]) < wgmod.MAX_INTERFACES:
+        try:
+            suggested = wgmod.suggest_interface(wg_state, cfg)
+        except wgmod.WireGuardError:
+            suggested = None
+    return page(
+        request,
+        "wireguard.html",
+        "WireGuard",
+        "wireguard",
+        peers=enriched,
+        interfaces=intervals,
+        enabled_interfaces=[i for i in intervals if i.get("enabled")],
+        edit_interface=edit_interface,
+        edit_peer=edit_peer,
+        suggested_interface=suggested,
+        wg_state=wg_state,
+        wg_errors=wg_errors,
+        wg_error=wg_error,
+        config=cfg,
+    )
+
+
+@app.post("/wireguard/settings")
+async def wireguard_settings(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+
+    cfg = load_config()
+    endpoint = str(form.get("endpoint", "")).strip()
+    if endpoint and not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]{3,120}", endpoint):
+        return back("/wireguard", err="Ungueltiger Endpoint")
+    if endpoint:
+        cfg["wg_endpoint"] = endpoint
+    store.save("config.json", cfg)
+    return back("/wireguard", ok="Standard-Endpoint gespeichert (gilt fuer neue Interfaces)")
+
+
+@app.post("/wireguard/interface/add")
+async def wireguard_interface_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    suggested = wgmod.suggest_interface(before, cfg)
+    candidate = copy.deepcopy(before)
+    try:
+        raw_new = _wg_iface_from_form(form, suggested=suggested, generate_keys=True)
+        candidate["interfaces"].append(raw_new)
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back("/wireguard", err=f"WireGuard-Interface: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back("/wireguard", err=f"WireGuard-Interface: {error}")
+    iface = wgmod.find_interface(normalized, raw_new["name"]) or raw_new
+    _audit_action(
+        request,
+        "wireguard.interface.add",
+        f"name={iface.get('name', '')} port={iface.get('port', '')} network={iface.get('network', '')}",
+    )
+    return back("/wireguard", ok=f"WireGuard-Interface {iface.get('name', '')} angelegt")
+
+
+@app.post("/wireguard/interface/update")
+async def wireguard_interface_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    name = str(form.get("name", "")).strip().lower()
+    error_url = f"/wireguard?edit_iface={urllib.parse.quote(name)}"
+    existing = wgmod.find_interface(before, name)
+    if existing is None:
+        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+    try:
+        updated = _wg_iface_from_form(form, existing=existing)
+    except wgmod.WireGuardError as exc:
+        return back(error_url, err=f"WireGuard-Interface: {exc}")
+    updated["name"] = name
+    if updated["network"] != existing["network"] and wgmod.peers_for_interface(before, name):
+        return back(error_url, err="Netz kann nicht geaendert werden, solange Peers zugeordnet sind")
+    candidate = copy.deepcopy(before)
+    candidate["interfaces"] = [updated if i["name"] == name else i for i in candidate["interfaces"]]
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back(error_url, err=f"WireGuard-Interface: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back(error_url, err=f"WireGuard-Interface: {error}")
+    record = wgmod.find_interface(normalized, name) or updated
+    _audit_action(
+        request,
+        "wireguard.interface.update",
+        f"name={name} port={record.get('port', '')} endpoint={str(record.get('endpoint', ''))[:60]} enabled={int(record.get('enabled', False))}",
+    )
+    return back("/wireguard", ok=f"WireGuard-Interface {name} gespeichert")
+
+
+@app.post("/wireguard/interface/delete")
+async def wireguard_interface_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    name = str(form.get("name", "")).strip().lower()
+    existing = wgmod.find_interface(before, name)
+    if existing is None:
+        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+    if name == "wg0":
+        return back("/wireguard", err="wg0 ist das Standard-Interface und kann nicht geloescht werden")
+    peers = wgmod.peers_for_interface(before, name)
+    if peers:
+        return back("/wireguard", err=f"Interface {name} hat noch {len(peers)} Peer(s) - zuerst loeschen")
+    candidate = copy.deepcopy(before)
+    candidate["interfaces"] = [i for i in candidate["interfaces"] if i["name"] != name]
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back("/wireguard", err=f"WireGuard-Interface: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back("/wireguard", err=f"WireGuard-Interface: {error}")
+    _audit_action(request, "wireguard.interface.delete", f"name={name} port={existing.get('port', '')}")
+    return back("/wireguard", ok=f"WireGuard-Interface {name} geloescht")
+
+
+@app.post("/wireguard/interface/toggle")
+async def wireguard_interface_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    name = str(form.get("name", "")).strip().lower()
+    existing = wgmod.find_interface(before, name)
+    if existing is None:
+        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+    candidate = copy.deepcopy(before)
+    new_enabled = False
+    for iface in candidate["interfaces"]:
+        if iface["name"] == name:
+            iface["enabled"] = not iface.get("enabled", True)
+            new_enabled = iface["enabled"]
+            break
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back("/wireguard", err=f"WireGuard-Interface: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back("/wireguard", err=f"WireGuard-Interface: {error}")
+    _audit_action(request, "wireguard.interface.toggle", f"name={name} enabled={int(new_enabled)}")
+    return back("/wireguard", ok=f"WireGuard-Interface {name} {'aktiviert' if new_enabled else 'deaktiviert'}")
+
+
+@app.post("/wireguard/add")
+async def wireguard_add(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+
+    cfg = load_config()
+    name = fwrules.clean_desc(form.get("name"), "")
+    if not name:
+        return back("/wireguard", err="Name fehlt")
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    interface_name = str(form.get("interface") or "wg0").strip().lower()
+    interface = wgmod.find_interface(before, interface_name)
+    if interface is None:
+        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+    if not interface.get("enabled"):
+        return back("/wireguard", err=f"WireGuard-Interface {interface_name} ist deaktiviert")
+    full_tunnel = form.get("full_tunnel") == "on"
+    allowed_ips: list[str] = []
+    dns: list[str] = []
+    if not full_tunnel:
+        try:
+            allowed_ips = wgmod.build_split_routes(form.get("allowed_ips", ""), cfg, interface)
+            dns = wgmod.parse_dns(form.get("dns", ""))
+        except wgmod.WireGuardError as exc:
+            return back("/wireguard", err=f"Split-Tunnel: {exc}")
+    address = wgmod.allocate_address(before, interface_name)
+    if address is None:
+        return back("/wireguard", err=f"Keine freie VPN-Adresse in {interface['network']} mehr")
+    try:
+        private, public = wg_keypair()
+        psk = local_cmd(["wg", "genpsk"]) if form.get("use_psk") == "on" else ""
+    except HelperError as exc:
+        return back("/wireguard", err=str(exc))
+
+    peer = {
+        "id": uuid.uuid4().hex,
+        "name": name,
+        "interface": interface_name,
+        "address": address,
+        "pubkey": public,
+        "private": private,
+        "preshared": psk,
+        "full_tunnel": full_tunnel,
+        "allowed_ips": allowed_ips,
+        "dns": dns,
+        "created": int(time.time()),
+    }
+    candidate = copy.deepcopy(before)
+    candidate["peers"].append(peer)
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back("/wireguard", err=f"WireGuard-Peer: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back("/wireguard", err=f"WireGuard-Uebernahme fehlgeschlagen: {error}")
+    _audit_action(
+        request,
+        "wireguard.peer.add",
+        f"id={peer['id']} name={name[:40]} iface={interface_name} full={int(full_tunnel)}",
+    )
+    return back(f"/wireguard/peer/{peer['id']}", ok="Peer angelegt")
+
+
+@app.post("/wireguard/peer/update")
+async def wireguard_peer_update(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    peer_id = str(form.get("id", "")).strip()
+    existing = wgmod.find_peer(before, peer_id)
+    if existing is None:
+        return back("/wireguard", err="Peer nicht gefunden")
+    error_url = f"/wireguard?edit_peer={urllib.parse.quote(peer_id)}#edit-peer"
+    name = fwrules.clean_desc(form.get("name"), "")
+    if not name:
+        return back(error_url, err="Name fehlt")
+    interface_name = str(form.get("interface") or existing.get("interface") or "wg0").strip().lower()
+    interface = wgmod.find_interface(before, interface_name)
+    if interface is None:
+        return back(error_url, err="WireGuard-Interface nicht gefunden")
+    if not interface.get("enabled"):
+        return back(error_url, err=f"WireGuard-Interface {interface_name} ist deaktiviert")
+    address = str(form.get("address") or existing.get("address") or "").strip()
+    full_tunnel = form.get("full_tunnel") == "on"
+    allowed_ips: list[str] = []
+    dns: list[str] = []
+    if not full_tunnel:
+        try:
+            allowed_ips = wgmod.build_split_routes(form.get("allowed_ips", ""), cfg, interface)
+            dns = wgmod.parse_dns(form.get("dns", ""))
+        except wgmod.WireGuardError as exc:
+            return back(error_url, err=f"Split-Tunnel: {exc}")
+    try:
+        private, public, psk = _wg_peer_keys_from_edit_form(form, existing)
+    except wgmod.WireGuardError as exc:
+        return back(error_url, err=f"WireGuard-Peer: {exc}")
+    updated = {
+        "id": existing["id"],
+        "name": name,
+        "interface": interface_name,
+        "address": address,
+        "pubkey": public,
+        "private": private,
+        "preshared": psk,
+        "full_tunnel": full_tunnel,
+        "allowed_ips": allowed_ips,
+        "dns": dns,
+        "created": existing.get("created", 0),
+    }
+    candidate = copy.deepcopy(before)
+    candidate["peers"] = [updated if p.get("id") == peer_id else p for p in candidate["peers"]]
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back(error_url, err=f"WireGuard-Peer: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back(error_url, err=f"WireGuard-Uebernahme fehlgeschlagen: {error}")
+    _audit_action(
+        request,
+        "wireguard.peer.update",
+        f"id={peer_id} name={name[:40]} iface={interface_name} full={int(full_tunnel)}",
+    )
+    return back("/wireguard", ok=f"Peer {name} gespeichert")
+
+
+@app.post("/wireguard/delete")
+async def wireguard_delete(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    peer_id = str(form.get("id", ""))
+    peer = wgmod.find_peer(before, peer_id)
+    if peer is None:
+        return back("/wireguard", err="Peer nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["peers"] = [p for p in candidate["peers"] if p.get("id") != peer_id]
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back("/wireguard", err=f"WireGuard-Peer: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back("/wireguard", err=f"Loeschen fehlgeschlagen: {error}")
+    _audit_action(request, "wireguard.peer.delete", f"id={peer_id} name={peer.get('name', '')[:40]}")
+    return back("/wireguard", ok="Peer entfernt")
+
+
+@app.get("/wireguard/peer/{peer_id}", response_class=HTMLResponse)
+def wireguard_peer(request: Request, peer_id: str):
+    cfg = load_config()
+    state, errors = _wg_load_state(cfg)
+    peer = wgmod.find_peer(state, peer_id)
+    if peer is None:
+        return back("/wireguard", err="Peer nicht gefunden")
+    interface = wgmod.find_interface(state, peer.get("interface", "wg0")) or wgmod.default_interface(cfg)
+    config = wgmod.client_config(peer, cfg, interface, _wg_server_pub(interface["name"]))
+    return page(
+        request,
+        "wireguard_peer.html",
+        f"Peer {peer.get('name', '')}",
+        "wireguard",
+        peer=peer,
+        peer_interface=interface,
+        peer_allowed=wgmod.effective_allowed(peer, cfg, interface),
+        peer_dns=wgmod.effective_dns(peer),
+        peer_config=config,
+        qr=wg_qr_data_uri(config),
+    )
+
+
+@app.get("/wireguard/peer/{peer_id}/config")
+def wireguard_peer_config(request: Request, peer_id: str):
+    cfg = load_config()
+    state, errors = _wg_load_state(cfg)
+    peer = wgmod.find_peer(state, peer_id)
+    if peer is None:
+        return Response("Peer nicht gefunden", status_code=404)
+    interface = wgmod.find_interface(state, peer.get("interface", "wg0")) or wgmod.default_interface(cfg)
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", peer.get("name", "peer"))
+    return Response(
+        wgmod.client_config(peer, cfg, interface, _wg_server_pub(interface["name"])),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.conf"'},
+    )
+
+
+# --------------------------------------------------------------------------
+# ipsec
+# --------------------------------------------------------------------------
+@app.get("/ipsec", response_class=HTMLResponse)
+def ipsec(request: Request):
+    try:
+        status = text_call("ipsec-status", timeout=30)
+        ipsec_error = ""
+    except HelperError as exc:
+        status = ""
+        ipsec_error = str(exc)
+    data = store.load("ipsec.json", {"psk": ""})
+    try:
+        s2s_state = s2smod.normalize_state(copy.deepcopy(data))
+        s2s_error = ""
+    except s2smod.S2sError as exc:
+        s2s_state = s2smod.default_state()
+        s2s_error = str(exc)
+    profiles_errors: list[str] = []
+    try:
+        raw_profiles = store.load(ipsecprofmod.STATE_FILE, ipsecprofmod.default_state())
+        profiles_state = ipsecprofmod.normalize_state(copy.deepcopy(raw_profiles))
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        profiles_state = ipsecprofmod.default_state()
+        profiles_errors.append(str(exc))
+    try:
+        pki_raw = store.load(pkimod.STATE_FILE, pkimod.default_state())
+        pki_certs = pkimod.normalize_state(copy.deepcopy(pki_raw))["certificates"]
+    except Exception:  # noqa: BLE001
+        pki_certs = []
+    active_tab = request.query_params.get("tab", "s2s")
+    if active_tab not in ("s2s", "profiles"):
+        active_tab = "s2s"
+    edit_conn_id = request.query_params.get("edit_conn", "")
+    edit_conn = next((c for c in s2s_state["connections"] if c["id"] == edit_conn_id), None)
+    proposal_by_id = {p["id"]: p for p in profiles_state["proposals"]}
+    proposal_use_counts: dict[str, int] = {}
+    for profile in profiles_state["profiles"]:
+        for key in ("ike_proposal_id", "esp_proposal_id"):
+            pid = profile.get(key) or ""
+            if pid:
+                proposal_use_counts[pid] = proposal_use_counts.get(pid, 0) + 1
+    profile_use_counts: dict[str, int] = {}
+    for conn in s2s_state["connections"]:
+        pid = conn.get("profile_id") or ""
+        if pid:
+            profile_use_counts[pid] = profile_use_counts.get(pid, 0) + 1
+    proposals_view = [
+        {**p, "used_by": proposal_use_counts.get(p["id"], 0)}
+        for p in profiles_state["proposals"]
+    ]
+    profiles_view = []
+    for profile in profiles_state["profiles"]:
+        ike = proposal_by_id.get(profile["ike_proposal_id"]) or {}
+        esp = proposal_by_id.get(profile["esp_proposal_id"]) or {}
+        profiles_view.append(
+            {
+                **profile,
+                "ike_name": ike.get("name", "?"),
+                "ike_value": ike.get("value", ""),
+                "esp_name": esp.get("name", "?"),
+                "esp_value": esp.get("value", ""),
+                "used_by": profile_use_counts.get(profile["id"], 0),
+            }
+        )
+    edit_proposal_id = request.query_params.get("edit_proposal", "")
+    edit_proposal = next((p for p in proposals_view if p["id"] == edit_proposal_id), None)
+    edit_profile_id = request.query_params.get("edit_profile", "")
+    edit_profile = next((p for p in profiles_view if p["id"] == edit_profile_id), None)
+    ike_proposals = [p for p in proposals_view if p["kind"] == "ike"]
+    esp_proposals = [p for p in proposals_view if p["kind"] == "esp"]
+    profile_names = {p["id"]: p["name"] for p in profiles_view}
+    return page(
+        request,
+        "ipsec.html",
+        "IPsec",
+        "ipsec",
+        status=status,
+        ipsec_error=ipsec_error,
+        psk_set=bool(data.get("psk")),
+        s2s_state=s2s_state,
+        s2s_error=s2s_error,
+        pki_certs=pki_certs,
+        edit_conn=edit_conn,
+        active_tab=active_tab,
+        profiles_state=profiles_state,
+        profiles_errors=profiles_errors,
+        proposals_view=proposals_view,
+        profiles_view=profiles_view,
+        ike_proposals=ike_proposals,
+        esp_proposals=esp_proposals,
+        profile_names=profile_names,
+        edit_proposal=edit_proposal,
+        edit_profile=edit_profile,
+    )
+
+
+@app.post("/ipsec/psk")
+async def ipsec_psk(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/ipsec", err="CSRF-Token ungueltig")
+
+    psk = str(form.get("psk", ""))
+    if len(psk) < 8:
+        return back("/ipsec", err="PSK muss mindestens 8 Zeichen haben")
+    before = store.load("ipsec.json", {})
+    candidate = copy.deepcopy(before) if isinstance(before, dict) else {}
+    candidate["psk"] = psk
+    try:
+        saved = s2smod.normalize_state(candidate)
+    except s2smod.S2sError as exc:
+        return back("/ipsec", err=str(exc))
+    store.save("ipsec.json", saved)
+    try:
+        json_call("ipsec-psk-apply", timeout=30)
+    except HelperError as exc:
+        store.save("ipsec.json", before)
+        return back("/ipsec", err=str(exc))
+    return back("/ipsec", ok="PSK gespeichert und geladen")
+
+
+@app.post("/ipsec/reload")
+async def ipsec_reload(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/ipsec", err="CSRF-Token ungueltig")
+    try:
+        json_call("ipsec-reload", timeout=30)
+    except HelperError as exc:
+        return back("/ipsec", err=str(exc))
+    return back("/ipsec", ok="strongSwan-Konfiguration neu geladen")
+
+
+# --------------------------------------------------------------------------
+# openconnect (ocserv) + groups + LDAP/AD
+# --------------------------------------------------------------------------
+def ocserv_settings() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load("openconnect.json", ocmod.default_settings())
+        return ocmod.normalize_settings(raw), errors
+    except (store.StateError, ocmod.OpenConnectError) as exc:
+        errors.append(str(exc))
+        return ocmod.default_settings(), errors
+
+
+def ocserv_groups(settings: dict | None = None) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    if settings is None:
+        settings, _ = ocserv_settings()
+    default = ocmod.default_groups_state(settings["network"], settings.get("full_tunnel", True))
+    try:
+        raw = store.load("openconnect-groups.json", default)
+        return ocmod.normalize_groups_state(raw), errors
+    except (store.StateError, ocmod.OpenConnectError) as exc:
+        errors.append(str(exc))
+        return default, errors
+
+
+def ocserv_ldap(groups_state: dict) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load("openconnect-ldap.json", ocmod.default_ldap_settings())
+        return ocmod.normalize_ldap_settings(raw, groups_state), errors
+    except (store.StateError, ocmod.OpenConnectError) as exc:
+        errors.append(str(exc))
+        return ocmod.default_ldap_settings(), errors
+
+
+def ocserv_radius(groups_state: dict) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load("openconnect-radius.json", ocmod.default_radius_settings())
+        return ocmod.normalize_radius_settings(raw, groups_state), errors
+    except (store.StateError, ocmod.OpenConnectError) as exc:
+        errors.append(str(exc))
+        return ocmod.default_radius_settings(), errors
+
+
+def ocserv_totp() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load("openconnect-totp.json", ocmod.default_totp_state())
+        return ocmod.normalize_totp_state(raw), errors
+    except (store.StateError, ocmod.OpenConnectError) as exc:
+        errors.append(str(exc))
+        return ocmod.default_totp_state(), errors
+
+
+async def _apply_ocserv_file(name: str, before, after) -> str | None:
+    store.save(name, after)
+    try:
+        await run_in_threadpool(json_call, "ocserv-apply", timeout=120)
+    except HelperError as exc:
+        store.save(name, before)
+        return str(exc)
+    return None
+
+
+def _group_candidate(form, group_id: str, existing_rules: list[dict]) -> dict:
+    return {
+        "id": group_id,
+        "label": str(form.get("label", "")),
+        "description": str(form.get("description", "")),
+        "network": str(form.get("network", "")).strip(),
+        "full_tunnel": form.get("full_tunnel") == "on",
+        "routes": str(form.get("routes", "")),
+        "no_routes": str(form.get("no_routes", "")),
+        "dns": csv_list(form.get("dns", "")),
+        "filter_default": str(form.get("filter_default", "allow")),
+        "filter_rules": existing_rules,
+        "ldap_groups": str(form.get("ldap_groups", "")),
+        "radius_groups": str(form.get("radius_groups", "")),
+        "totp_required": form.get("totp_required") == "on",
+    }
+
+
+@app.get("/openconnect", response_class=HTMLResponse)
+def openconnect_page(request: Request):
+    settings, s_errors = ocserv_settings()
+    groups_state, g_errors = ocserv_groups(settings)
+    ldap_state, l_errors = ocserv_ldap(groups_state)
+    radius_state, r_errors = ocserv_radius(groups_state)
+    totp_state, t_errors = ocserv_totp()
+    state_errors = s_errors + g_errors + l_errors + r_errors + t_errors
+    try:
+        status = json_call("ocserv-status", timeout=30)
+        status_error = ""
+    except HelperError as exc:
+        status_error = str(exc)
+        status = {
+            "settings": settings,
+            "service": {"state": "unknown", "enabled": "unknown", "version": ""},
+            "users": [],
+            "sessions": [],
+            "session_error": "",
+            "occtl": None,
+            "routes": [],
+            "certificate": None,
+            "groups_count": len(groups_state["groups"]),
+            "ldap_enabled": bool(ldap_state.get("enabled")),
+            "radius_enabled": bool(radius_state.get("enabled")),
+            "totp_entries": len(totp_state["entries"]),
+            "errors": state_errors,
+        }
+    active_tab = request.query_params.get("tab", "server")
+    if active_tab not in ("server", "groups", "ldap", "auth"):
+        active_tab = "server"
+    edit_group_id = request.query_params.get("edit_group", "")
+    edit_group = next((g for g in groups_state["groups"] if g["id"] == edit_group_id), None)
+    edit_username = request.query_params.get("edit_user", "").strip()
+    edit_user = next(
+        (u for u in (status.get("users") if isinstance(status, dict) else []) if str(u.get("username")) == edit_username),
+        None,
+    )
+    used_networks = [g["network"] for g in groups_state["groups"]]
+    suggested_network = ocmod.suggest_group_network(settings["network"], used_networks)
+    group_labels = {g["id"]: g["label"] for g in groups_state["groups"]}
+    totp_entries = []
+    for entry in totp_state["entries"]:
+        uri = ocmod.build_otpauth_uri(entry["username"], entry["secret"])
+        totp_entries.append({**entry, "uri": uri, "qr": wg_qr_data_uri(uri)})
+    page_name = "openconnect"
+    return page(
+        request,
+        "openconnect.html",
+        "OpenConnect",
+        page_name,
+        settings=settings,
+        status=status,
+        status_error=status_error,
+        groups=groups_state["groups"],
+        ldap=ldap_state,
+        radius=radius_state,
+        totp_entries=totp_entries,
+        active_tab=active_tab,
+        edit_group=edit_group,
+        edit_user=edit_user,
+        suggested_network=suggested_network,
+        group_labels=group_labels,
+        ldap_password_set=bool(ldap_state.get("bind_password")),
+        radius_secret_set=bool(radius_state.get("secret")),
+        state_errors=state_errors,
+    )
+
+
+@app.post("/openconnect/settings")
+async def openconnect_settings(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect", err="CSRF-Token ungueltig")
+    candidate = {
+        "enabled": form.get("enabled") == "on",
+        "port": str(form.get("port", "443")),
+        "network": str(form.get("network", "")),
+        "dns": csv_list(form.get("dns", "")),
+        "full_tunnel": form.get("full_tunnel") == "on",
+        "max_clients": str(form.get("max_clients", "16")),
+        "max_same_clients": str(form.get("max_same_clients", "2")),
+    }
+    try:
+        settings = ocmod.normalize_settings(candidate)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect", err=str(exc))
+
+    before = store.load("openconnect.json", ocmod.default_settings())
+    store.save("openconnect.json", settings)
+    try:
+        await run_in_threadpool(json_call, "ocserv-apply", timeout=120)
+    except HelperError as exc:
+        store.save("openconnect.json", before)
+        return back("/openconnect", err=f"OpenConnect-Uebernahme fehlgeschlagen: {exc}")
+    state = "aktiviert" if settings["enabled"] else "deaktiviert"
+    return back("/openconnect", ok=f"OpenConnect-Einstellungen gespeichert und {state}")
+
+
+@app.post("/openconnect/users")
+async def openconnect_user_set(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    group_id = str(form.get("group", "default")).strip() or "default"
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back("/openconnect", err="Passwoerter stimmen nicht ueberein")
+    if password and len(password) < 8:
+        return back("/openconnect", err="Passwort muss mindestens 8 Zeichen haben")
+    try:
+        await run_in_threadpool(
+            json_call,
+            "ocserv-user-set",
+            username,
+            group_id,
+            timeout=30,
+            input_text=password,
+        )
+    except HelperError as exc:
+        return back("/openconnect", err=f"Benutzer konnte nicht gespeichert werden: {exc}")
+    if password:
+        msg = f"Benutzer {username} gespeichert (Passwort und Gruppe gesetzt)"
+    else:
+        msg = f"Gruppe fuer Benutzer {username} gesetzt"
+    return back("/openconnect", ok=msg)
+
+
+@app.post("/openconnect/users/update")
+async def openconnect_user_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=server", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    group_id = str(form.get("group", "default")).strip() or "default"
+    error_url = f"/openconnect?tab=server&edit_user={urllib.parse.quote(username)}#edit-user"
+    if not username:
+        return back("/openconnect?tab=server", err="Benutzername fehlt")
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back(error_url, err="Passwoerter stimmen nicht ueberein")
+    if password and len(password) < 8:
+        return back(error_url, err="Passwort muss mindestens 8 Zeichen haben")
+    try:
+        status = await run_in_threadpool(json_call, "ocserv-status", timeout=30)
+    except HelperError as exc:
+        return back(error_url, err=f"OpenConnect-Status nicht verfuegbar: {exc}")
+    users = status.get("users") if isinstance(status, dict) else []
+    if not any(str(item.get("username")) == username for item in users or []):
+        return back("/openconnect?tab=server", err=f"Benutzer {username} nicht gefunden")
+    try:
+        await run_in_threadpool(
+            json_call,
+            "ocserv-user-set",
+            username,
+            group_id,
+            timeout=30,
+            input_text=password,
+        )
+    except HelperError as exc:
+        return back(error_url, err=f"Benutzer konnte nicht gespeichert werden: {exc}")
+    _audit_action(
+        request,
+        "openconnect.user.update",
+        f"username={username} group={group_id} password={'changed' if password else 'kept'}",
+    )
+    msg = f"Benutzer {username} gespeichert (Gruppe {group_id}{', Passwort geändert' if password else ', Passwort unverändert'})"
+    return back("/openconnect?tab=server", ok=msg)
+
+
+@app.post("/openconnect/users/delete")
+async def openconnect_user_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "ocserv-user-delete", username, timeout=30)
+    except HelperError as exc:
+        return back("/openconnect", err=f"Benutzer konnte nicht geloescht werden: {exc}")
+    return back("/openconnect", ok=f"Benutzer {username} geloescht")
+
+
+@app.post("/openconnect/groups/add")
+async def openconnect_group_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    try:
+        gid = ocmod.normalize_group_id(form.get("id", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    if any(g["id"] == gid for g in groups_state["groups"]):
+        return back("/openconnect?tab=groups", err=f"Gruppe {gid} existiert bereits")
+    candidate = _group_candidate(form, gid, [])
+    if not candidate["network"]:
+        candidate["network"] = (
+            ocmod.suggest_group_network(
+                settings["network"], [g["network"] for g in groups_state["groups"]]
+            )
+            or ""
+        )
+        if not candidate["network"]:
+            return back(
+                "/openconnect?tab=groups",
+                err="Kein freier IP-Pool mehr im OpenConnect-Netz - bitte Netz der Gruppe manuell angeben",
+            )
+    try:
+        group = ocmod.normalize_group(candidate)
+        after = ocmod.normalize_groups_state({"groups": groups_state["groups"] + [group]})
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return back("/openconnect?tab=groups", err=f"Gruppe konnte nicht angewendet werden: {error}")
+    return back("/openconnect?tab=groups", ok=f"Gruppe {gid} angelegt (Pool {group['network']})")
+
+
+@app.post("/openconnect/groups/update")
+async def openconnect_group_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    try:
+        gid = ocmod.normalize_group_id(form.get("id", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    existing = next((g for g in groups_state["groups"] if g["id"] == gid), None)
+    if existing is None:
+        return back("/openconnect?tab=groups", err="Gruppe nicht gefunden")
+    candidate = _group_candidate(form, gid, list(existing.get("filter_rules") or []))
+    if not candidate["network"]:
+        candidate["network"] = existing["network"]
+    try:
+        group = ocmod.normalize_group(candidate)
+        after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
+        after = ocmod.normalize_groups_state({"groups": after_groups})
+    except ocmod.OpenConnectError as exc:
+        return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return back(
+            f"/openconnect?tab=groups&edit_group={gid}",
+            err=f"Gruppe konnte nicht angewendet werden: {error}",
+        )
+    return back("/openconnect?tab=groups", ok=f"Gruppe {gid} gespeichert")
+
+
+@app.post("/openconnect/groups/delete")
+async def openconnect_group_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    ldap_state, _ = ocserv_ldap(groups_state)
+    radius_state, _ = ocserv_radius(groups_state)
+    try:
+        gid = ocmod.normalize_group_id(form.get("id", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    if gid == "default":
+        return back("/openconnect?tab=groups", err="Die Standard-Gruppe default kann nicht geloescht werden")
+    if not any(g["id"] == gid for g in groups_state["groups"]):
+        return back("/openconnect?tab=groups", err="Gruppe nicht gefunden")
+    try:
+        status = json_call("ocserv-status", timeout=30)
+        if any(u.get("group") == gid for u in status.get("users", [])):
+            return back("/openconnect?tab=groups", err="Gruppe ist noch lokalen Benutzern zugewiesen")
+    except HelperError:
+        pass
+    if ldap_state.get("default_group") == gid or gid in (ldap_state.get("user_groups") or {}).values():
+        return back("/openconnect?tab=groups", err="Gruppe ist noch LDAP-/AD-Benutzern zugewiesen")
+    if radius_state.get("default_group") == gid or gid in (radius_state.get("user_groups") or {}).values():
+        return back("/openconnect?tab=groups", err="Gruppe ist noch RADIUS-Benutzern zugewiesen")
+    try:
+        after = ocmod.normalize_groups_state(
+            {"groups": [g for g in groups_state["groups"] if g["id"] != gid]}
+        )
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return back("/openconnect?tab=groups", err=f"Gruppe konnte nicht geloescht werden: {error}")
+    return back("/openconnect?tab=groups", ok=f"Gruppe {gid} geloescht")
+
+
+@app.post("/openconnect/groups/filter/add")
+async def openconnect_group_filter_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    try:
+        gid = ocmod.normalize_group_id(form.get("id", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    existing = next((g for g in groups_state["groups"] if g["id"] == gid), None)
+    if existing is None:
+        return back("/openconnect?tab=groups", err="Gruppe nicht gefunden")
+    candidate = {
+        "id": uuid.uuid4().hex,
+        "action": str(form.get("action", "accept")),
+        "proto": str(form.get("proto", "any")),
+        "dest": str(form.get("dest", "")),
+        "dport": str(form.get("dport", "")),
+        "desc": str(form.get("desc", "")),
+        "enabled": form.get("enabled", "on") == "on",
+    }
+    try:
+        rule = ocmod.normalize_group_filter_rule(candidate)
+        group = dict(existing)
+        group["filter_rules"] = list(existing.get("filter_rules") or []) + [rule]
+        group = ocmod.normalize_group(group)
+        after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
+        after = ocmod.normalize_groups_state({"groups": after_groups})
+    except ocmod.OpenConnectError as exc:
+        return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return back(
+            f"/openconnect?tab=groups&edit_group={gid}",
+            err=f"Filterregel konnte nicht angewendet werden: {error}",
+        )
+    return back(f"/openconnect?tab=groups&edit_group={gid}", ok="Gruppen-Filterregel angelegt")
+
+
+@app.post("/openconnect/groups/filter/delete")
+async def openconnect_group_filter_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    try:
+        gid = ocmod.normalize_group_id(form.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    rule_id = str(form.get("rule", "")).strip()
+    existing = next((g for g in groups_state["groups"] if g["id"] == gid), None)
+    if existing is None:
+        return back("/openconnect?tab=groups", err="Gruppe nicht gefunden")
+    rules = [r for r in (existing.get("filter_rules") or []) if r.get("id") != rule_id]
+    if len(rules) == len(existing.get("filter_rules") or []):
+        return back(f"/openconnect?tab=groups&edit_group={gid}", err="Filterregel nicht gefunden")
+    group = dict(existing)
+    group["filter_rules"] = rules
+    try:
+        after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
+        after = ocmod.normalize_groups_state({"groups": after_groups})
+    except ocmod.OpenConnectError as exc:
+        return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return back(
+            f"/openconnect?tab=groups&edit_group={gid}",
+            err=f"Filterregel konnte nicht geloescht werden: {error}",
+        )
+    return back(f"/openconnect?tab=groups&edit_group={gid}", ok="Gruppen-Filterregel entfernt")
+
+
+@app.post("/openconnect/ldap")
+async def openconnect_ldap_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=ldap", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current_ldap, _ = ocserv_ldap(groups_state)
+    bind_password = str(form.get("bind_password", ""))
+    if form.get("clear_bind_password") == "on":
+        bind_password = ""
+    elif bind_password == "":
+        bind_password = str(current_ldap.get("bind_password", ""))
+    candidate = {
+        "enabled": form.get("enabled") == "on",
+        "server": str(form.get("server", "")),
+        "port": str(form.get("port", "389")),
+        "encryption": str(form.get("encryption", "starttls")),
+        "verify_tls": form.get("verify_tls") == "on",
+        "ca_cert": str(form.get("ca_cert", "")),
+        "bind_dn": str(form.get("bind_dn", "")),
+        "bind_password": bind_password,
+        "base_dn": str(form.get("base_dn", "")),
+        "user_filter": str(form.get("user_filter", "")),
+        "group_filter": str(form.get("group_filter", "")),
+        "group_base_dn": str(form.get("group_base_dn", "")),
+        "default_group": str(form.get("default_group", "")),
+        "user_groups": current_ldap.get("user_groups") or {},
+    }
+    try:
+        normalized = ocmod.normalize_ldap_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=ldap", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-ldap.json", current_ldap, normalized)
+    if error:
+        return back("/openconnect?tab=ldap", err=f"LDAP-Einstellungen konnten nicht angewendet werden: {error}")
+    state = "aktiviert" if normalized["enabled"] else "deaktiviert"
+    return back("/openconnect?tab=ldap", ok=f"LDAP/AD-Einstellungen gespeichert und {state}")
+
+
+@app.post("/openconnect/ldap/test")
+async def openconnect_ldap_test(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=ldap", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "ocserv-ldap-test", timeout=35)
+    except HelperError as exc:
+        return back("/openconnect?tab=ldap", err=f"LDAP-Test fehlgeschlagen: {exc}")
+    return back("/openconnect?tab=ldap", ok=f"LDAP-Test: {result.get('message', 'erfolgreich')}")
+
+
+@app.post("/openconnect/ldap/users/add")
+async def openconnect_ldap_user_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=ldap", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current_ldap, _ = ocserv_ldap(groups_state)
+    try:
+        username = ocmod.normalize_ldap_username(form.get("username", ""))
+        group_id = ocmod.normalize_group_id(form.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=ldap", err=str(exc))
+    if not any(g["id"] == group_id for g in groups_state["groups"]):
+        return back("/openconnect?tab=ldap", err=f"Gruppe {group_id} existiert nicht")
+    candidate = dict(current_ldap)
+    user_groups = {
+        key: value
+        for key, value in (current_ldap.get("user_groups") or {}).items()
+        if key.casefold() != username.casefold()
+    }
+    user_groups[username] = group_id
+    candidate["user_groups"] = user_groups
+    try:
+        normalized = ocmod.normalize_ldap_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=ldap", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-ldap.json", current_ldap, normalized)
+    if error:
+        return back("/openconnect?tab=ldap", err=f"LDAP-Benutzer konnte nicht gespeichert werden: {error}")
+    return back("/openconnect?tab=ldap", ok=f"LDAP-/AD-Benutzer {username} der Gruppe {group_id} zugeordnet")
+
+
+@app.post("/openconnect/ldap/users/delete")
+async def openconnect_ldap_user_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=ldap", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current_ldap, _ = ocserv_ldap(groups_state)
+    username = str(form.get("username", "")).strip()
+    candidate = dict(current_ldap)
+    user_groups = {
+        key: value
+        for key, value in (current_ldap.get("user_groups") or {}).items()
+        if key.casefold() != username.casefold()
+    }
+    if len(user_groups) == len(current_ldap.get("user_groups") or {}):
+        return back("/openconnect?tab=ldap", err="LDAP-Benutzerzuordnung nicht gefunden")
+    candidate["user_groups"] = user_groups
+    try:
+        normalized = ocmod.normalize_ldap_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=ldap", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-ldap.json", current_ldap, normalized)
+    if error:
+        return back("/openconnect?tab=ldap", err=f"Zuordnung konnte nicht geloescht werden: {error}")
+    return back("/openconnect?tab=ldap", ok=f"LDAP-/AD-Benutzerzuordnung {username} geloescht")
+
+
+# --------------------------------------------------------------------------
+# OpenConnect RADIUS + TOTP (Phase 5)
+# --------------------------------------------------------------------------
+@app.post("/openconnect/radius")
+async def openconnect_radius_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current, _ = ocserv_radius(groups_state)
+    secret = str(form.get("secret", ""))
+    if form.get("clear_secret") == "on":
+        secret = ""
+    elif secret == "":
+        secret = str(current.get("secret", ""))
+    candidate = {
+        "enabled": form.get("enabled") == "on",
+        "server": str(form.get("server", "")),
+        "port": str(form.get("port", "1812")),
+        "secret": secret,
+        "timeout": str(form.get("timeout", "5")),
+        "retries": str(form.get("retries", "2")),
+        "nas_id": str(form.get("nas_id", "fw01")),
+        "default_group": str(form.get("default_group", "")),
+        "user_groups": current.get("user_groups") or {},
+    }
+    try:
+        normalized = ocmod.normalize_radius_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
+    if error:
+        return back("/openconnect?tab=auth", err=f"RADIUS-Einstellungen konnten nicht angewendet werden: {error}")
+    state = "aktiviert" if normalized["enabled"] else "deaktiviert"
+    return back("/openconnect?tab=auth", ok=f"RADIUS-Einstellungen gespeichert und {state}")
+
+
+@app.post("/openconnect/radius/test")
+async def openconnect_radius_test(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "ocserv-radius-test", timeout=70)
+    except HelperError as exc:
+        return back("/openconnect?tab=auth", err=f"RADIUS-Test fehlgeschlagen: {exc}")
+    return back("/openconnect?tab=auth", ok=f"RADIUS-Test: {result.get('message', 'erreichbar')}")
+
+
+@app.post("/openconnect/radius/users/add")
+async def openconnect_radius_user_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current, _ = ocserv_radius(groups_state)
+    try:
+        username = ocmod.normalize_radius_username(form.get("username", ""))
+        group_id = ocmod.normalize_group_id(form.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    if not any(g["id"] == group_id for g in groups_state["groups"]):
+        return back("/openconnect?tab=auth", err=f"Gruppe {group_id} existiert nicht")
+    candidate = dict(current)
+    user_groups = {
+        key: value
+        for key, value in (current.get("user_groups") or {}).items()
+        if key.casefold() != username.casefold()
+    }
+    user_groups[username] = group_id
+    candidate["user_groups"] = user_groups
+    try:
+        normalized = ocmod.normalize_radius_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
+    if error:
+        return back("/openconnect?tab=auth", err=f"RADIUS-Benutzer konnte nicht gespeichert werden: {error}")
+    return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzer {username} der Gruppe {group_id} zugeordnet")
+
+
+@app.post("/openconnect/radius/users/delete")
+async def openconnect_radius_user_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current, _ = ocserv_radius(groups_state)
+    username = str(form.get("username", "")).strip()
+    candidate = dict(current)
+    user_groups = {
+        key: value
+        for key, value in (current.get("user_groups") or {}).items()
+        if key.casefold() != username.casefold()
+    }
+    if len(user_groups) == len(current.get("user_groups") or {}):
+        return back("/openconnect?tab=auth", err="RADIUS-Benutzerzuordnung nicht gefunden")
+    candidate["user_groups"] = user_groups
+    try:
+        normalized = ocmod.normalize_radius_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
+    if error:
+        return back("/openconnect?tab=auth", err=f"Zuordnung konnte nicht geloescht werden: {error}")
+    return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzerzuordnung {username} geloescht")
+
+
+@app.post("/openconnect/totp/add")
+async def openconnect_totp_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    current, _ = ocserv_totp()
+    try:
+        username = ocmod.normalize_totp_username(form.get("username", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    if any(entry["username"].casefold() == username.casefold() for entry in current["entries"]):
+        return back(
+            "/openconnect?tab=auth",
+            err=f"TOTP-Eintrag fuer {username} existiert bereits (neu erzeugen oder loeschen)",
+        )
+    raw_secret = str(form.get("secret", "")).strip()
+    try:
+        secret = ocmod.normalize_totp_secret(raw_secret) if raw_secret else ocmod.generate_totp_secret()
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    candidate = {
+        "entries": list(current["entries"])
+        + [
+            {
+                "username": username,
+                "secret": secret,
+                "desc": str(form.get("desc", "")),
+                "created_at": int(time.time()),
+            }
+        ]
+    }
+    try:
+        normalized = ocmod.normalize_totp_state(candidate)
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
+    if error:
+        return back("/openconnect?tab=auth", err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
+    return back("/openconnect?tab=auth", ok=f"TOTP fuer {username} angelegt")
+
+
+@app.post("/openconnect/totp/regenerate")
+async def openconnect_totp_regenerate(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    current, _ = ocserv_totp()
+    username = str(form.get("username", "")).strip()
+    found = False
+    entries = []
+    for entry in current["entries"]:
+        if entry["username"].casefold() == username.casefold():
+            found = True
+            entries.append(
+                {
+                    **entry,
+                    "secret": ocmod.generate_totp_secret(),
+                    "created_at": int(time.time()),
+                }
+            )
+        else:
+            entries.append(entry)
+    if not found:
+        return back("/openconnect?tab=auth", err="TOTP-Eintrag nicht gefunden")
+    try:
+        normalized = ocmod.normalize_totp_state({"entries": entries})
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
+    if error:
+        return back("/openconnect?tab=auth", err=f"TOTP-Secret konnte nicht erneuert werden: {error}")
+    return back("/openconnect?tab=auth", ok=f"TOTP-Secret fuer {username} erneuert")
+
+
+@app.post("/openconnect/totp/delete")
+async def openconnect_totp_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    current, _ = ocserv_totp()
+    username = str(form.get("username", "")).strip()
+    entries = [
+        entry
+        for entry in current["entries"]
+        if entry["username"].casefold() != username.casefold()
+    ]
+    if len(entries) == len(current["entries"]):
+        return back("/openconnect?tab=auth", err="TOTP-Eintrag nicht gefunden")
+    try:
+        normalized = ocmod.normalize_totp_state({"entries": entries})
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=auth", err=str(exc))
+    error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
+    if error:
+        return back("/openconnect?tab=auth", err=f"TOTP-Eintrag konnte nicht geloescht werden: {error}")
+    return back("/openconnect?tab=auth", ok=f"TOTP-Eintrag {username} geloescht")
+
+
+# --------------------------------------------------------------------------
+# interfaces
+# --------------------------------------------------------------------------
+async def _net_post(request: Request, tab: str | None = None, error_url: str | None = None):
+    """CSRF + pending guard for interface mutations.
+
+    Returns (form, state) on success or (None, redirect_response) on error.
+    """
+    url = error_url or ("/interfaces" + (f"?tab={tab}" if tab else ""))
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return None, back(url, err="CSRF-Token ungueltig")
+    guard = net_mutation_guard()
+    if guard:
+        return None, back(url, err=guard)
+    state = net_state()
+    if not state.get("adopted"):
+        return None, back(url, err="Netzwerk wurde noch nicht uebernommen")
+    return form, state
+
+
+@app.get("/interfaces", response_class=HTMLResponse)
+def interfaces_page(request: Request):
+    try:
+        status = json_call("interfaces-status", timeout=60)
+        status_error = ""
+    except HelperError as exc:
+        status = None
+        status_error = str(exc)
+
+    plan = None
+    if status and status.get("adopted"):
+        try:
+            plan = json_call("interfaces-plan", timeout=60)
+        except HelperError as exc:
+            plan = {"ok": False, "error": str(exc)}
+
+    active_tab = request.query_params.get("tab", "ifaces")
+    if active_tab not in ("ifaces", "zones", "dns", "vrrp"):
+        active_tab = "ifaces"
+    edit_name = request.query_params.get("edit", "")
+    edit_vrrp_name = request.query_params.get("edit_vrrp", "")
+    edit_lease_id = request.query_params.get("edit_lease", "")
+    edit_dns_id = request.query_params.get("edit_dns", "")
+    if edit_vrrp_name and "tab" not in request.query_params:
+        active_tab = "vrrp"
+    if (edit_lease_id or edit_dns_id) and "tab" not in request.query_params:
+        active_tab = "dns"
+
+    edit_iface = None
+    edit_vrrp = None
+    edit_lease = None
+    edit_dns = None
+    dhcp_static: list[dict] = []
+    dns_static: list[dict] = []
+    dhcp_server_interfaces: list[dict] = []
+    inv_map = {}
+    physicals = []
+    parents = []
+    vxlan_parents = []
+    bridge_member_candidates = []
+    edit_bridge_ports = []
+    bridges = []
+    physical_interfaces = []
+    free_bond_slaves = []
+    vrrp_interfaces = []
+    vxlan_bridge_name = ""
+    vxlan_bridge_pvid = "1"
+
+    if status:
+        interfaces_list = status.get("interfaces", [])
+        memb = membership_context({"interfaces": interfaces_list})
+        bridge_of = memb["bridge_of"]
+        bond_of = memb["bond_of"]
+        enslaved = memb["enslaved"]
+        edit_iface = next(
+            (i for i in interfaces_list if i.get("name") == edit_name), None
+        )
+        edit_vrrp = next(
+            (entry for entry in status.get("vrrp", []) if entry.get("name") == edit_vrrp_name),
+            None,
+        )
+        dhcp_static = list(status.get("dhcp_static", []))
+        dns_static = list(status.get("dns_static", []))
+        edit_lease = next(
+            (entry for entry in dhcp_static if entry.get("id") == edit_lease_id), None
+        )
+        edit_dns = next(
+            (entry for entry in dns_static if entry.get("id") == edit_dns_id), None
+        )
+        dhcp_server_interfaces = [
+            i for i in interfaces_list
+            if i.get("name") not in enslaved
+            and (i.get("dhcp_server") or {}).get("enabled")
+            and any(":" not in value for value in (i.get("addresses") or []))
+        ]
+        inv_map = {link.get("name"): link for link in status.get("inventory", [])}
+        physicals = [
+            link for link in status.get("inventory", []) if link.get("kind") == "physical"
+        ]
+        physical_interfaces = [i for i in interfaces_list if i.get("kind") == "physical"]
+        free_bond_slaves = [
+            i for i in physical_interfaces if i.get("name") not in enslaved
+        ]
+        bridges = [i for i in interfaces_list if i.get("kind") == "bridge"]
+        parents = [
+            i for i in interfaces_list
+            if i.get("kind") in ("physical", "bridge", "bond", "vxlan")
+            and i.get("name") not in enslaved
+        ]
+        vxlan_parents = [
+            i for i in interfaces_list
+            if i.get("kind") in ("physical", "bridge", "bond", "vlan")
+            and i.get("name") not in enslaved
+        ]
+        bridge_member_candidates = [
+            i for i in interfaces_list
+            if i.get("kind") in ("physical", "vlan", "bond", "vxlan")
+            and i.get("name") not in enslaved
+            and i.get("name") not in bridge_of
+        ]
+        vrrp_interfaces = [
+            i for i in interfaces_list if i.get("name") not in enslaved
+        ]
+        if edit_iface and edit_iface.get("kind") == "bridge":
+            current_members = set(edit_iface.get("members") or [])
+            port_config = edit_iface.get("port_vlans") if isinstance(edit_iface.get("port_vlans"), dict) else {}
+            default_pvid = edit_iface.get("pvid", 1)
+            for candidate in interfaces_list:
+                if candidate.get("kind") not in ("physical", "vlan", "bond", "vxlan"):
+                    continue
+                cname = candidate.get("name")
+                if cname in bond_of and cname not in current_members:
+                    continue
+                if cname in bridge_of and bridge_of[cname] != edit_iface.get("name") and cname not in current_members:
+                    continue
+                cfg = port_config.get(cname) if isinstance(port_config.get(cname), dict) else {}
+                edit_bridge_ports.append(
+                    {
+                        "name": cname,
+                        "kind": candidate.get("kind"),
+                        "selected": cname in current_members,
+                        "pvid": cfg.get("pvid", default_pvid),
+                        "tagged": ", ".join(str(v) for v in (cfg.get("tagged") or [])),
+                        "untagged": ", ".join(str(v) for v in (cfg.get("untagged") or [])),
+                    }
+                )
+        if edit_iface and edit_iface.get("kind") == "vxlan":
+            for bridge in bridges:
+                if edit_iface.get("name") in (bridge.get("members") or []):
+                    vxlan_bridge_name = bridge.get("name", "")
+                    port_cfg = (bridge.get("port_vlans") or {}).get(edit_iface.get("name"), {})
+                    vxlan_bridge_pvid = str(port_cfg.get("pvid", bridge.get("pvid", 1)))
+                    break
+
+    return page(
+        request,
+        "interfaces.html",
+        "Interfaces",
+        "interfaces",
+        status=status,
+        status_error=status_error,
+        plan=plan,
+        edit=edit_iface,
+        edit_vrrp=edit_vrrp,
+        edit_lease=edit_lease,
+        edit_dns=edit_dns,
+        dhcp_static=dhcp_static,
+        dns_static=dns_static,
+        dhcp_server_interfaces=dhcp_server_interfaces,
+        edit_bridge_ports=edit_bridge_ports,
+        bridges=bridges,
+        vxlan_bridge_name=vxlan_bridge_name,
+        vxlan_bridge_pvid=vxlan_bridge_pvid,
+        active_tab=active_tab,
+        inv_map=inv_map,
+        physicals=physicals,
+        physical_interfaces=physical_interfaces,
+        free_bond_slaves=free_bond_slaves,
+        parents=parents,
+        vxlan_parents=vxlan_parents,
+        bridge_member_candidates=bridge_member_candidates,
+        vrrp_interfaces=vrrp_interfaces,
+        arp_modes=ifaces.ARP_MODES,
+        stp_modes=ifaces.STP_MODES,
+        bond_modes=ifaces.BOND_MODES,
+        bond_hash_policies=ifaces.BOND_HASH_POLICIES,
+        bond_arp_validates=ifaces.BOND_ARP_VALIDATE,
+        ethertypes=list(ifaces.ETHERTYPES.items()),
+    )
+
+
+@app.post("/interfaces/adopt")
+async def interfaces_adopt(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/interfaces", err="CSRF-Token ungueltig")
+    if net_pending():
+        return back("/interfaces", err="Es laeuft noch eine Bestaetigung")
+    try:
+        result = await run_in_threadpool(json_call, "interfaces-adopt", timeout=240)
+    except HelperError as exc:
+        return back("/interfaces", err=f"Uebernahme fehlgeschlagen: {exc}")
+    if result.get("pending"):
+        return back("/interfaces", ok="Netzwerk uebernommen - Aenderung jetzt bestaetigen")
+    return back("/interfaces", ok="Netzwerk uebernommen")
+
+
+@app.post("/interfaces/apply")
+async def interfaces_apply(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/interfaces", err="CSRF-Token ungueltig")
+    if net_pending():
+        return back("/interfaces", err="Es laeuft noch eine Bestaetigung")
+    try:
+        result = await run_in_threadpool(json_call, "interfaces-apply", timeout=240)
+    except HelperError as exc:
+        return back("/interfaces", err=f"Anwenden fehlgeschlagen: {exc}")
+    if result.get("pending"):
+        return back("/interfaces", ok="Aenderung angewendet - bitte jetzt bestaetigen")
+    return back("/interfaces", ok="Aenderung angewendet")
+
+
+@app.post("/interfaces/confirm")
+async def interfaces_confirm(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/interfaces", err="CSRF-Token ungueltig")
+    token = str(form.get("token", ""))
+    try:
+        await run_in_threadpool(json_call, "interfaces-confirm", token, timeout=60)
+    except HelperError as exc:
+        return back("/interfaces", err=str(exc))
+    return back("/interfaces", ok="Netzwerk-Aenderung bestaetigt")
+
+
+@app.post("/interfaces/rollback")
+async def interfaces_rollback(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/interfaces", err="CSRF-Token ungueltig")
+    try:
+        await run_in_threadpool(json_call, "interfaces-rollback", timeout=180)
+    except HelperError as exc:
+        return back("/interfaces", err=str(exc))
+    return back("/interfaces", ok="Netzwerk-Aenderung zurueckgerollt")
+
+
+@app.post("/interfaces/zone/add")
+async def interfaces_zone_add(request: Request):
+    form, state = await _net_post(request)
+    if form is None:
+        return state
+    zid = str(form.get("id", "")).strip().lower()
+    if not zid:
+        return back("/interfaces", err="Zonen-ID fehlt")
+    if zid in state["zones"]:
+        return back("/interfaces", err=f"Zone {zid} existiert bereits")
+    state["zones"][zid] = {
+        "label": str(form.get("label", zid)),
+        "color": str(form.get("color", "#94a3b8")),
+        "outbound": form.get("outbound") == "on",
+        "management": form.get("management") == "on",
+        "fixed": False,
+    }
+    error = net_save(state)
+    if error:
+        return back("/interfaces", err=error)
+    return back("/interfaces", ok=f"Zone {zid} gespeichert")
+
+
+@app.post("/interfaces/zone/update")
+async def interfaces_zone_update(request: Request):
+    form, state = await _net_post(request)
+    if form is None:
+        return state
+    zid = str(form.get("id", "")).strip().lower()
+    zone = state["zones"].get(zid)
+    if not zone:
+        return back("/interfaces", err="Zone nicht gefunden")
+    zone["label"] = str(form.get("label", zone.get("label", zid)))
+    zone["color"] = str(form.get("color", zone.get("color", "#94a3b8")))
+    zone["outbound"] = form.get("outbound") == "on"
+    zone["management"] = form.get("management") == "on"
+    error = net_save(state)
+    if error:
+        return back("/interfaces", err=error)
+    return back("/interfaces", ok=f"Zone {zid} gespeichert")
+
+
+@app.post("/interfaces/zone/delete")
+async def interfaces_zone_delete(request: Request):
+    form, state = await _net_post(request)
+    if form is None:
+        return state
+    zid = str(form.get("id", "")).strip().lower()
+    if zid in ifaces.FIXED_ZONES:
+        return back("/interfaces", err="Feste Zonen koennen nicht geloescht werden")
+    if any(i.get("zone") == zid for i in state.get("interfaces", [])):
+        return back("/interfaces", err="Zone ist noch Interfaces zugeordnet")
+    state["zones"].pop(zid, None)
+    error = net_save(state)
+    if error:
+        return back("/interfaces", err=error)
+    return back("/interfaces", ok=f"Zone {zid} geloescht")
+
+
+@app.post("/interfaces/add")
+async def interfaces_add(request: Request):
+    form, state = await _net_post(request)
+    if form is None:
+        return state
+    kind = str(form.get("kind", "physical"))
+    common = interface_common_from_form(form)
+    extra: dict = {}
+
+    if kind == "physical":
+        nic = str(form.get("nic", ""))
+        parts = nic.split("|", 1)
+        name = str(form.get("name", "")).strip().lower()
+        mac = parts[1] if len(parts) == 2 else ""
+        if not name or not mac:
+            return back("/interfaces", err="Physische NIC und Name sind erforderlich")
+        extra = physical_l2_from_form(form)
+        item = {"name": name, "kind": "physical", "mac": mac, **common, **extra}
+    elif kind == "vlan":
+        link = str(form.get("link", ""))
+        try:
+            vlan_id = int(form.get("id", ""))
+        except (TypeError, ValueError):
+            return back("/interfaces", err="VLAN-ID fehlt")
+        item = {
+            "name": f"{link}.{vlan_id}",
+            "kind": "vlan",
+            "link": link,
+            "id": vlan_id,
+            "mac": str(form.get("mac", "")).strip(),
+            **common,
+        }
+    elif kind == "bridge":
+        name = str(form.get("name", "")).strip().lower()
+        if not name:
+            return back("/interfaces", err="Bridge-Name fehlt")
+        bridge_fields, bridge_err = bridge_from_form(form)
+        if bridge_err:
+            return back("/interfaces", err=bridge_err)
+        item = {"name": name, "kind": "bridge", **common, **(bridge_fields or {})}
+    elif kind == "bond":
+        name = str(form.get("name", "")).strip().lower()
+        if not name:
+            return back("/interfaces", err="Bond-Name fehlt")
+        item = {"name": name, "kind": "bond", **common, **bond_l2_from_form(form)}
+    elif kind == "vxlan":
+        link = str(form.get("link", ""))
+        name = str(form.get("name", "")).strip().lower()
+        try:
+            vni = int(form.get("id", ""))
+        except (TypeError, ValueError):
+            return back("/interfaces", err="VXLAN-VNI fehlt")
+        if not name:
+            name = f"vxlan{vni}"
+        item = {
+            "name": name,
+            "kind": "vxlan",
+            "link": link,
+            "id": vni,
+            "family": str(form.get("family", "ipv4")).strip() or "ipv4",
+            "local": str(form.get("local", "")).strip(),
+            "remote": str(form.get("remote", "")).strip(),
+            "port": str(form.get("port", "4789")).strip() or "4789",
+            "df": form.get("df") == "on",
+            "mac": str(form.get("mac", "")).strip(),
+            **common,
+        }
+    else:
+        return back("/interfaces", err="Unbekannter Interface-Typ")
+
+    if any(i.get("name") == item["name"] for i in state.get("interfaces", [])):
+        return back("/interfaces", err=f"Interface {item['name']} existiert bereits")
+    state.setdefault("interfaces", []).append(item)
+    if kind == "vxlan":
+        bridge_name = str(form.get("bridge", "")).strip()
+        if bridge_name:
+            bridge_err = set_vxlan_bridge(
+                state, item["name"], bridge_name, str(form.get("bridge_pvid", "")).strip()
+            )
+            if bridge_err:
+                return back("/interfaces", err=bridge_err)
+    error = net_save(state)
+    if error:
+        return back("/interfaces", err=error)
+    return back("/interfaces", ok=f"Interface {item['name']} gespeichert - jetzt anwenden")
+
+
+@app.post("/interfaces/update")
+async def interfaces_update(request: Request):
+    form, state = await _net_post(request)
+    if form is None:
+        return state
+    name = str(form.get("name", ""))
+    item = next((i for i in state.get("interfaces", []) if i.get("name") == name), None)
+    if item is None:
+        return back("/interfaces", err="Interface nicht gefunden")
+
+    common = interface_common_from_form(form)
+    item.update(common)
+    kind = item.get("kind")
+    if kind == "physical":
+        item.update(physical_l2_from_form(form))
+    elif kind == "vlan":
+        item["mac"] = str(form.get("mac", "")).strip()
+    elif kind == "bridge":
+        fields, bridge_err = bridge_from_form(form, item)
+        if bridge_err:
+            return back("/interfaces", err=bridge_err)
+        item.update(fields or {})
+    elif kind == "bond":
+        item.update(bond_l2_from_form(form))
+    elif kind == "vxlan":
+        item["family"] = str(form.get("family", "ipv4")).strip() or "ipv4"
+        item["local"] = str(form.get("local", "")).strip()
+        item["remote"] = str(form.get("remote", "")).strip()
+        item["port"] = str(form.get("port", "4789")).strip() or "4789"
+        item["df"] = form.get("df") == "on"
+        item["mac"] = str(form.get("mac", "")).strip()
+        if "bridge" in form.keys():
+            bridge_err = set_vxlan_bridge(
+                state, name, str(form.get("bridge", "")).strip(),
+                str(form.get("bridge_pvid", "")).strip(),
+            )
+            if bridge_err:
+                return back("/interfaces", err=bridge_err)
+    error = net_save(state)
+    if error:
+        return back("/interfaces", err=error)
+    return back("/interfaces", ok=f"Interface {name} gespeichert - jetzt anwenden")
+
+
+@app.post("/interfaces/delete")
+async def interfaces_delete(request: Request):
+    form, state = await _net_post(request)
+    if form is None:
+        return state
+    name = str(form.get("name", ""))
+    before = len(state.get("interfaces", []))
+    state["interfaces"] = [i for i in state["interfaces"] if i.get("name") != name]
+    if len(state["interfaces"]) == before:
+        return back("/interfaces", err="Interface nicht gefunden")
+    error = net_save(state)
+    if error:
+        return back("/interfaces", err=error)
+    return back("/interfaces", ok=f"Interface {name} entfernt - jetzt anwenden")
+
+
+@app.post("/interfaces/vrrp/add")
+async def interfaces_vrrp_add(request: Request):
+    form, state = await _net_post(request, "vrrp")
+    if form is None:
+        return state
+    item = vrrp_from_form(form)
+    state.setdefault("vrrp", []).append(item)
+    error = net_save(state)
+    if error:
+        return back("/interfaces?tab=vrrp", err=error)
+    return back(
+        "/interfaces?tab=vrrp",
+        ok=f"VRRP {item.get('name') or '?'} gespeichert - jetzt anwenden",
+    )
+
+
+@app.post("/interfaces/vrrp/update")
+async def interfaces_vrrp_update(request: Request):
+    form, state = await _net_post(request, "vrrp")
+    if form is None:
+        return state
+    name = str(form.get("name", "")).strip()
+    existing = next(
+        (entry for entry in state.get("vrrp", []) if entry.get("name") == name), None
+    )
+    if existing is None:
+        return back("/interfaces?tab=vrrp", err="VRRP-Instanz nicht gefunden")
+    updated = vrrp_from_form(form, existing)
+    updated["name"] = name
+    state["vrrp"] = [
+        updated if entry.get("name") == name else entry for entry in state.get("vrrp", [])
+    ]
+    error = net_save(state)
+    if error:
+        return back("/interfaces?tab=vrrp", err=error)
+    return back("/interfaces?tab=vrrp", ok=f"VRRP {name} gespeichert - jetzt anwenden")
+
+
+@app.post("/interfaces/vrrp/delete")
+async def interfaces_vrrp_delete(request: Request):
+    form, state = await _net_post(request, "vrrp")
+    if form is None:
+        return state
+    name = str(form.get("name", "")).strip()
+    before = len(state.get("vrrp", []))
+    state["vrrp"] = [entry for entry in state.get("vrrp", []) if entry.get("name") != name]
+    if len(state["vrrp"]) == before:
+        return back("/interfaces?tab=vrrp", err="VRRP-Instanz nicht gefunden")
+    error = net_save(state)
+    if error:
+        return back("/interfaces?tab=vrrp", err=error)
+    return back("/interfaces?tab=vrrp", ok=f"VRRP {name} entfernt - jetzt anwenden")
+
+
+@app.post("/interfaces/dhcp-static/add")
+async def interfaces_dhcp_static_add(request: Request):
+    form, state = await _net_post(request, "dns")
+    if form is None:
+        return state
+    item = dhcp_static_from_form(form)
+    state.setdefault("dhcp_static", []).append(item)
+    error = net_save(state)
+    if error:
+        return back("/interfaces?tab=dns", err=error)
+    return back(
+        "/interfaces?tab=dns",
+        ok=f"Statische DHCP-Lease {item.get('ip') or ''} gespeichert - jetzt anwenden",
+    )
+
+
+@app.post("/interfaces/dhcp-static/update")
+async def interfaces_dhcp_static_update(request: Request):
+    form, state = await _net_post(request, "dns")
+    if form is None:
+        return state
+    ident = str(form.get("id", "")).strip()
+    existing = next(
+        (entry for entry in state.get("dhcp_static", []) if entry.get("id") == ident),
+        None,
+    )
+    if existing is None:
+        return back("/interfaces?tab=dns", err="Statische DHCP-Lease nicht gefunden")
+    updated = dhcp_static_from_form(form, existing)
+    updated["id"] = ident
+    state["dhcp_static"] = [
+        updated if entry.get("id") == ident else entry
+        for entry in state.get("dhcp_static", [])
+    ]
+    error = net_save(state)
+    if error:
+        return back("/interfaces?tab=dns", err=error)
+    return back(
+        "/interfaces?tab=dns",
+        ok=f"Statische DHCP-Lease {updated.get('ip') or ''} gespeichert - jetzt anwenden",
+    )
+
+
+@app.post("/interfaces/dhcp-static/delete")
+async def interfaces_dhcp_static_delete(request: Request):
+    form, state = await _net_post(request, "dns")
+    if form is None:
+        return state
+    ident = str(form.get("id", "")).strip()
+    before = len(state.get("dhcp_static", []))
+    state["dhcp_static"] = [
+        entry for entry in state.get("dhcp_static", []) if entry.get("id") != ident
+    ]
+    if len(state["dhcp_static"]) == before:
+        return back("/interfaces?tab=dns", err="Statische DHCP-Lease nicht gefunden")
+    error = net_save(state)
+    if error:
+        return back("/interfaces?tab=dns", err=error)
+    return back("/interfaces?tab=dns", ok="Statische DHCP-Lease entfernt - jetzt anwenden")
+
+
+@app.post("/interfaces/dns-static/add")
+async def interfaces_dns_static_add(request: Request):
+    form, state = await _net_post(request, "dns", "/dns?tab=server")
+    if form is None:
+        return state
+    item = dns_static_from_form(form)
+    state.setdefault("dns_static", []).append(item)
+    error = net_save(state)
+    if error:
+        return back("/dns?tab=server", err=error)
+    return back(
+        "/dns?tab=server",
+        ok=f"Statischer DNS-Eintrag {item.get('name') or ''} gespeichert - jetzt anwenden",
+    )
+
+
+@app.post("/interfaces/dns-static/update")
+async def interfaces_dns_static_update(request: Request):
+    form, state = await _net_post(request, "dns", "/dns?tab=server")
+    if form is None:
+        return state
+    ident = str(form.get("id", "")).strip()
+    existing = next(
+        (entry for entry in state.get("dns_static", []) if entry.get("id") == ident),
+        None,
+    )
+    if existing is None:
+        return back("/dns?tab=server", err="Statischer DNS-Eintrag nicht gefunden")
+    updated = dns_static_from_form(form, existing)
+    updated["id"] = ident
+    state["dns_static"] = [
+        updated if entry.get("id") == ident else entry
+        for entry in state.get("dns_static", [])
+    ]
+    error = net_save(state)
+    if error:
+        return back("/dns?tab=server", err=error)
+    return back(
+        "/dns?tab=server",
+        ok=f"Statischer DNS-Eintrag {updated.get('name') or ''} gespeichert - jetzt anwenden",
+    )
+
+
+@app.post("/interfaces/dns-static/delete")
+async def interfaces_dns_static_delete(request: Request):
+    form, state = await _net_post(request, "dns", "/dns?tab=server")
+    if form is None:
+        return state
+    ident = str(form.get("id", "")).strip()
+    before = len(state.get("dns_static", []))
+    state["dns_static"] = [
+        entry for entry in state.get("dns_static", []) if entry.get("id") != ident
+    ]
+    if len(state["dns_static"]) == before:
+        return back("/dns?tab=server", err="Statischer DNS-Eintrag nicht gefunden")
+    error = net_save(state)
+    if error:
+        return back("/dns?tab=server", err=error)
+    return back("/dns?tab=server", ok="Statischer DNS-Eintrag entfernt - jetzt anwenden")
+
+
+@app.post("/interfaces/dns")
+async def interfaces_dns(request: Request):
+    form, state = await _net_post(request, error_url="/dns?tab=server")
+    if form is None:
+        return state
+    state.setdefault("dns", {})["upstream"] = csv_list(form.get("upstream"))
+    error = net_save(state)
+    if error:
+        return back("/dns?tab=server", err=error)
+    return back("/dns?tab=server", ok="DNS-Upstreams gespeichert - jetzt anwenden")
+
+
+# --------------------------------------------------------------------------
+# own account (all authenticated roles)
+# --------------------------------------------------------------------------
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    return page(request, "account.html", "Konto", "account")
+
+
+@app.post("/account/password")
+async def account_password(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/account", err="CSRF-Token ungueltig")
+    username = str(session.get("u", ""))
+    current = str(form.get("current_password", ""))
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back("/account", err="Passwoerter stimmen nicht ueberein")
+    record = security.load_users().get(username)
+    if not isinstance(record, dict) or not security.verify_password(current, str(record.get("hash", ""))):
+        return back("/account", err="Aktuelles Passwort ist falsch")
+    try:
+        security.set_user_password(username, password)
+    except ValueError as exc:
+        return back("/account", err=str(exc))
+    security.audit_log(
+        username,
+        "account.password.change",
+        "",
+        ip=request.client.host if request.client else "",
+    )
+    return back("/account", ok="Eigenes Passwort geaendert")
+
+
+# --------------------------------------------------------------------------
+# system (Phase 1: GUI users/roles, NTP, certificate store, power, audit)
+# --------------------------------------------------------------------------
+def monitoring_load() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(monmod.STATE_FILE, monmod.default_state())
+        return monmod.normalize_state(copy.deepcopy(raw)), errors
+    except (store.StateError, monmod.MonitoringError) as exc:
+        errors.append(str(exc))
+        return monmod.default_state(), errors
+
+
+@app.get("/system", response_class=HTMLResponse)
+def system_page(request: Request):
+    tab = request.query_params.get("tab", "users")
+    if tab not in ("users", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+        tab = "users"
+    ntp_errors: list[str] = []
+    try:
+        raw_ntp = store.load("ntp.json", systemconf.default_ntp())
+        ntp_state = systemconf.normalize_ntp(raw_ntp)
+    except (store.StateError, systemconf.SystemConfigError) as exc:
+        ntp_errors.append(str(exc))
+        ntp_state = systemconf.default_ntp()
+    try:
+        ntp_status_res = json_call("ntp-status", timeout=20)
+        ntp_error = ""
+    except HelperError as exc:
+        ntp_status_res = None
+        ntp_error = str(exc)
+    try:
+        cert_result = json_call("cert-list", timeout=20)
+        certificates = cert_result.get("certificates", [])
+        cert_error = ""
+    except HelperError as exc:
+        certificates = []
+        cert_error = str(exc)
+    monitoring_state, monitoring_errors = monitoring_load()
+    try:
+        monitoring_status = json_call("monitoring-status", timeout=20)
+        monitoring_error = ""
+    except HelperError as exc:
+        monitoring_status = None
+        monitoring_error = str(exc)
+    try:
+        backup_list_res = json_call("config-backup-list", timeout=30)
+        backups = backup_list_res.get("backups") or []
+        backup_error = ""
+    except HelperError as exc:
+        backups = []
+        backup_error = str(exc)
+    try:
+        pki_status = json_call("pki-status", timeout=20)
+        pki_error = ""
+    except HelperError as exc:
+        pki_status = {"ca_exists": False, "ca": None, "ca_info": {}, "certificates": [], "summary": {}}
+        pki_error = str(exc)
+    try:
+        acme_status = json_call("acme-status", timeout=20)
+        acme_error = ""
+    except HelperError as exc:
+        acme_status = {"summary": acmemod.summary(acmemod.default_state()), "cert_info": {}, "timer": ""}
+        acme_error = str(exc)
+    return page(
+        request,
+        "system.html",
+        "System",
+        "system",
+        active_tab=tab,
+        users=security.public_users(),
+        roles=security.ROLES,
+        ntp_state=ntp_state,
+        ntp_status=ntp_status_res,
+        ntp_error=ntp_error,
+        ntp_errors=ntp_errors,
+        monitoring_state=monitoring_state,
+        monitoring_errors=monitoring_errors,
+        monitoring_status=monitoring_status,
+        monitoring_error=monitoring_error,
+        webhook_events=monmod.WEBHOOK_EVENTS,
+        backups=backups,
+        backup_error=backup_error,
+        pki_status=pki_status,
+        pki_error=pki_error,
+        acme_status=acme_status,
+        acme_error=acme_error,
+        acme_servers=acmemod.SERVERS,
+        acme_key_types=acmemod.KEY_TYPES,
+        pki_cert_types=pkimod.CERT_TYPES,
+        certificates=certificates,
+        cert_error=cert_error,
+        audit=security.read_audit(80),
+    )
+
+
+@app.post("/system/users/add")
+async def system_user_add(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=users", err="CSRF-Token ungueltig")
+    username = str(form.get("username", ""))
+    role = str(form.get("role", "readonly"))
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back("/system?tab=users", err="Passwoerter stimmen nicht ueberein")
+    try:
+        security.create_user(username, password, role)
+    except ValueError as exc:
+        return back("/system?tab=users", err=str(exc))
+    security.audit_log(session.get("u", "-"), "system.user.add", f"user={username} role={role}",
+                       ip=request.client.host if request.client else "")
+    return back("/system?tab=users", ok=f"Benutzer {username} angelegt ({role})")
+
+
+@app.post("/system/users/role")
+async def system_user_role(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=users", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    role = str(form.get("role", "")).strip().lower()
+    try:
+        security.normalize_role(role)
+    except ValueError as exc:
+        return back("/system?tab=users", err=str(exc))
+    users = security.load_users()
+    record = users.get(username)
+    if not isinstance(record, dict):
+        return back("/system?tab=users", err=f"Benutzer {username} nicht gefunden")
+    if username == session.get("u") and role != "admin":
+        return back("/system?tab=users", err="Eigenes Admin-Konto kann nicht herabgestuft werden")
+    admins = [name for name, rec in users.items() if isinstance(rec, dict) and security.role_of(rec) == "admin"]
+    if security.role_of(record) == "admin" and role != "admin" and len(admins) <= 1:
+        return back("/system?tab=users", err="Mindestens ein Administrator muss erhalten bleiben")
+    try:
+        security.set_user_role(username, role)
+    except ValueError as exc:
+        return back("/system?tab=users", err=str(exc))
+    security.audit_log(session.get("u", "-"), "system.user.role", f"user={username} role={role}",
+                       ip=request.client.host if request.client else "")
+    return back("/system?tab=users", ok=f"Rolle von {username} auf {role} gesetzt")
+
+
+@app.post("/system/users/password")
+async def system_user_password(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=users", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back("/system?tab=users", err="Passwoerter stimmen nicht ueberein")
+    try:
+        security.set_user_password(username, password)
+    except ValueError as exc:
+        return back("/system?tab=users", err=str(exc))
+    security.audit_log(session.get("u", "-"), "system.user.password", f"user={username}",
+                       ip=request.client.host if request.client else "")
+    return back("/system?tab=users", ok=f"Passwort von {username} zurueckgesetzt")
+
+
+@app.post("/system/users/delete")
+async def system_user_delete(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=users", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    if username == session.get("u"):
+        return back("/system?tab=users", err="Eigenes Konto kann nicht geloescht werden")
+    users = security.load_users()
+    record = users.get(username)
+    if not isinstance(record, dict):
+        return back("/system?tab=users", err=f"Benutzer {username} nicht gefunden")
+    admins = [name for name, rec in users.items() if isinstance(rec, dict) and security.role_of(rec) == "admin"]
+    if security.role_of(record) == "admin" and len(admins) <= 1:
+        return back("/system?tab=users", err="Mindestens ein Administrator muss erhalten bleiben")
+    try:
+        security.delete_user(username)
+    except ValueError as exc:
+        return back("/system?tab=users", err=str(exc))
+    security.audit_log(session.get("u", "-"), "system.user.delete", f"user={username}",
+                       ip=request.client.host if request.client else "")
+    return back("/system?tab=users", ok=f"Benutzer {username} geloescht")
+
+
+@app.post("/system/password")
+async def system_self_password(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=users", err="CSRF-Token ungueltig")
+    username = str(session.get("u", ""))
+    current = str(form.get("current_password", ""))
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back("/system?tab=users", err="Passwoerter stimmen nicht ueberein")
+    record = security.load_users().get(username)
+    if not isinstance(record, dict) or not security.verify_password(current, str(record.get("hash", ""))):
+        return back("/system?tab=users", err="Aktuelles Passwort ist falsch")
+    try:
+        security.set_user_password(username, password)
+    except ValueError as exc:
+        return back("/system?tab=users", err=str(exc))
+    security.audit_log(username, "system.password.change", "",
+                       ip=request.client.host if request.client else "")
+    return back("/system?tab=users", ok="Eigenes Passwort geaendert")
+
+
+@app.post("/system/ntp")
+async def system_ntp_apply(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=ntp", err="CSRF-Token ungueltig")
+    candidate = {
+        "client_enabled": form.get("client_enabled") == "on",
+        "servers": str(form.get("servers", "")),
+        "pool_mode": form.get("pool_mode") == "on",
+        "nts": form.get("nts") == "on",
+        "server_enabled": form.get("server_enabled") == "on",
+        "allow": str(form.get("allow", "")),
+        "local_stratum": str(form.get("local_stratum", "0")),
+    }
+    try:
+        ntp_state = systemconf.normalize_ntp(candidate)
+    except systemconf.SystemConfigError as exc:
+        return back("/system?tab=ntp", err=str(exc))
+    try:
+        before = store.load("ntp.json", systemconf.default_ntp())
+    except store.StateError:
+        before = systemconf.default_ntp()
+    store.save("ntp.json", ntp_state)
+    try:
+        await run_in_threadpool(json_call, "ntp-apply", timeout=90)
+    except HelperError as exc:
+        store.save("ntp.json", before)
+        return back("/system?tab=ntp", err=f"NTP-Uebernahme fehlgeschlagen: {exc}")
+    security.audit_log(
+        session.get("u", "-"),
+        "system.ntp.apply",
+        f"client={ntp_state['client_enabled']} server={ntp_state['server_enabled']} allow={','.join(ntp_state['allow'])}",
+        ip=request.client.host if request.client else "",
+    )
+    return back("/system?tab=ntp", ok="NTP-Konfiguration gespeichert und angewendet")
+
+
+@app.post("/system/certificates/generate")
+async def system_cert_generate(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=certs", err="CSRF-Token ungueltig")
+    payload = {
+        "name": str(form.get("name", "")),
+        "cn": str(form.get("cn", "")),
+        "sans": str(form.get("sans", "")),
+        "days": str(form.get("days", "825")),
+    }
+    if len(payload["name"]) > 80 or len(payload["sans"]) > 1024:
+        return back("/system?tab=certs", err="Eingaben zu lang")
+    try:
+        result = await run_in_threadpool(
+            json_call, "cert-generate", timeout=120, input_text=json.dumps(payload)
+        )
+    except HelperError as exc:
+        return back("/system?tab=certs", err=f"Zertifikat konnte nicht erzeugt werden: {exc}")
+    security.audit_log(
+        session.get("u", "-"),
+        "system.cert.generate",
+        f"name={payload['name']} id={result.get('id', '')}",
+        ip=request.client.host if request.client else "",
+    )
+    return back("/system?tab=certs", ok=f"Zertifikat {payload['name']} erzeugt")
+
+
+@app.post("/system/certificates/import")
+async def system_cert_import(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=certs", err="CSRF-Token ungueltig")
+    payload = {
+        "name": str(form.get("name", "")),
+        "csr_pem": str(form.get("csr_pem", "")),
+        "key_pem": str(form.get("key_pem", "")),
+        "cert_pem": str(form.get("cert_pem", "")),
+        "chain_pem": str(form.get("chain_pem", "")),
+    }
+    if any(
+        len(payload[key]) > 65536
+        for key in ("cert_pem", "key_pem", "csr_pem", "chain_pem")
+    ):
+        return back("/system?tab=certs", err="Zertifikat, Key, CSR oder Intermediate ist zu gross (max. 64 KiB)")
+    if not payload["csr_pem"].strip():
+        return back("/system?tab=certs", err="CSR (PEM) fehlt")
+    if not payload["chain_pem"].strip():
+        return back("/system?tab=certs", err="Intermediate-Zertifikat (PEM) fehlt")
+    try:
+        result = await run_in_threadpool(
+            json_call, "cert-import", timeout=60, input_text=json.dumps(payload)
+        )
+    except HelperError as exc:
+        return back("/system?tab=certs", err=f"Import fehlgeschlagen: {exc}")
+    security.audit_log(
+        session.get("u", "-"),
+        "system.cert.import",
+        f"name={payload['name']} id={result.get('id', '')} has_csr=1 has_chain=1",
+        ip=request.client.host if request.client else "",
+    )
+    return back("/system?tab=certs", ok=f"Eigenes Zertifikat {payload['name']} hinzugefügt")
+
+
+@app.post("/system/certificates/delete")
+async def system_cert_delete(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=certs", err="CSRF-Token ungueltig")
+    cert_id = str(form.get("id", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "cert-delete", cert_id, timeout=30)
+    except HelperError as exc:
+        return back("/system?tab=certs", err=f"Loeschen fehlgeschlagen: {exc}")
+    security.audit_log(
+        session.get("u", "-"),
+        "system.cert.delete",
+        f"id={cert_id}",
+        ip=request.client.host if request.client else "",
+    )
+    return back("/system?tab=certs", ok="Zertifikat geloescht")
+
+
+@app.post("/system/power")
+async def system_power(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=control", err="CSRF-Token ungueltig")
+    action = str(form.get("action", "")).strip()
+    if action not in ("reboot", "poweroff"):
+        return back("/system?tab=control", err="Unbekannte Energie-Aktion")
+    try:
+        result = await run_in_threadpool(json_call, "system-power", action, timeout=20)
+    except HelperError as exc:
+        return back("/system?tab=control", err=str(exc))
+    security.audit_log(
+        session.get("u", "-"),
+        f"system.power.{action}",
+        "",
+        ip=request.client.host if request.client else "",
+    )
+    return back("/system?tab=control", ok=str(result.get("message", "Aktion geplant")))
+
+
+# --------------------------------------------------------------------------
+# ids / logs / services
+# --------------------------------------------------------------------------
+@app.get("/ids", response_class=HTMLResponse)
+def ids(request: Request):
+    sur_cfg, interfaces, sur_errors = suricata_load()
+    edit_rule_id = request.query_params.get("edit_rule", "")
+    edit_rule = next((r for r in sur_cfg["rules"] if r["id"] == edit_rule_id), None)
+    try:
+        alerts = json_call("suricata-alerts", "100", timeout=30)
+        alerts_error = ""
+    except HelperError as exc:
+        alerts = []
+        alerts_error = str(exc)
+    try:
+        status = get_status()
+    except HelperError as exc:
+        status = None
+        alerts_error = alerts_error or str(exc)
+    disabled_entries = sur_cfg.get("disabled_sids") or []
+    disabled_lookup: dict[int, dict] = {}
+    if disabled_entries:
+        try:
+            lookup_resp = json_call("suricata-base-lookup", timeout=20)
+            disabled_lookup = {
+                int(key): value
+                for key, value in (lookup_resp.get("rules") or {}).items()
+            }
+        except HelperError:
+            disabled_lookup = {}
+    disabled_view = [
+        {
+            **entry,
+            "rule": disabled_lookup.get(entry["sid"]),
+            "found": entry["sid"] in disabled_lookup,
+            "currently_active": bool(
+                disabled_lookup.get(entry["sid"], {}).get("active")
+            ),
+        }
+        for entry in disabled_entries
+    ]
+    sid_q = request.query_params.get("sid_q", "").strip()
+    sid_results: list[dict] = []
+    sid_search_error = ""
+    if sid_q:
+        try:
+            search_resp = json_call("suricata-base-search", sid_q, "50", timeout=20)
+            sid_results = search_resp.get("results") or []
+        except HelperError as exc:
+            sid_search_error = str(exc)
+    disabled_set = {int(entry["sid"]) for entry in disabled_entries}
+    for result in sid_results:
+        result["managed_disabled"] = int(result["sid"]) in disabled_set
+    return page(
+        request,
+        "ids.html",
+        "IDS / IPS",
+        "ids",
+        alerts=alerts,
+        alerts_error=alerts_error,
+        status=status,
+        sur_cfg=sur_cfg,
+        sur_errors=sur_errors,
+        interfaces=interfaces,
+        edit_rule=edit_rule,
+        edit_preview=surmod.render_rule_line(edit_rule) if edit_rule else "",
+        suggested_sid=surmod.suggest_sid(sur_cfg),
+        protos=surmod.PROTOS,
+        disabled_view=disabled_view,
+        sid_q=sid_q,
+        sid_results=sid_results,
+        sid_search_error=sid_search_error,
+    )
+
+
+def suricata_interface_names() -> list[str]:
+    names = set(network_interface_names())
+    cfg = load_config()
+    for key in ("wan_if", "lan_if"):
+        name = str(cfg.get(key) or "").strip().lower()
+        if name and name != "lo" and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", name):
+            names.add(name)
+    try:
+        for entry in Path("/sys/class/net").iterdir():
+            name = entry.name.strip().lower()
+            if name and name != "lo" and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", name):
+                names.add(name)
+    except OSError:
+        pass
+    return sorted(names)
+
+
+def suricata_load() -> tuple[dict, list[str], list[str]]:
+    names = suricata_interface_names()
+    errors: list[str] = []
+    try:
+        raw = store.load("suricata.json", surmod.default_state())
+        return surmod.normalize_state(copy.deepcopy(raw), names), names, errors
+    except (store.StateError, surmod.SuricataError) as exc:
+        errors.append(str(exc))
+        fallback = surmod.default_state()
+        if names and fallback["ids_interface"] not in names:
+            fallback["ids_interface"] = "wan0" if "wan0" in names else names[0]
+        try:
+            return surmod.normalize_state(fallback, names), names, errors
+        except surmod.SuricataError:
+            return fallback, names, errors
+
+
+def _suricata_rule_from_form(form, existing: dict | None = None) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "action": str(form.get("action", "alert")),
+        "proto": str(form.get("proto", "ip")),
+        "src": str(form.get("src", "any")),
+        "sport": str(form.get("sport", "any")),
+        "direction": str(form.get("direction", "->")),
+        "dst": str(form.get("dst", "any")),
+        "dport": str(form.get("dport", "any")),
+        "msg": str(form.get("msg", "")),
+        "options": str(form.get("options", "")),
+        "sid": str(form.get("sid", "")),
+        "rev": str(form.get("rev", "1") or "1"),
+        "enabled": form.get("enabled") == "on",
+    }
+
+
+async def _suricata_commit(
+    before: dict, candidate: dict, names: list[str], error_redirect: str
+):
+    try:
+        normalized = surmod.normalize_state(candidate, names)
+    except surmod.SuricataError as exc:
+        return None, back(error_redirect, err=str(exc))
+    store.save("suricata.json", normalized)
+    try:
+        await run_in_threadpool(json_call, "suricata-apply", timeout=180)
+    except HelperError as exc:
+        store.save("suricata.json", before)
+        return None, back(error_redirect, err=f"Suricata: {exc}")
+    return normalized, None
+
+
+@app.post("/ids/mode")
+async def ids_mode(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    candidate = copy.deepcopy(before)
+    candidate["mode"] = str(form.get("mode", "ips"))
+    candidate["ids_interface"] = str(form.get("ids_interface", before.get("ids_interface", "wan0")))
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    if error:
+        return error
+    if normalized["mode"] == "ips":
+        msg = "Suricata auf Inline-IPS (NFQUEUE 0) umgestellt"
+    else:
+        msg = f"Suricata auf IDS (AF_PACKET, {normalized['ids_interface']}, alert-only) umgestellt"
+    return back("/ids", ok=msg)
+
+
+@app.post("/ids/rules/add")
+async def ids_rule_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    candidate = copy.deepcopy(before)
+    rule = _suricata_rule_from_form(form)
+    candidate["rules"].append(rule)
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    if error:
+        return error
+    created = next((r for r in normalized["rules"] if r["id"] == rule["id"]), None)
+    sid = created["sid"] if created else rule.get("sid", "")
+    return back("/ids", ok=f"Custom-Regel SID {sid} angelegt und geladen")
+
+
+@app.post("/ids/rules/update")
+async def ids_rule_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((r for r in before["rules"] if r["id"] == ident), None)
+    if existing is None:
+        return back("/ids", err="Custom-Regel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    updated = _suricata_rule_from_form(form, existing)
+    updated["id"] = ident
+    candidate["rules"] = [updated if r["id"] == ident else r for r in candidate["rules"]]
+    edit_url = f"/ids?edit_rule={urllib.parse.quote(ident)}"
+    _, error = await _suricata_commit(before, candidate, names, edit_url)
+    if error:
+        return error
+    return back("/ids", ok=f"Custom-Regel SID {updated.get('sid', '')} gespeichert und geladen")
+
+
+@app.post("/ids/rules/delete")
+async def ids_rule_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    ident = str(form.get("id", "")).strip()
+    rules = [r for r in before["rules"] if r["id"] != ident]
+    if len(rules) == len(before["rules"]):
+        return back("/ids", err="Custom-Regel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["rules"] = rules
+    _, error = await _suricata_commit(before, candidate, names, "/ids")
+    if error:
+        return error
+    return back("/ids", ok="Custom-Regel geloescht und Regelwerk neu geladen")
+
+
+@app.post("/ids/rules/toggle")
+async def ids_rule_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((r for r in before["rules"] if r["id"] == ident), None)
+    if existing is None:
+        return back("/ids", err="Custom-Regel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for rule in candidate["rules"]:
+        if rule["id"] == ident:
+            rule["enabled"] = not bool(rule.get("enabled", True))
+            new_enabled = rule["enabled"]
+            break
+    _, error = await _suricata_commit(before, candidate, names, "/ids")
+    if error:
+        return error
+    return back(
+        "/ids",
+        ok=f"Custom-Regel SID {existing['sid']} {'aktiviert' if new_enabled else 'deaktiviert'}",
+    )
+
+
+@app.post("/ids/sids/disable")
+async def ids_sid_disable(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    raw_sid = str(form.get("sid", "")).strip()
+    note = str(form.get("note", ""))
+    if not raw_sid.isdigit():
+        return back("/ids", err="SID muss eine positive Zahl sein")
+    sid = int(raw_sid)
+    if sid < 1 or sid > 4294967295:
+        return back("/ids", err="SID ausserhalb 1-4294967295")
+    if any(rule["sid"] == sid for rule in before["rules"]):
+        return back(
+            "/ids",
+            err=f"SID {sid} ist eine Custom-Regel und wird ueber deren Aktiv-Schalter gesteuert",
+        )
+    if any(int(entry["sid"]) == sid for entry in before["disabled_sids"]):
+        return back("/ids", err=f"SID {sid} ist bereits deaktiviert")
+    found = False
+    try:
+        lookup_resp = await run_in_threadpool(
+            json_call, "suricata-base-search", str(sid), "5", timeout=20
+        )
+        found = any(int(item["sid"]) == sid for item in lookup_resp.get("results") or [])
+    except HelperError as exc:
+        return back("/ids", err=f"Basissatz-Suche fehlgeschlagen: {exc}")
+    if not found:
+        return back("/ids", err=f"SID {sid} wurde im Basissatz nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["disabled_sids"].append(
+        {"sid": sid, "note": note, "created_at": int(time.time())}
+    )
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    if error:
+        return error
+    return back("/ids", ok=f"SID {sid} deaktiviert und Regelwerk neu geladen")
+
+
+@app.post("/ids/sids/enable")
+async def ids_sid_enable(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    raw_sid = str(form.get("sid", "")).strip()
+    if not raw_sid.isdigit():
+        return back("/ids", err="SID muss eine positive Zahl sein")
+    sid = int(raw_sid)
+    entries = [
+        entry for entry in before["disabled_sids"] if int(entry["sid"]) != sid
+    ]
+    if len(entries) == len(before["disabled_sids"]):
+        return back("/ids", err=f"SID {sid} ist nicht deaktiviert")
+    candidate = copy.deepcopy(before)
+    candidate["disabled_sids"] = entries
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    if error:
+        return error
+    return back("/ids", ok=f"SID {sid} wieder aktiviert und Regelwerk neu geladen")
+
+
+@app.post("/ids/update")
+async def ids_update(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/ids", err="CSRF-Token ungueltig")
+    try:
+        # long running - keep the event loop free
+        await run_in_threadpool(json_call, "suricata-update", timeout=660)
+    except HelperError as exc:
+        return back("/ids", err=f"Regelupdate fehlgeschlagen: {exc}")
+    return back("/ids", ok="Suricata-Regeln aktualisiert")
+
+
+@app.get("/logs", response_class=HTMLResponse)
+def logs(request: Request):
+    unit = request.query_params.get("unit", "suricata")
+    if unit not in UNITS:
+        unit = "suricata"
+    try:
+        lines = int(request.query_params.get("lines", "200"))
+    except ValueError:
+        lines = 200
+    lines = max(50, min(lines, 1000))
+    try:
+        output = text_call("logs", unit, str(lines), timeout=30)
+        logs_error = ""
+    except HelperError as exc:
+        output = ""
+        logs_error = str(exc)
+    return page(
+        request,
+        "logs.html",
+        "Logs",
+        "logs",
+        units=SERVICES,
+        unit=unit,
+        lines=lines,
+        output=output,
+        logs_error=logs_error,
+    )
+
+
+@app.post("/service")
+async def service_action(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/", err="CSRF-Token ungueltig")
+
+    unit = str(form.get("unit", ""))
+    action = str(form.get("action", ""))
+    target = safe_next(str(form.get("next", "/")))
+    if unit not in UNITS or action not in SERVICE_ACTIONS:
+        return back(target, err="Ungueltige Service-Aktion")
+    try:
+        json_call("service", unit, action, timeout=120)
+    except HelperError as exc:
+        return back(target, err=str(exc))
+    return back(target, ok=f"{SERVICES.get(unit, unit)}: {action} ausgefuehrt")
+
+
+# --------------------------------------------------------------------------
+# Phase 7: diagnostics, scripts/cron, netwatch
+# --------------------------------------------------------------------------
+def _audit_action(request: Request, action: str, detail: str = "") -> None:
+    session = getattr(request.state, "session", {}) or {}
+    security.audit_log(
+        str(session.get("u", "-")),
+        action,
+        str(detail)[:300],
+        ip=request.client.host if request.client else "",
+    )
+
+
+def scripts_load() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load("scripts.json", autmod.default_scripts_state())
+        return autmod.normalize_scripts_state(copy.deepcopy(raw)), errors
+    except (store.StateError, autmod.AutomationError) as exc:
+        errors.append(str(exc))
+        return autmod.default_scripts_state(), errors
+
+
+def netwatch_load(script_ids: set[str] | None = None) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load("netwatch.json", autmod.default_netwatch_state())
+        return autmod.normalize_netwatch_state(copy.deepcopy(raw), script_ids), errors
+    except (store.StateError, autmod.AutomationError) as exc:
+        errors.append(str(exc))
+        return autmod.default_netwatch_state(), errors
+
+
+def diagnostics_interfaces() -> list[str]:
+    try:
+        names = set(suricata_interface_names())
+    except Exception:  # noqa: BLE001
+        names = set(network_interface_names())
+    names.add("lo")
+    return sorted(
+        name
+        for name in names
+        if name and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", name)
+    )
+
+
+def _diagnose_context() -> dict:
+    scripts_state, script_errors = scripts_load()
+    script_ids = {item["id"] for item in scripts_state["scripts"]}
+    net_state, net_errors = netwatch_load(script_ids)
+    try:
+        runtime_resp = json_call("netwatch-status", timeout=15)
+        runtime = runtime_resp.get("runtime") or {}
+        runtime_error = ""
+    except HelperError as exc:
+        runtime = {"monitors": {}}
+        runtime_error = str(exc)
+    return {
+        "scripts": scripts_state["scripts"],
+        "monitors": net_state["monitors"],
+        "netwatch_runtime": runtime,
+        "netwatch_errors": net_errors + ([runtime_error] if runtime_error else []),
+        "script_errors": script_errors,
+    }
+
+
+def _render_diagnose(request: Request, active_tab: str = "terminal", **extra):
+    ctx = _diagnose_context()
+    edit_monitor_id = request.query_params.get("edit_monitor", "")
+    edit_monitor = next(
+        (m for m in ctx["monitors"] if m["id"] == edit_monitor_id), None
+    )
+    script_names = {item["id"]: item["name"] for item in ctx["scripts"]}
+    return page(
+        request,
+        "diagnose.html",
+        "Diagnose",
+        "diagnose",
+        active_tab=active_tab,
+        interfaces=diagnostics_interfaces(),
+        terminal_commands=diagmod.TERMINAL_COMMANDS,
+        journal_units=diagmod.JOURNAL_UNITS,
+        dns_types=diagmod.DNS_TYPES,
+        scan_profiles=diagmod.SCAN_PROFILES,
+        capture_protos=diagmod.CAPTURE_PROTOS,
+        scripts=ctx["scripts"],
+        script_names=script_names,
+        monitors=ctx["monitors"],
+        netwatch_runtime=ctx["netwatch_runtime"],
+        netwatch_errors=ctx["netwatch_errors"],
+        script_errors=ctx["script_errors"],
+        edit_monitor=edit_monitor,
+        **extra,
+    )
+
+
+@app.get("/diagnose", response_class=HTMLResponse)
+def diagnose_page(request: Request):
+    tab = request.query_params.get("tab", "terminal")
+    if tab not in ("terminal", "active", "torch", "netwatch"):
+        tab = "terminal"
+    return _render_diagnose(request, tab)
+
+
+def _terminal_values(form) -> dict:
+    keys = (
+        "kind",
+        "target",
+        "count",
+        "family",
+        "record",
+        "unit",
+        "lines",
+        "sockets_mode",
+        "conntrack_mode",
+    )
+    return {key: str(form.get(key, "")) for key in keys}
+
+
+@app.post("/diagnose/terminal")
+async def diagnose_terminal(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=terminal", err="CSRF-Token ungueltig")
+    values = _terminal_values(form)
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "terminal-run",
+            timeout=60,
+            input_text=json.dumps(values),
+        )
+    except HelperError as exc:
+        _audit_action(
+            request, "diagnose.terminal",
+            f"kind={values.get('kind', '')} error={str(exc)[:160]}",
+        )
+        return back("/diagnose?tab=terminal", err=str(exc))
+    _audit_action(
+        request,
+        "diagnose.terminal",
+        f"kind={values.get('kind', '')} target={values.get('target', '')[:80]} "
+        f"unit={values.get('unit', '')[:40]}",
+    )
+    return _render_diagnose(
+        request, "terminal", term_result=result, term_values=values
+    )
+
+
+@app.post("/diagnose/scan")
+async def diagnose_scan(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=active", err="CSRF-Token ungueltig")
+    values = {
+        "target": str(form.get("target", "")),
+        "profile": str(form.get("profile", "discovery")),
+        "ports": str(form.get("ports", "")),
+    }
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "scan-run",
+            timeout=100,
+            input_text=json.dumps(values),
+        )
+    except HelperError as exc:
+        _audit_action(
+            request, "diagnose.scan",
+            f"target={values['target'][:80]} error={str(exc)[:160]}",
+        )
+        return back("/diagnose?tab=active", err=str(exc))
+    _audit_action(
+        request,
+        "diagnose.scan",
+        f"target={values['target'][:80]} profile={values['profile']}",
+    )
+    return _render_diagnose(
+        request, "active", scan_result=result, scan_values=values
+    )
+
+
+@app.post("/diagnose/capture")
+async def diagnose_capture(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=active", err="CSRF-Token ungueltig")
+    values = {
+        "iface": str(form.get("iface", "")),
+        "proto": str(form.get("proto", "any")),
+        "host": str(form.get("host", "")),
+        "port": str(form.get("port", "")),
+        "count": str(form.get("count", "10")),
+        "timeout_s": str(form.get("timeout_s", "8")),
+    }
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "capture-run",
+            timeout=35,
+            input_text=json.dumps(values),
+        )
+    except HelperError as exc:
+        _audit_action(
+            request, "diagnose.capture",
+            f"iface={values['iface'][:40]} error={str(exc)[:160]}",
+        )
+        return back("/diagnose?tab=active", err=str(exc))
+    _audit_action(
+        request,
+        "diagnose.capture",
+        f"iface={values['iface'][:40]} proto={values['proto']} "
+        f"host={values['host'][:60]} port={values['port'][:10]}",
+    )
+    return _render_diagnose(
+        request, "active", capture_result=result, capture_values=values
+    )
+
+
+@app.get("/api/torch")
+def api_torch():
+    try:
+        data = json_call("torch-data", timeout=25)
+    except HelperError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
+    return JSONResponse(data)
+
+
+def _monitor_from_form(form, existing: dict | None = None) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "host": str(form.get("host", "")),
+        "probe": str(form.get("probe", "icmp")),
+        "port": str(form.get("port", "0") or "0"),
+        "interval_s": str(form.get("interval_s", "30") or "30"),
+        "timeout_ms": str(form.get("timeout_ms", "1000") or "1000"),
+        "enabled": form.get("enabled") == "on",
+        "up_script_id": str(form.get("up_script_id", "")),
+        "down_script_id": str(form.get("down_script_id", "")),
+    }
+
+
+async def _netwatch_commit(
+    before: dict, candidate: dict, script_ids: set[str], error_url: str
+):
+    try:
+        normalized = autmod.normalize_netwatch_state(candidate, script_ids)
+    except autmod.AutomationError as exc:
+        return None, back(error_url, err=str(exc))
+    store.save("netwatch.json", normalized)
+    try:
+        await run_in_threadpool(json_call, "netwatch-apply", timeout=40)
+    except HelperError as exc:
+        store.save("netwatch.json", before)
+        return None, back(error_url, err=f"Netwatch: {exc}")
+    return normalized, None
+
+
+@app.post("/diagnose/netwatch/add")
+async def diagnose_netwatch_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+    scripts_state, _ = scripts_load()
+    script_ids = {item["id"] for item in scripts_state["scripts"]}
+    before, _ = netwatch_load(script_ids)
+    candidate = copy.deepcopy(before)
+    monitor = _monitor_from_form(form)
+    candidate["monitors"].append(monitor)
+    normalized, error = await _netwatch_commit(
+        before, candidate, script_ids, "/diagnose?tab=netwatch"
+    )
+    if error:
+        return error
+    _audit_action(
+        request, "diagnose.netwatch.add",
+        f"name={monitor.get('name', '')[:60]} host={monitor.get('host', '')[:60]} "
+        f"probe={monitor.get('probe', '')}",
+    )
+    return back("/diagnose?tab=netwatch", ok=f"Netwatch-Monitor {monitor.get('name', '')} angelegt")
+
+
+@app.post("/diagnose/netwatch/update")
+async def diagnose_netwatch_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+    scripts_state, _ = scripts_load()
+    script_ids = {item["id"] for item in scripts_state["scripts"]}
+    before, _ = netwatch_load(script_ids)
+    ident = str(form.get("id", "")).strip()
+    existing = next((m for m in before["monitors"] if m["id"] == ident), None)
+    if existing is None:
+        return back("/diagnose?tab=netwatch", err="Netwatch-Monitor nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["monitors"] = [
+        _monitor_from_form(form, existing) if m["id"] == ident else m
+        for m in candidate["monitors"]
+    ]
+    error_url = f"/diagnose?tab=netwatch&edit_monitor={urllib.parse.quote(ident)}"
+    normalized, error = await _netwatch_commit(before, candidate, script_ids, error_url)
+    if error:
+        return error
+    _audit_action(request, "diagnose.netwatch.update", f"id={ident}")
+    return back("/diagnose?tab=netwatch", ok="Netwatch-Monitor gespeichert")
+
+
+@app.post("/diagnose/netwatch/delete")
+async def diagnose_netwatch_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+    scripts_state, _ = scripts_load()
+    script_ids = {item["id"] for item in scripts_state["scripts"]}
+    before, _ = netwatch_load(script_ids)
+    ident = str(form.get("id", "")).strip()
+    monitors = [m for m in before["monitors"] if m["id"] != ident]
+    if len(monitors) == len(before["monitors"]):
+        return back("/diagnose?tab=netwatch", err="Netwatch-Monitor nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["monitors"] = monitors
+    normalized, error = await _netwatch_commit(
+        before, candidate, script_ids, "/diagnose?tab=netwatch"
+    )
+    if error:
+        return error
+    _audit_action(request, "diagnose.netwatch.delete", f"id={ident}")
+    return back("/diagnose?tab=netwatch", ok="Netwatch-Monitor geloescht")
+
+
+@app.post("/diagnose/netwatch/toggle")
+async def diagnose_netwatch_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+    scripts_state, _ = scripts_load()
+    script_ids = {item["id"] for item in scripts_state["scripts"]}
+    before, _ = netwatch_load(script_ids)
+    ident = str(form.get("id", "")).strip()
+    existing = next((m for m in before["monitors"] if m["id"] == ident), None)
+    if existing is None:
+        return back("/diagnose?tab=netwatch", err="Netwatch-Monitor nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for monitor in candidate["monitors"]:
+        if monitor["id"] == ident:
+            monitor["enabled"] = not monitor.get("enabled", True)
+            new_enabled = monitor["enabled"]
+            break
+    normalized, error = await _netwatch_commit(
+        before, candidate, script_ids, "/diagnose?tab=netwatch"
+    )
+    if error:
+        return error
+    _audit_action(
+        request, "diagnose.netwatch.toggle",
+        f"id={ident} enabled={new_enabled}",
+    )
+    return back(
+        "/diagnose?tab=netwatch",
+        ok=f"Netwatch-Monitor {'aktiviert' if new_enabled else 'deaktiviert'}",
+    )
+
+
+@app.post("/diagnose/netwatch/check")
+async def diagnose_netwatch_check(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "netwatch-check", timeout=900)
+    except HelperError as exc:
+        _audit_action(request, "diagnose.netwatch.check", f"error={str(exc)[:160]}")
+        return back("/diagnose?tab=netwatch", err=f"Netwatch-Pruefung: {exc}")
+    _audit_action(
+        request, "diagnose.netwatch.check",
+        f"checked={result.get('checked', 0)} up={result.get('up', 0)} down={result.get('down', 0)}",
+    )
+    return back(
+        "/diagnose?tab=netwatch",
+        ok=f"Netwatch geprueft: {result.get('checked', 0)} Monitor(e), "
+        f"{result.get('up', 0)} up, {result.get('down', 0)} down",
+    )
+
+
+# --------------------------------------------------------------------------
+# scripts & cron (admin only via middleware)
+# --------------------------------------------------------------------------
+def _render_scripts(request: Request, **extra):
+    state, errors = scripts_load()
+    try:
+        runtime_resp = json_call("scripts-runtime", timeout=15)
+        runtimes = runtime_resp.get("runtime") or {}
+        log_lines = runtime_resp.get("log") or []
+        runtime_error = ""
+    except HelperError as exc:
+        runtimes = {}
+        log_lines = []
+        runtime_error = str(exc)
+    edit_script_id = request.query_params.get("edit_script", "")
+    edit_job_id = request.query_params.get("edit_job", "")
+    edit_script = next((s for s in state["scripts"] if s["id"] == edit_script_id), None)
+    edit_job = next((j for j in state["jobs"] if j["id"] == edit_job_id), None)
+    return page(
+        request,
+        "scripts.html",
+        "Skripte & Cron",
+        "scripts",
+        scripts=state["scripts"],
+        script_names={item["id"]: item["name"] for item in state["scripts"]},
+        jobs=state["jobs"],
+        runtimes=runtimes,
+        script_log=log_lines,
+        scripts_errors=errors + ([runtime_error] if runtime_error else []),
+        edit_script=edit_script,
+        edit_job=edit_job,
+        **extra,
+    )
+
+
+@app.get("/scripts", response_class=HTMLResponse)
+def scripts_page(request: Request):
+    return _render_scripts(request)
+
+
+async def _scripts_commit(before: dict, candidate: dict, error_url: str):
+    try:
+        normalized = autmod.normalize_scripts_state(candidate)
+    except autmod.AutomationError as exc:
+        return None, back(error_url, err=str(exc))
+    store.save("scripts.json", normalized)
+    try:
+        await run_in_threadpool(json_call, "scripts-apply", timeout=60)
+    except HelperError as exc:
+        store.save("scripts.json", before)
+        return None, back(error_url, err=f"Skripte/Cron: {exc}")
+    return normalized, None
+
+
+@app.post("/scripts/script/add")
+async def scripts_script_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    now = int(time.time())
+    script = {
+        "id": uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "body": str(form.get("body", "")),
+        "timeout_s": str(form.get("timeout_s", "30") or "30"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    candidate = copy.deepcopy(before)
+    candidate["scripts"].append(script)
+    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    if error:
+        return error
+    _audit_action(
+        request, "scripts.script.add",
+        f"id={script['id']} name={script['name'][:60]}",
+    )
+    return back("/scripts", ok=f"Skript {script['name']} angelegt und syntaktisch geprueft")
+
+
+@app.post("/scripts/script/update")
+async def scripts_script_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((s for s in before["scripts"] if s["id"] == ident), None)
+    if existing is None:
+        return back("/scripts", err="Skript nicht gefunden")
+    candidate = copy.deepcopy(before)
+    updated = {
+        **existing,
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "body": str(form.get("body", "")),
+        "timeout_s": str(form.get("timeout_s", "30") or "30"),
+        "updated_at": int(time.time()),
+    }
+    candidate["scripts"] = [
+        updated if item["id"] == ident else item for item in candidate["scripts"]
+    ]
+    error_url = f"/scripts?edit_script={urllib.parse.quote(ident)}"
+    normalized, error = await _scripts_commit(before, candidate, error_url)
+    if error:
+        return error
+    _audit_action(request, "scripts.script.update", f"id={ident}")
+    return back("/scripts", ok="Skript gespeichert und syntaktisch geprueft")
+
+
+@app.post("/scripts/script/delete")
+async def scripts_script_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((s for s in before["scripts"] if s["id"] == ident), None)
+    if existing is None:
+        return back("/scripts", err="Skript nicht gefunden")
+    if any(job.get("script_id") == ident for job in before["jobs"]):
+        return back("/scripts", err="Skript wird noch von einem Cron-Job verwendet")
+    raw_net = store.load("netwatch.json", autmod.default_netwatch_state())
+    if isinstance(raw_net, dict):
+        for monitor in raw_net.get("monitors") or []:
+            if not isinstance(monitor, dict):
+                continue
+            if ident in (
+                str(monitor.get("up_script_id") or ""),
+                str(monitor.get("down_script_id") or ""),
+            ):
+                return back("/scripts", err="Skript wird noch von einem Netwatch-Monitor verwendet")
+    candidate = copy.deepcopy(before)
+    candidate["scripts"] = [s for s in candidate["scripts"] if s["id"] != ident]
+    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    if error:
+        return error
+    _audit_action(request, "scripts.script.delete", f"id={ident} name={existing['name'][:60]}")
+    return back("/scripts", ok="Skript geloescht")
+
+
+@app.post("/scripts/job/add")
+async def scripts_job_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    job = {
+        "id": uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "script_id": str(form.get("script_id", "")),
+        "schedule": str(form.get("schedule", "")),
+        "enabled": form.get("enabled") == "on",
+    }
+    candidate = copy.deepcopy(before)
+    candidate["jobs"].append(job)
+    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    if error:
+        return error
+    _audit_action(
+        request, "scripts.job.add",
+        f"id={job['id']} name={job['name'][:50]} schedule={job['schedule'][:60]}",
+    )
+    return back("/scripts", ok=f"Cron-Job {job['name']} angelegt")
+
+
+@app.post("/scripts/job/update")
+async def scripts_job_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((j for j in before["jobs"] if j["id"] == ident), None)
+    if existing is None:
+        return back("/scripts", err="Cron-Job nicht gefunden")
+    candidate = copy.deepcopy(before)
+    updated = {
+        **existing,
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "script_id": str(form.get("script_id", "")),
+        "schedule": str(form.get("schedule", "")),
+        "enabled": form.get("enabled") == "on",
+    }
+    candidate["jobs"] = [
+        updated if item["id"] == ident else item for item in candidate["jobs"]
+    ]
+    error_url = f"/scripts?edit_job={urllib.parse.quote(ident)}"
+    normalized, error = await _scripts_commit(before, candidate, error_url)
+    if error:
+        return error
+    _audit_action(request, "scripts.job.update", f"id={ident}")
+    return back("/scripts", ok="Cron-Job gespeichert")
+
+
+@app.post("/scripts/job/delete")
+async def scripts_job_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    ident = str(form.get("id", "")).strip()
+    jobs = [j for j in before["jobs"] if j["id"] != ident]
+    if len(jobs) == len(before["jobs"]):
+        return back("/scripts", err="Cron-Job nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["jobs"] = jobs
+    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    if error:
+        return error
+    _audit_action(request, "scripts.job.delete", f"id={ident}")
+    return back("/scripts", ok="Cron-Job geloescht")
+
+
+@app.post("/scripts/job/toggle")
+async def scripts_job_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((j for j in before["jobs"] if j["id"] == ident), None)
+    if existing is None:
+        return back("/scripts", err="Cron-Job nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for job in candidate["jobs"]:
+        if job["id"] == ident:
+            job["enabled"] = not bool(job.get("enabled", True))
+            new_enabled = job["enabled"]
+            break
+    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    if error:
+        return error
+    _audit_action(request, "scripts.job.toggle", f"id={ident} enabled={new_enabled}")
+    return back("/scripts", ok=f"Cron-Job {'aktiviert' if new_enabled else 'deaktiviert'}")
+
+
+@app.post("/scripts/run")
+async def scripts_run(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/scripts", err="CSRF-Token ungueltig")
+    state, _ = scripts_load()
+    ident = str(form.get("id", "")).strip()
+    script = next((s for s in state["scripts"] if s["id"] == ident), None)
+    if script is None:
+        return back("/scripts", err="Skript nicht gefunden")
+    _audit_action(request, "scripts.run", f"id={ident} name={script['name'][:60]} source=manual")
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "script-run",
+            ident,
+            "manual",
+            timeout=int(script["timeout_s"]) + 25,
+        )
+    except HelperError as exc:
+        return back(f"/scripts?edit_script={urllib.parse.quote(ident)}", err=f"Skript: {exc}")
+    return _render_scripts(
+        request, run_result=result, run_script_id=ident
+    )
+
+
+# --------------------------------------------------------------------------
+# Phase 8: DNS-Filter (Blocklisten, Allowlist, Custom-Regeln)
+# --------------------------------------------------------------------------
+def _dnsfilter_load() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(dnsfmod.STATE_FILE, dnsfmod.default_state())
+        return dnsfmod.normalize_state(copy.deepcopy(raw)), errors
+    except (store.StateError, dnsfmod.DnsFilterError) as exc:
+        errors.append(str(exc))
+        return dnsfmod.default_state(), errors
+
+
+def _render_dnsfilter(request: Request, **extra):
+    dns_state, dns_errors = _dnsfilter_load()
+    try:
+        dns_status = json_call("dns-filter-status", timeout=20)
+    except HelperError as exc:
+        dns_status = {"ok": False, "error": str(exc)}
+    return page(
+        request,
+        "dnsfilter.html",
+        "DNS-Filter",
+        "dnsfilter",
+        dns_state=dns_state,
+        dns_errors=dns_errors,
+        dns_summary=dnsfmod.summary(dns_state),
+        dns_status=dns_status,
+        modes=dnsfmod.MODES,
+        **extra,
+    )
+
+
+@app.get("/dnsfilter")
+def dnsfilter_page(request: Request):
+    return RedirectResponse("/dns?tab=filter", status_code=303)
+
+
+@app.get("/dns", response_class=HTMLResponse)
+def dns_page(request: Request):
+    active_tab = request.query_params.get("tab", "server")
+    if active_tab not in ("server", "filter", "ddns"):
+        active_tab = "server"
+    edit_dns_id = request.query_params.get("edit_dns", "")
+    if edit_dns_id and "tab" not in request.query_params:
+        active_tab = "server"
+    try:
+        status = json_call("interfaces-status", timeout=60)
+        server_error = ""
+    except HelperError as exc:
+        status = None
+        server_error = str(exc)
+    dns_static = list(status.get("dns_static", [])) if isinstance(status, dict) else []
+    edit_dns = next((entry for entry in dns_static if entry.get("id") == edit_dns_id), None)
+    dns_state, dns_errors = _dnsfilter_load()
+    try:
+        dns_status = json_call("dns-filter-status", timeout=20)
+    except HelperError as exc:
+        dns_status = {"ok": False, "error": str(exc)}
+    ddns_ctx = _ddns_context(request)
+    return page(
+        request,
+        "dns.html",
+        "DNS",
+        "dns",
+        active_tab=active_tab,
+        status=status,
+        server_error=server_error,
+        dns_static=dns_static,
+        edit_dns=edit_dns,
+        dns_state=dns_state,
+        dns_errors=dns_errors,
+        dns_summary=dnsfmod.summary(dns_state),
+        dns_status=dns_status,
+        modes=dnsfmod.MODES,
+        **ddns_ctx,
+    )
+
+
+async def _dnsfilter_commit(
+    before: dict, candidate: dict, error_url: str = "/dns?tab=filter"
+):
+    try:
+        normalized = dnsfmod.normalize_state(candidate)
+    except dnsfmod.DnsFilterError as exc:
+        return None, back(error_url, err=str(exc))
+    store.save(dnsfmod.STATE_FILE, normalized)
+    try:
+        await run_in_threadpool(json_call, "dns-filter-apply", timeout=60)
+    except HelperError as exc:
+        store.save(dnsfmod.STATE_FILE, before)
+        return None, back(error_url, err=f"DNS-Filter: {exc}")
+    return normalized, None
+
+
+@app.post("/dnsfilter/settings")
+async def dnsfilter_settings(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    before, _ = _dnsfilter_load()
+    mode = str(form.get("mode", "nullip")).strip().lower()
+    enabled = form.get("enabled") == "on"
+    candidate = copy.deepcopy(before)
+    candidate["mode"] = mode
+    candidate["enabled"] = enabled
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "dnsfilter.settings",
+        f"enabled={int(normalized['enabled'])} mode={normalized['mode']}",
+    )
+    return back(
+        "/dns?tab=filter",
+        ok=f"DNS-Filter gespeichert ({'aktiv' if normalized['enabled'] else 'deaktiviert'}, "
+        f"Modus {normalized['mode']})",
+    )
+
+
+@app.post("/dnsfilter/custom/add")
+async def dnsfilter_custom_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    kind = str(form.get("kind", "block")).strip().lower()
+    if kind not in ("block", "allow"):
+        return back("/dns?tab=filter", err="Listentyp muss block oder allow sein")
+    try:
+        domains = dnsfmod.parse_domain_input(
+            form.get("domains", ""),
+            "Blockdomain" if kind == "block" else "Allow-Domain",
+        )
+    except dnsfmod.DnsFilterError as exc:
+        return back("/dns?tab=filter", err=str(exc))
+    before, _ = _dnsfilter_load()
+    key = "custom_block" if kind == "block" else "custom_allow"
+    candidate = copy.deepcopy(before)
+    candidate[key] = sorted(set(candidate[key]) | set(domains))
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "dnsfilter.custom.add",
+        f"kind={kind} count={len(domains)} first={domains[0][:80]}",
+    )
+    label = "Blockliste" if kind == "block" else "Allowlist"
+    return back("/dns?tab=filter", ok=f"{len(domains)} Domain(s) zur {label} hinzugefuegt")
+
+
+@app.post("/dnsfilter/custom/delete")
+async def dnsfilter_custom_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    kind = str(form.get("kind", "block")).strip().lower()
+    if kind not in ("block", "allow"):
+        return back("/dns?tab=filter", err="Listentyp muss block oder allow sein")
+    try:
+        domain = dnsfmod.normalize_domain(form.get("domain", ""), "Domain")
+    except dnsfmod.DnsFilterError as exc:
+        return back("/dns?tab=filter", err=str(exc))
+    before, _ = _dnsfilter_load()
+    key = "custom_block" if kind == "block" else "custom_allow"
+    if domain not in before[key]:
+        return back("/dns?tab=filter", err=f"Domain {domain} ist nicht in der Liste")
+    candidate = copy.deepcopy(before)
+    candidate[key] = [item for item in candidate[key] if item != domain]
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "dnsfilter.custom.delete", f"kind={kind} domain={domain[:100]}")
+    return back("/dns?tab=filter", ok=f"Domain {domain} entfernt")
+
+
+@app.post("/dnsfilter/source/add")
+async def dnsfilter_source_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    before, _ = _dnsfilter_load()
+    source = {
+        "id": uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "url": str(form.get("url", "")),
+        "enabled": form.get("enabled") == "on",
+        "updated_at": 0,
+        "error": "",
+        "domains": [],
+    }
+    candidate = copy.deepcopy(before)
+    candidate["sources"].append(source)
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "dnsfilter.source.add",
+        f"id={source['id']} name={source['name'][:60]}",
+    )
+    return back(
+        "/dns?tab=filter",
+        ok=f"Quelle {source['name']} angelegt - mit 'Quellen aktualisieren' laden",
+    )
+
+
+@app.post("/dnsfilter/source/delete")
+async def dnsfilter_source_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    before, _ = _dnsfilter_load()
+    remaining = [s for s in before["sources"] if s["id"] != ident]
+    if len(remaining) == len(before["sources"]):
+        return back("/dns?tab=filter", err="Quelle nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["sources"] = remaining
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "dnsfilter.source.delete", f"id={ident}")
+    return back("/dns?tab=filter", ok="Quelle geloescht")
+
+
+@app.post("/dnsfilter/source/toggle")
+async def dnsfilter_source_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    before, _ = _dnsfilter_load()
+    existing = next((s for s in before["sources"] if s["id"] == ident), None)
+    if existing is None:
+        return back("/dns?tab=filter", err="Quelle nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for source in candidate["sources"]:
+        if source["id"] == ident:
+            source["enabled"] = not source.get("enabled", True)
+            new_enabled = source["enabled"]
+            break
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "dnsfilter.source.toggle",
+        f"id={ident} enabled={int(new_enabled)}",
+    )
+    return back(
+        "/dns?tab=filter",
+        ok=f"Quelle {'aktiviert' if new_enabled else 'deaktiviert'}",
+    )
+
+
+@app.post("/dnsfilter/update")
+async def dnsfilter_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+    before, _ = _dnsfilter_load()
+    targets = [source for source in before["sources"] if source.get("enabled", True)]
+    if not targets:
+        return back("/dns?tab=filter", err="Keine aktiven Quellen zum Aktualisieren")
+    payload = json.dumps(
+        {"sources": [{"id": s["id"], "url": s["url"]} for s in targets]}
+    )
+    try:
+        fetch_result = await run_in_threadpool(
+            json_call,
+            "dns-filter-fetch",
+            timeout=180,
+            input_text=payload,
+        )
+    except HelperError as exc:
+        _audit_action(request, "dnsfilter.update", f"error={str(exc)[:160]}")
+        return back("/dns?tab=filter", err=f"Quellenabruf fehlgeschlagen: {exc}")
+    results = fetch_result.get("results")
+    if not isinstance(results, dict):
+        results = {}
+    candidate = copy.deepcopy(before)
+    now = int(time.time())
+    ok_count = 0
+    fail_count = 0
+    loaded_domains = 0
+    for source in candidate["sources"]:
+        if not source.get("enabled", True):
+            continue
+        result = results.get(source["id"])
+        if isinstance(result, dict) and result.get("ok"):
+            domains = result.get("domains")
+            if not isinstance(domains, list):
+                domains = []
+            source["domains"] = domains
+            source["updated_at"] = now
+            source["error"] = (
+                f"gekuerzt auf {dnsfmod.MAX_SOURCE_DOMAINS} Domains"
+                if result.get("truncated")
+                else ""
+            )
+            ok_count += 1
+            loaded_domains += len(domains)
+        else:
+            message = str((result or {}).get("error") or "Abruf fehlgeschlagen")[:180]
+            source["error"] = message
+            fail_count += 1
+    normalized, error = await _dnsfilter_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "dnsfilter.update",
+        f"ok={ok_count} failed={fail_count} domains={loaded_domains}",
+    )
+    summary_text = (
+        f"Quellen aktualisiert: {ok_count} ok, {fail_count} Fehler, "
+        f"{loaded_domains} Domains geladen"
+    )
+    if fail_count and not ok_count:
+        return back("/dns?tab=filter", err=summary_text + " (Details in der Quellen-Tabelle)")
+    return back("/dns?tab=filter", ok=summary_text)
+
+
+# --------------------------------------------------------------------------
+# Phase 9: Ueberwachung (SNMP, Remote-Syslog, Webhook-Alarme)
+# --------------------------------------------------------------------------
+async def _monitoring_commit(
+    request: Request,
+    before: dict,
+    candidate: dict,
+    audit_action: str,
+    audit_detail: str,
+):
+    try:
+        normalized = monmod.normalize_state(candidate)
+    except monmod.MonitoringError as exc:
+        return None, back("/system?tab=monitoring", err=str(exc))
+    store.save(monmod.STATE_FILE, normalized)
+    try:
+        await run_in_threadpool(
+            json_call,
+            "monitoring-apply",
+            timeout=60,
+            input_text=json.dumps({"previous": before}),
+        )
+    except HelperError as exc:
+        store.save(monmod.STATE_FILE, before)
+        return None, back("/system?tab=monitoring", err=f"Ueberwachung: {exc}")
+    _audit_action(request, audit_action, audit_detail)
+    return normalized, None
+
+
+@app.post("/system/monitoring/snmp")
+async def system_monitoring_snmp(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
+    before, _ = monitoring_load()
+    try:
+        networks = monmod.parse_networks_input(form.get("allowed", ""))
+    except monmod.MonitoringError as exc:
+        return back("/system?tab=monitoring", err=str(exc))
+    candidate = copy.deepcopy(before)
+    candidate["snmp"] = {
+        "enabled": form.get("enabled") == "on",
+        "community": str(form.get("community", "")),
+        "allowed_networks": networks,
+        "contact": str(form.get("contact", "")),
+        "location": str(form.get("location", "")),
+    }
+    normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.snmp",
+        f"enabled={int(candidate['snmp']['enabled'])} networks={len(networks)}",
+    )
+    if error:
+        return error
+    return back(
+        "/system?tab=monitoring",
+        ok=f"SNMP gespeichert ({'aktiv' if normalized['snmp']['enabled'] else 'deaktiviert'}, "
+        f"{len(normalized['snmp']['allowed_networks'])} erlaubte Netze)",
+    )
+
+
+@app.post("/system/monitoring/syslog")
+async def system_monitoring_syslog(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
+    before, _ = monitoring_load()
+    candidate = copy.deepcopy(before)
+    candidate["syslog"] = {
+        "enabled": form.get("enabled") == "on",
+        "host": str(form.get("host", "")),
+        "port": str(form.get("port", "514") or "514"),
+        "proto": str(form.get("proto", "udp")),
+    }
+    normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.syslog",
+        f"enabled={int(candidate['syslog']['enabled'])} host={candidate['syslog']['host'][:80]} "
+        f"port={candidate['syslog']['port']} proto={candidate['syslog']['proto']}",
+    )
+    if error:
+        return error
+    syslog = normalized["syslog"]
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Remote-Syslog gespeichert ({'aktiv: ' + syslog['host'] + ':' + str(syslog['port']) + '/' + syslog['proto'] if syslog['enabled'] else 'deaktiviert'})",
+    )
+
+
+@app.post("/system/monitoring/webhook")
+async def system_monitoring_webhook(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
+    before, _ = monitoring_load()
+    if form.get("clear_secret") == "on":
+        secret = ""
+    else:
+        supplied = str(form.get("secret", ""))
+        secret = supplied if supplied else before["webhook"]["secret"]
+    candidate = copy.deepcopy(before)
+    candidate["webhook"] = {
+        "enabled": form.get("enabled") == "on",
+        "url": str(form.get("url", "")),
+        "secret": secret,
+        "events": {
+            name: form.get(f"event_{name}") == "on"
+            for name in monmod.WEBHOOK_EVENTS
+        },
+    }
+    normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.webhook",
+        f"enabled={int(candidate['webhook']['enabled'])} events="
+        + ",".join(name for name, on in candidate["webhook"]["events"].items() if on),
+    )
+    if error:
+        return error
+    webhook = normalized["webhook"]
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Webhook gespeichert ({'aktiv' if webhook['enabled'] else 'deaktiviert'})",
+    )
+
+
+@app.post("/system/monitoring/webhook/test")
+async def system_monitoring_webhook_test(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "webhook-test", timeout=20)
+    except HelperError as exc:
+        _audit_action(request, "system.monitoring.webhook.test", f"error={str(exc)[:160]}")
+        return back("/system?tab=monitoring", err=str(exc))
+    _audit_action(
+        request,
+        "system.monitoring.webhook.test",
+        f"status={result.get('status', '-')}",
+    )
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Webhook-Test erfolgreich (HTTP {result.get('status', '?')})",
+    )
+
+
+# --------------------------------------------------------------------------
+# Phase 10: Konfigurations-Backups (Erstellen, Download, Restore)
+# --------------------------------------------------------------------------
+def _render_system_backup(request: Request, **extra):
+    tab = request.query_params.get("tab", "backup")
+    if tab != "backup":
+        tab = "backup"
+    return page(
+        request,
+        "system.html",
+        "System",
+        "system",
+        active_tab="backup",
+        users=security.public_users(),
+        roles=security.ROLES,
+        ntp_state=systemconf.default_ntp(),
+        ntp_status=None,
+        ntp_error="",
+        ntp_errors=[],
+        monitoring_state=monitoring_load()[0],
+        monitoring_errors=monitoring_load()[1],
+        monitoring_status=None,
+        monitoring_error="",
+        webhook_events=monmod.WEBHOOK_EVENTS,
+        backups=(extra.pop("backups", None) or _system_backups()),
+        backup_error=extra.pop("backup_error", ""),
+        certificates=[],
+        cert_error="",
+        audit=security.read_audit(80),
+        **extra,
+    )
+
+
+def _system_backups() -> list[dict]:
+    try:
+        return json_call("config-backup-list", timeout=30).get("backups") or []
+    except HelperError:
+        return []
+
+
+@app.post("/system/backup/create")
+async def system_backup_create(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    payload = json.dumps(
+        {
+            "include_system": form.get("include_system") == "on",
+            "include_secrets": form.get("include_secrets") == "on",
+        }
+    )
+    try:
+        result = await run_in_threadpool(
+            json_call, "config-backup-create", timeout=90, input_text=payload
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.backup.create", f"error={str(exc)[:160]}")
+        return back("/system?tab=backup", err=f"Backup erstellen: {exc}")
+    summary = result.get("summary") or {}
+    _audit_action(
+        request,
+        "system.backup.create",
+        f"id={result.get('id', '')} files={summary.get('files', 0)} "
+        f"sensitive={summary.get('sensitive_files', 0)}",
+    )
+    return back(
+        "/system?tab=backup",
+        ok=f"Backup erstellt: {result.get('filename', '')} "
+        f"({summary.get('files', 0)} Dateien, {result.get('size', 0)} Bytes)",
+    )
+
+
+@app.get("/system/backup/download")
+def system_backup_download(request: Request, id: str = ""):
+    backup_id = request.query_params.get("id", id)
+    if not cfgmod.is_backup_id(backup_id):
+        return back("/system?tab=backup", err="Ungueltige Backup-ID")
+    try:
+        result = json_call("config-backup-read", backup_id, timeout=60)
+    except HelperError as exc:
+        return back("/system?tab=backup", err=f"Backup laden: {exc}")
+    try:
+        data = base64.b64decode(str(result.get("content_b64") or "").encode("ascii"))
+    except (ValueError, UnicodeEncodeError):
+        return back("/system?tab=backup", err="Backup-Daten sind korrupt")
+    _audit_action(request, "system.backup.download", f"id={backup_id} size={len(data)}")
+    return Response(
+        content=data,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{backup_id}"',
+            "Content-Length": str(len(data)),
+        },
+    )
+
+
+@app.post("/system/backup/delete")
+async def system_backup_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    backup_id = str(form.get("id", "")).strip()
+    if not cfgmod.is_backup_id(backup_id):
+        return back("/system?tab=backup", err="Ungueltige Backup-ID")
+    try:
+        await run_in_threadpool(json_call, "config-backup-delete", backup_id, timeout=30)
+    except HelperError as exc:
+        return back("/system?tab=backup", err=f"Backup löschen: {exc}")
+    _audit_action(request, "system.backup.delete", f"id={backup_id}")
+    return back("/system?tab=backup", ok=f"Backup gelöscht: {backup_id}")
+
+
+@app.post("/system/backup/prune")
+async def system_backup_prune(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    keep_raw = str(form.get("keep", "10") or "10").strip()
+    try:
+        keep = int(keep_raw)
+    except ValueError:
+        return back("/system?tab=backup", err="Anzahl zu behaltender Backups ist ungültig")
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "config-backup-prune",
+            timeout=60,
+            input_text=json.dumps({"keep": keep}),
+        )
+    except HelperError as exc:
+        return back("/system?tab=backup", err=f"Aufräumen: {exc}")
+    _audit_action(request, "system.backup.prune", f"keep={keep} deleted={result.get('count', 0)}")
+    return back(
+        "/system?tab=backup",
+        ok=f"Aufräumen abgeschlossen: {result.get('count', 0)} alte(s) Backup(s) gelöscht, {keep} behalten",
+    )
+
+
+async def _read_upload(request: Request) -> bytes | None:
+    form = await request.form()
+    upload = form.get("archive")
+    if not isinstance(upload, UploadFile):
+        return None
+    data = await upload.read()
+    return data or None
+
+
+@app.post("/system/backup/inspect")
+async def system_backup_inspect(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    upload = form.get("archive")
+    if not (hasattr(upload, "read") and hasattr(upload, "filename")):
+        return back("/system?tab=backup", err="Keine Archivdatei ausgewählt")
+    data = await upload.read()
+    if not data:
+        return back("/system?tab=backup", err="Archivdatei ist leer")
+    if len(data) > cfgmod.MAX_ARCHIVE_BYTES:
+        return back("/system?tab=backup", err="Archiv zu groß (max. 12 MB)")
+    payload = json.dumps({"content_b64": base64.b64encode(data).decode("ascii")})
+    try:
+        result = await run_in_threadpool(
+            json_call, "config-backup-inspect", timeout=60, input_text=payload
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.backup.inspect", f"error={str(exc)[:160]}")
+        return back("/system?tab=backup", err=f"Archivprüfung: {exc}")
+    _audit_action(
+        request,
+        "system.backup.inspect",
+        f"sha256={result.get('sha256', '')[:16]} files={(result.get('summary') or {}).get('files', 0)}",
+    )
+    return _render_system_backup(request, inspect_result=result)
+
+
+@app.post("/system/backup/restore")
+async def system_backup_restore(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    if form.get("confirm") != "on":
+        return back("/system?tab=backup", err="Wiederherstellung wurde nicht bestätigt")
+    upload = form.get("archive")
+    if not (hasattr(upload, "read") and hasattr(upload, "filename")):
+        return back("/system?tab=backup", err="Keine Archivdatei ausgewählt")
+    data = await upload.read()
+    if not data:
+        return back("/system?tab=backup", err="Archivdatei ist leer")
+    if len(data) > cfgmod.MAX_ARCHIVE_BYTES:
+        return back("/system?tab=backup", err="Archiv zu groß (max. 12 MB)")
+    payload = json.dumps(
+        {
+            "content_b64": base64.b64encode(data).decode("ascii"),
+            "confirm": True,
+            "restore_secrets": form.get("restore_secrets") == "on",
+        }
+    )
+    try:
+        result = await run_in_threadpool(
+            json_call, "config-backup-restore", timeout=600, input_text=payload
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.backup.restore", f"error={str(exc)[:160]}")
+        return back("/system?tab=backup", err=f"Wiederherstellen: {exc}")
+    _audit_action(
+        request,
+        "system.backup.restore",
+        f"pre_backup={result.get('pre_backup', '')} "
+        f"restored={result.get('restored_files', 0)} "
+        f"skipped_sensitive={len(result.get('skipped_sensitive') or [])}",
+    )
+    warnings = "; ".join(str(item) for item in (result.get("warnings") or []))
+    message = (
+        f"Wiederherstellung abgeschlossen: {result.get('restored_files', 0)} Dateien "
+        f"wiederhergestellt, Pre-Backup {result.get('pre_backup', '')}"
+    )
+    if warnings:
+        message += f" — Hinweise: {warnings[:240]}"
+    return back("/system?tab=backup", ok=message[:290])
+
+
+# --------------------------------------------------------------------------
+# Phase 13: PKI (CA / Zertifikate) + IPsec Site-to-Site
+# --------------------------------------------------------------------------
+def _pki_certs_for_forms() -> list[dict]:
+    try:
+        raw = store.load(pkimod.STATE_FILE, pkimod.default_state())
+        return pkimod.normalize_state(copy.deepcopy(raw))["certificates"]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+@app.post("/system/pki/ca")
+async def system_pki_ca_create(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    payload = json.dumps(
+        {
+            "common_name": str(form.get("common_name", "")),
+            "days": str(form.get("days", "3650") or "3650"),
+            "key_bits": str(form.get("key_bits", "4096") or "4096"),
+        }
+    )
+    try:
+        result = await run_in_threadpool(json_call, "pki-ca-create", timeout=240, input_text=payload)
+    except HelperError as exc:
+        _audit_action(request, "system.pki.ca.create", f"error={str(exc)[:160]}")
+        return back("/system?tab=pki", err=f"CA erstellen: {exc}")
+    _audit_action(request, "system.pki.ca.create", f"cn={(result.get('ca') or {}).get('common_name', '')[:80]}")
+    return back("/system?tab=pki", ok="CA erstellt (Zertifikat und Schlüssel unter /etc/scutarius/pki/ca)")
+
+
+@app.post("/system/pki/issue")
+async def system_pki_issue(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    mode = str(form.get("mode", "direct")).strip().lower()
+    if mode not in ("direct", "csr-create", "csr-sign"):
+        return back("/system?tab=pki", err="Ungültiger Ausstellungsmodus")
+    payload_data: dict = {
+        "mode": mode,
+        "name": str(form.get("name", "")),
+        "cn": str(form.get("cn", "")),
+        "sans": str(form.get("sans", "")),
+        "type": str(form.get("type", "server")),
+        "days": str(form.get("days", "825") or "825"),
+        "key_bits": str(form.get("key_bits", "2048") or "2048"),
+    }
+    if mode == "csr-sign":
+        existing_id = str(form.get("id", "")).strip()
+        if existing_id:
+            payload_data["id"] = existing_id
+        else:
+            payload_data["csr_pem"] = str(form.get("csr_pem", ""))
+    try:
+        result = await run_in_threadpool(
+            json_call, "pki-issue", timeout=300, input_text=json.dumps(payload_data)
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.pki.issue", f"mode={mode} error={str(exc)[:160]}")
+        return back("/system?tab=pki", err=f"Ausstellen: {exc}")
+    record = result.get("certificate") or {}
+    _audit_action(
+        request,
+        "system.pki.issue",
+        f"mode={mode} id={record.get('id', '')} name={str(record.get('name', ''))[:60]} type={record.get('type', '')}",
+    )
+    labels = {
+        "direct": "Zertifikat ausgestellt",
+        "csr-create": "CSR erstellt (noch nicht signiert)",
+        "csr-sign": "CSR signiert",
+    }
+    return back("/system?tab=pki", ok=f"{labels.get(mode, 'OK')}: {record.get('name', '')}")
+
+
+@app.post("/system/pki/revoke")
+async def system_pki_revoke(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    cert_id = str(form.get("id", "")).strip()
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "pki-revoke",
+            timeout=120,
+            input_text=json.dumps({"id": cert_id, "reason": str(form.get("reason", "keyCompromise"))}),
+        )
+    except HelperError as exc:
+        return back("/system?tab=pki", err=f"Widerrufen: {exc}")
+    _audit_action(request, "system.pki.revoke", f"id={cert_id}")
+    return back("/system?tab=pki", ok=f"Zertifikat widerrufen (CRL aktualisiert): {cert_id}")
+
+
+@app.get("/system/pki/download")
+def system_pki_download(request: Request):
+    kind = str(request.query_params.get("kind", "cert")).strip().lower()
+    cert_id = str(request.query_params.get("id", "")).strip()
+    if kind not in ("cert", "key", "csr", "ca", "ca-key"):
+        return back("/system?tab=pki", err="Ungültige Download-Art")
+    try:
+        result = json_call(
+            "pki-read", timeout=30, input_text=json.dumps({"kind": kind, "id": cert_id})
+        )
+    except HelperError as exc:
+        return back("/system?tab=pki", err=f"Download: {exc}")
+    _audit_action(request, "system.pki.download", f"kind={kind} id={cert_id}")
+    filename = str(result.get("filename") or "cert.pem")
+    return Response(
+        content=str(result.get("content") or ""),
+        media_type="application/x-pem-file",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/system/pki/assign")
+async def system_pki_assign(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    cert_id = str(form.get("id", "")).strip()
+    target = str(form.get("target", "")).strip().lower()
+    if target not in ("gui", "ocserv"):
+        return back("/system?tab=pki", err="Ziel muss gui oder ocserv sein")
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "pki-assign",
+            timeout=180,
+            input_text=json.dumps({"id": cert_id, "target": target}),
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.pki.assign", f"target={target} error={str(exc)[:160]}")
+        return back("/system?tab=pki", err=f"Zuweisung: {exc}")
+    _audit_action(request, "system.pki.assign", f"target={target} id={cert_id}")
+    if target == "gui":
+        return back("/system?tab=pki", ok="Zertifikat der WebGUI zugewiesen (Neustart in ~2 s – ggf. kurz neu verbinden)")
+    return back("/system?tab=pki", ok="Zertifikat OpenConnect zugewiesen und ocserv neu gestartet")
+
+
+def _s2s_from_form(form, existing: dict | None = None) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "enabled": form.get("enabled") == "on",
+        "profile_id": str(
+            form.get("profile_id", (existing or {}).get("profile_id", ""))
+        ).strip(),
+        "remote_host": str(form.get("remote_host", "")),
+        "local_id": str(form.get("local_id", "")),
+        "remote_id": str(form.get("remote_id", "")),
+        "version": str(form.get("version", "2") or "2"),
+        "auth": str(form.get("auth", "psk")),
+        "psk": str(form.get("psk", "")),
+        "local_cert_id": str(form.get("local_cert_id", "")),
+        "remote_cert_id": str(form.get("remote_cert_id", "")),
+        "proposals": str(form.get("proposals", "")),
+        "esp_proposals": str(form.get("esp_proposals", "")),
+        "local_ts": str(form.get("local_ts", "")),
+        "remote_ts": str(form.get("remote_ts", "")),
+        "dpd_delay": str(form.get("dpd_delay", "30s") or "30s"),
+        "dpd_action": str(form.get("dpd_action", "restart")),
+        "start_action": str(form.get("start_action", "trap")),
+        "mobike": form.get("mobike") == "on",
+    }
+
+
+async def _s2s_commit(before: dict, candidate: dict, error_url: str = "/ipsec"):
+    cert_ids = {str(c["id"]) for c in _pki_certs_for_forms()}
+    try:
+        raw_profiles = store.load(ipsecprofmod.STATE_FILE, ipsecprofmod.default_state())
+        profiles_state = ipsecprofmod.normalize_state(copy.deepcopy(raw_profiles))
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return None, back(error_url, err=f"IPsec-Profile ungueltig: {exc}")
+    try:
+        resolved_connections = ipsecprofmod.resolve_connections(
+            candidate.get("connections") or [], profiles_state
+        )
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return None, back(error_url, err=str(exc))
+    candidate = {**candidate, "connections": resolved_connections}
+    try:
+        normalized = s2smod.normalize_state(candidate, cert_ids)
+    except s2smod.S2sError as exc:
+        return None, back(error_url, err=str(exc))
+    store.save(s2smod.STATE_FILE, normalized)
+    try:
+        await run_in_threadpool(json_call, "ipsec-s2s-apply", timeout=120)
+    except HelperError as exc:
+        store.save(s2smod.STATE_FILE, before)
+        return None, back(error_url, err=f"Site-to-Site: {exc}")
+    return normalized, None
+
+
+def _s2s_load() -> tuple[dict, dict]:
+    raw = store.load(s2smod.STATE_FILE, s2smod.default_state())
+    cert_ids = {str(c["id"]) for c in _pki_certs_for_forms()}
+    try:
+        return s2smod.normalize_state(copy.deepcopy(raw), cert_ids), raw if isinstance(raw, dict) else {}
+    except s2smod.S2sError:
+        return s2smod.default_state(), raw if isinstance(raw, dict) else {}
+
+
+@app.post("/ipsec/s2s/add")
+async def ipsec_s2s_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec", err="CSRF-Token ungueltig")
+    before, _raw = _s2s_load()
+    conn = _s2s_from_form(form)
+    candidate = copy.deepcopy(before)
+    candidate["connections"].append(conn)
+    normalized, error = await _s2s_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "ipsec.s2s.add", f"id={conn['id']} name={conn['name'][:60]} remote={conn['remote_host'][:80]}")
+    return back("/ipsec", ok=f"Site-to-Site-Verbindung {conn['name']} angelegt und geladen")
+
+
+@app.post("/ipsec/s2s/update")
+async def ipsec_s2s_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec", err="CSRF-Token ungueltig")
+    before, _raw = _s2s_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((c for c in before["connections"] if c["id"] == ident), None)
+    if existing is None:
+        return back("/ipsec", err="Verbindung nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["connections"] = [
+        _s2s_from_form(form, existing) if c["id"] == ident else c
+        for c in candidate["connections"]
+    ]
+    error_url = f"/ipsec?edit_conn={urllib.parse.quote(ident)}"
+    normalized, error = await _s2s_commit(before, candidate, error_url)
+    if error:
+        return error
+    _audit_action(request, "ipsec.s2s.update", f"id={ident}")
+    return back("/ipsec", ok="Site-to-Site-Verbindung gespeichert und geladen")
+
+
+@app.post("/ipsec/s2s/delete")
+async def ipsec_s2s_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec", err="CSRF-Token ungueltig")
+    before, _raw = _s2s_load()
+    ident = str(form.get("id", "")).strip()
+    remaining = [c for c in before["connections"] if c["id"] != ident]
+    if len(remaining) == len(before["connections"]):
+        return back("/ipsec", err="Verbindung nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["connections"] = remaining
+    normalized, error = await _s2s_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "ipsec.s2s.delete", f"id={ident}")
+    return back("/ipsec", ok="Site-to-Site-Verbindung gelöscht")
+
+
+@app.post("/ipsec/s2s/toggle")
+async def ipsec_s2s_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec", err="CSRF-Token ungueltig")
+    before, _raw = _s2s_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((c for c in before["connections"] if c["id"] == ident), None)
+    if existing is None:
+        return back("/ipsec", err="Verbindung nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for conn in candidate["connections"]:
+        if conn["id"] == ident:
+            conn["enabled"] = not conn.get("enabled", True)
+            new_enabled = conn["enabled"]
+            break
+    normalized, error = await _s2s_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "ipsec.s2s.toggle", f"id={ident} enabled={int(new_enabled)}")
+    return back("/ipsec", ok=f"Site-to-Site-Verbindung {'aktiviert' if new_enabled else 'deaktiviert'}")
+
+
+# --------------------------------------------------------------------------
+# Phase 17: IPsec proposals + profiles (used by Site-to-Site)
+# --------------------------------------------------------------------------
+def _profiles_state_load() -> dict:
+    raw = store.load(ipsecprofmod.STATE_FILE, ipsecprofmod.default_state())
+    return ipsecprofmod.normalize_state(copy.deepcopy(raw))
+
+
+def _proposal_from_form(form, existing: dict | None = None) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "kind": str(form.get("kind", "ike")),
+        "value": str(form.get("value", "")),
+        "description": str(form.get("description", "")),
+    }
+
+
+def _profile_from_form(form, existing: dict | None = None) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "version": str(form.get("version", "2") or "2"),
+        "ike_proposal_id": str(form.get("ike_proposal_id", "")),
+        "esp_proposal_id": str(form.get("esp_proposal_id", "")),
+        "dpd_delay": str(form.get("dpd_delay", "30s") or "30s"),
+        "dpd_action": str(form.get("dpd_action", "restart") or "restart"),
+        "start_action": str(form.get("start_action", "trap") or "trap"),
+        "mobike": form.get("mobike") == "on",
+    }
+
+
+async def _profiles_commit(
+    request: Request,
+    before_profiles: dict,
+    new_profiles: dict,
+    error_url: str,
+    success_url: str,
+    ok_message: str,
+    audit_action: str,
+    detail: str,
+):
+    try:
+        cert_ids = {str(c["id"]) for c in _pki_certs_for_forms()}
+        s2s_before = s2smod.normalize_state(
+            copy.deepcopy(store.load(s2smod.STATE_FILE, s2smod.default_state())),
+            cert_ids,
+        )
+        resolved = ipsecprofmod.resolve_connections(s2s_before["connections"], new_profiles)
+        s2s_after = s2smod.normalize_state(
+            {**s2s_before, "connections": resolved}, cert_ids
+        )
+    except (store.StateError, ipsecprofmod.IpsecProfilesError, s2smod.S2sError) as exc:
+        return back(error_url, err=f"IPsec-Profile: {exc}")
+    connections_changed = resolved != s2s_before["connections"]
+    store.save(ipsecprofmod.STATE_FILE, new_profiles)
+    if connections_changed:
+        store.save(s2smod.STATE_FILE, s2s_after)
+        try:
+            await run_in_threadpool(json_call, "ipsec-s2s-apply", timeout=120)
+        except HelperError as exc:
+            store.save(ipsecprofmod.STATE_FILE, before_profiles)
+            store.save(s2smod.STATE_FILE, s2s_before)
+            return back(error_url, err=f"IPsec-Apply: {exc}")
+    _audit_action(request, audit_action, detail)
+    return back(success_url, ok=ok_message)
+
+
+@app.post("/ipsec/proposals/add")
+async def ipsec_proposal_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+    try:
+        before = _profiles_state_load()
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+    candidate = copy.deepcopy(before)
+    raw_new = _proposal_from_form(form)
+    candidate["proposals"].append(raw_new)
+    try:
+        normalized = ipsecprofmod.normalize_state(candidate)
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return back("/ipsec?tab=profiles", err=f"Proposal: {exc}")
+    added = ipsecprofmod.find_proposal(normalized, raw_new["id"]) or raw_new
+    return await _profiles_commit(
+        request,
+        before,
+        normalized,
+        "/ipsec?tab=profiles",
+        "/ipsec?tab=profiles",
+        f"Proposal {added['name']} ({added['kind']}) angelegt",
+        "ipsec.proposal.add",
+        f"id={added['id']} kind={added['kind']} name={added['name'][:50]}",
+    )
+
+
+@app.post("/ipsec/proposals/update")
+async def ipsec_proposal_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    error_url = f"/ipsec?tab=profiles&edit_proposal={urllib.parse.quote(ident)}"
+    try:
+        before = _profiles_state_load()
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return back(error_url, err=f"IPsec-Profile: {exc}")
+    existing = ipsecprofmod.find_proposal(before, ident)
+    if existing is None:
+        return back("/ipsec?tab=profiles", err="Proposal nicht gefunden")
+    updated = _proposal_from_form(form, existing)
+    candidate = copy.deepcopy(before)
+    candidate["proposals"] = [
+        updated if p["id"] == ident else p for p in candidate["proposals"]
+    ]
+    try:
+        normalized = ipsecprofmod.normalize_state(candidate)
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return back(error_url, err=f"Proposal: {exc}")
+    record = ipsecprofmod.find_proposal(normalized, ident) or updated
+    return await _profiles_commit(
+        request,
+        before,
+        normalized,
+        error_url,
+        "/ipsec?tab=profiles",
+        f"Proposal {record['name']} gespeichert",
+        "ipsec.proposal.update",
+        f"id={ident} kind={record['kind']} name={record['name'][:50]}",
+    )
+
+
+@app.post("/ipsec/proposals/delete")
+async def ipsec_proposal_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    try:
+        before = _profiles_state_load()
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+    existing = ipsecprofmod.find_proposal(before, ident)
+    if existing is None:
+        return back("/ipsec?tab=profiles", err="Proposal nicht gefunden")
+    used = sum(
+        1
+        for profile in before["profiles"]
+        if ident in (profile["ike_proposal_id"], profile["esp_proposal_id"])
+    )
+    if used:
+        return back(
+            "/ipsec?tab=profiles",
+            err=f"Proposal wird noch von {used} Profil(en) verwendet",
+        )
+    candidate = copy.deepcopy(before)
+    candidate["proposals"] = [p for p in candidate["proposals"] if p["id"] != ident]
+    try:
+        normalized = ipsecprofmod.normalize_state(candidate)
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return back("/ipsec?tab=profiles", err=f"Proposal: {exc}")
+    return await _profiles_commit(
+        request,
+        before,
+        normalized,
+        "/ipsec?tab=profiles",
+        "/ipsec?tab=profiles",
+        f"Proposal {existing['name']} geloescht",
+        "ipsec.proposal.delete",
+        f"id={ident} name={existing['name'][:50]}",
+    )
+
+
+@app.post("/ipsec/profiles/add")
+async def ipsec_profile_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+    try:
+        before = _profiles_state_load()
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+    candidate = copy.deepcopy(before)
+    raw_new = _profile_from_form(form)
+    candidate["profiles"].append(raw_new)
+    try:
+        normalized = ipsecprofmod.normalize_state(candidate)
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return back("/ipsec?tab=profiles", err=f"Profil: {exc}")
+    added = ipsecprofmod.find_profile(normalized, raw_new["id"]) or raw_new
+    return await _profiles_commit(
+        request,
+        before,
+        normalized,
+        "/ipsec?tab=profiles",
+        "/ipsec?tab=profiles",
+        f"Profil {added.get('name', '')} angelegt",
+        "ipsec.profile.add",
+        f"id={added.get('id', '')} name={str(added.get('name', ''))[:50]}",
+    )
+
+
+@app.post("/ipsec/profiles/update")
+async def ipsec_profile_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    error_url = f"/ipsec?tab=profiles&edit_profile={urllib.parse.quote(ident)}"
+    try:
+        before = _profiles_state_load()
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return back(error_url, err=f"IPsec-Profile: {exc}")
+    existing = ipsecprofmod.find_profile(before, ident)
+    if existing is None:
+        return back("/ipsec?tab=profiles", err="Profil nicht gefunden")
+    updated = _profile_from_form(form, existing)
+    candidate = copy.deepcopy(before)
+    candidate["profiles"] = [
+        updated if p["id"] == ident else p for p in candidate["profiles"]
+    ]
+    try:
+        normalized = ipsecprofmod.normalize_state(candidate)
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return back(error_url, err=f"Profil: {exc}")
+    record = ipsecprofmod.find_profile(normalized, ident) or updated
+    return await _profiles_commit(
+        request,
+        before,
+        normalized,
+        error_url,
+        "/ipsec?tab=profiles",
+        f"Profil {record.get('name', '')} gespeichert",
+        "ipsec.profile.update",
+        f"id={ident} name={str(record.get('name', ''))[:50]}",
+    )
+
+
+@app.post("/ipsec/profiles/delete")
+async def ipsec_profile_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    try:
+        before = _profiles_state_load()
+    except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
+        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+    existing = ipsecprofmod.find_profile(before, ident)
+    if existing is None:
+        return back("/ipsec?tab=profiles", err="Profil nicht gefunden")
+    try:
+        cert_ids = {str(c["id"]) for c in _pki_certs_for_forms()}
+        s2s_state = s2smod.normalize_state(
+            copy.deepcopy(store.load(s2smod.STATE_FILE, s2smod.default_state())),
+            cert_ids,
+        )
+    except (store.StateError, s2smod.S2sError) as exc:
+        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+    used = sum(
+        1 for conn in s2s_state["connections"] if conn.get("profile_id") == ident
+    )
+    if used:
+        return back(
+            "/ipsec?tab=profiles",
+            err=f"Profil wird noch von {used} Site-to-Site-Verbindung(en) verwendet",
+        )
+    candidate = copy.deepcopy(before)
+    candidate["profiles"] = [p for p in candidate["profiles"] if p["id"] != ident]
+    try:
+        normalized = ipsecprofmod.normalize_state(candidate)
+    except ipsecprofmod.IpsecProfilesError as exc:
+        return back("/ipsec?tab=profiles", err=f"Profil: {exc}")
+    return await _profiles_commit(
+        request,
+        before,
+        normalized,
+        "/ipsec?tab=profiles",
+        "/ipsec?tab=profiles",
+        f"Profil {existing['name']} geloescht",
+        "ipsec.profile.delete",
+        f"id={ident} name={existing['name'][:50]}",
+    )
+
+
+# --------------------------------------------------------------------------
+# Phase 14: Let's Encrypt (ACME)
+# --------------------------------------------------------------------------
+def _acme_from_form(form) -> dict:
+    try:
+        raw = store.load(acmemod.STATE_FILE, acmemod.default_state())
+        before = acmemod.normalize_state(copy.deepcopy(raw))
+    except Exception:  # noqa: BLE001
+        before = acmemod.default_state()
+    candidate = {
+        **before,
+        "email": str(form.get("email", "")),
+        "domains": str(form.get("domains", "")),
+        "key_type": str(form.get("key_type", "rsa2048")),
+        "server": str(form.get("server", "production")),
+        "agree_tos": form.get("agree_tos") == "on",
+        "targets": {
+            "gui": form.get("target_gui") == "on",
+            "ocserv": form.get("target_ocserv") == "on",
+        },
+    }
+    return acmemod.normalize_state(candidate)
+
+
+@app.post("/system/acme/save")
+async def system_acme_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    try:
+        normalized = _acme_from_form(form)
+    except acmemod.AcmeError as exc:
+        return back("/system?tab=pki", err=f"Let's Encrypt: {exc}")
+    store.save(acmemod.STATE_FILE, normalized)
+    _audit_action(
+        request,
+        "system.acme.save",
+        f"domains={','.join(normalized['domains'])[:120]} server={normalized['server']}",
+    )
+    return back("/system?tab=pki", ok="Let's-Encrypt-Einstellungen gespeichert")
+
+
+@app.post("/system/acme/issue")
+async def system_acme_issue(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    try:
+        normalized = _acme_from_form(form)
+        acmemod.validate_issue_ready(normalized)
+    except acmemod.AcmeError as exc:
+        return back("/system?tab=pki", err=f"Let's Encrypt: {exc}")
+    before = store.load(acmemod.STATE_FILE, acmemod.default_state())
+    store.save(acmemod.STATE_FILE, normalized)
+    try:
+        result = await run_in_threadpool(json_call, "acme-issue", timeout=900)
+    except HelperError as exc:
+        # Keep the saved configuration; the helper recorded last_error in the state.
+        _audit_action(request, "system.acme.issue", f"error={str(exc)[:160]}")
+        return back("/system?tab=pki", err=f"Ausstellung: {exc}")
+    _audit_action(request, "system.acme.issue", f"domains={','.join(normalized['domains'])[:120]}")
+    deployed = result.get("deployed") or []
+    note = f" (bereitgestellt: {', '.join(str(item) for item in deployed)})" if deployed else ""
+    return back("/system?tab=pki", ok=f"Let's-Encrypt-Zertifikat ausgestellt{note}")
+
+
+@app.post("/system/acme/renew")
+async def system_acme_renew(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    dry_run = form.get("dry_run") == "on"
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "acme-renew",
+            timeout=900,
+            input_text=json.dumps({"dry_run": dry_run}),
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.acme.renew", f"dry_run={int(dry_run)} error={str(exc)[:160]}")
+        return back("/system?tab=pki", err=f"Erneuerung: {exc}")
+    _audit_action(request, "system.acme.renew", f"dry_run={int(dry_run)}")
+    label = "Trockenlauf erfolgreich" if dry_run else "Erneuerung erfolgreich"
+    return back("/system?tab=pki", ok=label)
+
+
+@app.post("/system/acme/deploy")
+async def system_acme_deploy(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "acme-deploy", timeout=180)
+    except HelperError as exc:
+        _audit_action(request, "system.acme.deploy", f"error={str(exc)[:160]}")
+        return back("/system?tab=pki", err=f"Bereitstellen: {exc}")
+    _audit_action(request, "system.acme.deploy", f"deployed={','.join(result.get('deployed') or [])}")
+    deployed = result.get("deployed") or []
+    skipped = result.get("skipped") or []
+    parts = []
+    if deployed:
+        parts.append("bereitgestellt: " + ", ".join(str(item) for item in deployed))
+    if skipped:
+        parts.append("bereits aktuell: " + ", ".join(str(item) for item in skipped))
+    return back("/system?tab=pki", ok="Let's-Encrypt-Zertifikat " + ("; ".join(parts) or "geprüft"))
+
+
+# --------------------------------------------------------------------------
+# Phase 15: Policy-Based Routing (Regeln unter Routing)
+# --------------------------------------------------------------------------
+def _pbr_load() -> tuple[dict, dict, list[str]]:
+    names = network_interface_names()
+    try:
+        mw_raw = store.load(mwmod.STATE_FILE, mwmod.default_state())
+        mw_state = mwmod.normalize_state(copy.deepcopy(mw_raw), names)
+    except Exception:  # noqa: BLE001
+        mw_state = mwmod.default_state()
+    errors: list[str] = []
+    try:
+        raw = store.load(pbrmod.STATE_FILE, pbrmod.default_state())
+        state = pbrmod.normalize_state(
+            copy.deepcopy(raw),
+            {str(p["id"]) for p in mw_state.get("providers") or []},
+            names,
+        )
+        return state, mw_state, errors
+    except Exception as exc:  # noqa: BLE001
+        errors.append(str(exc))
+        return pbrmod.default_state(), mw_state, errors
+
+
+async def _pbr_commit(request: Request, candidate: dict, audit_action: str, audit_detail: str):
+    before, mw_state, _errors = _pbr_load()
+    names = network_interface_names()
+    provider_ids = {str(p["id"]) for p in mw_state.get("providers") or []}
+    try:
+        normalized = pbrmod.normalize_state(candidate, provider_ids, names)
+    except pbrmod.PbrError as exc:
+        return None, back("/routing?tab=policy", err=str(exc))
+    store.save(pbrmod.STATE_FILE, normalized)
+    try:
+        await run_in_threadpool(json_call, "pbr-apply", timeout=300)
+    except HelperError as exc:
+        store.save(pbrmod.STATE_FILE, before)
+        return None, back("/routing?tab=policy", err=f"Policy-Routing: {exc}")
+    _audit_action(request, audit_action, audit_detail)
+    return normalized, None
+
+
+def _pbr_rule_from_form(form, existing: dict | None = None, index: int = 0) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "enabled": form.get("enabled") == "on",
+        "priority": str(form.get("priority", str(index + 1)) or str(index + 1)),
+        "source": str(form.get("source", "")),
+        "dest": str(form.get("dest", "")),
+        "iface": str(form.get("iface", "")),
+        "proto": str(form.get("proto", "any")),
+        "dport": str(form.get("dport", "") or ""),
+        "target_type": str(form.get("target_type", "provider")),
+        "provider_id": str(form.get("provider_id", "")),
+        "gateway": str(form.get("gateway", "")),
+        "gateway_iface": str(form.get("gateway_iface", "")),
+        "table_id": (existing or {}).get("table_id", 200 + index),
+    }
+
+
+@app.post("/routing/policy/add")
+async def routing_policy_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=policy", err="CSRF-Token ungueltig")
+    before, _mw, _errs = _pbr_load()
+    rule = _pbr_rule_from_form(form, None, len(before["rules"]))
+    candidate = copy.deepcopy(before)
+    candidate["rules"].append(rule)
+    normalized, error = await _pbr_commit(
+        request, candidate, "routing.policy.add", f"id={rule['id']} name={rule['name'][:60]}"
+    )
+    if error:
+        return error
+    return back("/routing?tab=policy", ok=f"PBR-Regel {rule['name']} angelegt und angewendet")
+
+
+@app.post("/routing/policy/update")
+async def routing_policy_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=policy", err="CSRF-Token ungueltig")
+    before, _mw, _errs = _pbr_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((r for r in before["rules"] if r["id"] == ident), None)
+    if existing is None:
+        return back("/routing?tab=policy", err="PBR-Regel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["rules"] = [
+        _pbr_rule_from_form(form, existing, index) if r["id"] == ident else r
+        for index, r in enumerate(candidate["rules"])
+    ]
+    normalized, error = await _pbr_commit(request, candidate, "routing.policy.update", f"id={ident}")
+    if error:
+        return error
+    return back("/routing?tab=policy", ok="PBR-Regel gespeichert und angewendet")
+
+
+@app.post("/routing/policy/delete")
+async def routing_policy_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=policy", err="CSRF-Token ungueltig")
+    before, _mw, _errs = _pbr_load()
+    ident = str(form.get("id", "")).strip()
+    remaining = [r for r in before["rules"] if r["id"] != ident]
+    if len(remaining) == len(before["rules"]):
+        return back("/routing?tab=policy", err="PBR-Regel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["rules"] = remaining
+    normalized, error = await _pbr_commit(request, candidate, "routing.policy.delete", f"id={ident}")
+    if error:
+        return error
+    return back("/routing?tab=policy", ok="PBR-Regel gelöscht")
+
+
+@app.post("/routing/policy/toggle")
+async def routing_policy_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/routing?tab=policy", err="CSRF-Token ungueltig")
+    before, _mw, _errs = _pbr_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((r for r in before["rules"] if r["id"] == ident), None)
+    if existing is None:
+        return back("/routing?tab=policy", err="PBR-Regel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for rule in candidate["rules"]:
+        if rule["id"] == ident:
+            rule["enabled"] = not rule.get("enabled", True)
+            new_enabled = rule["enabled"]
+            break
+    normalized, error = await _pbr_commit(
+        request, candidate, "routing.policy.toggle", f"id={ident} enabled={int(new_enabled)}"
+    )
+    if error:
+        return error
+    return back("/routing?tab=policy", ok=f"PBR-Regel {'aktiviert' if new_enabled else 'deaktiviert'}")
+
+
+# --------------------------------------------------------------------------
+# Phase 11: Multi-WAN (Failover / Balance)
+# --------------------------------------------------------------------------
+def _multiwan_load() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(mwmod.STATE_FILE, mwmod.default_state())
+        return mwmod.normalize_state(copy.deepcopy(raw), network_interface_names()), errors
+    except (store.StateError, mwmod.MultiwanError) as exc:
+        errors.append(str(exc))
+        return mwmod.default_state(), errors
+
+
+def _render_multiwan(request: Request, **extra):
+    state, errors = _multiwan_load()
+    try:
+        status = json_call("multiwan-status", timeout=20)
+        runtime = status.get("runtime") or {}
+        services = status.get("services") or {}
+        status_error = ""
+    except HelperError as exc:
+        runtime = {"providers": {}}
+        services = {}
+        status_error = str(exc)
+    edit_id = request.query_params.get("edit_provider", "")
+    edit_provider = next((p for p in state["providers"] if p["id"] == edit_id), None)
+    return page(
+        request,
+        "multiwan.html",
+        "Multi-WAN",
+        "multiwan",
+        mw_state=state,
+        mw_errors=errors,
+        mw_runtime=runtime,
+        mw_services=services,
+        mw_status_error=status_error,
+        interfaces=network_interface_names(),
+        edit_provider=edit_provider,
+        probe_types=mwmod.PROBE_TYPES,
+        **extra,
+    )
+
+
+@app.get("/multiwan", response_class=HTMLResponse)
+def multiwan_page(request: Request):
+    return _render_multiwan(request)
+
+
+async def _multiwan_commit(before: dict, candidate: dict, error_url: str = "/multiwan"):
+    try:
+        normalized = mwmod.normalize_state(candidate, network_interface_names())
+    except mwmod.MultiwanError as exc:
+        return None, back(error_url, err=str(exc))
+    store.save(mwmod.STATE_FILE, normalized)
+    try:
+        await run_in_threadpool(json_call, "multiwan-apply", timeout=180)
+    except HelperError as exc:
+        store.save(mwmod.STATE_FILE, before)
+        return None, back(error_url, err=f"Multi-WAN: {exc}")
+    return normalized, None
+
+
+def _provider_from_form(form, existing: dict | None = None, index: int = 0) -> dict:
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "iface": str(form.get("iface", "")),
+        "enabled": form.get("enabled") == "on",
+        "priority": str(form.get("priority", str(index + 1)) or str(index + 1)),
+        "weight": str(form.get("weight", "1") or "1"),
+        "gateway": str(form.get("gateway", "")),
+        "probe_type": str(form.get("probe_type", "ping")),
+        "probe_host": str(form.get("probe_host", "")),
+        "probe_port": str(form.get("probe_port", "53") or "53"),
+        "probe_interval_s": str(form.get("probe_interval_s", "30") or "30"),
+        "probe_timeout_ms": str(form.get("probe_timeout_ms", "1000") or "1000"),
+        "table_id": (existing or {}).get("table_id", 100 + index),
+    }
+
+
+@app.post("/multiwan/settings")
+async def multiwan_settings(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/multiwan", err="CSRF-Token ungueltig")
+    before, _ = _multiwan_load()
+    candidate = copy.deepcopy(before)
+    candidate["mode"] = str(form.get("mode", "failover"))
+    normalized, error = await _multiwan_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "multiwan.settings", f"mode={normalized['mode']}")
+    return back("/multiwan", ok=f"Multi-WAN-Modus gespeichert: {normalized['mode']}")
+
+
+@app.post("/multiwan/provider/add")
+async def multiwan_provider_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/multiwan", err="CSRF-Token ungueltig")
+    before, _ = _multiwan_load()
+    provider = _provider_from_form(form, None, len(before["providers"]))
+    candidate = copy.deepcopy(before)
+    candidate["providers"].append(provider)
+    normalized, error = await _multiwan_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "multiwan.provider.add",
+        f"id={provider['id']} name={provider['name'][:60]} iface={provider['iface'][:20]}",
+    )
+    return back("/multiwan", ok=f"Provider {provider['name']} angelegt und angewendet")
+
+
+@app.post("/multiwan/provider/update")
+async def multiwan_provider_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/multiwan", err="CSRF-Token ungueltig")
+    before, _ = _multiwan_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((p for p in before["providers"] if p["id"] == ident), None)
+    if existing is None:
+        return back("/multiwan", err="Provider nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["providers"] = [
+        _provider_from_form(form, existing, index) if p["id"] == ident else p
+        for index, p in enumerate(candidate["providers"])
+    ]
+    error_url = f"/multiwan?edit_provider={urllib.parse.quote(ident)}"
+    normalized, error = await _multiwan_commit(before, candidate, error_url)
+    if error:
+        return error
+    _audit_action(request, "multiwan.provider.update", f"id={ident}")
+    return back("/multiwan", ok="Provider gespeichert und angewendet")
+
+
+@app.post("/multiwan/provider/delete")
+async def multiwan_provider_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/multiwan", err="CSRF-Token ungueltig")
+    before, _ = _multiwan_load()
+    ident = str(form.get("id", "")).strip()
+    remaining = [p for p in before["providers"] if p["id"] != ident]
+    if len(remaining) == len(before["providers"]):
+        return back("/multiwan", err="Provider nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["providers"] = remaining
+    normalized, error = await _multiwan_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "multiwan.provider.delete", f"id={ident}")
+    return back("/multiwan", ok="Provider gelöscht")
+
+
+@app.post("/multiwan/provider/toggle")
+async def multiwan_provider_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/multiwan", err="CSRF-Token ungueltig")
+    before, _ = _multiwan_load()
+    ident = str(form.get("id", "")).strip()
+    existing = next((p for p in before["providers"] if p["id"] == ident), None)
+    if existing is None:
+        return back("/multiwan", err="Provider nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for provider in candidate["providers"]:
+        if provider["id"] == ident:
+            provider["enabled"] = not provider.get("enabled", True)
+            new_enabled = provider["enabled"]
+            break
+    normalized, error = await _multiwan_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "multiwan.provider.toggle", f"id={ident} enabled={int(new_enabled)}")
+    return back("/multiwan", ok=f"Provider {'aktiviert' if new_enabled else 'deaktiviert'}")
+
+
+@app.post("/multiwan/check")
+async def multiwan_check(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/multiwan", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "multiwan-check", timeout=180)
+    except HelperError as exc:
+        _audit_action(request, "multiwan.check", f"error={str(exc)[:160]}")
+        return back("/multiwan", err=f"Multi-WAN-Prüfung: {exc}")
+    _audit_action(
+        request,
+        "multiwan.check",
+        f"checked={result.get('checked', 0)} healthy={result.get('healthy', 0)} active={','.join(result.get('active') or [])}",
+    )
+    return back(
+        "/multiwan",
+        ok=f"Multi-WAN geprüft: {result.get('checked', 0)} Provider, {result.get('healthy', 0)} gesund, aktiv: "
+        + (", ".join(result.get("active") or []) or "keiner"),
+    )
+
+
+@app.post("/interfaces/ipv6-server")
+async def interfaces_ipv6_server(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/interfaces?tab=dns", err="CSRF-Token ungueltig")
+    guard = net_mutation_guard()
+    if guard:
+        return back("/interfaces?tab=dns", err=guard)
+    name = str(form.get("iface", "")).strip().lower()
+    before = net_state()
+    candidate = copy.deepcopy(before)
+    item = next((i for i in candidate.get("interfaces", []) if i.get("name") == name), None)
+    if item is None:
+        return back("/interfaces?tab=dns", err=f"Interface {name} nicht gefunden")
+    item["ipv6_server"] = {
+        "enabled": form.get("enabled") == "on",
+        "mode": str(form.get("mode", "slaac")),
+        "dns_servers": csv_list(form.get("dns_servers", "")),
+        "lease_time_s": str(form.get("lease_time_s", "3600") or "3600"),
+        "ra_interval_s": str(form.get("ra_interval_s", "30") or "30"),
+        "router_lifetime_s": str(form.get("router_lifetime_s", "1800") or "1800"),
+        "pool_start": str(form.get("pool_start", "")),
+        "pool_end": str(form.get("pool_end", "")),
+    }
+    error = net_save(candidate)
+    if error:
+        return back("/interfaces?tab=dns", err=f"IPv6-Server: {error}")
+    try:
+        result = await run_in_threadpool(json_call, "interfaces-apply", timeout=300)
+    except HelperError as exc:
+        store.save("interfaces.json", before)
+        return back("/interfaces?tab=dns", err=f"IPv6-Server anwenden: {exc}")
+    security.audit_log(
+        str(session.get("u", "-")),
+        "interfaces.ipv6_server",
+        f"iface={name} enabled={int(form.get('enabled') == 'on')} mode={form.get('mode', 'slaac')}",
+        ip=request.client.host if request.client else "",
+    )
+    pending = result.get("pending") or {}
+    return back(
+        "/interfaces?tab=dns",
+        ok=("IPv6-Server gespeichert - Änderung wartet auf Bestätigung"
+            if pending else "IPv6-Server angewendet"),
+    )
+
+
+# --------------------------------------------------------------------------
+# Phase 18: Dynamic DNS (DuckDNS, DynDNS2/No-IP, Custom URL)
+# --------------------------------------------------------------------------
+def _ddns_load_state(interfaces: list[str] | None = None) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(ddnsmod.STATE_FILE, ddnsmod.default_state())
+        return ddnsmod.normalize_state(copy.deepcopy(raw), interfaces), errors
+    except (store.StateError, ddnsmod.DdnsError) as exc:
+        errors.append(str(exc))
+        return ddnsmod.default_state(), errors
+
+
+def _ddns_from_form(form, existing: dict | None = None) -> dict:
+    provider = str(form.get("provider", "duckdns")).strip().lower()
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    token = str(form.get("token", ""))
+    if existing and existing.get("provider") == provider:
+        if not password and existing.get("username") == username:
+            password = str(existing.get("password") or "")
+        if not token:
+            token = str(existing.get("token") or "")
+    return {
+        "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "enabled": form.get("enabled") == "on",
+        "provider": provider,
+        "hostname": str(form.get("hostname", "")),
+        "domain": str(form.get("domain", "")),
+        "username": username,
+        "password": password,
+        "token": token,
+        "url": str(form.get("url", "")),
+        "interface": str(form.get("interface", "")),
+        "ip_url": str(form.get("ip_url", "") or ddnsmod.DEFAULT_IP_URL),
+    }
+
+
+async def _ddns_apply_or_rollback(before: dict, normalized: dict) -> str | None:
+    store.save(ddnsmod.STATE_FILE, normalized)
+    try:
+        await run_in_threadpool(json_call, "ddns-apply", timeout=60)
+    except HelperError as exc:
+        store.save(ddnsmod.STATE_FILE, before)
+        return str(exc)
+    return None
+
+
+def _ddns_context(request: Request) -> dict:
+    interfaces = network_interface_names()
+    ddns_state, ddns_errors = _ddns_load_state(interfaces)
+    try:
+        ddns_status = json_call("ddns-status", timeout=20)
+        ddns_status_error = ""
+    except HelperError as exc:
+        ddns_status = {"summary": ddnsmod.summary(ddns_state), "runtime": {}, "timer": ""}
+        ddns_status_error = str(exc)
+    runtime = ddns_status.get("runtime") if isinstance(ddns_status, dict) else {}
+    runtime = runtime if isinstance(runtime, dict) else {}
+    runtime_entries = runtime.get("entries") if isinstance(runtime.get("entries"), dict) else {}
+    entries_view: list[dict] = []
+    for entry in ddns_state["entries"]:
+        rec = runtime_entries.get(entry["id"])
+        rec = rec if isinstance(rec, dict) else {}
+        safe = {k: v for k, v in entry.items() if k not in ("password", "token")}
+        safe["has_password"] = bool(entry.get("password"))
+        safe["has_token"] = bool(entry.get("token"))
+        url_text = str(entry.get("url") or "")
+        if url_text:
+            try:
+                parsed_url = urllib.parse.urlsplit(url_text)
+                safe["url_display"] = f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}"
+            except ValueError:
+                safe["url_display"] = ""
+        else:
+            safe["url_display"] = ""
+        safe["runtime"] = rec
+        entries_view.append(safe)
+    edit_id = request.query_params.get("edit", "")
+    edit_entry = next((e for e in entries_view if e["id"] == edit_id), None)
+    return {
+        "ddns_state": ddns_state,
+        "entries": entries_view,
+        "ddns_errors": ddns_errors,
+        "ddns_status": ddns_status,
+        "ddns_status_error": ddns_status_error,
+        "ddns_runtime": runtime,
+        "interfaces": interfaces,
+        "edit_entry": edit_entry,
+        "providers": ddnsmod.PROVIDERS,
+        "provider_labels": ddnsmod.PROVIDER_LABELS,
+        "default_ip_url": ddnsmod.DEFAULT_IP_URL,
+        "default_dyndns2_url": ddnsmod.DEFAULT_DYNDNS2_URL,
+        "default_ipv64_url": ddnsmod.IPV64_UPDATE_URL,
+    }
+
+
+@app.get("/ddns")
+def ddns_page(request: Request):
+    qs = request.url.query
+    target = "/dns?tab=ddns" + (f"&{qs}" if qs else "")
+    return RedirectResponse(target, status_code=303)
+
+
+@app.post("/ddns/add")
+async def ddns_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
+    interfaces = network_interface_names()
+    before, errors = _ddns_load_state(interfaces)
+    if errors:
+        return back("/dns?tab=ddns", err=f"DDNS-State: {errors[0]}")
+    candidate = copy.deepcopy(before)
+    raw_new = _ddns_from_form(form)
+    candidate["entries"].append(raw_new)
+    try:
+        normalized = ddnsmod.normalize_state(candidate, interfaces)
+    except ddnsmod.DdnsError as exc:
+        return back("/dns?tab=ddns", err=f"DDNS: {exc}")
+    apply_error = await _ddns_apply_or_rollback(before, normalized)
+    if apply_error:
+        return back("/dns?tab=ddns", err=f"DDNS anwenden: {apply_error}")
+    entry = ddnsmod.find_entry(normalized, raw_new["id"]) or raw_new
+    _audit_action(
+        request,
+        "ddns.add",
+        f"id={entry.get('id', '')} name={str(entry.get('name', ''))[:50]} provider={entry.get('provider', '')}",
+    )
+    return back("/dns?tab=ddns", ok=f"DDNS-Eintrag {entry.get('name', '')} angelegt")
+
+
+@app.post("/ddns/update")
+async def ddns_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    error_url = f"/dns?tab=ddns&edit={urllib.parse.quote(ident)}"
+    interfaces = network_interface_names()
+    before, errors = _ddns_load_state(interfaces)
+    if errors:
+        return back("/dns?tab=ddns", err=f"DDNS-State: {errors[0]}")
+    existing = ddnsmod.find_entry(before, ident)
+    if existing is None:
+        return back("/dns?tab=ddns", err="DDNS-Eintrag nicht gefunden")
+    candidate = copy.deepcopy(before)
+    updated = _ddns_from_form(form, existing)
+    candidate["entries"] = [
+        updated if entry["id"] == ident else entry for entry in candidate["entries"]
+    ]
+    try:
+        normalized = ddnsmod.normalize_state(candidate, interfaces)
+    except ddnsmod.DdnsError as exc:
+        return back(error_url, err=f"DDNS: {exc}")
+    apply_error = await _ddns_apply_or_rollback(before, normalized)
+    if apply_error:
+        return back(error_url, err=f"DDNS anwenden: {apply_error}")
+    entry = ddnsmod.find_entry(normalized, ident) or updated
+    _audit_action(
+        request,
+        "ddns.update",
+        f"id={ident} name={str(entry.get('name', ''))[:50]} provider={entry.get('provider', '')}",
+    )
+    return back("/dns?tab=ddns", ok=f"DDNS-Eintrag {entry.get('name', '')} gespeichert")
+
+
+@app.post("/ddns/delete")
+async def ddns_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    interfaces = network_interface_names()
+    before, errors = _ddns_load_state(interfaces)
+    if errors:
+        return back("/dns?tab=ddns", err=f"DDNS-State: {errors[0]}")
+    existing = ddnsmod.find_entry(before, ident)
+    if existing is None:
+        return back("/dns?tab=ddns", err="DDNS-Eintrag nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["entries"] = [e for e in candidate["entries"] if e["id"] != ident]
+    try:
+        normalized = ddnsmod.normalize_state(candidate, interfaces)
+    except ddnsmod.DdnsError as exc:
+        return back("/dns?tab=ddns", err=f"DDNS: {exc}")
+    apply_error = await _ddns_apply_or_rollback(before, normalized)
+    if apply_error:
+        return back("/dns?tab=ddns", err=f"DDNS anwenden: {apply_error}")
+    _audit_action(request, "ddns.delete", f"id={ident} name={str(existing.get('name', ''))[:50]}")
+    return back("/dns?tab=ddns", ok=f"DDNS-Eintrag {existing.get('name', '')} geloescht")
+
+
+@app.post("/ddns/toggle")
+async def ddns_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    interfaces = network_interface_names()
+    before, errors = _ddns_load_state(interfaces)
+    if errors:
+        return back("/dns?tab=ddns", err=f"DDNS-State: {errors[0]}")
+    existing = ddnsmod.find_entry(before, ident)
+    if existing is None:
+        return back("/dns?tab=ddns", err="DDNS-Eintrag nicht gefunden")
+    candidate = copy.deepcopy(before)
+    new_enabled = False
+    for entry in candidate["entries"]:
+        if entry["id"] == ident:
+            entry["enabled"] = not entry.get("enabled", True)
+            new_enabled = entry["enabled"]
+            break
+    try:
+        normalized = ddnsmod.normalize_state(candidate, interfaces)
+    except ddnsmod.DdnsError as exc:
+        return back("/dns?tab=ddns", err=f"DDNS: {exc}")
+    apply_error = await _ddns_apply_or_rollback(before, normalized)
+    if apply_error:
+        return back("/dns?tab=ddns", err=f"DDNS anwenden: {apply_error}")
+    _audit_action(request, "ddns.toggle", f"id={ident} enabled={int(new_enabled)}")
+    return back("/dns?tab=ddns", ok=f"DDNS-Eintrag {'aktiviert' if new_enabled else 'deaktiviert'}")
+
+
+@app.post("/ddns/run")
+async def ddns_run(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip().lower()
+    payload: dict = {"force": True}
+    if ident:
+        payload["id"] = ident
+    try:
+        result = await run_in_threadpool(
+            json_call, "ddns-run", timeout=120, input_text=json.dumps(payload)
+        )
+    except HelperError as exc:
+        _audit_action(request, "ddns.run", f"id={ident or 'all'} error={str(exc)[:160]}")
+        return back("/dns?tab=ddns", err=f"DDNS-Update: {exc}")
+    failed = int(result.get("failed") or 0)
+    updated = int(result.get("updated") or 0)
+    skipped = int(result.get("skipped") or 0)
+    checked = int(result.get("checked") or 0)
+    errs = [str(e) for e in (result.get("errors") or [])]
+    _audit_action(
+        request,
+        "ddns.run",
+        f"id={ident or 'all'} checked={checked} updated={updated} skipped={skipped} failed={failed}",
+    )
+    if failed:
+        message = f"DDNS-Update: {updated} aktualisiert, {failed} fehlgeschlagen"
+        if errs:
+            message += " - " + "; ".join(errs)
+        return back("/dns?tab=ddns", err=message[:290])
+    return back(
+        "/dns?tab=ddns",
+        ok=f"DDNS-Update: {updated} aktualisiert, {skipped} unveraendert, {checked} geprueft",
+    )

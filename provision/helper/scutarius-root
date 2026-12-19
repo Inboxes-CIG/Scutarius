@@ -1,0 +1,5 @@
+#!/bin/bash
+# Fixed root entry point for the scutarius web GUI (see /etc/sudoers.d/80-scutarius).
+# All argument validation happens inside roothelper.py.
+set -euo pipefail
+exec /opt/scutarius/venv/bin/python /opt/scutarius/app/roothelper.py "$@"

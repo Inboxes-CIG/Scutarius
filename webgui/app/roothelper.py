@@ -1,0 +1,7545 @@
+#!/usr/bin/env python3
+"""Privileged helper for the scutarius web GUI.
+
+Only this fixed, root-owned script may run as root (sudoers). Every action
+and every argument is validated here - the web process is never trusted.
+
+Output is JSON for everything except the read-only text actions
+(nft / wg-show / ipsec-status / logs).
+"""
+
+from __future__ import annotations
+
+import base64
+import fcntl
+import io
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import acme as acmemod  # noqa: E402
+import automation as autmod  # noqa: E402
+import configbackup as cfgmod  # noqa: E402
+import ddns as ddnsmod  # noqa: E402
+import diagnostics as diagmod  # noqa: E402
+import dnsfilter as dnsfmod  # noqa: E402
+import kernelroutes as kernmod  # noqa: E402
+import migrations as migmod  # noqa: E402
+import monitoring as monmod  # noqa: E402
+import multiwan as mwmod  # noqa: E402
+import pbr as pbrmod  # noqa: E402
+import pki as pkimod  # noqa: E402
+import s2s as s2smod  # noqa: E402
+import interfaces as ifaces  # noqa: E402  (local module next to this file)
+import openconnect as ocmod  # noqa: E402  (local module next to this file)
+import qos  # noqa: E402
+import routing  # noqa: E402
+import rules  # noqa: E402  (local module next to this file)
+import suricata as surmod  # noqa: E402
+import systemconf  # noqa: E402  (local module next to this file)
+import wireguard as wgmod  # noqa: E402
+
+STATE = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
+CONFIG_FILE = STATE / "config.json"
+NFT_CONF = Path("/etc/nftables.conf")
+WG_DIR = Path("/etc/wireguard")
+WG_CONF = WG_DIR / "wg0.conf"
+WG_KEY = WG_DIR / "server.key"
+# AppArmor confines /usr/bin/wg to @{etc_rw}/wireguard/{,**}; a runtime config
+# below /run (or /root) is rejected with "fopen: Permission denied".
+WG_FAST = Path("/etc/wireguard/.scutarius-wg0.conf")
+SWANCTL_DIR = Path("/etc/swanctl/conf.d")
+SURICATA_EVE = Path("/var/log/suricata/eve.json")
+SURICATA_RULES = Path("/var/lib/suricata/rules/suricata.rules")
+SURICATA_FILE = STATE / "suricata.json"
+SURICATA_YAML = Path(surmod.SURICATA_YAML)
+SURICATA_CUSTOM_RULES = Path(surmod.CUSTOM_RULES_FILE)
+SURICATA_DISABLE_CONF = Path(surmod.DISABLE_CONF_FILE)
+SURICATA_CANDIDATE_RULES = Path("/etc/suricata/rules/scutarius-candidate.rules")
+SURICATA_OVERRIDE = Path(surmod.OVERRIDE_FILE)
+SCRIPTS_FILE = STATE / "scripts.json"
+NETWATCH_FILE = STATE / "netwatch.json"
+CRON_FILE = Path(autmod.CRON_FILE)
+SCRIPT_RUNTIME_FILE = Path(autmod.SCRIPT_RUNTIME_FILE)
+SCRIPTS_LOG_FILE = Path(autmod.SCRIPTS_LOG_FILE)
+NETWATCH_RUNTIME_FILE = Path(autmod.NETWATCH_RUNTIME_FILE)
+NETWATCH_LOG_FILE = Path(autmod.NETWATCH_LOG_FILE)
+NETWATCH_TIMER = "scutarius-netwatch.timer"
+SCRIPT_PREFIX = "scutarius-script-"
+DNS_FILTER_FILE = STATE / "dns-filter.json"
+DNS_FILTER_CONF = Path(dnsfmod.FILTER_CONF_FILE)
+MONITORING_FILE = STATE / "monitoring.json"
+SNMP_CONF = Path(monmod.SNMP_CONF_FILE)
+SYSLOG_CONF = Path(monmod.SYSLOG_CONF_FILE)
+MONITORING_LOG_FILE = Path(monmod.LOG_FILE)
+MULTIWAN_FILE = STATE / "multiwan.json"
+MULTIWAN_SCRIPT = Path(mwmod.SCRIPT_PATH)
+MULTIWAN_UNIT = Path(mwmod.UNIT_FILE)
+MULTIWAN_TIMER = Path(mwmod.TIMER_FILE)
+MULTIWAN_RUNTIME_FILE = Path(mwmod.RUNTIME_FILE)
+MULTIWAN_LOG_FILE = Path(mwmod.LOG_FILE)
+MULTIWAN_SERVICE_TEXT = """[Unit]
+Description=scutarius Multi-WAN probe run
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root multiwan-run
+TimeoutStartSec=300
+Nice=5
+"""
+MULTIWAN_TIMER_TEXT = """[Unit]
+Description=scutarius Multi-WAN periodic probe timer
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=10s
+AccuracySec=1s
+Unit=scutarius-multiwan.service
+
+[Install]
+WantedBy=timers.target
+"""
+MULTIWAN_TIMER_NAME = "scutarius-multiwan.timer"
+MULTIWAN_SERVICE_NAME = "scutarius-multiwan.service"
+PKI_FILE = STATE / "pki.json"
+PKI_DIR = Path(pkimod.PKI_DIR)
+PKI_CA_DIR = Path(pkimod.CA_DIR)
+PKI_ISSUED_DIR = Path(pkimod.ISSUED_DIR)
+S2S_CONF_FILE = Path(s2smod.CONNECTIONS_CONF)
+S2S_SECRETS_FILE = Path(s2smod.SECRETS_CONF)
+SWANCTL_CERT_DIR = Path(s2smod.CERT_DIR)
+SWANCTL_KEY_DIR = Path(s2smod.KEY_DIR)
+ACME_FILE = STATE / "acme.json"
+ACME_RENEW_SERVICE = Path(acmemod.RENEW_SERVICE_FILE)
+ACME_RENEW_TIMER = Path(acmemod.RENEW_TIMER_FILE)
+ACME_RENEW_SERVICE_TEXT = """[Unit]
+Description=scutarius Let's Encrypt renewal check
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root acme-renew
+TimeoutStartSec=900
+Nice=5
+"""
+ACME_RENEW_TIMER_TEXT = """[Unit]
+Description=scutarius Let's Encrypt renewal timer
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=12h
+AccuracySec=1h
+Unit=scutarius-acme-renew.service
+
+[Install]
+WantedBy=timers.target
+"""
+ACME_RENEW_TIMER_NAME = "scutarius-acme-renew.timer"
+PBR_FILE = STATE / "pbr.json"
+PBR_SCRIPT = Path(pbrmod.SCRIPT_PATH)
+PBR_UNIT = Path(pbrmod.UNIT_FILE)
+PBR_RUNTIME_FILE = Path(pbrmod.RUNTIME_FILE)
+DDNS_FILE = STATE / "ddns.json"
+KERNEL_ROUTES_FILE = STATE / "kernel-routes.json"
+KERNEL_ROUTES_RUNTIME = Path("/run/scutarius-kernel-routes-state.json")
+KERNEL_ROUTES_UNIT = Path("/etc/systemd/system/scutarius-kernel-routes.service")
+KERNEL_ROUTES_SERVICE_NAME = "scutarius-kernel-routes.service"
+KERNEL_ROUTES_SERVICE_TEXT = """[Unit]
+Description=scutarius kernel static routes (main table)
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target systemd-networkd-wait-online.service scutarius-pbr.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root kernel-routes-run
+TimeoutStartSec=60
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+"""
+DDNS_RUNTIME_FILE = Path("/run/scutarius-ddns-state.json")
+DDNS_SERVICE = Path("/etc/systemd/system/scutarius-ddns.service")
+DDNS_TIMER = Path("/etc/systemd/system/scutarius-ddns.timer")
+DDNS_SERVICE_NAME = "scutarius-ddns.service"
+DDNS_TIMER_NAME = "scutarius-ddns.timer"
+DDNS_SERVICE_TEXT = """[Unit]
+Description=scutarius Dynamic DNS updater
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root ddns-run
+TimeoutStartSec=120
+Nice=5
+"""
+DDNS_TIMER_TEXT = """[Unit]
+Description=scutarius Dynamic DNS periodic updater
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=300s
+AccuracySec=30s
+Unit=scutarius-ddns.service
+
+[Install]
+WantedBy=timers.target
+"""
+PBR_SERVICE_TEXT = """[Unit]
+Description=scutarius Policy Routing apply
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service scutarius-multiwan.timer
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c "if [ -x /usr/local/sbin/scutarius-multiwan-apply ]; then /usr/local/sbin/scutarius-multiwan-apply; fi; exec /usr/local/sbin/scutarius-pbr-apply"
+TimeoutStartSec=120
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+INTERFACES_FILE = STATE / "interfaces.json"
+APPLIED_FILE = STATE / "interfaces.applied.json"
+PENDING_FILE = STATE / "pending.json"
+BACKUP_ROOT = STATE / "backups"
+FILTER_RULES_FILE = STATE / "filter-rules.json"
+FILTER_CHAINS_FILE = STATE / "filter-chains.json"
+NAT_RULES_FILE = STATE / "nat-rules.json"
+ADDRESS_LISTS_FILE = STATE / "address-lists.json"
+OPENCONNECT_FILE = STATE / "openconnect.json"
+GROUPS_FILE = STATE / "openconnect-groups.json"
+LDAP_FILE = STATE / "openconnect-ldap.json"
+RADIUS_FILE = STATE / "openconnect-radius.json"
+TOTP_FILE = STATE / "openconnect-totp.json"
+NTP_FILE = STATE / systemconf.NTP_FILE
+ROUTING_FILE = STATE / "routing.json"
+QOS_FILE = STATE / "qos.json"
+FRR_DIR = Path("/etc/frr")
+FRR_CONF = FRR_DIR / "frr.conf"
+FRR_DAEMONS = FRR_DIR / "daemons"
+FRR_DROPIN = Path("/etc/systemd/system/frr.service.d/10-scutarius-startlimit.conf")
+FRR_DROPIN_TEXT = "[Unit]\nStartLimitIntervalSec=0\n"
+QOS_SCRIPT = Path("/usr/local/sbin/scutarius-qos-apply")
+QOS_UNIT = Path("/etc/systemd/system/scutarius-qos.service")
+QOS_UNIT_NAME = "scutarius-qos.service"
+QOS_UNIT_TEXT = """[Unit]
+Description=scutarius QoS (tc egress shaping/classes and ingress rate limits)
+StartLimitIntervalSec=0
+Wants=network-online.target
+After=network-online.target systemd-networkd-wait-online.service
+ConditionPathExists=/usr/local/sbin/scutarius-qos-apply
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-qos-apply
+RemainAfterExit=yes
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
+"""
+CERT_STORE = STATE / "certificates"
+CHRONY_SOURCES = Path(systemconf.CHRONY_SOURCES)
+CHRONY_CONF = Path(systemconf.CHRONY_CONF)
+CHRONY_UBUNTU_SOURCES = Path(systemconf.CHRONY_UBUNTU_SOURCES)
+CHRONY_DISABLED_DIR = Path(systemconf.CHRONY_DISABLED_DIR)
+OCSERV_CONF = Path(ocmod.OCSERV_CONF)
+OCSERV_PASSWD = Path(ocmod.OCSERV_PASSWD)
+OCSERV_SSL_DIR = Path(ocmod.OCSERV_CERT).parent
+OCSERV_CERT = Path(ocmod.OCSERV_CERT)
+OCSERV_KEY = Path(ocmod.OCSERV_KEY)
+OCSERV_OCCTL_SOCKET = ocmod.OCSERV_OCCTL_SOCKET
+OCSERV_GROUPS_DIR = Path(ocmod.OCSERV_GROUPS_DIR)
+OCSERV_AUTH_JSON = Path(ocmod.OCSERV_AUTH_JSON)
+PAM_OCSERV = Path(ocmod.PAM_OCSERV)
+VPN_AUTH_SCRIPT = Path(ocmod.VPN_AUTH_SCRIPT)
+OCSERV_DROPIN = Path("/etc/systemd/system/ocserv.service.d/10-scutarius-startlimit.conf")
+OCSERV_DROPIN_TEXT = "[Unit]\nStartLimitIntervalSec=0\n"
+EXTRAUSERS_DIR = Path("/var/lib/extrausers")
+EXTRAUSERS_PASSWD = EXTRAUSERS_DIR / "passwd"
+EXTRAUSERS_GROUP = EXTRAUSERS_DIR / "group"
+EXTRAUSERS_LOCK = Path("/run/scutarius-extrausers.lock")
+NETPLAN_DIR = Path("/etc/netplan")
+DNSMASQ_CONF = Path("/etc/dnsmasq.d/scutarius.conf")
+DNSMASQ_TEST = Path("/run/scutarius-dnsmasq-test.conf")
+RADVD_CONF = Path("/etc/radvd.conf")
+KEA_CONF = Path("/etc/kea/kea-dhcp6.conf")
+NETROLLBACK = "/usr/local/sbin/scutarius-netrollback"
+KEEPALIVED_DIR = Path("/etc/keepalived")
+KEEPALIVED_CONF = KEEPALIVED_DIR / "keepalived.conf"
+MSTP_CONF = Path("/etc/bridge-stp.conf")
+L2_SCRIPT = Path("/usr/local/sbin/scutarius-l2-apply")
+L2_UNIT = Path("/etc/systemd/system/scutarius-l2.service")
+L2_UNIT_NAME = "scutarius-l2.service"
+L2_UNIT_TEXT = """[Unit]
+Description=scutarius L2 runtime settings (ethtool, ARP, bridge VLAN filtering, RSTP, VXLAN DF)
+Wants=network-online.target
+After=network-online.target systemd-networkd-wait-online.service
+ConditionPathExists=/usr/local/sbin/scutarius-l2-apply
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-l2-apply
+RemainAfterExit=yes
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+UNITS = {
+    "nftables",
+    "suricata",
+    "strongswan",
+    "wg-quick@wg0",
+    "ocserv",
+    "scutarius",
+    "ssh",
+    "fail2ban",
+    "dnsmasq",
+}
+SERVICE_ACTIONS = {"start", "stop", "restart", "reload", "try-restart"}
+KEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+
+
+class HelperError(RuntimeError):
+    pass
+
+
+# --------------------------------------------------------------------------
+# utils
+# --------------------------------------------------------------------------
+def run(
+    cmd: list[str],
+    timeout: int = 60,
+    check: bool = False,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess:
+    env = dict(os.environ, PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        check=False,
+        input=input_text if input_text is not None else "",
+    )
+    if check and proc.returncode != 0:
+        raise HelperError(f"{' '.join(cmd)} fehlgeschlagen: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc
+
+
+def read_json(path: Path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError) as exc:
+        raise HelperError(f"{path} nicht lesbar: {exc}") from exc
+
+
+def write_file(path: Path, text: str, mode: int = 0o644) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def config() -> dict:
+    cfg = read_json(CONFIG_FILE, {})
+    result = {
+        "wan_if": cfg.get("wan_if", "wan0"),
+        "lan_if": cfg.get("lan_if", "lan0"),
+        "lan_net": cfg.get("lan_net", "192.168.56.0/24"),
+        "lan_ip": cfg.get("lan_ip", "192.168.56.10"),
+        "wg_net": cfg.get("wg_net", "10.10.0.0/24"),
+        "wg_port": int(cfg.get("wg_port", 51820)),
+        "wg_endpoint": cfg.get("wg_endpoint", "192.168.56.10"),
+        "ipsec_pool": cfg.get("ipsec_pool", "10.20.0.0/24"),
+    }
+    try:
+        wg_state = wgmod.normalize_state(
+            read_json(STATE / "wireguard.json", {"peers": []}), result
+        )
+        result["wg_interfaces"] = [
+            {"name": item["name"], "network": item["network"], "port": item["port"]}
+            for item in wg_state["interfaces"]
+        ]
+    except (HelperError, wgmod.WireGuardError, ValueError):
+        result["wg_interfaces"] = [
+            {"name": "wg0", "network": result["wg_net"], "port": result["wg_port"]}
+        ]
+    return result
+
+
+def validate_wg_key(value: object, what: str) -> str:
+    text = str(value or "").strip()
+    if not KEY_RE.fullmatch(text):
+        raise HelperError(f"Ungueltiger WireGuard-Schluessel ({what})")
+    return text
+
+
+def service_state(unit: str) -> str:
+    proc = run(["systemctl", "is-active", unit], timeout=10)
+    return (proc.stdout.strip() or "unknown")
+
+
+# --------------------------------------------------------------------------
+# firewall
+# --------------------------------------------------------------------------
+def _load_network_state() -> dict | None:
+    data = read_json(INTERFACES_FILE, None)
+    if not isinstance(data, dict) or not data.get("adopted"):
+        return None
+    try:
+        inv = ifaces.inventory()
+    except Exception:  # noqa: BLE001 - inventory is optional for validation fallback
+        inv = None
+    try:
+        return ifaces.normalize_state(data, inv)
+    except ifaces.InterfaceError as exc:
+        raise HelperError(f"Netzwerkzustand ungueltig: {exc}") from exc
+
+
+def _apply_firewall_text(text: str) -> dict:
+    candidate = Path("/run/scutarius-nftables.conf")
+    write_file(candidate, text, 0o600)
+
+    check = run(["nft", "-c", "-f", str(candidate)], timeout=30)
+    if check.returncode != 0:
+        return {
+            "ok": False,
+            "error": "nft -c: " + (check.stderr.strip() or check.stdout.strip()),
+        }
+
+    backup = None
+    if NFT_CONF.exists():
+        backup = NFT_CONF.read_text(encoding="utf-8")
+
+    shutil.copyfile(candidate, NFT_CONF)
+    os.chmod(NFT_CONF, 0o644)
+    apply = run(["nft", "-f", str(NFT_CONF)], timeout=30)
+    if apply.returncode != 0:
+        if backup is not None:
+            write_file(NFT_CONF, backup, 0o644)
+            run(["nft", "-f", str(NFT_CONF)], timeout=30)
+        return {"ok": False, "error": "nft -f: " + (apply.stderr.strip() or apply.stdout.strip())}
+
+    return {"ok": True}
+
+
+def _firewall_state() -> tuple[list[dict], list[str], dict]:
+    filter_rules = read_json(FILTER_RULES_FILE, [])
+    chains = read_json(FILTER_CHAINS_FILE, [])
+    nat_rules = read_json(NAT_RULES_FILE, {})
+    if not isinstance(filter_rules, list):
+        raise HelperError("filter-rules.json ist korrupt")
+    if not isinstance(chains, list):
+        raise HelperError("filter-chains.json ist korrupt")
+    if not isinstance(nat_rules, dict):
+        raise HelperError("nat-rules.json ist korrupt")
+    return filter_rules, chains, nat_rules
+
+
+def _load_address_lists() -> list[dict]:
+    raw = read_json(ADDRESS_LISTS_FILE, {"lists": []})
+    try:
+        return rules.normalize_address_lists(raw)
+    except rules.RuleError as exc:
+        raise HelperError(f"address-lists.json ungueltig: {exc}") from exc
+
+
+def _load_suricata_state() -> dict:
+    raw = read_json(SURICATA_FILE, None)
+    if raw is None:
+        return surmod.default_state()
+    try:
+        return surmod.normalize_state(raw, _known_network_interfaces())
+    except surmod.SuricataError as exc:
+        raise HelperError(f"Suricata-Zustand ungueltig: {exc}") from exc
+
+
+def _load_ocserv_state() -> dict:
+    raw = read_json(OPENCONNECT_FILE, None)
+    if raw is None:
+        return ocmod.default_settings()
+    try:
+        return ocmod.normalize_settings(raw)
+    except ocmod.OpenConnectError as exc:
+        raise HelperError(f"OpenConnect-Zustand ungueltig: {exc}") from exc
+
+
+def _load_monitoring_state() -> dict:
+    raw = read_json(MONITORING_FILE, None)
+    if raw is None:
+        return monmod.default_state()
+    try:
+        return monmod.normalize_state(raw)
+    except monmod.MonitoringError as exc:
+        raise HelperError(f"monitoring.json ungueltig: {exc}") from exc
+
+
+def apply_firewall(
+    state: dict | None = None,
+    suricata_mode: str | None = None,
+    monitoring_state: dict | None = None,
+) -> dict:
+    cfg = config()
+    filter_rules, chains, nat_rules = _firewall_state()
+
+    # New firewall model exists -> ignore the legacy rule files so no hidden
+    # rules are applied. The installer migrates old rules once.
+    use_legacy = not (
+        FILTER_RULES_FILE.exists()
+        or FILTER_CHAINS_FILE.exists()
+        or NAT_RULES_FILE.exists()
+    )
+    input_rules = read_json(STATE / "input-rules.json", []) if use_legacy else []
+    forwards = read_json(STATE / "port-forwards.json", []) if use_legacy else []
+    if not isinstance(input_rules, list) or not isinstance(forwards, list):
+        raise HelperError("Regel-State ist korrupt")
+
+    if state is None:
+        state = _load_network_state()
+
+    try:
+        ocserv_state = _load_ocserv_state()
+        groups_state = _load_groups_state(ocserv_state)
+        ntp_state = _load_ntp_state()
+        address_lists = _load_address_lists()
+        if monitoring_state is None:
+            monitoring_state = _load_monitoring_state()
+        mode = suricata_mode
+        if mode is None:
+            mode = _load_suricata_state().get("mode", "ips")
+        if mode not in ("ips", "ids"):
+            raise HelperError(f"Ungueltiger Suricata-Modus {mode!r}")
+        text = rules.render_firewall(
+            cfg,
+            input_rules,
+            forwards,
+            state,
+            filter_rules,
+            chains,
+            nat_rules,
+            ocserv=ocserv_state,
+            vpn_groups=groups_state["groups"],
+            ntp=ntp_state,
+            address_lists=address_lists,
+            suricata_ips=(mode == "ips"),
+            monitoring=monitoring_state,
+        )
+    except (rules.RuleError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    result = _apply_firewall_text(text)
+    result["rules"] = len(filter_rules)
+    result["forwards"] = len(nat_rules.get("dstnat") or [])
+    return result
+
+
+# --------------------------------------------------------------------------
+# wireguard
+# --------------------------------------------------------------------------
+def _load_wireguard_state(cfg: dict | None = None) -> dict:
+    cfg = cfg or config()
+    raw = read_json(STATE / "wireguard.json", {"peers": []})
+    try:
+        return wgmod.normalize_state(raw, cfg)
+    except wgmod.WireGuardError as exc:
+        raise HelperError(f"wireguard.json ungueltig: {exc}") from exc
+
+
+def _wg_read_interface_keypair(name: str) -> tuple[str, str]:
+    key_path = WG_KEY if name == "wg0" else WG_DIR / f"{name}.key"
+    if not key_path.exists() or key_path.stat().st_size <= 0:
+        return "", ""
+    private = validate_wg_key(key_path.read_text(encoding="utf-8").strip(), f"{name} PrivateKey")
+    proc = run(["wg", "pubkey"], timeout=15, input_text=private + "\n")
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise HelperError(f"wg pubkey fuer {name} fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()))
+    return private, validate_wg_key(proc.stdout.strip(), f"{name} PublicKey")
+
+
+def _wg_interface_keypair(name: str, interface: dict | None = None) -> tuple[str, str]:
+    WG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    item = interface or {}
+    configured_private = str(item.get("private_key") or "").strip()
+    configured_public = str(item.get("public_key") or "").strip()
+    if configured_public and not configured_private:
+        raise HelperError(f"{name}: PrivateKey fehlt zum konfigurierten PublicKey")
+    if configured_private and not configured_public:
+        raise HelperError(f"{name}: PublicKey fehlt zum PrivateKey")
+    key_path = WG_KEY if name == "wg0" else WG_DIR / f"{name}.key"
+    if configured_private:
+        private = validate_wg_key(configured_private, f"{name} PrivateKey")
+    elif key_path.exists() and key_path.stat().st_size > 0:
+        private = key_path.read_text(encoding="utf-8").strip()
+    else:
+        proc = run(["wg", "genkey"], timeout=15)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise HelperError(f"wg genkey fuer {name} fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()))
+        private = proc.stdout.strip()
+    private = validate_wg_key(private, f"{name} PrivateKey")
+    key_needs_write = True
+    if key_path.exists() and key_path.stat().st_size > 0:
+        try:
+            key_needs_write = key_path.read_text(encoding="utf-8").strip() != private
+        except OSError:
+            key_needs_write = True
+    if key_needs_write:
+        write_file(key_path, private + "\n", 0o600)
+        try:
+            shutil.chown(key_path, "root", "root")
+        except (OSError, LookupError):
+            pass
+    proc = run(["wg", "pubkey"], timeout=15, input_text=private + "\n")
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise HelperError(f"wg pubkey fuer {name} fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()))
+    derived_public = validate_wg_key(proc.stdout.strip(), f"{name} PublicKey")
+    if configured_public:
+        public = validate_wg_key(configured_public, f"{name} PublicKey")
+        if public != derived_public:
+            raise HelperError(f"{name}: PublicKey passt nicht zum PrivateKey")
+    else:
+        public = derived_public
+    pub_paths = [STATE / f"wg-{name}.pub"]
+    if name == "wg0":
+        pub_paths.append(STATE / "wg-server.pub")
+    for pub_path in pub_paths:
+        write_file(pub_path, public + "\n", 0o644)
+        try:
+            shutil.chown(pub_path, "scutarius", "scutarius")
+        except (OSError, LookupError):
+            pass
+    return private, public
+
+
+def wg_interface_keys(interface: str = "wg0") -> dict:
+    name = str(interface or "wg0").strip().lower()
+    if not wgmod.IFACE_RE.fullmatch(name):
+        return {"ok": False, "error": "Ungueltiges WireGuard-Interface"}
+    try:
+        state = _load_wireguard_state()
+        item = wgmod.find_interface(state, name)
+        if item is None:
+            return {"ok": False, "error": f"WireGuard-Interface {name} nicht gefunden"}
+        private = str(item.get("private_key") or "").strip()
+        public = str(item.get("public_key") or "").strip()
+        if private and public:
+            private = validate_wg_key(private, f"{name} PrivateKey")
+            public = validate_wg_key(public, f"{name} PublicKey")
+            proc = run(["wg", "pubkey"], timeout=15, input_text=private + "\n")
+            if proc.returncode != 0 or not proc.stdout.strip():
+                raise HelperError(
+                    f"wg pubkey fuer {name} fehlgeschlagen: "
+                    + (proc.stderr.strip() or proc.stdout.strip())
+                )
+            derived = validate_wg_key(proc.stdout.strip(), f"{name} PublicKey")
+            if derived != public:
+                raise HelperError(f"{name}: PublicKey passt nicht zum PrivateKey")
+            return {"ok": True, "interface": name, "private_key": private, "public_key": public, "source": "state"}
+        private, public = _wg_read_interface_keypair(name)
+        return {"ok": True, "interface": name, "private_key": private, "public_key": public, "source": "file" if private else "none"}
+    except (HelperError, OSError, wgmod.WireGuardError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def apply_wireguard() -> dict:
+    cfg = config()
+    state = _load_wireguard_state(cfg)
+    interfaces = state["interfaces"]
+    peers = state["peers"]
+    configured_names = {item["name"] for item in interfaces}
+    existing_confs = sorted(WG_DIR.glob("wg*.conf")) if WG_DIR.is_dir() else []
+    existing_fast = sorted(WG_DIR.glob(".scutarius-wg*.conf")) if WG_DIR.is_dir() else []
+    snapshot_paths: list[Path] = []
+    for item in interfaces:
+        name = item["name"]
+        snapshot_paths += [WG_DIR / f"{name}.conf", WG_DIR / f".scutarius-{name}.conf"]
+    snapshot_paths += existing_confs + existing_fast
+    for pattern in ("wg*.key", "wg-*.pub", "wg-server.pub"):
+        parent = STATE if pattern.startswith("wg-") else WG_DIR
+        if parent.is_dir():
+            snapshot_paths += sorted(parent.glob(pattern))
+    snap = _snapshot_paths(sorted(set(snapshot_paths)))
+
+    def rollback() -> None:
+        _restore_paths(snap)
+
+    active: list[dict] = []
+    try:
+        for item in interfaces:
+            name = item["name"]
+            conf_path = WG_DIR / f"{name}.conf"
+            fast_path = WG_DIR / f".scutarius-{name}.conf"
+            unit = f"wg-quick@{name}"
+            if not item.get("enabled"):
+                run(["systemctl", "disable", "--now", unit], timeout=40)
+                conf_path.unlink(missing_ok=True)
+                fast_path.unlink(missing_ok=True)
+                continue
+            private, _public = _wg_interface_keypair(name, item)
+            rendered = wgmod.render_interface_conf(item, peers, private)
+            write_file(conf_path, rendered["conf"], 0o600)
+            write_file(fast_path, rendered["fast"], 0o600)
+            try:
+                shutil.chown(conf_path, "root", "root")
+                shutil.chown(fast_path, "root", "root")
+            except (OSError, LookupError):
+                pass
+            enable_proc = run(["systemctl", "enable", unit], timeout=30)
+            if enable_proc.returncode != 0:
+                raise HelperError(f"{unit} nicht aktivierbar: " + (enable_proc.stderr.strip() or enable_proc.stdout.strip())[:300])
+            if run(["wg", "show", name], timeout=10).returncode == 0:
+                apply_proc = run(["wg", "syncconf", name, str(fast_path)], timeout=30)
+            else:
+                run(["systemctl", "reset-failed", unit], timeout=10)
+                apply_proc = run(["systemctl", "restart", unit], timeout=60)
+                if apply_proc.returncode == 0 and not _wait_unit(unit, 15):
+                    apply_proc = subprocess.CompletedProcess(apply_proc.args, 1, "", f"{unit} nicht aktiv")
+            if apply_proc.returncode != 0:
+                raise HelperError(
+                    f"{name}: " + ((apply_proc.stderr or "") + (apply_proc.stdout or "")).strip()[-800:]
+                )
+            active.append({"name": name, "peers": rendered["peers"], "port": item["port"]})
+        for conf in existing_confs:
+            match = re.fullmatch(r"(wg[0-9]{1,3})\.conf", conf.name)
+            if not match or match.group(1) in configured_names:
+                continue
+            stale = match.group(1)
+            run(["systemctl", "disable", "--now", f"wg-quick@{stale}"], timeout=40)
+            for path in (
+                WG_DIR / f"{stale}.conf",
+                WG_DIR / f".scutarius-{stale}.conf",
+                WG_DIR / f"{stale}.key",
+                STATE / f"wg-{stale}.pub",
+            ):
+                path.unlink(missing_ok=True)
+    except (HelperError, OSError, wgmod.WireGuardError) as exc:
+        rollback()
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "interfaces": len(active),
+        "peers": len(peers),
+        "summary": wgmod.summary(state),
+        "active": active,
+    }
+
+
+def wg_show(interface: str = "wg0") -> str:
+    name = str(interface or "wg0").strip().lower()
+    if not wgmod.IFACE_RE.fullmatch(name):
+        raise HelperError("Ungueltiges WireGuard-Interface")
+    # NOTE: no "all" here - "wg show all dump" prefixes every line with the
+    # interface name, which would shift all fields in the GUI parser.
+    proc = run(["wg", "show", name, "dump"], timeout=15)
+    if proc.returncode != 0:
+        raise HelperError(proc.stderr.strip() or "wg show fehlgeschlagen")
+    return proc.stdout
+
+
+# --------------------------------------------------------------------------
+# ipsec
+# --------------------------------------------------------------------------
+def apply_psk() -> dict:
+    data = read_json(STATE / "ipsec.json", {})
+    psk = str(data.get("psk", ""))
+    if len(psk) < 8:
+        return {"ok": False, "error": "PSK muss mindestens 8 Zeichen haben"}
+    if any(ch in psk for ch in '"\\\n\r'):
+        return {"ok": False, "error": 'PSK darf keine ", \\ oder Zeilenumbrueche enthalten'}
+
+    text = (
+        "# generated by scutarius - IKEv1/IKEv2 pre-shared key\n"
+        "secrets {\n"
+        "    ike-fw01 {\n"
+        f'        secret = "{psk}"\n'
+        "    }\n"
+        "}\n"
+    )
+    SWANCTL_DIR.mkdir(parents=True, exist_ok=True)
+    write_file(SWANCTL_DIR / "10-psk.conf", text, 0o600)
+    proc = run(["swanctl", "--load-creds"], timeout=30)
+    if proc.returncode != 0:
+        return {"ok": False, "error": proc.stderr.strip() or proc.stdout.strip()}
+    return {"ok": True}
+
+
+def ipsec_reload() -> dict:
+    proc = run(["swanctl", "--load-all"], timeout=30)
+    if proc.returncode != 0:
+        return {"ok": False, "error": proc.stderr.strip() or proc.stdout.strip()}
+    return {"ok": True}
+
+
+def ipsec_status() -> str:
+    parts = []
+    for title, args in (
+        ("Verbindungen", ["swanctl", "--list-conns"]),
+        ("SAs", ["swanctl", "--list-sas"]),
+    ):
+        proc = run(args, timeout=20)
+        parts.append(f"### {title}\n{proc.stdout.strip() or '(keine)'}")
+        if proc.returncode != 0 and proc.stderr.strip():
+            parts.append(proc.stderr.strip())
+    return "\n\n".join(parts)
+
+
+# --------------------------------------------------------------------------
+# openconnect (ocserv) + groups + LDAP/AD
+# --------------------------------------------------------------------------
+def _chown_ocserv(path: Path, mode: int) -> None:
+    try:
+        shutil.chown(path, "root", "ocserv")
+    except (OSError, LookupError) as exc:
+        raise HelperError("Benutzer/Gruppe 'ocserv' fehlt - ist das Paket ocserv installiert?") from exc
+    os.chmod(path, mode)
+
+
+def _write_root_file(path: Path, text: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_file(path, text, mode)
+    try:
+        shutil.chown(path, "root", "root")
+    except (OSError, LookupError):
+        pass
+    os.chmod(path, mode)
+
+
+def _ensure_ocserv_cert(cfg: dict) -> None:
+    OCSERV_SSL_DIR.mkdir(parents=True, exist_ok=True)
+    _chown_ocserv(OCSERV_SSL_DIR, 0o750)
+    if (
+        OCSERV_CERT.exists()
+        and OCSERV_KEY.exists()
+        and OCSERV_CERT.stat().st_size > 0
+        and OCSERV_KEY.stat().st_size > 0
+    ):
+        _chown_ocserv(OCSERV_KEY, 0o640)
+        _chown_ocserv(OCSERV_CERT, 0o640)
+        return
+
+    lan_ip = "192.168.56.10"
+    try:
+        lan_ip = str(ipaddress.ip_address(str(cfg.get("lan_ip") or lan_ip)))
+    except ValueError:
+        pass
+    cert_tmp = OCSERV_SSL_DIR / ".server.crt.tmp"
+    key_tmp = OCSERV_SSL_DIR / ".server.key.tmp"
+    for path in (cert_tmp, key_tmp):
+        path.unlink(missing_ok=True)
+    proc = run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:3072",
+            "-sha256",
+            "-days",
+            "825",
+            "-nodes",
+            "-keyout",
+            str(key_tmp),
+            "-out",
+            str(cert_tmp),
+            "-subj",
+            "/CN=fw01",
+            "-addext",
+            f"subjectAltName=DNS:fw01,IP:{lan_ip}",
+        ],
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        for path in (cert_tmp, key_tmp):
+            path.unlink(missing_ok=True)
+        raise HelperError(
+            "OpenConnect-Zertifikat: " + (proc.stderr.strip() or proc.stdout.strip())
+        )
+    _chown_ocserv(key_tmp, 0o640)
+    _chown_ocserv(cert_tmp, 0o640)
+    os.replace(key_tmp, OCSERV_KEY)
+    os.replace(cert_tmp, OCSERV_CERT)
+
+
+def _ensure_ocserv_passwd() -> None:
+    OCSERV_PASSWD.parent.mkdir(parents=True, exist_ok=True)
+    if not OCSERV_PASSWD.exists():
+        write_file(OCSERV_PASSWD, "", 0o640)
+    _chown_ocserv(OCSERV_PASSWD, 0o640)
+
+
+def _load_groups_state(settings: dict) -> dict:
+    raw = read_json(GROUPS_FILE, None)
+    if raw is None:
+        return ocmod.default_groups_state(settings["network"], settings.get("full_tunnel", True))
+    try:
+        return ocmod.normalize_groups_state(raw)
+    except ocmod.OpenConnectError as exc:
+        raise HelperError(f"OpenConnect-Gruppen-Zustand ungueltig: {exc}") from exc
+
+
+def _load_ldap_state(groups_state: dict) -> dict:
+    raw = read_json(LDAP_FILE, None)
+    if raw is None:
+        raw = ocmod.default_ldap_settings()
+    try:
+        return ocmod.normalize_ldap_settings(raw, groups_state)
+    except ocmod.OpenConnectError as exc:
+        raise HelperError(f"LDAP-Zustand ungueltig: {exc}") from exc
+
+
+def _load_radius_state(groups_state: dict) -> dict:
+    raw = read_json(RADIUS_FILE, None)
+    if raw is None:
+        raw = ocmod.default_radius_settings()
+    try:
+        return ocmod.normalize_radius_settings(raw, groups_state)
+    except ocmod.OpenConnectError as exc:
+        raise HelperError(f"RADIUS-Zustand ungueltig: {exc}") from exc
+
+
+def _load_totp_state() -> dict:
+    raw = read_json(TOTP_FILE, None)
+    if raw is None:
+        raw = ocmod.default_totp_state()
+    try:
+        return ocmod.normalize_totp_state(raw)
+    except ocmod.OpenConnectError as exc:
+        raise HelperError(f"TOTP-Zustand ungueltig: {exc}") from exc
+
+
+def _load_ntp_state() -> dict:
+    raw = read_json(NTP_FILE, None)
+    if raw is None:
+        return systemconf.default_ntp()
+    try:
+        return systemconf.normalize_ntp(raw)
+    except systemconf.SystemConfigError as exc:
+        raise HelperError(f"NTP-Zustand ungueltig: {exc}") from exc
+
+
+def _ocserv_cert_info() -> dict | None:
+    if not OCSERV_CERT.exists():
+        return None
+    proc = run(
+        [
+            "openssl",
+            "x509",
+            "-in",
+            str(OCSERV_CERT),
+            "-noout",
+            "-subject",
+            "-enddate",
+            "-fingerprint",
+            "-sha256",
+        ],
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        return None
+    info = {"subject": "", "not_after": "", "fingerprint_sha256": ""}
+    for line in proc.stdout.splitlines():
+        low = line.lower()
+        if low.startswith("subject="):
+            info["subject"] = line.split("=", 1)[1].strip()
+        elif low.startswith("notafter="):
+            info["not_after"] = line.split("=", 1)[1].strip()
+        elif "fingerprint" in low and "=" in line:
+            info["fingerprint_sha256"] = line.split("=", 1)[1].strip()
+    return info
+
+
+def _ocserv_passwd_entries() -> list[dict]:
+    if not OCSERV_PASSWD.exists():
+        return []
+    try:
+        text = OCSERV_PASSWD.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise HelperError(f"{OCSERV_PASSWD} nicht lesbar: {exc}") from exc
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        name = parts[0].strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        entries.append(
+            {"username": name, "group_field": parts[1].strip(), "hash": parts[2]}
+        )
+    return entries
+
+
+def _write_ocserv_passwd_entries(entries: list[dict]) -> None:
+    text = "".join(
+        f"{entry['username']}:{entry['group_field'] or '*'}:{entry['hash']}\n"
+        for entry in entries
+    )
+    write_file(OCSERV_PASSWD, text, 0o640)
+    _chown_ocserv(OCSERV_PASSWD, 0o640)
+
+
+def _ocserv_users_public(groups_state: dict) -> list[dict]:
+    mapping: dict[str, dict] = {}
+    for group in groups_state["groups"]:
+        unix = ocmod.group_unix_name(group["id"])
+        mapping[unix] = {"id": group["id"], "label": group["label"]}
+    default_unix = ocmod.group_unix_name("default")
+    users: list[dict] = []
+    for entry in _ocserv_passwd_entries():
+        field = (entry["group_field"] or "").strip()
+        if field in ("", "*"):
+            unix = default_unix
+        else:
+            unix = field.split(",")[0].strip()
+        info = mapping.get(unix)
+        users.append(
+            {
+                "username": entry["username"],
+                "group": info["id"] if info else "",
+                "group_label": info["label"] if info else "?",
+                "unix_group": unix if info else "",
+            }
+        )
+    return users
+
+
+def _system_usernames() -> set[str]:
+    names: set[str] = set()
+    try:
+        for line in Path("/etc/passwd").read_text(encoding="utf-8", errors="replace").splitlines():
+            name = line.split(":", 1)[0].strip()
+            if name:
+                names.add(name)
+    except OSError:
+        pass
+    return names
+
+
+def _reserved_networks(cfg: dict) -> list[tuple[str, ipaddress.IPv4Network]]:
+    reserved: list[tuple[str, str]] = []
+    wg_list = cfg.get("wg_interfaces")
+    wg_nets = [item.get("network") for item in wg_list if isinstance(item, dict)] if isinstance(wg_list, list) else []
+    if not wg_nets and cfg.get("wg_net"):
+        wg_nets = [cfg["wg_net"]]
+    for wg_net in wg_nets:
+        if wg_net:
+            reserved.append(("WireGuard", str(wg_net)))
+    if cfg.get("ipsec_pool"):
+        reserved.append(("IPsec", str(cfg["ipsec_pool"])))
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict) and raw.get("adopted"):
+        for item in raw.get("interfaces") or []:
+            if not isinstance(item, dict) or item.get("zone") == "wan":
+                continue
+            label = str(item.get("name") or "Interface")
+            for addr in item.get("addresses") or []:
+                try:
+                    net = ipaddress.ip_interface(str(addr)).network
+                except ValueError:
+                    continue
+                if net.version == 4:
+                    reserved.append((label, str(net)))
+    else:
+        reserved.append(
+            (str(cfg.get("lan_if", "lan0")), str(cfg.get("lan_net", "192.168.56.0/24")))
+        )
+    result: list[tuple[str, ipaddress.IPv4Network]] = []
+    for label, text in reserved:
+        try:
+            net = ipaddress.ip_network(text, strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            result.append((label, net))
+    return result
+
+
+def _validate_ocserv_pool(pool: ipaddress.IPv4Network, cfg: dict) -> None:
+    for label, net in _reserved_networks(cfg):
+        if pool.overlaps(net):
+            raise HelperError(f"OpenConnect-Netz {pool} ueberlappt mit {label} ({net})")
+
+
+def _validate_group_networks(groups_state: dict, cfg: dict) -> None:
+    reserved = _reserved_networks(cfg)
+    for group in groups_state["groups"]:
+        pool = ipaddress.ip_network(group["network"], strict=False)
+        for label, net in reserved:
+            if pool.overlaps(net):
+                raise HelperError(
+                    f"IP-Pool der Gruppe {group['id']} ({pool}) ueberlappt mit {label} ({net})"
+                )
+
+
+def _internal_v4_networks(cfg: dict) -> list[str]:
+    routes: list[str] = []
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict) and raw.get("adopted"):
+        for item in raw.get("interfaces") or []:
+            if not isinstance(item, dict) or item.get("zone") == "wan":
+                continue
+            for addr in item.get("addresses") or []:
+                try:
+                    iface = ipaddress.ip_interface(str(addr))
+                except ValueError:
+                    continue
+                if iface.version != 4:
+                    continue
+                cidr = str(iface.network)
+                if cidr not in routes:
+                    routes.append(cidr)
+    if not routes:
+        try:
+            lan_net = ipaddress.ip_network(str(cfg.get("lan_net", "192.168.56.0/24")), strict=False)
+        except ValueError:
+            lan_net = None
+        if lan_net is not None and lan_net.version == 4:
+            routes.append(str(lan_net))
+    return routes
+
+
+def _ocserv_routes(settings: dict, cfg: dict) -> list[str]:
+    if settings.get("full_tunnel", True):
+        return ["default"]
+    pool = ipaddress.ip_network(settings["network"], strict=False)
+    internal = _internal_v4_networks(cfg)
+    routes = [cidr for cidr in internal if not ipaddress.ip_network(cidr).overlaps(pool)]
+    return routes or internal
+
+
+def _group_routes(group: dict, cfg: dict) -> list[str]:
+    if group.get("full_tunnel", True):
+        return ["default"]
+    if group.get("routes"):
+        return list(group["routes"])
+    pool = ipaddress.ip_network(group["network"], strict=False)
+    internal = _internal_v4_networks(cfg)
+    routes = [cidr for cidr in internal if not ipaddress.ip_network(cidr).overlaps(pool)]
+    return routes or internal
+
+
+@contextmanager
+def _extrausers_lock():
+    fd = os.open(str(EXTRAUSERS_LOCK), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _build_extrausers(
+    groups_state: dict,
+    ldap_state: dict,
+    radius_state: dict | None,
+    entries: list[dict],
+) -> tuple[str, str]:
+    unix_gid: dict[str, int] = {}
+    group_lines: list[str] = []
+    for idx, group in enumerate(groups_state["groups"]):
+        unix = ocmod.group_unix_name(group["id"])
+        gid = 40000 + idx
+        unix_gid[unix] = gid
+        group_lines.append(f"{unix}:x:{gid}:")
+    default_unix = ocmod.group_unix_name("default")
+    sysnames = _system_usernames()
+    users: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for entry in entries:
+        name = entry["username"]
+        if name in sysnames:
+            raise HelperError(f"Benutzername {name} kollidiert mit einem Systembenutzer")
+        field = (entry.get("group_field") or "").strip()
+        if field in ("", "*"):
+            field = default_unix
+        if field not in unix_gid:
+            raise HelperError(f"Lokaler Benutzer {name} verweist auf unbekannte Gruppe {field!r}")
+        if name not in seen:
+            seen.add(name)
+            users.append((name, unix_gid[field]))
+    for source_name, mapping in (
+        ("LDAP", ldap_state.get("user_groups") or {}),
+        ("RADIUS", (radius_state or {}).get("user_groups") or {}),
+    ):
+        for name, group_id in sorted(
+            mapping.items(), key=lambda kv: kv[0].casefold()
+        ):
+            if name in sysnames:
+                raise HelperError(f"{source_name}-Benutzer {name} kollidiert mit einem Systembenutzer")
+            unix = ocmod.group_unix_name(group_id)
+            gid = unix_gid.get(unix)
+            if gid is None:
+                continue
+            if name not in seen:
+                seen.add(name)
+                users.append((name, gid))
+    passwd_lines = [
+        f"{name}:x:{50000 + idx}:{gid}:scutarius-vpn:/nonexistent:/usr/sbin/nologin"
+        for idx, (name, gid) in enumerate(users)
+    ]
+    return (
+        "\n".join(group_lines) + "\n",
+        ("\n".join(passwd_lines) + "\n") if passwd_lines else "",
+    )
+
+
+def _write_extrausers_text(group_text: str, passwd_text: str) -> None:
+    try:
+        EXTRAUSERS_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.chown(EXTRAUSERS_DIR, "root", "root")
+        except (OSError, LookupError):
+            pass
+        os.chmod(EXTRAUSERS_DIR, 0o755)
+    except OSError as exc:
+        raise HelperError(f"extrausers-Verzeichnis: {exc}") from exc
+    with _extrausers_lock():
+        _write_root_file(EXTRAUSERS_GROUP, group_text, 0o644)
+        _write_root_file(EXTRAUSERS_PASSWD, passwd_text, 0o644)
+
+
+def _sync_extrausers_now() -> None:
+    settings = _load_ocserv_state()
+    groups_state = _load_groups_state(settings)
+    ldap_state = _load_ldap_state(groups_state)
+    radius_state = _load_radius_state(groups_state)
+    entries = _ocserv_passwd_entries()
+    group_text, passwd_text = _build_extrausers(
+        groups_state, ldap_state, radius_state, entries
+    )
+    _write_extrausers_text(group_text, passwd_text)
+
+
+def _write_config_per_group(groups_state: dict, cfg: dict) -> None:
+    OCSERV_GROUPS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.chown(OCSERV_GROUPS_DIR, "root", "root")
+    except (OSError, LookupError):
+        pass
+    os.chmod(OCSERV_GROUPS_DIR, 0o755)
+    desired: set[str] = set()
+    for group in groups_state["groups"]:
+        unix = ocmod.group_unix_name(group["id"])
+        desired.add(unix)
+        text = ocmod.render_group_config(group, _group_routes(group, cfg))
+        _write_root_file(OCSERV_GROUPS_DIR / unix, text, 0o640)
+    for path in OCSERV_GROUPS_DIR.iterdir():
+        if path.is_file() and path.name.startswith("vpn-") and path.name not in desired:
+            path.unlink(missing_ok=True)
+
+
+def _snapshot_ocserv_files():
+    files = [OCSERV_CONF, OCSERV_AUTH_JSON, PAM_OCSERV, EXTRAUSERS_PASSWD, EXTRAUSERS_GROUP, OCSERV_PASSWD]
+    file_snap: dict[Path, tuple[bytes, int, int, int] | None] = {}
+    for path in files:
+        if path.exists():
+            st = path.stat()
+            file_snap[path] = (path.read_bytes(), st.st_mode & 0o777, st.st_uid, st.st_gid)
+        else:
+            file_snap[path] = None
+    dir_snap: dict[Path, tuple[bytes, int, int, int]] = {}
+    if OCSERV_GROUPS_DIR.exists():
+        for path in OCSERV_GROUPS_DIR.iterdir():
+            if path.is_file():
+                st = path.stat()
+                dir_snap[path] = (path.read_bytes(), st.st_mode & 0o777, st.st_uid, st.st_gid)
+    return file_snap, dir_snap
+
+
+def _restore_ocserv_snapshot(file_snap, dir_snap) -> None:
+    def restore(path: Path, data: tuple[bytes, int, int, int]) -> None:
+        raw, mode, uid, gid = data
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".restore.tmp")
+        tmp.write_bytes(raw)
+        os.chmod(tmp, mode)
+        try:
+            shutil.chown(tmp, uid, gid)
+        except (OSError, LookupError):
+            pass
+        os.replace(tmp, path)
+
+    for path, data in file_snap.items():
+        if data is None:
+            path.unlink(missing_ok=True)
+        else:
+            restore(path, data)
+    if OCSERV_GROUPS_DIR.exists():
+        for path in list(OCSERV_GROUPS_DIR.iterdir()):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+    for path, data in dir_snap.items():
+        restore(path, data)
+
+
+def _ensure_service_dropin(path: Path, text: str, unit: str) -> bool:
+    """Disable systemd start-rate limiting for services restarted on each GUI
+    change (rapid edits would otherwise hit StartLimitBurst)."""
+    try:
+        if path.exists() and path.read_text(encoding="utf-8") == text:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_file(path, text, 0o644)
+    run(["systemctl", "daemon-reload"], timeout=30)
+    run(["systemctl", "reset-failed", unit], timeout=15)
+    return True
+
+
+def _ensure_ocserv_dropin() -> bool:
+    return _ensure_service_dropin(OCSERV_DROPIN, OCSERV_DROPIN_TEXT, "ocserv")
+
+
+def _wait_ocserv(timeout: int = 15) -> bool:
+    for _ in range(max(1, timeout * 2)):
+        if service_state("ocserv") != "active":
+            return False
+        proc = run(["occtl", "-s", OCSERV_OCCTL_SOCKET, "show", "status"], timeout=5)
+        if proc.returncode == 0:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def ocserv_apply() -> dict:
+    cfg = config()
+    raw = read_json(OPENCONNECT_FILE, None)
+    settings = ocmod.default_settings() if raw is None else raw
+    try:
+        settings = ocmod.normalize_settings(settings)
+        pool = ipaddress.ip_network(settings["network"], strict=False)
+        _validate_ocserv_pool(pool, cfg)
+        groups_state = _load_groups_state(settings)
+        _validate_group_networks(groups_state, cfg)
+        ldap_state = _load_ldap_state(groups_state)
+        radius_state = _load_radius_state(groups_state)
+        totp_state = _load_totp_state()
+        if ldap_state.get("enabled") and ldap_state.get("ca_cert"):
+            ca_path = Path(ldap_state["ca_cert"])
+            if not ca_path.is_file() or not os.access(ca_path, os.R_OK):
+                raise HelperError(f"CA-Zertifikat {ca_path} nicht gefunden oder nicht lesbar")
+        if settings.get("enabled"):
+            if not VPN_AUTH_SCRIPT.exists():
+                raise HelperError(f"{VPN_AUTH_SCRIPT} fehlt")
+            os.chmod(VPN_AUTH_SCRIPT, 0o755)
+        _ensure_ocserv_cert(cfg)
+        _ensure_ocserv_passwd()
+
+        valid_unix = {ocmod.group_unix_name(g["id"]) for g in groups_state["groups"]}
+        default_unix = ocmod.group_unix_name("default")
+        sysnames = _system_usernames()
+        entries = _ocserv_passwd_entries()
+        migrated = False
+        normalised_entries: list[dict] = []
+        for entry in entries:
+            name = entry["username"]
+            if name in sysnames:
+                raise HelperError(f"Benutzername {name} kollidiert mit einem Systembenutzer")
+            field = (entry.get("group_field") or "").strip()
+            if field in ("", "*"):
+                field = default_unix
+                migrated = True
+            elif field not in valid_unix:
+                raise HelperError(
+                    f"Lokaler Benutzer {name} verweist auf unbekannte Gruppe {field!r}"
+                )
+            item = dict(entry)
+            item["group_field"] = field
+            normalised_entries.append(item)
+        for name in ldap_state.get("user_groups") or {}:
+            if name in sysnames:
+                raise HelperError(f"LDAP-Benutzer {name} kollidiert mit einem Systembenutzer")
+        for name in radius_state.get("user_groups") or {}:
+            if name in sysnames:
+                raise HelperError(f"RADIUS-Benutzer {name} kollidiert mit einem Systembenutzer")
+        for entry in totp_state.get("entries") or []:
+            if entry["username"] in sysnames:
+                raise HelperError(
+                    f"TOTP-Benutzer {entry['username']} kollidiert mit einem Systembenutzer"
+                )
+
+        routes = _ocserv_routes(settings, cfg)
+        config_text = ocmod.render_config(settings, routes)
+        auth_text = ocmod.render_auth_config(
+            groups_state, ldap_state, radius_state, totp_state
+        )
+        pam_text = ocmod.pam_ocserv_config()
+        group_text, passwd_text = _build_extrausers(
+            groups_state, ldap_state, radius_state, normalised_entries
+        )
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    candidate = Path("/run/scutarius-ocserv.conf")
+    write_file(candidate, config_text, 0o600)
+    check = run(["ocserv", "-t", "-c", str(candidate)], timeout=30)
+    if check.returncode != 0:
+        lines = [line.strip() for line in (check.stderr or check.stdout).splitlines() if line.strip()]
+        return {
+            "ok": False,
+            "error": "ocserv -t: " + (" | ".join(lines[-3:]) or "Konfiguration ungueltig"),
+        }
+
+    was_active = service_state("ocserv") == "active"
+    file_snap, dir_snap = _snapshot_ocserv_files()
+
+    def restore_old() -> None:
+        _restore_ocserv_snapshot(file_snap, dir_snap)
+        if was_active:
+            _ensure_ocserv_dropin()
+            run(["systemctl", "reset-failed", "ocserv"], timeout=15)
+            run(["systemctl", "restart", "ocserv"], timeout=45)
+        else:
+            run(["systemctl", "stop", "ocserv"], timeout=30)
+
+    try:
+        if migrated:
+            _write_ocserv_passwd_entries(normalised_entries)
+        _write_root_file(OCSERV_CONF, config_text, 0o640)
+        _write_config_per_group(groups_state, cfg)
+        _write_root_file(OCSERV_AUTH_JSON, auth_text, 0o600)
+        _write_root_file(PAM_OCSERV, pam_text, 0o644)
+        _write_extrausers_text(group_text, passwd_text)
+    except Exception as exc:  # noqa: BLE001 - rollback on any write failure
+        restore_old()
+        return {"ok": False, "error": f"OpenConnect-Konfiguration nicht schreibbar: {exc}"}
+
+    _ensure_ocserv_dropin()
+    if settings["enabled"]:
+        run(["systemctl", "enable", "ocserv"], timeout=30)
+        run(["systemctl", "reset-failed", "ocserv"], timeout=15)
+        restart = run(["systemctl", "restart", "ocserv"], timeout=60)
+        if restart.returncode != 0 or not _wait_ocserv(15):
+            journal = run(
+                ["journalctl", "-u", "ocserv", "-n", "8", "--no-pager", "-o", "cat"],
+                timeout=15,
+            ).stdout.strip()
+            detail = restart.stderr.strip() or (journal.splitlines()[-1] if journal else "")
+            if not detail:
+                detail = f"Status {service_state('ocserv')}"
+            restore_old()
+            return {"ok": False, "error": f"ocserv startet nicht: {detail}"}
+    else:
+        run(["systemctl", "disable", "--now", "ocserv"], timeout=60)
+
+    fw = apply_firewall()
+    if not fw.get("ok"):
+        restore_old()
+        return {"ok": False, "error": "Firewall: " + str(fw.get("error"))}
+
+    return {
+        "ok": True,
+        "enabled": bool(settings["enabled"]),
+        "port": settings["port"],
+        "network": settings["network"],
+        "routes": routes,
+        "groups": len(groups_state["groups"]),
+        "ldap_enabled": bool(ldap_state.get("enabled")),
+        "radius_enabled": bool(radius_state.get("enabled")),
+        "totp_entries": len(totp_state.get("entries") or []),
+        "service": service_state("ocserv"),
+    }
+
+
+def ocserv_status() -> dict:
+    cfg = config()
+    errors: list[str] = []
+    raw = read_json(OPENCONNECT_FILE, None)
+    if raw is None:
+        settings = ocmod.default_settings()
+    else:
+        try:
+            settings = ocmod.normalize_settings(raw)
+        except ocmod.OpenConnectError as exc:
+            errors.append(str(exc))
+            settings = ocmod.default_settings()
+    try:
+        groups_state = _load_groups_state(settings)
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        errors.append(str(exc))
+        groups_state = ocmod.default_groups_state(settings["network"], settings.get("full_tunnel", True))
+    try:
+        ldap_state = _load_ldap_state(groups_state)
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        errors.append(str(exc))
+        ldap_state = ocmod.default_ldap_settings()
+    try:
+        radius_state = _load_radius_state(groups_state)
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        errors.append(str(exc))
+        radius_state = ocmod.default_radius_settings()
+    try:
+        totp_state = _load_totp_state()
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        errors.append(str(exc))
+        totp_state = ocmod.default_totp_state()
+    try:
+        routes = _ocserv_routes(settings, cfg)
+    except (ValueError, HelperError):
+        routes = []
+
+    state = service_state("ocserv")
+    enabled_state = run(["systemctl", "is-enabled", "ocserv"], timeout=10).stdout.strip() or "disabled"
+    version = ""
+    ver = run(["ocserv", "--version"], timeout=10)
+    if ver.returncode == 0:
+        lines = (ver.stdout or ver.stderr).strip().splitlines()
+        if lines:
+            version = lines[0]
+
+    users_public = _ocserv_users_public(groups_state) if OCSERV_PASSWD.exists() else []
+    unix_labels = {
+        ocmod.group_unix_name(g["id"]): g["label"] for g in groups_state["groups"]
+    }
+    sessions: list[dict] = []
+    session_error = ""
+    occtl_info = None
+    if state == "active":
+        proc = run(
+            ["occtl", "-s", OCSERV_OCCTL_SOCKET, "--json", "show", "users"],
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            session_error = (proc.stderr or proc.stdout).strip() or "occtl fehlgeschlagen"
+        else:
+            try:
+                data = json.loads(proc.stdout or "[]")
+                if isinstance(data, dict):
+                    data = data.get("users") or data.get("Users") or []
+                for entry in data if isinstance(data, list) else []:
+                    if not isinstance(entry, dict):
+                        continue
+                    raw_since = entry.get("raw_connected_at") or 0
+                    try:
+                        raw_since = int(raw_since)
+                    except (TypeError, ValueError):
+                        raw_since = 0
+                    group_raw = str(entry.get("Groupname", "") or "")
+                    sessions.append(
+                        {
+                            "id": entry.get("ID", ""),
+                            "user": entry.get("Username", ""),
+                            "group": group_raw,
+                            "group_label": unix_labels.get(group_raw, group_raw),
+                            "remote_ip": entry.get("Remote IP", ""),
+                            "vpn_ip": entry.get("IPv4", ""),
+                            "device": entry.get("Device", ""),
+                            "connected_at": entry.get("Connected at", ""),
+                            "connected_since": str(entry.get("_Connected at", "")).strip(),
+                            "raw_connected_at": raw_since,
+                            "state": entry.get("State", ""),
+                            "rx": entry.get("_RX") or entry.get("RX", ""),
+                            "tx": entry.get("_TX") or entry.get("TX", ""),
+                            "dtls": entry.get("DTLS cipher", ""),
+                            "tls": entry.get("TLS ciphersuite", ""),
+                            "user_agent": entry.get("User-Agent", ""),
+                        }
+                    )
+            except ValueError:
+                session_error = "occtl-Antwort nicht lesbar"
+        sp = run(
+            ["occtl", "-s", OCSERV_OCCTL_SOCKET, "--json", "show", "status"],
+            timeout=10,
+        )
+        if sp.returncode == 0:
+            try:
+                st = json.loads(sp.stdout or "{}")
+                if isinstance(st, dict):
+                    occtl_info = {
+                        "status": st.get("Status", ""),
+                        "uptime": st.get("uptime", 0),
+                        "active_sessions": st.get("Active sessions", 0),
+                        "total_sessions": st.get("Total sessions", 0),
+                    }
+            except ValueError:
+                pass
+
+    return {
+        "ok": True,
+        "settings": settings,
+        "service": {"state": state, "enabled": enabled_state, "version": version},
+        "users": users_public,
+        "sessions": sessions,
+        "session_error": session_error,
+        "occtl": occtl_info,
+        "routes": routes,
+        "certificate": _ocserv_cert_info(),
+        "config_file": str(OCSERV_CONF),
+        "passwd_file": str(OCSERV_PASSWD),
+        "groups_count": len(groups_state["groups"]),
+        "ldap_enabled": bool(ldap_state.get("enabled")),
+        "radius_enabled": bool(radius_state.get("enabled")),
+        "totp_entries": len(totp_state.get("entries") or []),
+        "errors": errors,
+    }
+
+
+def ocserv_radius_test() -> dict:
+    raw = read_json(OPENCONNECT_FILE, None)
+    settings = ocmod.default_settings() if raw is None else raw
+    try:
+        settings = ocmod.normalize_settings(settings)
+        groups_state = _load_groups_state(settings)
+        radius_state = _load_radius_state(groups_state)
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if not radius_state.get("enabled"):
+        return {"ok": False, "error": "RADIUS ist deaktiviert"}
+    if not radius_state.get("server") or not radius_state.get("secret"):
+        return {"ok": False, "error": "RADIUS-Server oder Secret fehlt"}
+    if not VPN_AUTH_SCRIPT.exists():
+        return {"ok": False, "error": f"{VPN_AUTH_SCRIPT} fehlt"}
+    proc = run(
+        ["/usr/bin/python3", str(VPN_AUTH_SCRIPT), "--test-radius"], timeout=60
+    )
+    output = (proc.stdout or "").strip() or (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        return {"ok": False, "error": output or "RADIUS-Test fehlgeschlagen"}
+    return {"ok": True, "message": output or "RADIUS erreichbar"}
+
+
+def ocserv_ldap_test() -> dict:
+    raw = read_json(OPENCONNECT_FILE, None)
+    settings = ocmod.default_settings() if raw is None else raw
+    try:
+        settings = ocmod.normalize_settings(settings)
+        groups_state = _load_groups_state(settings)
+        ldap_state = _load_ldap_state(groups_state)
+    except (ocmod.OpenConnectError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if not ldap_state.get("enabled"):
+        return {"ok": False, "error": "LDAP/AD ist deaktiviert"}
+    if not VPN_AUTH_SCRIPT.exists():
+        return {"ok": False, "error": f"{VPN_AUTH_SCRIPT} fehlt"}
+    proc = run(["/usr/bin/python3", str(VPN_AUTH_SCRIPT), "--test"], timeout=25)
+    output = (proc.stdout or "").strip() or (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        return {"ok": False, "error": output or "LDAP-Test fehlgeschlagen"}
+    return {"ok": True, "message": output or "Verbindung erfolgreich"}
+
+
+def ocserv_user_set(username: str, password: str, group_id: str = "default") -> dict:
+    try:
+        name = ocmod.normalize_username(username)
+        gid = ocmod.normalize_group_id(group_id)
+    except ocmod.OpenConnectError as exc:
+        return {"ok": False, "error": str(exc)}
+    settings = _load_ocserv_state()
+    groups_state = _load_groups_state(settings)
+    group_ids = {g["id"] for g in groups_state["groups"]}
+    if gid not in group_ids:
+        return {"ok": False, "error": f"Gruppe {gid} existiert nicht"}
+    if name in _system_usernames():
+        return {"ok": False, "error": f"Benutzername {name} ist ein Systembenutzer und nicht erlaubt"}
+    _ensure_ocserv_passwd()
+    entries = _ocserv_passwd_entries()
+    exists = any(entry["username"] == name for entry in entries)
+    unix_group = ocmod.group_unix_name(gid)
+
+    if not password:
+        if not exists:
+            return {"ok": False, "error": "Passwort muss mindestens 8 Zeichen haben"}
+        changed = False
+        for entry in entries:
+            if entry["username"] == name:
+                entry["group_field"] = unix_group
+                changed = True
+                break
+        if not changed:
+            return {"ok": False, "error": f"Benutzer {name} nicht gefunden"}
+        _write_ocserv_passwd_entries(entries)
+    else:
+        try:
+            secret = ocmod.validate_password(password)
+        except ocmod.OpenConnectError as exc:
+            return {"ok": False, "error": str(exc)}
+        proc = run(
+            ["ocpasswd", "-c", str(OCSERV_PASSWD), "-g", unix_group, name],
+            timeout=20,
+            input_text=f"{secret}\n{secret}\n",
+        )
+        if proc.returncode != 0:
+            return {
+                "ok": False,
+                "error": "ocpasswd fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()),
+            }
+        _chown_ocserv(OCSERV_PASSWD, 0o640)
+
+    try:
+        _sync_extrausers_now()
+    except HelperError:
+        pass
+    return {"ok": True, "user": name, "users": _ocserv_users_public(groups_state)}
+
+
+def ocserv_user_delete(username: str) -> dict:
+    try:
+        name = ocmod.normalize_username(username)
+    except ocmod.OpenConnectError as exc:
+        return {"ok": False, "error": str(exc)}
+    entries = _ocserv_passwd_entries()
+    if not any(entry["username"] == name for entry in entries):
+        return {"ok": False, "error": f"Benutzer {name} nicht gefunden"}
+    proc = run(["ocpasswd", "-c", str(OCSERV_PASSWD), "-d", name], timeout=20)
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "error": "ocpasswd fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()),
+        }
+    _chown_ocserv(OCSERV_PASSWD, 0o640)
+    try:
+        _sync_extrausers_now()
+    except HelperError:
+        pass
+    if service_state("ocserv") == "active":
+        run(["occtl", "-s", OCSERV_OCCTL_SOCKET, "disconnect", "user", name], timeout=10)
+    settings = _load_ocserv_state()
+    groups_state = _load_groups_state(settings)
+    return {"ok": True, "user": name, "users": _ocserv_users_public(groups_state)}
+
+
+# --------------------------------------------------------------------------
+# suricata
+# --------------------------------------------------------------------------
+def suricata_alerts(limit: int = 100) -> list[dict]:
+    limit = max(1, min(limit, 500))
+    if not SURICATA_EVE.exists():
+        return []
+    with open(SURICATA_EVE, "rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        handle.seek(max(0, size - 4_000_000))
+        raw = handle.read().decode("utf-8", "replace")
+    events: list[dict] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("event_type") != "alert":
+            continue
+        alert = event.get("alert", {})
+        events.append(
+            {
+                "time": event.get("timestamp", ""),
+                "signature": alert.get("signature", ""),
+                "severity": alert.get("severity", 3),
+                "action": alert.get("action", ""),
+                "category": alert.get("category", ""),
+                "in_iface": event.get("in_iface", ""),
+                "src": f"{event.get('src_ip', '')}:{event.get('src_port', '')}",
+                "dst": f"{event.get('dest_ip', '')}:{event.get('dest_port', '')}",
+                "proto": event.get("proto", ""),
+            }
+        )
+    return events[-limit:][::-1]
+
+
+def suricata_update() -> dict:
+    proc = run(["suricata-update"], timeout=600)
+    if proc.returncode != 0:
+        return {"ok": False, "error": (proc.stderr or proc.stdout).strip()[-2000:]}
+    try:
+        if SURICATA_RULES.exists():
+            os.chmod(SURICATA_RULES, 0o640)
+    except OSError:
+        pass
+    reload_proc = run(["suricatasc", "-c", "reload-rules"], timeout=120)
+    if reload_proc.returncode != 0:
+        run(["systemctl", "reload", "suricata"], timeout=60)
+    return {"ok": True, "output": proc.stdout.strip()[-2000:]}
+
+
+def suricata_base_search(query: str, limit: str = "50") -> dict:
+    try:
+        count = max(1, min(int(limit), 200))
+    except (TypeError, ValueError):
+        count = 50
+    return {"ok": True, "results": surmod.search_base_rules(query, count)}
+
+
+def suricata_base_lookup() -> dict:
+    try:
+        state = _load_suricata_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    rules = surmod.lookup_base_rules(
+        [int(entry["sid"]) for entry in state.get("disabled_sids") or []]
+    )
+    return {"ok": True, "rules": {str(sid): rule for sid, rule in rules.items()}}
+
+
+def _snapshot_suricata_files() -> dict[Path, tuple[bytes, int, int, int] | None]:
+    files = [
+        SURICATA_YAML,
+        SURICATA_CUSTOM_RULES,
+        SURICATA_DISABLE_CONF,
+        SURICATA_OVERRIDE,
+    ]
+    snap: dict[Path, tuple[bytes, int, int, int] | None] = {}
+    for path in files:
+        if path.exists():
+            st = path.stat()
+            snap[path] = (path.read_bytes(), st.st_mode & 0o777, st.st_uid, st.st_gid)
+        else:
+            snap[path] = None
+    return snap
+
+
+def _restore_suricata_snapshot(snap: dict) -> None:
+    for path, data in snap.items():
+        if data is None:
+            path.unlink(missing_ok=True)
+            continue
+        raw, mode, uid, gid = data
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".restore.tmp")
+        tmp.write_bytes(raw)
+        os.chmod(tmp, mode)
+        try:
+            shutil.chown(tmp, uid, gid)
+        except (OSError, LookupError):
+            pass
+        os.replace(tmp, path)
+
+
+def _wait_suricata_ready(timeout: int = 50) -> bool:
+    """Wait until Suricata (new MainPID) logged 'Engine started.'."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        active = service_state("suricata") == "active"
+        proc = run(
+            ["systemctl", "show", "-p", "MainPID", "--value", "suricata"], timeout=10
+        )
+        pid = proc.stdout.strip()
+        if active and pid and pid != "0":
+            marker = f"[{pid} - Suricata-Main]"
+            try:
+                text = Path("/var/log/suricata/suricata.log").read_text(
+                    encoding="utf-8", errors="replace"
+                )[-400000:]
+            except OSError:
+                text = ""
+            pos = text.rfind(marker)
+            if pos >= 0 and "Engine started." in text[pos:]:
+                return True
+        elif not active and pid in ("", "0"):
+            return False
+        time.sleep(0.5)
+    return False
+
+
+def _restart_suricata_ready() -> tuple[bool, str]:
+    run(["systemctl", "reset-failed", "suricata"], timeout=15)
+    proc = run(["systemctl", "restart", "suricata"], timeout=30)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[-1200:]
+        return False, detail or "systemctl restart suricata fehlgeschlagen"
+    if not _wait_suricata_ready(50):
+        journal = run(
+            ["journalctl", "-u", "suricata", "-n", "15", "--no-pager", "-o", "cat"],
+            timeout=15,
+        ).stdout.strip()
+        log_tail = ""
+        try:
+            log_tail = "\n".join(
+                Path("/var/log/suricata/suricata.log")
+                .read_text(encoding="utf-8", errors="replace")
+                .splitlines()[-8:]
+            )
+        except OSError:
+            pass
+        return False, "Suricata nicht bereit: " + ((log_tail or journal).strip()[-1500:])
+    return True, ""
+
+
+def _atomic_copy_file(src: Path, dst: Path, mode: int = 0o644) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(dst.parent), prefix=f".{dst.name}.", suffix=".tmp"
+    )
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp_name)
+        os.chmod(tmp_name, mode)
+        try:
+            shutil.chown(tmp_name, 0, 0)
+        except (OSError, LookupError):
+            pass
+        os.replace(tmp_name, dst)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _generate_suricata_base(
+    candidate_dir: Path, disable_text: str, new_disabled: set[int]
+) -> tuple[Path | None, Path | None, str]:
+    try:
+        cand_conf = candidate_dir / "disable.conf"
+        write_file(cand_conf, disable_text, 0o600)
+        out_dir = candidate_dir / "out"
+        out_dir.mkdir(mode=0o700)
+        proc = run(
+            [
+                "suricata-update",
+                "--offline",
+                "--disable-conf",
+                str(cand_conf),
+                "--no-test",
+                "--no-reload",
+                "-o",
+                str(out_dir),
+            ],
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            lines = [
+                line.strip()
+                for line in (proc.stderr or proc.stdout).splitlines()
+                if line.strip()
+            ]
+            return None, None, "suricata-update (offline): " + " | ".join(lines[-5:])[:1500]
+        cand_rules = out_dir / "suricata.rules"
+        if not cand_rules.exists() or cand_rules.stat().st_size < 1_000_000:
+            return None, None, "suricata-update erzeugte keine gueltige Regeldatei"
+        active_sids = surmod.active_rule_sids(cand_rules.read_bytes())
+        still_active = sorted(active_sids & new_disabled)
+        if still_active:
+            return (
+                None,
+                None,
+                "SID(s) konnten nicht deaktiviert werden: "
+                + ", ".join(str(sid) for sid in still_active),
+            )
+        cand_classification = out_dir / "classification.config"
+        return (
+            cand_rules,
+            cand_classification if cand_classification.exists() else None,
+            "",
+        )
+    except OSError as exc:
+        return None, None, f"Basissatz-Neuerzeugung fehlgeschlagen: {exc}"
+
+
+def suricata_apply() -> dict:
+    if not shutil.which("suricata"):
+        return {"ok": False, "error": "Suricata ist nicht installiert"}
+    try:
+        state = _load_suricata_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not SURICATA_YAML.exists():
+        return {"ok": False, "error": f"{SURICATA_YAML} fehlt"}
+    try:
+        old_override = (
+            SURICATA_OVERRIDE.read_text(encoding="utf-8")
+            if SURICATA_OVERRIDE.exists()
+            else ""
+        )
+    except OSError as exc:
+        return {"ok": False, "error": f"Suricata-Override nicht lesbar: {exc}"}
+    old_mode = "ids" if "--af-packet" in old_override else "ips"
+
+    base_bytes = b""
+    try:
+        if SURICATA_RULES.exists():
+            base_bytes = SURICATA_RULES.read_bytes()
+    except OSError as exc:
+        return {"ok": False, "error": f"Suricata-Basissatz nicht lesbar: {exc}"}
+    collisions = surmod.base_sid_collisions(
+        base_bytes, [rule["sid"] for rule in state["rules"]]
+    )
+    if collisions:
+        return {
+            "ok": False,
+            "error": "SID(s) bereits im Basissatz belegt: "
+            + ", ".join(str(sid) for sid in collisions),
+        }
+
+    custom_text = surmod.render_custom_rules(state)
+    disable_text = surmod.render_disable_conf(state)
+    try:
+        yaml_old = SURICATA_YAML.read_text(encoding="utf-8")
+        yaml_new = surmod.ensure_custom_rule_file(yaml_old)
+        override_new = surmod.render_systemd_override(
+            state["mode"], state["ids_interface"]
+        )
+    except (OSError, surmod.SuricataError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    SURICATA_CANDIDATE_RULES.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        write_file(SURICATA_CANDIDATE_RULES, custom_text, 0o644)
+        check = run(
+            [
+                surmod.SURICATA_BIN,
+                "-T",
+                "-c",
+                str(SURICATA_YAML),
+                "-S",
+                str(SURICATA_CANDIDATE_RULES),
+            ],
+            timeout=30,
+        )
+        if check.returncode != 0:
+            lines = [
+                line.strip()
+                for line in (check.stderr or check.stdout).splitlines()
+                if line.strip()
+            ]
+            errors = [
+                line for line in lines if line.startswith(("E:", "W:")) or "Error" in line
+            ]
+            return {
+                "ok": False,
+                "error": "Suricata-Regelpruefung: "
+                + " | ".join((errors or lines)[-4:])[:1500],
+            }
+    finally:
+        SURICATA_CANDIDATE_RULES.unlink(missing_ok=True)
+
+    try:
+        disable_old = (
+            SURICATA_DISABLE_CONF.read_text(encoding="utf-8")
+            if SURICATA_DISABLE_CONF.exists()
+            else ""
+        )
+    except OSError as exc:
+        return {"ok": False, "error": f"disable.conf nicht lesbar: {exc}"}
+    old_disabled = surmod.parse_disable_sids(disable_old)
+    new_disabled = {int(entry["sid"]) for entry in state["disabled_sids"]}
+    active_in_base = surmod.active_rule_sids(base_bytes) if new_disabled and base_bytes else set()
+    need_base_regen = old_disabled != new_disabled or bool(active_in_base & new_disabled)
+
+    candidate_dir: Path | None = None
+    cand_rules: Path | None = None
+    cand_classification: Path | None = None
+    if need_base_regen:
+        try:
+            candidate_dir = Path(
+                tempfile.mkdtemp(prefix="scutarius-suricata-", dir="/run")
+            )
+            os.chmod(candidate_dir, 0o700)
+        except OSError as exc:
+            return {"ok": False, "error": f"Kandidatenverzeichnis nicht anlegbar: {exc}"}
+        cand_rules, cand_classification, error = _generate_suricata_base(
+            candidate_dir, disable_text, new_disabled
+        )
+        if error:
+            shutil.rmtree(candidate_dir, ignore_errors=True)
+            return {"ok": False, "error": error}
+
+    snap = _snapshot_suricata_files()
+    backup_dir = BACKUP_ROOT / f"suricata-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for path, data in snap.items():
+            if data is not None:
+                (backup_dir / path.name).write_bytes(data[0])
+    except OSError as exc:
+        if candidate_dir is not None:
+            shutil.rmtree(candidate_dir, ignore_errors=True)
+        return {"ok": False, "error": f"Suricata-Backup fehlgeschlagen: {exc}"}
+
+    prev_rules_temp = BACKUP_ROOT / ".suricata-rules-prev"
+    prev_class_temp = BACKUP_ROOT / ".suricata-classification-prev"
+    base_replaced = False
+
+    def rollback(detail: str) -> dict:
+        _restore_suricata_snapshot(snap)
+        if base_replaced:
+            try:
+                if prev_rules_temp.exists():
+                    _atomic_copy_file(prev_rules_temp, SURICATA_RULES, 0o644)
+                if prev_class_temp.exists():
+                    _atomic_copy_file(
+                        prev_class_temp,
+                        SURICATA_RULES.parent / "classification.config",
+                        0o644,
+                    )
+            except OSError as exc:
+                _log_net(f"SURICATA base rollback failed: {exc}")
+        for temp in (prev_rules_temp, prev_class_temp):
+            temp.unlink(missing_ok=True)
+        if candidate_dir is not None:
+            shutil.rmtree(candidate_dir, ignore_errors=True)
+        run(["systemctl", "daemon-reload"], timeout=30)
+        try:
+            if old_mode == "ips":
+                _restart_suricata_ready()
+                apply_firewall(suricata_mode="ips")
+            else:
+                apply_firewall(suricata_mode="ids")
+                _restart_suricata_ready()
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"SURICATA rollback failed: {exc}")
+        _log_net(f"SURICATA apply failed: {detail}")
+        return {"ok": False, "error": detail}
+
+    try:
+        if need_base_regen and cand_rules is not None:
+            BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
+            classification_live = SURICATA_RULES.parent / "classification.config"
+            if SURICATA_RULES.exists():
+                shutil.copy2(SURICATA_RULES, prev_rules_temp)
+            if classification_live.exists():
+                shutil.copy2(classification_live, prev_class_temp)
+            _atomic_copy_file(cand_rules, SURICATA_RULES, 0o644)
+            if cand_classification is not None:
+                _atomic_copy_file(cand_classification, classification_live, 0o644)
+            base_replaced = True
+        write_file(SURICATA_DISABLE_CONF, disable_text, 0o644)
+        if yaml_new != yaml_old:
+            write_file(SURICATA_YAML, yaml_new, 0o644)
+        write_file(SURICATA_CUSTOM_RULES, custom_text, 0o644)
+        write_file(SURICATA_OVERRIDE, override_new, 0o644)
+        run(["systemctl", "daemon-reload"], timeout=30)
+        run(["systemctl", "enable", "suricata"], timeout=30)
+        if state["mode"] == "ips":
+            # Listener must be on NFQUEUE 0 before nftables queues packets.
+            ready, detail = _restart_suricata_ready()
+            if not ready:
+                raise HelperError(detail)
+            fw = apply_firewall(suricata_mode="ips")
+            if not fw.get("ok"):
+                raise HelperError("Firewall: " + str(fw.get("error")))
+        else:
+            # Remove NFQUEUE chain first, then capture via AF_PACKET.
+            fw = apply_firewall(suricata_mode="ids")
+            if not fw.get("ok"):
+                raise HelperError("Firewall: " + str(fw.get("error")))
+            ready, detail = _restart_suricata_ready()
+            if not ready:
+                raise HelperError(detail)
+        for temp in (prev_rules_temp, prev_class_temp):
+            temp.unlink(missing_ok=True)
+        return {
+            "ok": True,
+            "mode": state["mode"],
+            "ids_interface": state["ids_interface"],
+            "custom_rules": len(state["rules"]),
+            "enabled_rules": sum(
+                1 for rule in state["rules"] if rule.get("enabled", True)
+            ),
+            "disabled_sids": len(state["disabled_sids"]),
+            "base_rules_regenerated": need_base_regen,
+            "service": service_state("suricata"),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return rollback(str(exc))
+    finally:
+        if candidate_dir is not None:
+            shutil.rmtree(candidate_dir, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------
+# interfaces / zones / netplan apply + rollback
+# --------------------------------------------------------------------------
+def _chown_scutarius(path: Path) -> None:
+    try:
+        shutil.chown(path, "scutarius", "scutarius")
+    except (OSError, LookupError):
+        pass
+
+
+def _log_net(message: str) -> None:
+    try:
+        log_dir = Path("/var/log/scutarius")
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with open(log_dir / "net.log", "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+    except OSError:
+        pass
+
+
+def _write_network_state(state: dict) -> None:
+    write_file(INTERFACES_FILE, json.dumps(state, indent=2, ensure_ascii=False) + "\n", 0o600)
+    _chown_scutarius(INTERFACES_FILE)
+
+
+def _write_applied(state: dict) -> None:
+    write_file(APPLIED_FILE, json.dumps(state, indent=2, ensure_ascii=False) + "\n", 0o600)
+
+
+def _read_pending() -> dict | None:
+    data = read_json(PENDING_FILE, None)
+    if not isinstance(data, dict):
+        return None
+    data["expired"] = int(data.get("expires", 0)) < int(time.time())
+    return data
+
+
+def _write_pending(data: dict) -> None:
+    write_file(PENDING_FILE, json.dumps(data, indent=2, ensure_ascii=False) + "\n", 0o640)
+    _chown_scutarius(PENDING_FILE)
+
+
+def _clear_pending() -> None:
+    if PENDING_FILE.exists():
+        PENDING_FILE.unlink()
+
+
+def _cancel_timer(pending: dict) -> None:
+    unit = pending.get("unit") or ""
+    if not unit:
+        return
+    for suffix in (".timer", ".service"):
+        run(["systemctl", "stop", unit + suffix], timeout=20)
+        run(["systemctl", "reset-failed", unit + suffix], timeout=10)
+
+
+def _restart_scutarius_detached(suffix: str, delay: int = 3) -> bool:
+    # Use a transient service with "sleep" instead of systemd-run --on-active:
+    # systemd timers default to AccuracySec=1min, so a 3s timer can fire up to
+    # a minute late. The service below starts immediately and survives the
+    # scutarius restart (it runs outside the scutarius cgroup).
+    proc = run(
+        [
+            "systemd-run",
+            "--unit", f"scutarius-restart-{suffix}",
+            "--collect",
+            "/bin/bash", "-c", f"sleep {int(delay)}; /bin/systemctl restart scutarius",
+        ],
+        timeout=20,
+    )
+    if proc.returncode != 0:
+        _log_net(f"WARN restart scutarius konnte nicht geplant werden: {proc.stderr.strip()}")
+        return False
+    return True
+
+
+def _netplan_other_files() -> list[Path]:
+    return [p for p in NETPLAN_DIR.glob("*.yaml") if p.name != "60-scutarius.yaml"]
+
+
+_IFNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,14}$")
+
+
+def _raw_virtual_names(data: object) -> set[str]:
+    names: set[str] = set()
+    if not isinstance(data, dict):
+        return names
+    for item in data.get("interfaces") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") not in ("vlan", "bridge", "bond", "vxlan"):
+            continue
+        name = str(item.get("name") or "").strip().lower()
+        if _IFNAME_RE.fullmatch(name) and name != "lo":
+            names.add(name)
+    return names
+
+
+def _delete_stale_links(names: set[str]) -> None:
+    for name in sorted(names):
+        if not _IFNAME_RE.fullmatch(name) or name == "lo":
+            continue
+        if Path(f"/sys/class/net/{name}").exists():
+            proc = run(["ip", "link", "del", "dev", name], timeout=15)
+            if proc.returncode != 0:
+                _log_net(
+                    f"WARN konnte verwaistes Interface {name} nicht loeschen: "
+                    f"{proc.stderr.strip() or proc.stdout.strip()}"
+                )
+
+
+def _validate_keepalived_text(text: str) -> None:
+    if not shutil.which("keepalived"):
+        raise HelperError("keepalived ist nicht installiert")
+    test_path = Path(f"/run/scutarius-keepalived-test-{secrets.token_hex(4)}.conf")
+    try:
+        write_file(test_path, text, 0o600)
+        proc = run(["keepalived", "-t", "-f", str(test_path)], timeout=30)
+        if proc.returncode != 0:
+            message = proc.stderr.strip() or proc.stdout.strip()
+            raise HelperError("keepalived -t: " + message[:1500])
+    finally:
+        test_path.unlink(missing_ok=True)
+
+
+def _validate_l2_script_syntax(text: str) -> None:
+    test_path = Path(f"/run/scutarius-l2-test-{secrets.token_hex(4)}.sh")
+    try:
+        write_file(test_path, text, 0o700)
+        proc = run(["bash", "-n", str(test_path)], timeout=20)
+        if proc.returncode != 0:
+            raise HelperError(
+                "L2-Skript Syntaxfehler: " + (proc.stderr.strip() or proc.stdout.strip())[:1000]
+            )
+    finally:
+        test_path.unlink(missing_ok=True)
+
+
+def _check_rstp_requirements(state: dict) -> None:
+    needs_rstp = any(
+        item.get("kind") == "bridge" and item.get("stp_mode") == "rstp"
+        for item in (state.get("interfaces") or [])
+    )
+    if not needs_rstp:
+        return
+    if not shutil.which("mstpd") or not shutil.which("mstpctl"):
+        raise HelperError("RSTP benoetigt das Paket mstpd (mstpd/mstpctl fehlen)")
+    if not (Path("/usr/sbin/bridge-stp").exists() or shutil.which("bridge-stp")):
+        raise HelperError("RSTP benoetigt den bridge-stp-Helfer aus dem Paket mstpd")
+
+
+def _backup_network() -> Path:
+    BACKUP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    backup = BACKUP_ROOT / f"net-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+    (backup / "netplan").mkdir(parents=True, mode=0o700)
+    for path in sorted(NETPLAN_DIR.glob("*")):
+        if path.is_file():
+            shutil.copy2(path, backup / "netplan" / path.name)
+    for name in ("config.json", "interfaces.applied.json"):
+        path = STATE / name
+        if path.exists():
+            shutil.copy2(path, backup / name)
+    if NFT_CONF.exists():
+        shutil.copy2(NFT_CONF, backup / "nftables.conf")
+    if DNSMASQ_CONF.exists():
+        shutil.copy2(DNSMASQ_CONF, backup / "dnsmasq.conf")
+    if RADVD_CONF.exists():
+        shutil.copy2(RADVD_CONF, backup / "radvd.conf")
+    if KEA_CONF.exists():
+        shutil.copy2(KEA_CONF, backup / "kea-dhcp6.conf")
+    for src, fname in (
+        (KEEPALIVED_CONF, "keepalived.conf"),
+        (MSTP_CONF, "bridge-stp.conf"),
+        (L2_SCRIPT, "scutarius-l2-apply"),
+        (L2_UNIT, "scutarius-l2.service"),
+    ):
+        if src.exists():
+            shutil.copy2(src, backup / fname)
+    for unit, fname in (
+        ("dnsmasq", "dnsmasq.enabled"),
+        ("keepalived", "keepalived.enabled"),
+        ("radvd", "radvd.enabled"),
+        ("kea-dhcp6-server", "kea.enabled"),
+        (L2_UNIT_NAME, "l2.enabled"),
+    ):
+        enabled = run(["systemctl", "is-enabled", unit], timeout=15).stdout.strip() or "disabled"
+        (backup / fname).write_text(enabled + "\n", encoding="utf-8")
+    return backup
+
+
+def _restore_files(backup: Path) -> None:
+    for path in NETPLAN_DIR.glob("*.yaml"):
+        path.unlink(missing_ok=True)
+    for path in (backup / "netplan").glob("*"):
+        if path.is_file():
+            shutil.copy2(path, NETPLAN_DIR / path.name)
+
+    applied_src = backup / "interfaces.applied.json"
+    if applied_src.exists():
+        shutil.copy2(applied_src, APPLIED_FILE)
+        os.chmod(APPLIED_FILE, 0o600)
+        shutil.copy2(applied_src, INTERFACES_FILE)
+        os.chmod(INTERFACES_FILE, 0o600)
+        _chown_scutarius(INTERFACES_FILE)
+    else:
+        for path in (APPLIED_FILE, INTERFACES_FILE):
+            path.unlink(missing_ok=True)
+
+    config_src = backup / "config.json"
+    if config_src.exists():
+        shutil.copy2(config_src, CONFIG_FILE)
+        os.chmod(CONFIG_FILE, 0o600)
+        _chown_scutarius(CONFIG_FILE)
+
+    nft_src = backup / "nftables.conf"
+    if nft_src.exists():
+        shutil.copy2(nft_src, NFT_CONF)
+
+    dns_src = backup / "dnsmasq.conf"
+    if dns_src.exists():
+        DNSMASQ_CONF.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(dns_src, DNSMASQ_CONF)
+    else:
+        DNSMASQ_CONF.unlink(missing_ok=True)
+
+    for dest, fname, mode in (
+        (RADVD_CONF, "radvd.conf", 0o644),
+        (KEA_CONF, "kea-dhcp6.conf", 0o644),
+    ):
+        src = backup / fname
+        if src.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            os.chmod(dest, mode)
+        else:
+            dest.unlink(missing_ok=True)
+
+    for dest, fname, mode in (
+        (KEEPALIVED_CONF, "keepalived.conf", 0o600),
+        (MSTP_CONF, "bridge-stp.conf", 0o644),
+        (L2_SCRIPT, "scutarius-l2-apply", 0o755),
+        (L2_UNIT, "scutarius-l2.service", 0o644),
+    ):
+        src = backup / fname
+        if src.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            os.chmod(dest, mode)
+        else:
+            dest.unlink(missing_ok=True)
+
+
+def _restore_network(backup: Path) -> None:
+    _log_net(f"ROLLBACK start backup={backup}")
+    current_virtuals = _raw_virtual_names(read_json(INTERFACES_FILE, None))
+    _restore_files(backup)
+    restored_virtuals = _raw_virtual_names(read_json(INTERFACES_FILE, None))
+    _delete_stale_links(current_virtuals - restored_virtuals)
+    run(["systemctl", "daemon-reload"], timeout=30)
+
+    generate = run(["netplan", "generate"], timeout=60)
+    if generate.returncode != 0:
+        _log_net(f"ROLLBACK netplan generate: {generate.stderr.strip()}")
+    apply = run(["netplan", "apply"], timeout=90)
+    if apply.returncode != 0:
+        _log_net(f"ROLLBACK netplan apply: {apply.stderr.strip() or apply.stdout.strip()}")
+
+    enabled_file = backup / "l2.enabled"
+    l2_enabled = enabled_file.read_text(encoding="utf-8").strip() if enabled_file.exists() else "disabled"
+    if L2_SCRIPT.exists() and L2_UNIT.exists():
+        l2 = run(["systemctl", "restart", L2_UNIT_NAME], timeout=200)
+        if l2.returncode != 0:
+            journal = run(
+                ["journalctl", "-u", L2_UNIT_NAME, "-n", "25", "--no-pager"],
+                timeout=15,
+            ).stdout
+            _log_net("ROLLBACK l2: " + (journal.strip()[-1000:] or l2.stderr.strip()))
+    if L2_UNIT.exists() and l2_enabled.startswith("enabled"):
+        run(["systemctl", "enable", L2_UNIT_NAME], timeout=30)
+    else:
+        run(["systemctl", "disable", L2_UNIT_NAME], timeout=30)
+
+    state = None
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict) and raw.get("adopted"):
+        try:
+            inv = ifaces.inventory()
+        except Exception:  # noqa: BLE001
+            inv = None
+        try:
+            state = ifaces.normalize_state(raw, inv)
+        except ifaces.InterfaceError as exc:
+            _log_net(f"ROLLBACK state invalid: {exc}")
+    try:
+        result = apply_firewall(state)
+        if not result.get("ok", True):
+            _log_net(f"ROLLBACK firewall: {result.get('error')}")
+    except HelperError as exc:
+        _log_net(f"ROLLBACK firewall exception: {exc}")
+
+    ka_enabled_file = backup / "keepalived.enabled"
+    ka_enabled = (
+        ka_enabled_file.read_text(encoding="utf-8").strip()
+        if ka_enabled_file.exists()
+        else "disabled"
+    )
+    if KEEPALIVED_CONF.exists() and ka_enabled.startswith("enabled"):
+        run(["systemctl", "enable", "keepalived"], timeout=30)
+        run(["systemctl", "restart", "keepalived"], timeout=60)
+    else:
+        run(["systemctl", "disable", "--now", "keepalived"], timeout=60)
+
+    enabled_file = backup / "dnsmasq.enabled"
+    enabled = enabled_file.read_text(encoding="utf-8").strip() if enabled_file.exists() else "disabled"
+    if (backup / "dnsmasq.conf").exists() and enabled.startswith("enabled"):
+        run(["systemctl", "enable", "dnsmasq"], timeout=30)
+        run(["systemctl", "restart", "dnsmasq"], timeout=60)
+    else:
+        run(["systemctl", "disable", "--now", "dnsmasq"], timeout=60)
+
+    for unit, fname, conf in (
+        ("radvd", "radvd.enabled", RADVD_CONF),
+        ("kea-dhcp6-server", "kea.enabled", KEA_CONF),
+    ):
+        flag = backup / fname
+        unit_enabled = flag.read_text(encoding="utf-8").strip() if flag.exists() else "disabled"
+        if conf.exists() and unit_enabled.startswith("enabled"):
+            run(["systemctl", "enable", unit], timeout=30)
+            run(["systemctl", "restart", unit], timeout=60)
+        else:
+            run(["systemctl", "disable", "--now", unit], timeout=60)
+
+    _restart_scutarius_detached(f"restore-{secrets.token_hex(3)}", 1)
+    _log_net("ROLLBACK done")
+
+
+def _dnsmasq_test(text: str) -> None:
+    write_file(DNSMASQ_TEST, text, 0o600)
+    proc = run(["dnsmasq", "--test", "-C", str(DNSMASQ_TEST)], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError(
+            "dnsmasq --test: " + (proc.stderr.strip() or proc.stdout.strip())
+        )
+
+
+def _radvd_test(text: str) -> None:
+    candidate = Path("/run/scutarius-radvd-test.conf")
+    write_file(candidate, text, 0o600)
+    proc = run(["radvd", "-c", "-C", str(candidate)], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError(
+            "radvd configtest: " + (proc.stderr.strip() or proc.stdout.strip())[-800:]
+        )
+
+
+def _kea_test(text: str) -> None:
+    candidate = Path("/etc/kea/.scutarius-dhcp6-test.json")
+    write_file(candidate, text, 0o640)
+    try:
+        shutil.chown(candidate, "_kea", "_kea")
+    except (OSError, LookupError):
+        pass
+    try:
+        proc = run(["runuser", "-u", "_kea", "--", "kea-dhcp6", "-t", str(candidate)], timeout=30)
+    finally:
+        candidate.unlink(missing_ok=True)
+    if proc.returncode != 0:
+        raise HelperError(
+            "kea-dhcp6 -t: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-1200:]
+        )
+
+
+def _wait_unit(unit: str, timeout: int = 20) -> bool:
+    for _ in range(timeout):
+        if service_state(unit) == "active":
+            return True
+        time.sleep(1)
+    return False
+
+
+def _render_firewall_for(
+    state: dict,
+    suricata_mode: str | None = None,
+    monitoring_state: dict | None = None,
+) -> str:
+    cfg = config()
+    filter_rules, chains, nat_rules = _firewall_state()
+    ocserv_state = _load_ocserv_state()
+    groups_state = _load_groups_state(ocserv_state)
+    ntp_state = _load_ntp_state()
+    address_lists = _load_address_lists()
+    if monitoring_state is None:
+        monitoring_state = _load_monitoring_state()
+    mode = suricata_mode
+    if mode is None:
+        mode = _load_suricata_state().get("mode", "ips")
+    return rules.render_firewall(
+        cfg,
+        [],
+        [],
+        state,
+        filter_rules,
+        chains,
+        nat_rules,
+        ocserv=ocserv_state,
+        vpn_groups=groups_state["groups"],
+        ntp=ntp_state,
+        address_lists=address_lists,
+        suricata_ips=(mode == "ips"),
+        monitoring=monitoring_state,
+    )
+
+
+def _apply_network(state: dict, adopt: bool) -> dict:
+    if _read_pending() is not None:
+        return {"ok": False, "error": "Es laeuft noch eine Bestaetigung. Bitte zuerst bestaetigen oder rollback."}
+
+    inv = ifaces.inventory()
+    try:
+        state = ifaces.normalize_state(state, inv)
+    except ifaces.InterfaceError as exc:
+        return {"ok": False, "error": str(exc)}
+    state["adopted"] = True
+    management = state.get("management") or {}
+    if not management.get("ip"):
+        return {"ok": False, "error": "Keine Management-IP ermittelbar"}
+
+    other = _netplan_other_files()
+    if not adopt and other:
+        return {
+            "ok": False,
+            "error": "Weitere Netplan-Dateien vorhanden. Bitte zuerst die Netzwerkuebernahme ausfuehren.",
+        }
+
+    try:
+        netplan_text = ifaces.render_netplan(state)
+        dns_text, dns_active = ifaces.render_dnsmasq(state)
+        radvd_text, radvd_count = ifaces.render_radvd(state)
+        kea_text, kea_count = ifaces.render_kea_dhcp6(state)
+        firewall_text = _render_firewall_for(state)
+        keepalived_text = ifaces.render_keepalived(state)
+        stp_conf_text = ifaces.render_bridge_stp_conf(state)
+        l2_text = ifaces.render_l2_script(state)
+        _dnsmasq_test(dns_text)
+        if radvd_count:
+            _radvd_test(radvd_text)
+        if kea_count:
+            _kea_test(kea_text)
+        _validate_l2_script_syntax(l2_text)
+        if state.get("vrrp"):
+            _validate_keepalived_text(keepalived_text)
+        _check_rstp_requirements(state)
+    except (ifaces.InterfaceError, rules.RuleError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    old_applied_raw = read_json(APPLIED_FILE, None)
+    old_virtuals = _raw_virtual_names(old_applied_raw)
+    new_virtuals = _raw_virtual_names(state)
+    backup = _backup_network()
+    unit = ""
+    pending = None
+    try:
+        if adopt:
+            # First write the desired state so the GUI can show the pending state.
+            _write_network_state(state)
+            for path in other:
+                path.unlink()
+
+        write_file(NETPLAN_DIR / "60-scutarius.yaml", netplan_text, 0o600)
+        generate = run(["netplan", "generate"], timeout=60)
+        if generate.returncode != 0:
+            raise HelperError("netplan generate: " + (generate.stderr.strip() or generate.stdout.strip()))
+
+        timeout = int(os.environ.get("SCUTARIUS_NET_TIMEOUT", "120"))
+        timeout = max(30, min(timeout, 600))
+        token = secrets.token_hex(16)
+        unit = f"scutarius-netrollback-{token[:8]}"
+        expires = int(time.time()) + timeout
+        # Same trick for the rollback deadline: an immediate transient service
+        # that sleeps for the timeout and then performs the rollback. Confirm
+        # stops the service and kills the sleep before it fires.
+        timer = run(
+            [
+                "systemd-run",
+                "--unit", unit,
+                "--collect",
+                "/bin/bash", "-c", f"sleep {int(timeout)}; {NETROLLBACK} {token}",
+            ],
+            timeout=30,
+        )
+        if timer.returncode != 0:
+            raise HelperError("Rollback-Timer: " + (timer.stderr.strip() or timer.stdout.strip()))
+
+        pending = {
+            "token": token,
+            "unit": unit,
+            "backup": str(backup),
+            "expires": expires,
+            "timeout": timeout,
+            "adopt": adopt,
+            "created": int(time.time()),
+            "management": management,
+        }
+        _write_pending(pending)
+        _log_net(f"APPLY start adopt={adopt} token={token[:8]} backup={backup}")
+
+        # Phase 2 persistence: bridge-stp helper config, keepalived config,
+        # L2 runtime script and boot unit. bridge-stp.conf must exist before
+        # netplan apply so the kernel helper sees the RSTP bridge list.
+        KEEPALIVED_DIR.mkdir(parents=True, exist_ok=True)
+        write_file(KEEPALIVED_CONF, keepalived_text, 0o600)
+        write_file(MSTP_CONF, stp_conf_text, 0o644)
+        L2_SCRIPT.parent.mkdir(parents=True, exist_ok=True)
+        write_file(L2_SCRIPT, l2_text, 0o755)
+        L2_UNIT.parent.mkdir(parents=True, exist_ok=True)
+        write_file(L2_UNIT, L2_UNIT_TEXT, 0o644)
+        run(["systemctl", "daemon-reload"], timeout=30)
+        enable_l2 = run(["systemctl", "enable", L2_UNIT_NAME], timeout=30)
+        if enable_l2.returncode != 0:
+            raise HelperError(
+                "scutarius-l2.service enable: "
+                + (enable_l2.stderr.strip() or enable_l2.stdout.strip())
+            )
+
+        applied = run(["netplan", "apply"], timeout=90)
+        if applied.returncode != 0:
+            raise HelperError("netplan apply: " + (applied.stderr.strip() or applied.stdout.strip()))
+        # netplan/networkd removes obsolete .netdev files but does not delete
+        # already-created virtual devices (observed with VXLAN). Clean up
+        # removed scutarius-managed VLAN/bridge/bond/VXLAN devices explicitly.
+        _delete_stale_links(old_virtuals - new_virtuals)
+
+        l2_proc = run(["systemctl", "restart", L2_UNIT_NAME], timeout=200)
+        if l2_proc.returncode != 0:
+            journal = run(
+                ["journalctl", "-u", L2_UNIT_NAME, "-n", "30", "--no-pager"],
+                timeout=15,
+            ).stdout
+            detail = run(
+                ["systemctl", "status", L2_UNIT_NAME, "--no-pager", "-l"],
+                timeout=15,
+            ).stdout
+            message = (journal.strip() or detail.strip() or l2_proc.stderr.strip())
+            raise HelperError("L2-Konfiguration: " + message[-1800:])
+
+        fw = _apply_firewall_text(firewall_text)
+        if not fw.get("ok"):
+            raise HelperError("Firewall: " + str(fw.get("error")))
+
+        if state.get("vrrp"):
+            run(["systemctl", "enable", "keepalived"], timeout=30)
+            ka_restart = run(["systemctl", "restart", "keepalived"], timeout=60)
+            if ka_restart.returncode != 0:
+                raise HelperError(
+                    "keepalived restart: "
+                    + (ka_restart.stderr.strip() or ka_restart.stdout.strip())
+                )
+            if not _wait_unit("keepalived", 20):
+                detail = run(
+                    ["systemctl", "status", "keepalived", "--no-pager", "-l"],
+                    timeout=15,
+                ).stdout
+                raise HelperError("keepalived startet nicht: " + detail[-1200:])
+        else:
+            run(["systemctl", "disable", "--now", "keepalived"], timeout=60)
+
+        write_file(DNSMASQ_CONF, dns_text, 0o644)
+        if dns_active:
+            run(["systemctl", "enable", "dnsmasq"], timeout=30)
+            run(["systemctl", "restart", "dnsmasq"], timeout=60)
+            if not _wait_unit("dnsmasq", 20):
+                raise HelperError("dnsmasq startet nicht")
+        else:
+            run(["systemctl", "disable", "--now", "dnsmasq"], timeout=60)
+
+        if radvd_count:
+            write_file(RADVD_CONF, radvd_text, 0o644)
+            run(["systemctl", "enable", "radvd"], timeout=30)
+            run(["systemctl", "restart", "radvd"], timeout=60)
+            if not _wait_unit("radvd", 20):
+                detail = run(["journalctl", "-u", "radvd", "-n", "30", "--no-pager"], timeout=15).stdout
+                raise HelperError("radvd startet nicht: " + detail.strip()[-1200:])
+        else:
+            run(["systemctl", "disable", "--now", "radvd"], timeout=60)
+            RADVD_CONF.unlink(missing_ok=True)
+        if kea_count:
+            KEA_CONF.parent.mkdir(parents=True, exist_ok=True)
+            write_file(KEA_CONF, kea_text, 0o644)
+            run(["systemctl", "enable", "kea-dhcp6-server"], timeout=30)
+            run(["systemctl", "restart", "kea-dhcp6-server"], timeout=60)
+            if not _wait_unit("kea-dhcp6-server", 20):
+                detail = run(["journalctl", "-u", "kea-dhcp6-server", "-n", "30", "--no-pager"], timeout=15).stdout
+                raise HelperError("kea-dhcp6 startet nicht: " + detail.strip()[-1200:])
+        else:
+            run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
+            KEA_CONF.unlink(missing_ok=True)
+
+        if radvd_count:
+            write_file(RADVD_CONF, radvd_text, 0o644)
+            run(["systemctl", "enable", "radvd"], timeout=30)
+            run(["systemctl", "restart", "radvd"], timeout=60)
+            if not _wait_unit("radvd", 20):
+                detail = run(["journalctl", "-u", "radvd", "-n", "30", "--no-pager"], timeout=15).stdout
+                raise HelperError("radvd startet nicht: " + detail.strip()[-1200:])
+        else:
+            run(["systemctl", "disable", "--now", "radvd"], timeout=60)
+            RADVD_CONF.unlink(missing_ok=True)
+        if kea_count:
+            KEA_CONF.parent.mkdir(parents=True, exist_ok=True)
+            write_file(KEA_CONF, kea_text, 0o644)
+            run(["systemctl", "enable", "kea-dhcp6-server"], timeout=30)
+            run(["systemctl", "restart", "kea-dhcp6-server"], timeout=60)
+            if not _wait_unit("kea-dhcp6-server", 20):
+                detail = run(["journalctl", "-u", "kea-dhcp6-server", "-n", "30", "--no-pager"], timeout=15).stdout
+                raise HelperError("kea-dhcp6 startet nicht: " + detail.strip()[-1200:])
+        else:
+            run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
+            KEA_CONF.unlink(missing_ok=True)
+
+        ip_check = run(["ip", "-o", "-4", "addr", "show"], timeout=15)
+        if management["ip"] not in ip_check.stdout:
+            raise HelperError(f"Management-IP {management['ip']} ist nicht aktiv")
+
+        cfg = read_json(CONFIG_FILE, {})
+        old_ip = str(cfg.get("management_ip", ""))
+        cfg["management_ip"] = management["ip"]
+        cfg["management_interface"] = management["interface"]
+        cfg["gui_port"] = int(cfg.get("gui_port", 8443))
+        write_file(CONFIG_FILE, json.dumps(cfg, indent=2) + "\n", 0o600)
+        _chown_scutarius(CONFIG_FILE)
+
+        _write_network_state(state)
+        _write_applied(state)
+
+        if management["ip"] != old_ip:
+            if not _restart_scutarius_detached(token[:8], 3):
+                raise HelperError("WebGUI konnte nicht neu gestartet werden")
+            _log_net(f"GUI restart scheduled for {management['ip']}")
+
+        _log_net(f"APPLY pending token={token[:8]} expires={expires}")
+        return {"ok": True, "pending": pending, "management": management, "adopt": adopt}
+    except Exception as exc:  # noqa: BLE001 - rollback on any failure
+        if unit:
+            _cancel_timer({"unit": unit})
+        _clear_pending()
+        _log_net(f"APPLY FAILED: {exc}")
+        try:
+            _restore_network(backup)
+        except Exception as restore_exc:  # noqa: BLE001
+            _log_net(f"ROLLBACK FAILED: {restore_exc}")
+        return {"ok": False, "error": str(exc)}
+
+
+def interfaces_status() -> dict:
+    inv = ifaces.inventory()
+    raw = read_json(INTERFACES_FILE, None)
+    adopted = bool(isinstance(raw, dict) and raw.get("adopted"))
+    errors: list[str] = []
+    state = None
+    proposal = None
+
+    if adopted:
+        try:
+            state = ifaces.normalize_state(raw, inv)
+        except ifaces.InterfaceError as exc:
+            errors.append(str(exc))
+            try:
+                state = ifaces.normalize_state(raw, inv, strict=False)
+            except ifaces.InterfaceError as exc2:
+                errors.append(str(exc2))
+                state = raw
+    else:
+        try:
+            proposal = ifaces.state_from_netplan(inv)
+            state = proposal
+        except (ifaces.InterfaceError, rules.RuleError) as exc:
+            errors.append(str(exc))
+            state = ifaces.default_state()
+
+    pending = _read_pending()
+    unused = []
+    try:
+        unused = ifaces.unused_physical(state or ifaces.default_state(), inv)
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        keepalived_active = service_state("keepalived") == "active"
+    except Exception:  # noqa: BLE001
+        keepalived_active = False
+    result = {
+        "adopted": adopted,
+        "state": state,
+        "zones": (state or {}).get("zones", ifaces.default_zones()),
+        "interfaces": (state or {}).get("interfaces", []),
+        "vrrp": (state or {}).get("vrrp", []),
+        "dhcp_static": (state or {}).get("dhcp_static", []),
+        "dns_static": (state or {}).get("dns_static", []),
+        "keepalived_active": keepalived_active,
+        "management": (state or {}).get("management"),
+        "inventory": inv,
+        "unused_physical": unused,
+        "pending": pending,
+        "errors": errors,
+        "dns": (state or {}).get("dns", {"upstream": ifaces.DEFAULT_UPSTREAM}),
+    }
+    if not adopted:
+        result["proposal"] = proposal
+        if proposal:
+            try:
+                result["proposal_netplan"] = ifaces.render_netplan(proposal)
+                result["proposal_dnsmasq"], _ = ifaces.render_dnsmasq(proposal)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc))
+        else:
+            result["proposal_netplan"] = ""
+            result["proposal_dnsmasq"] = ""
+    return result
+
+
+def interfaces_plan() -> dict:
+    raw = read_json(INTERFACES_FILE, None)
+    if not isinstance(raw, dict) or not raw.get("adopted"):
+        return {"ok": False, "error": "Netzwerk wurde noch nicht uebernommen"}
+    inv = ifaces.inventory()
+    try:
+        state = ifaces.normalize_state(raw, inv)
+        netplan_text = ifaces.render_netplan(state)
+        dns_text, dns_active = ifaces.render_dnsmasq(state)
+        radvd_text, radvd_count = ifaces.render_radvd(state)
+        kea_text, kea_count = ifaces.render_kea_dhcp6(state)
+        firewall_text = _render_firewall_for(state)
+        keepalived_text = ifaces.render_keepalived(state)
+        stp_conf_text = ifaces.render_bridge_stp_conf(state)
+        l2_text = ifaces.render_l2_script(state)
+        _dnsmasq_test(dns_text)
+        if radvd_count:
+            _radvd_test(radvd_text)
+        if kea_count:
+            _kea_test(kea_text)
+        _validate_l2_script_syntax(l2_text)
+        if state.get("vrrp"):
+            _validate_keepalived_text(keepalived_text)
+        _check_rstp_requirements(state)
+    except (ifaces.InterfaceError, rules.RuleError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "netplan": netplan_text,
+        "dnsmasq": dns_text,
+        "radvd": radvd_text,
+        "kea_dhcp6": kea_text,
+        "firewall": firewall_text,
+        "keepalived": keepalived_text,
+        "bridge_stp": stp_conf_text,
+        "l2_script": l2_text,
+        "dns_active": dns_active,
+        "management": state.get("management"),
+        "pending": _read_pending(),
+    }
+
+
+def interfaces_adopt() -> dict:
+    if _read_pending() is not None:
+        return {"ok": False, "error": "Es laeuft noch eine Bestaetigung"}
+    inv = ifaces.inventory()
+    try:
+        proposal = ifaces.state_from_netplan(inv)
+    except (ifaces.InterfaceError, rules.RuleError) as exc:
+        return {"ok": False, "error": str(exc)}
+    proposal["adopted"] = True
+    return _apply_network(proposal, adopt=True)
+
+
+def interfaces_l2_regenerate() -> dict:
+    """Regenerate only the L2 runtime script/unit from persisted state."""
+    raw = read_json(INTERFACES_FILE, None)
+    if not isinstance(raw, dict) or not raw.get("adopted"):
+        return {"ok": False, "error": "Netzwerk wurde noch nicht uebernommen"}
+    try:
+        inv = ifaces.inventory()
+        state = ifaces.normalize_state(raw, inv)
+        l2_text = ifaces.render_l2_script(state)
+        _validate_l2_script_syntax(l2_text)
+    except (ifaces.InterfaceError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
+        write_file(L2_SCRIPT, l2_text, 0o755)
+        L2_UNIT.parent.mkdir(parents=True, exist_ok=True)
+        write_file(L2_UNIT, L2_UNIT_TEXT, 0o644)
+        for cmd, label, timeout in (
+            (["systemctl", "daemon-reload"], "daemon-reload", 30),
+            (["systemctl", "enable", L2_UNIT_NAME], "enable " + L2_UNIT_NAME, 30),
+            (["systemctl", "restart", L2_UNIT_NAME], "restart " + L2_UNIT_NAME, 200),
+        ):
+            proc = run(cmd, timeout=timeout)
+            if proc.returncode != 0:
+                raise HelperError(f"{label}: " + (proc.stderr.strip() or proc.stdout.strip())[:800])
+    except (HelperError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "service": L2_UNIT_NAME, "script": str(L2_SCRIPT), "active": service_state(L2_UNIT_NAME)}
+
+
+def interfaces_apply() -> dict:
+    if _read_pending() is not None:
+        return {"ok": False, "error": "Es laeuft noch eine Bestaetigung"}
+    raw = read_json(INTERFACES_FILE, None)
+    if not isinstance(raw, dict) or not raw.get("adopted"):
+        return {"ok": False, "error": "Netzwerk wurde noch nicht uebernommen"}
+    inv = ifaces.inventory()
+    try:
+        state = ifaces.normalize_state(raw, inv)
+    except ifaces.InterfaceError as exc:
+        return {"ok": False, "error": str(exc)}
+    return _apply_network(state, adopt=False)
+
+
+def interfaces_confirm(token: str) -> dict:
+    pending = _read_pending()
+    if pending is None:
+        return {"ok": False, "error": "Keine offene Bestaetigung"}
+    if not secrets.compare_digest(str(pending.get("token", "")), str(token or "")):
+        return {"ok": False, "error": "Bestätigungstoken ungueltig"}
+    if pending.get("expired"):
+        return {"ok": False, "error": "Bestaetigungszeit abgelaufen - Rollback laeuft bereits"}
+    _cancel_timer(pending)
+    _clear_pending()
+    _log_net(f"APPLY confirmed token={str(token)[:8]}")
+    return {"ok": True, "management": pending.get("management")}
+
+
+def interfaces_rollback() -> dict:
+    pending = _read_pending()
+    if pending is None:
+        return {"ok": False, "error": "Keine offene Bestaetigung"}
+    _cancel_timer(pending)
+    backup = Path(str(pending.get("backup") or ""))
+    if not str(backup):
+        _clear_pending()
+        return {"ok": False, "error": "Backup fehlt"}
+    _restore_network(backup)
+    _clear_pending()
+    _log_net(f"APPLY rolled back token={str(pending.get('token'))[:8]}")
+    return {"ok": True}
+
+
+def interfaces_rollback_timer(token: str) -> dict:
+    pending = _read_pending()
+    if pending is None:
+        return {"ok": False, "error": "Keine offene Bestaetigung"}
+    if not secrets.compare_digest(str(pending.get("token", "")), str(token or "")):
+        return {"ok": False, "error": "Token passt nicht"}
+    backup = Path(str(pending.get("backup") or ""))
+    _restore_network(backup)
+    _clear_pending()
+    _log_net(f"APPLY auto-rollback token={str(token)[:8]}")
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------
+# dashboard telemetry
+# --------------------------------------------------------------------------
+def _read_int(path: Path, default: int = 0) -> int:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return default
+
+
+def dashboard_data() -> dict:
+    now = time.time()
+    try:
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        uptime = 0.0
+    try:
+        load = [round(value, 2) for value in os.getloadavg()]
+    except OSError:
+        load = [0.0, 0.0, 0.0]
+
+    cpu = {
+        "user": 0, "nice": 0, "system": 0, "idle": 0, "iowait": 0,
+        "irq": 0, "softirq": 0, "steal": 0, "total": 0,
+    }
+    try:
+        first = Path("/proc/stat").read_text().splitlines()[0].split()
+        values = [int(item) for item in first[1:9]]
+        values += [0] * (8 - len(values))
+        cpu = {
+            "user": values[0], "nice": values[1], "system": values[2],
+            "idle": values[3], "iowait": values[4], "irq": values[5],
+            "softirq": values[6], "steal": values[7],
+            "total": sum(values),
+        }
+    except (OSError, ValueError, IndexError):
+        pass
+
+    meminfo: dict[str, int] = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, _, rest = line.partition(":")
+            try:
+                meminfo[key] = int(rest.strip().split()[0]) * 1024
+            except (ValueError, IndexError):
+                continue
+    except OSError:
+        pass
+    mem = {
+        "total": meminfo.get("MemTotal", 0),
+        "free": meminfo.get("MemFree", 0),
+        "available": meminfo.get("MemAvailable", meminfo.get("MemFree", 0)),
+        "swap_total": meminfo.get("SwapTotal", 0),
+        "swap_free": meminfo.get("SwapFree", 0),
+    }
+    try:
+        disk_usage = shutil.disk_usage("/")
+        disk = {"total": disk_usage.total, "used": disk_usage.used, "free": disk_usage.free}
+    except OSError:
+        disk = {"total": 0, "used": 0, "free": 0}
+
+    net: dict[str, dict] = {}
+    try:
+        for entry in sorted(Path("/sys/class/net").iterdir()):
+            name = entry.name
+            stats = entry / "statistics"
+            try:
+                operstate = (entry / "operstate").read_text().strip()
+            except OSError:
+                operstate = "unknown"
+            net[name] = {
+                "rx_bytes": _read_int(stats / "rx_bytes"),
+                "tx_bytes": _read_int(stats / "tx_bytes"),
+                "rx_packets": _read_int(stats / "rx_packets"),
+                "tx_packets": _read_int(stats / "tx_packets"),
+                "rx_errors": _read_int(stats / "rx_errors"),
+                "tx_errors": _read_int(stats / "tx_errors"),
+                "rx_dropped": _read_int(stats / "rx_dropped"),
+                "tx_dropped": _read_int(stats / "tx_dropped"),
+                "operstate": operstate,
+                "speed": _read_int(entry / "speed", -1),
+                "mtu": _read_int(entry / "mtu"),
+            }
+    except OSError:
+        pass
+
+    page_size = os.sysconf("SC_PAGE_SIZE")
+    processes: list[dict] = []
+    try:
+        proc_dirs = list(Path("/proc").iterdir())
+    except OSError:
+        proc_dirs = []
+    for entry in proc_dirs:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            stat_text = (entry / "stat").read_text()
+            lpar = stat_text.find("(")
+            rpar = stat_text.rfind(")")
+            comm = stat_text[lpar + 1:rpar]
+            fields = stat_text[rpar + 2:].split()
+            state = fields[0]
+            utime = int(fields[11])
+            stime = int(fields[12])
+            starttime = int(fields[19])
+            rss_pages = int(fields[21])
+        except (OSError, ValueError, IndexError):
+            continue
+        user = "?"
+        try:
+            for line in (entry / "status").read_text().splitlines():
+                if line.startswith("Uid:"):
+                    uid = int(line.split()[1])
+                    try:
+                        user = pwd.getpwuid(uid).pw_name
+                    except KeyError:
+                        user = str(uid)
+                    break
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            raw_cmd = (entry / "cmdline").read_bytes()
+            command = " ".join(
+                part.decode("utf-8", "replace") for part in raw_cmd.split(b"\0") if part
+            )[:200]
+        except OSError:
+            command = ""
+        if not command:
+            command = comm
+        processes.append(
+            {
+                "pid": pid,
+                "name": comm[:64],
+                "user": user,
+                "state": state,
+                "cpu_ticks": utime + stime,
+                "starttime": starttime,
+                "rss_kb": rss_pages * page_size // 1024,
+                "command": command,
+            }
+        )
+
+    return {
+        "ok": True,
+        "time": now,
+        "uptime": uptime,
+        "load": load,
+        "cpu_count": os.cpu_count() or 1,
+        "cpu": cpu,
+        "mem": mem,
+        "disk": disk,
+        "net": net,
+        "processes": processes,
+    }
+
+
+# --------------------------------------------------------------------------
+# NTP (chrony)
+# --------------------------------------------------------------------------
+def ntp_status() -> dict:
+    errors: list[str] = []
+    raw = read_json(NTP_FILE, None)
+    if raw is None:
+        state = systemconf.default_ntp()
+    else:
+        try:
+            state = systemconf.normalize_ntp(raw)
+        except systemconf.SystemConfigError as exc:
+            errors.append(str(exc))
+            state = systemconf.default_ntp()
+    tracking = run(["chronyc", "tracking"], timeout=8)
+    sources = run(["chronyc", "sources"], timeout=8)
+    return {
+        "ok": True,
+        "state": state,
+        "service": service_state("chrony"),
+        "tracking": (tracking.stdout or tracking.stderr).strip(),
+        "sources": (sources.stdout or sources.stderr).strip(),
+        "errors": errors,
+    }
+
+
+def _write_root_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.chmod(tmp, mode)
+    try:
+        shutil.chown(tmp, "root", "root")
+    except (OSError, LookupError):
+        pass
+    os.replace(tmp, path)
+
+
+def _snapshot_paths(paths: list[Path]) -> dict[Path, tuple[bytes, int] | None]:
+    snap: dict[Path, tuple[bytes, int] | None] = {}
+    for path in paths:
+        if path.exists() and path.is_file():
+            snap[path] = (path.read_bytes(), path.stat().st_mode & 0o777)
+        else:
+            snap[path] = None
+    return snap
+
+
+def _restore_paths(snap: dict[Path, tuple[bytes, int] | None]) -> None:
+    for path, data in snap.items():
+        if data is None:
+            path.unlink(missing_ok=True)
+        else:
+            _write_root_bytes(path, data[0], data[1])
+
+
+def ntp_apply() -> dict:
+    raw = read_json(NTP_FILE, None)
+    state = systemconf.default_ntp() if raw is None else raw
+    try:
+        state = systemconf.normalize_ntp(state)
+        sources_text = systemconf.render_chrony_sources(state)
+        conf_text = systemconf.render_chrony_conf(state)
+    except systemconf.SystemConfigError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    disabled_ubuntu = CHRONY_DISABLED_DIR / CHRONY_UBUNTU_SOURCES.name
+    snap = _snapshot_paths(
+        [CHRONY_SOURCES, CHRONY_CONF, CHRONY_UBUNTU_SOURCES, disabled_ubuntu]
+    )
+    try:
+        CHRONY_SOURCES.parent.mkdir(parents=True, exist_ok=True)
+        CHRONY_CONF.parent.mkdir(parents=True, exist_ok=True)
+        _write_root_bytes(CHRONY_SOURCES, sources_text.encode("utf-8"), 0o644)
+        _write_root_bytes(CHRONY_CONF, conf_text.encode("utf-8"), 0o644)
+        if CHRONY_UBUNTU_SOURCES.exists():
+            CHRONY_DISABLED_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(CHRONY_UBUNTU_SOURCES), str(disabled_ubuntu))
+    except OSError as exc:
+        _restore_paths(snap)
+        return {"ok": False, "error": f"chrony-Konfiguration nicht schreibbar: {exc}"}
+
+    check = run(["chronyd", "-p", "-f", "/etc/chrony/chrony.conf"], timeout=20)
+    if check.returncode != 0:
+        detail = (check.stderr or check.stdout).strip().splitlines()
+        _restore_paths(snap)
+        return {
+            "ok": False,
+            "error": "chronyd -p: " + (" | ".join(detail[-3:]) or "Konfiguration ungueltig"),
+        }
+
+    restart = run(["systemctl", "restart", "chrony"], timeout=40)
+    if restart.returncode != 0 or not _wait_unit("chrony", 15):
+        journal = run(
+            ["journalctl", "-u", "chrony", "-n", "8", "--no-pager", "-o", "cat"],
+            timeout=15,
+        ).stdout.strip()
+        detail = restart.stderr.strip() or (journal.splitlines()[-1] if journal else "")
+        if not detail:
+            detail = f"Status {service_state('chrony')}"
+        _restore_paths(snap)
+        run(["systemctl", "restart", "chrony"], timeout=30)
+        return {"ok": False, "error": f"chrony startet nicht: {detail}"}
+
+    fw = apply_firewall()
+    if not fw.get("ok"):
+        _restore_paths(snap)
+        run(["systemctl", "restart", "chrony"], timeout=30)
+        return {"ok": False, "error": "Firewall: " + str(fw.get("error"))}
+    return {
+        "ok": True,
+        "service": service_state("chrony"),
+        "client_enabled": bool(state["client_enabled"]),
+        "server_enabled": bool(state["server_enabled"]),
+        "allow": state["allow"],
+    }
+
+
+# --------------------------------------------------------------------------
+# certificate store (Phase 1 foundation)
+# --------------------------------------------------------------------------
+def _cert_clean_name(value: object) -> str:
+    name = " ".join(str(value or "").split())[:64]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", name):
+        raise HelperError(
+            "Ungueltiger Zertifikatsname (2-64 Zeichen: Buchstaben, Ziffern, Leerzeichen, . _ -)"
+        )
+    return name
+
+
+def _cert_validate_cn(value: object) -> str:
+    cn = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", cn):
+        raise HelperError("Ungueltiger Common Name (CN)")
+    return cn
+
+
+def _cert_validate_san(value: object) -> str:
+    item = str(value or "").strip()
+    if not item:
+        raise HelperError("Leerer SAN-Eintrag")
+    kind = ""
+    if ":" in item and item.split(":", 1)[0].upper() in ("DNS", "IP"):
+        kind, item = item.split(":", 1)
+        kind = kind.upper()
+        item = item.strip()
+    if kind in ("", "IP"):
+        try:
+            address = ipaddress.ip_address(item)
+            return "IP:" + str(address)
+        except ValueError:
+            if kind == "IP":
+                raise HelperError(f"Ungueltige SAN-IP: {item!r}")
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", item) or ".." in item:
+        raise HelperError(f"Ungueltiger SAN-Hostname: {item!r}")
+    return "DNS:" + item
+
+
+def _cert_openssl_info(cert_path: Path) -> dict:
+    info = {
+        "subject": "", "issuer": "", "not_before": "", "not_after": "",
+        "fingerprint_sha256": "", "san": "",
+    }
+    proc = run(
+        [
+            "openssl", "x509", "-in", str(cert_path), "-noout",
+            "-subject", "-issuer", "-startdate", "-enddate", "-fingerprint", "-sha256",
+        ],
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        return info
+    for line in proc.stdout.splitlines():
+        low = line.lower()
+        if low.startswith("subject="):
+            info["subject"] = line.split("=", 1)[1].strip()
+        elif low.startswith("issuer="):
+            info["issuer"] = line.split("=", 1)[1].strip()
+        elif low.startswith("notbefore="):
+            info["not_before"] = line.split("=", 1)[1].strip()
+        elif low.startswith("notafter="):
+            info["not_after"] = line.split("=", 1)[1].strip()
+        elif "fingerprint" in low and "=" in line:
+            info["fingerprint_sha256"] = line.split("=", 1)[1].strip()
+    san = run(
+        ["openssl", "x509", "-in", str(cert_path), "-noout", "-ext", "subjectAltName"],
+        timeout=15,
+    )
+    if san.returncode == 0 and san.stdout.strip():
+        lines = san.stdout.splitlines()
+        collected: list[str] = []
+        capture = False
+        for line in lines:
+            low = line.lower()
+            if "subject alternative name" in low:
+                capture = True
+                if ":" in line:
+                    tail = line.split(":", 1)[1].strip()
+                    if tail:
+                        collected.append(tail)
+                continue
+            if capture:
+                if line and not line[0].isspace():
+                    break
+                value = line.strip()
+                if value:
+                    collected.append(value)
+        info["san"] = " ".join(collected).strip()
+    return info
+
+
+def _ensure_cert_store() -> None:
+    CERT_STORE.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.chown(CERT_STORE, "root", "root")
+    except (OSError, LookupError):
+        pass
+    os.chmod(CERT_STORE, 0o700)
+
+
+def _store_cert(
+    meta: dict,
+    cert_bytes: bytes,
+    key_bytes: bytes,
+    info: dict,
+    extra_files: dict[str, bytes] | None = None,
+) -> str:
+    _ensure_cert_store()
+    cert_id = secrets.token_hex(8)
+    work = CERT_STORE / f".tmp-{cert_id}"
+    work.mkdir(mode=0o700)
+    try:
+        _write_root_bytes(work / "cert.pem", cert_bytes, 0o600)
+        _write_root_bytes(work / "key.pem", key_bytes, 0o600)
+        for filename, content in (extra_files or {}).items():
+            if filename not in ("req.csr", "chain.pem"):
+                raise HelperError(f"Unerlaubte Zertifikatsdatei {filename}")
+            _write_root_bytes(work / filename, content, 0o600)
+        meta = dict(meta)
+        meta["created"] = int(time.time())
+        _write_root_bytes(
+            work / "meta.json",
+            (json.dumps({**meta, "id": cert_id}, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+            0o600,
+        )
+        target = CERT_STORE / cert_id
+        os.rename(work, target)
+        return cert_id
+    except Exception:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+
+
+def _cert_public(cert_id: str, meta: dict, info: dict) -> dict:
+    return {
+        "id": cert_id,
+        "name": str(meta.get("name") or cert_id),
+        "source": str(meta.get("source") or "unknown"),
+        "created": int(meta.get("created") or 0),
+        **info,
+    }
+
+
+def cert_list() -> dict:
+    certs: list[dict] = []
+    if CERT_STORE.is_dir():
+        for entry in sorted(CERT_STORE.iterdir()):
+            if not entry.is_dir() or not re.fullmatch(r"[a-f0-9]{8,32}", entry.name):
+                continue
+            cert_path = entry / "cert.pem"
+            if not cert_path.exists():
+                continue
+            meta = read_json(entry / "meta.json", {})
+            if not isinstance(meta, dict):
+                meta = {}
+            info = _cert_openssl_info(cert_path)
+            item = _cert_public(entry.name, meta, info)
+            item["has_csr"] = (entry / "req.csr").is_file()
+            chain_path = entry / "chain.pem"
+            item["has_chain"] = chain_path.is_file()
+            chain_count = 0
+            if item["has_chain"]:
+                try:
+                    chain_count = chain_path.read_bytes().count(b"-----BEGIN CERTIFICATE-----")
+                except OSError:
+                    chain_count = 0
+            item["chain_count"] = chain_count
+            certs.append(item)
+    certs.sort(key=lambda item: (item["name"].lower(), item["id"]))
+    return {"ok": True, "certificates": certs}
+
+
+def cert_generate(raw: str) -> dict:
+    try:
+        data = json.loads(raw or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("JSON-Objekt erwartet")
+        name = _cert_clean_name(data.get("name"))
+        cn = _cert_validate_cn(data.get("cn"))
+        try:
+            days = int(data.get("days") or 825)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Ungueltige Gueltigkeitstage") from exc
+        if not 1 <= days <= 3650:
+            raise ValueError("Gueltigkeit muss zwischen 1 und 3650 Tagen liegen")
+        raw_sans = data.get("sans") or []
+        if isinstance(raw_sans, str):
+            raw_sans = [part for part in re.split(r"[\n,;]+", raw_sans) if part.strip()]
+        if not isinstance(raw_sans, list):
+            raise ValueError("SAN-Liste ungueltig")
+        sans: list[str] = []
+        for item in raw_sans:
+            san = _cert_validate_san(item)
+            if san not in sans:
+                sans.append(san)
+        if not sans:
+            sans = [f"DNS:{cn}"]
+        if len(sans) > 16:
+            raise ValueError("Hoechstens 16 SAN-Eintraege")
+    except (ValueError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    _ensure_cert_store()
+    work = CERT_STORE / f".tmp-gen-{secrets.token_hex(6)}"
+    work.mkdir(mode=0o700)
+    cert_path = work / "cert.pem"
+    key_path = work / "key.pem"
+    try:
+        proc = run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256",
+                "-days", str(days), "-nodes",
+                "-keyout", str(key_path), "-out", str(cert_path),
+                "-subj", f"/CN={cn}", "-addext", f"subjectAltName={','.join(sans)}",
+            ],
+            timeout=90,
+        )
+        if proc.returncode != 0:
+            raise HelperError(
+                "OpenSSL: " + " | ".join((proc.stderr or proc.stdout).strip().splitlines()[-3:])
+            )
+        cert_bytes = cert_path.read_bytes()
+        key_bytes = key_path.read_bytes()
+        info = _cert_openssl_info(cert_path)
+        if not info.get("fingerprint_sha256"):
+            raise HelperError("Zertifikat konnte nicht gelesen werden")
+        meta = {"name": name, "source": "generated", "cn": cn, "sans": sans, "days": days}
+        cert_id = _store_cert(meta, cert_bytes, key_bytes, info)
+        return {"ok": True, "id": cert_id, "certificate": _cert_public(cert_id, meta, info)}
+    except (HelperError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def cert_import(raw: str) -> dict:
+    try:
+        data = json.loads(raw or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("JSON-Objekt erwartet")
+        name = _cert_clean_name(data.get("name"))
+        cert_pem = str(data.get("cert_pem") or "")
+        key_pem = str(data.get("key_pem") or "")
+        csr_pem = str(data.get("csr_pem") or "")
+        chain_pem = str(data.get("chain_pem") or "")
+        if not cert_pem or len(cert_pem) > 65536 or "-----BEGIN CERTIFICATE-----" not in cert_pem:
+            raise ValueError("PEM-Zertifikat fehlt oder ist zu gross")
+        if not key_pem or len(key_pem) > 65536 or "PRIVATE KEY" not in key_pem:
+            raise ValueError("PEM-Private-Key fehlt oder ist zu gross")
+        if not csr_pem or len(csr_pem) > 65536 or "CERTIFICATE REQUEST" not in csr_pem:
+            raise ValueError("PEM-CSR fehlt oder ist zu gross")
+        if not chain_pem or len(chain_pem) > 65536 or "-----BEGIN CERTIFICATE-----" not in chain_pem:
+            raise ValueError("Intermediate-Zertifikat (PEM) fehlt oder ist zu gross")
+        chain_count = chain_pem.count("-----BEGIN CERTIFICATE-----")
+        if chain_count > 10:
+            raise ValueError("Hoechstens 10 Intermediate-Zertifikate erlaubt")
+    except (ValueError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    _ensure_cert_store()
+    work = CERT_STORE / f".tmp-imp-{secrets.token_hex(6)}"
+    work.mkdir(mode=0o700)
+    cert_path = work / "cert.pem"
+    key_path = work / "key.pem"
+    csr_path = work / "req.csr"
+    chain_path = work / "chain.pem"
+    try:
+        _write_root_bytes(cert_path, cert_pem.encode("utf-8"), 0o600)
+        _write_root_bytes(key_path, key_pem.encode("utf-8"), 0o600)
+        _write_root_bytes(csr_path, csr_pem.encode("utf-8"), 0o600)
+        _write_root_bytes(chain_path, chain_pem.encode("utf-8"), 0o600)
+        check_cert = run(["openssl", "x509", "-in", str(cert_path), "-noout"], timeout=15)
+        if check_cert.returncode != 0:
+            raise HelperError(
+                "Zertifikat ungueltig: "
+                + (check_cert.stderr.strip() or check_cert.stdout.strip())
+            )
+        check_key = run(
+            ["openssl", "pkey", "-in", str(key_path), "-noout", "-passin", "pass:"],
+            timeout=15,
+        )
+        if check_key.returncode != 0:
+            raise HelperError(
+                "Private-Key ungueltig oder passwortgeschuetzt: "
+                + (check_key.stderr.strip() or check_key.stdout.strip())
+            )
+        check_csr = run(["openssl", "req", "-in", str(csr_path), "-verify", "-noout"], timeout=15)
+        if check_csr.returncode != 0:
+            raise HelperError(
+                "CSR ungueltig oder Signatur fehlerhaft: "
+                + ((check_csr.stderr or "") + (check_csr.stdout or "")).strip()[-400:]
+            )
+        cert_pub = run(
+            ["openssl", "x509", "-in", str(cert_path), "-pubkey", "-noout"], timeout=15
+        )
+        key_pub = run(
+            ["openssl", "pkey", "-in", str(key_path), "-pubout", "-passin", "pass:"],
+            timeout=15,
+        )
+        if (
+            cert_pub.returncode != 0
+            or key_pub.returncode != 0
+            or not cert_pub.stdout.strip()
+            or cert_pub.stdout.strip() != key_pub.stdout.strip()
+        ):
+            raise HelperError("Zertifikat und Private-Key passen nicht zusammen")
+        csr_pub = run(
+            ["openssl", "req", "-in", str(csr_path), "-pubkey", "-noout"], timeout=15
+        )
+        if (
+            csr_pub.returncode != 0
+            or not csr_pub.stdout.strip()
+            or csr_pub.stdout.strip() != key_pub.stdout.strip()
+        ):
+            raise HelperError("CSR und Private-Key passen nicht zusammen")
+        verify = run(
+            [
+                "openssl", "verify", "-partial_chain",
+                "-CAfile", str(chain_path), str(cert_path),
+            ],
+            timeout=30,
+        )
+        verify_out = ((verify.stdout or "") + (verify.stderr or "")).strip()
+        if verify.returncode != 0 or ": OK" not in verify_out:
+            raise HelperError("Zertifikat passt nicht zum Intermediate-Zertifikat: " + verify_out[-400:])
+        info = _cert_openssl_info(cert_path)
+        if not info.get("fingerprint_sha256"):
+            raise HelperError("Zertifikat konnte nicht gelesen werden")
+        meta = {"name": name, "source": "imported", "chain_count": chain_count}
+        cert_id = _store_cert(
+            meta,
+            cert_path.read_bytes(),
+            key_path.read_bytes(),
+            info,
+            extra_files={
+                "req.csr": csr_pem.encode("utf-8"),
+                "chain.pem": chain_pem.encode("utf-8"),
+            },
+        )
+        public = {
+            **_cert_public(cert_id, meta, info),
+            "has_csr": True,
+            "has_chain": True,
+            "chain_count": chain_count,
+        }
+        return {"ok": True, "id": cert_id, "certificate": public}
+    except (HelperError, OSError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def cert_delete(cert_id: str) -> dict:
+    value = str(cert_id or "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{8,32}", value):
+        return {"ok": False, "error": "Ungueltige Zertifikats-ID"}
+    target = CERT_STORE / value
+    try:
+        if target.resolve().parent != CERT_STORE.resolve() or not target.is_dir():
+            return {"ok": False, "error": "Zertifikat nicht gefunden"}
+        shutil.rmtree(target)
+    except OSError as exc:
+        return {"ok": False, "error": f"Zertifikat konnte nicht geloescht werden: {exc}"}
+    return {"ok": True, "deleted": value}
+
+
+# --------------------------------------------------------------------------
+# system power
+# --------------------------------------------------------------------------
+def system_power(action: str) -> dict:
+    if action not in ("reboot", "poweroff"):
+        return {"ok": False, "error": "Unbekannte Energie-Aktion"}
+    label = "Neustart" if action == "reboot" else "Herunterfahren"
+    unit = f"scutarius-{action}-{secrets.token_hex(3)}"
+    proc = run(
+        [
+            "systemd-run", "--unit", unit, "--collect",
+            "/bin/bash", "-c", f"sleep 2; /bin/systemctl {action}",
+        ],
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "error": proc.stderr.strip() or proc.stdout.strip() or f"{label} konnte nicht geplant werden",
+        }
+    return {"ok": True, "action": action, "message": f"{label} in 2 Sekunden"}
+
+
+# --------------------------------------------------------------------------
+# system
+# --------------------------------------------------------------------------
+def status() -> dict:
+    cfg = config()
+    meminfo = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, _, rest = line.partition(":")
+            meminfo[key] = int(rest.strip().split()[0]) * 1024
+    except OSError:
+        pass
+    mem_total = meminfo.get("MemTotal", 0)
+    mem_avail = meminfo.get("MemAvailable", 0)
+    disk = shutil.disk_usage("/")
+
+    interfaces = []
+    try:
+        proc = run(["ip", "-o", "-4", "addr", "show"], timeout=10)
+        seen = set()
+        for line in proc.stdout.splitlines():
+            fields = line.split()
+            if len(fields) < 4:
+                continue
+            name = fields[1].split("@")[0]
+            addr = fields[3]
+            oper = "unknown"
+            try:
+                oper = Path(f"/sys/class/net/{name}/operstate").read_text().strip()
+            except OSError:
+                pass
+            interfaces.append({"name": name, "addr": addr, "state": oper})
+            seen.add(name)
+    except (OSError, HelperError):
+        pass
+
+    route = run(["ip", "-4", "route", "show", "default"], timeout=10).stdout.strip()
+
+    wg_peers = 0
+    last_handshake = 0
+    try:
+        wg_names = [item["name"] for item in config().get("wg_interfaces") or []]
+    except Exception:  # noqa: BLE001
+        wg_names = ["wg0"]
+    for wg_name in wg_names:
+        dump = run(["wg", "show", wg_name, "dump"], timeout=10)
+        if dump.returncode != 0:
+            continue
+        for line in dump.stdout.splitlines()[1:]:
+            fields = line.split("\t")
+            if len(fields) >= 5:
+                wg_peers += 1
+                try:
+                    last_handshake = max(last_handshake, int(fields[4]) if fields[4].isdigit() else 0)
+                except ValueError:
+                    pass
+
+    rules_count = 0
+    rules_mtime = 0
+    try:
+        rules_mtime = int(SURICATA_RULES.stat().st_mtime)
+        with open(SURICATA_RULES, "rb") as handle:
+            rules_count = sum(1 for _ in handle)
+    except OSError:
+        pass
+
+    version = ""
+    ver = run(["suricata", "-V"], timeout=15)
+    if ver.returncode == 0:
+        version = (ver.stdout or ver.stderr).strip()
+
+    uptime = 0.0
+    try:
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError):
+        pass
+    try:
+        load = [round(x, 2) for x in os.getloadavg()]
+    except OSError:
+        load = [0, 0, 0]
+    try:
+        sur_state = _load_suricata_state()
+    except HelperError:
+        sur_state = surmod.default_state()
+
+    return {
+        "hostname": os.uname().nodename,
+        "kernel": os.uname().release,
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "uptime_s": int(uptime),
+        "load": load,
+        "mem": {
+            "total": mem_total,
+            "used": max(0, mem_total - mem_avail),
+            "percent": round(100 * (mem_total - mem_avail) / mem_total) if mem_total else 0,
+        },
+        "disk": {
+            "total": disk.total,
+            "used": disk.used,
+            "percent": round(100 * disk.used / disk.total) if disk.total else 0,
+        },
+        "interfaces": interfaces,
+        "default_route": route,
+        "services": {unit: service_state(unit) for unit in sorted(UNITS)},
+        "wireguard": {"peers": wg_peers, "last_handshake": last_handshake},
+        "suricata": {
+            "version": version,
+            "rules": rules_count,
+            "rules_mtime": rules_mtime,
+            "mode": sur_state["mode"],
+            "ids_interface": sur_state["ids_interface"],
+            "custom_rules": len(sur_state["rules"]),
+            "custom_enabled": sum(
+                1 for rule in sur_state["rules"] if rule.get("enabled", True)
+            ),
+            "disabled_sids": len(sur_state.get("disabled_sids") or []),
+        },
+        "config": cfg,
+    }
+
+
+def logs(unit: str, lines: int = 200) -> str:
+    if unit not in UNITS:
+        raise HelperError("Unbekannte Unit")
+    lines = max(10, min(lines, 1000))
+    proc = run(
+        ["journalctl", "-u", unit, "-n", str(lines), "--no-pager", "-o", "short-iso"],
+        timeout=20,
+    )
+    return proc.stdout or proc.stderr
+
+
+def service(unit: str, action: str) -> dict:
+    if unit not in UNITS:
+        raise HelperError("Unbekannte Unit")
+    if action not in SERVICE_ACTIONS:
+        raise HelperError("Unbekannte Aktion")
+    proc = run(["systemctl", action, unit], timeout=90)
+    if proc.returncode != 0:
+        return {"ok": False, "error": proc.stderr.strip() or proc.stdout.strip()}
+    return {"ok": True}
+
+
+def nft_ruleset() -> str:
+    proc = run(["nft", "list", "ruleset"], timeout=20)
+    return proc.stdout or proc.stderr
+
+
+# --------------------------------------------------------------------------
+# routing (FRR) and QoS (tc)
+# --------------------------------------------------------------------------
+def _known_network_interfaces() -> list[str]:
+    names: list[str] = []
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict):
+        for item in raw.get("interfaces") or []:
+            if isinstance(item, dict):
+                name = str(item.get("name") or "").strip().lower()
+                if name and name != "lo" and name not in names:
+                    names.append(name)
+    if not names:
+        try:
+            for link in ifaces.inventory():
+                name = str(link.get("name") or "").strip().lower()
+                if name and link.get("kind") != "loopback" and name not in names:
+                    names.append(name)
+        except Exception:  # noqa: BLE001
+            pass
+    for item in config().get("wg_interfaces") or []:
+        name = str(item.get("name") or "").strip().lower()
+        if name and name not in names:
+            names.append(name)
+    if "wg0" not in names:
+        names.append("wg0")
+    return names
+
+
+def _load_routing_state() -> tuple[dict, list[str]]:
+    names = _known_network_interfaces()
+    raw = read_json(ROUTING_FILE, routing.default_routing())
+    try:
+        return routing.normalize_routing(raw, names), names
+    except routing.RoutingError as exc:
+        raise HelperError(f"routing.json ungueltig: {exc}") from exc
+
+
+def _frr_daemons_text(text: str) -> str:
+    managed = ("bgpd", "ospfd", "ospf6d", "staticd")
+    lines: list[str] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        match = re.match(r"^([a-z0-9_]+)=", line)
+        if match and match.group(1) in managed:
+            name = match.group(1)
+            if name in seen:
+                continue
+            seen.add(name)
+            lines.append(f"{name}=yes")
+        else:
+            lines.append(line)
+    for daemon in managed:
+        if daemon not in seen:
+            lines.append(f"{daemon}=yes")
+    return "\n".join(lines) + "\n"
+
+
+def _write_frr_conf(text: str) -> None:
+    write_file(FRR_CONF, text, 0o640)
+    try:
+        shutil.chown(FRR_CONF, "frr", "frr")
+    except (OSError, LookupError) as exc:
+        raise HelperError("FRR-Benutzer/Gruppe 'frr' fehlt") from exc
+
+
+def _ensure_frr_dropin() -> bool:
+    """Disable frr.service start-rate limiting: GUI changes may restart
+    FRR several times within a few seconds."""
+    try:
+        if FRR_DROPIN.exists() and FRR_DROPIN.read_text(encoding="utf-8") == FRR_DROPIN_TEXT:
+            return False
+    except OSError:
+        pass
+    FRR_DROPIN.parent.mkdir(parents=True, exist_ok=True)
+    write_file(FRR_DROPIN, FRR_DROPIN_TEXT, 0o644)
+    run(["systemctl", "daemon-reload"], timeout=30)
+    run(["systemctl", "reset-failed", "frr"], timeout=15)
+    return True
+
+
+def _restart_frr() -> subprocess.CompletedProcess:
+    _ensure_frr_dropin()
+    run(["systemctl", "reset-failed", "frr"], timeout=15)
+    return run(["systemctl", "restart", "frr"], timeout=90)
+
+
+def routing_apply() -> dict:
+    if not shutil.which("vtysh"):
+        return {"ok": False, "error": "FRR/vtysh ist nicht installiert"}
+    if not FRR_DAEMONS.exists():
+        return {"ok": False, "error": "/etc/frr/daemons fehlt (FRR nicht installiert?)"}
+    try:
+        state, _ = _load_routing_state()
+        text = routing.render_frr(state)
+    except (HelperError, routing.RoutingError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    candidate = FRR_DIR / "scutarius-candidate.conf"
+    try:
+        write_file(candidate, text, 0o640)
+        shutil.chown(candidate, "frr", "frr")
+        check = run(["vtysh", "-C", "-f", str(candidate)], timeout=30)
+        if check.returncode != 0:
+            message = (check.stderr.strip() or check.stdout.strip())[:1500]
+            return {"ok": False, "error": "FRR-Konfiguration ungueltig: " + message}
+    except (OSError, LookupError) as exc:
+        return {"ok": False, "error": f"FRR-Konfiguration nicht pruefbar: {exc}"}
+    finally:
+        candidate.unlink(missing_ok=True)
+
+    old_conf = ""
+    old_daemons = ""
+    try:
+        old_conf = FRR_CONF.read_text(encoding="utf-8") if FRR_CONF.exists() else ""
+        old_daemons = FRR_DAEMONS.read_text(encoding="utf-8")
+    except OSError as exc:
+        return {"ok": False, "error": f"FRR-Konfiguration nicht lesbar: {exc}"}
+    new_daemons = _frr_daemons_text(old_daemons)
+    if text == old_conf and new_daemons == old_daemons and service_state("frr") == "active":
+        return {"ok": True, "changed": False}
+
+    BACKUP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    backup = BACKUP_ROOT / f"routing-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+    backup.mkdir(parents=True, mode=0o700)
+    if FRR_CONF.exists():
+        shutil.copy2(FRR_CONF, backup / "frr.conf")
+    shutil.copy2(FRR_DAEMONS, backup / "daemons")
+
+    def _restore() -> None:
+        try:
+            if old_conf:
+                _write_frr_conf(old_conf)
+            else:
+                FRR_CONF.unlink(missing_ok=True)
+            write_file(FRR_DAEMONS, old_daemons, 0o644)
+            _restart_frr()
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"ROUTING rollback failed: {exc}")
+
+    try:
+        write_file(FRR_DAEMONS, new_daemons, 0o644)
+        _write_frr_conf(text)
+        run(["systemctl", "enable", "frr"], timeout=30)
+        restart = _restart_frr()
+        if restart.returncode != 0:
+            raise HelperError(
+                "FRR restart: " + (restart.stderr.strip() or restart.stdout.strip())
+            )
+        if not _wait_unit("frr", 20):
+            detail = run(
+                ["systemctl", "status", "frr", "--no-pager", "-l"], timeout=15
+            ).stdout
+            raise HelperError("FRR startet nicht: " + detail[-1200:])
+        verify = run(["vtysh", "-c", "show running-config"], timeout=20)
+        if verify.returncode != 0:
+            raise HelperError(
+                "FRR laeuft nicht korrekt: "
+                + (verify.stderr.strip() or verify.stdout.strip())[:800]
+            )
+        return {"ok": True, "changed": True}
+    except Exception as exc:  # noqa: BLE001
+        _restore()
+        return {"ok": False, "error": str(exc)}
+
+
+def routing_status() -> dict:
+    commands = {
+        "bgp_summary": ["vtysh", "-c", "show ip bgp summary"],
+        "bgp_v6_summary": ["vtysh", "-c", "show ip bgp ipv6 unicast summary"],
+        "ospf_neighbors": ["vtysh", "-c", "show ip ospf neighbor"],
+        "ospf6_neighbors": ["vtysh", "-c", "show ipv6 ospf6 neighbor"],
+        "routes_v4": ["ip", "-4", "route", "show"],
+        "routes_v6": ["ip", "-6", "route", "show"],
+    }
+    outputs: dict[str, str] = {}
+    for key, cmd in commands.items():
+        try:
+            proc = run(cmd, timeout=15)
+            outputs[key] = (proc.stdout.strip() or proc.stderr.strip())[:6000]
+        except Exception as exc:  # noqa: BLE001
+            outputs[key] = f"Fehler: {exc}"
+    return {
+        "ok": True,
+        "installed": bool(shutil.which("vtysh")),
+        "service": service_state("frr"),
+        "outputs": outputs,
+    }
+
+
+def _load_qos_state() -> tuple[dict, list[str]]:
+    names = _known_network_interfaces()
+    raw = read_json(QOS_FILE, qos.default_qos())
+    try:
+        return qos.normalize_qos(raw, names), names
+    except qos.QosError as exc:
+        raise HelperError(f"qos.json ungueltig: {exc}") from exc
+
+
+def _validate_qos_script(text: str) -> None:
+    test_path = Path(f"/run/scutarius-qos-test-{secrets.token_hex(4)}.sh")
+    try:
+        write_file(test_path, text, 0o700)
+        proc = run(["bash", "-n", str(test_path)], timeout=20)
+        if proc.returncode != 0:
+            raise HelperError(
+                "QoS-Skript Syntaxfehler: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:1000]
+            )
+    finally:
+        test_path.unlink(missing_ok=True)
+
+
+def qos_apply() -> dict:
+    try:
+        state, names = _load_qos_state()
+        text = qos.render_qos_script(state, names)
+        _validate_qos_script(text)
+    except (HelperError, qos.QosError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    old_script = QOS_SCRIPT.read_text(encoding="utf-8") if QOS_SCRIPT.exists() else None
+    old_unit = QOS_UNIT.read_text(encoding="utf-8") if QOS_UNIT.exists() else None
+    old_enabled = (
+        run(["systemctl", "is-enabled", QOS_UNIT_NAME], timeout=15).stdout.strip()
+        or "disabled"
+    )
+
+    def _restore() -> None:
+        try:
+            if old_script is None:
+                QOS_SCRIPT.unlink(missing_ok=True)
+            else:
+                write_file(QOS_SCRIPT, old_script, 0o755)
+            if old_unit is None:
+                QOS_UNIT.unlink(missing_ok=True)
+            else:
+                write_file(QOS_UNIT, old_unit, 0o644)
+            run(["systemctl", "daemon-reload"], timeout=30)
+            if old_unit is not None:
+                if old_enabled.startswith("enabled"):
+                    run(["systemctl", "enable", QOS_UNIT_NAME], timeout=30)
+                run(["systemctl", "restart", QOS_UNIT_NAME], timeout=120)
+            else:
+                run(["systemctl", "disable", "--now", QOS_UNIT_NAME], timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"QOS rollback failed: {exc}")
+
+    try:
+        write_file(QOS_SCRIPT, text, 0o755)
+        write_file(QOS_UNIT, QOS_UNIT_TEXT, 0o644)
+        run(["systemctl", "daemon-reload"], timeout=30)
+        enable = run(["systemctl", "enable", QOS_UNIT_NAME], timeout=30)
+        if enable.returncode != 0:
+            raise HelperError(
+                "scutarius-qos.service enable: "
+                + (enable.stderr.strip() or enable.stdout.strip())
+            )
+        apply = run(["systemctl", "restart", QOS_UNIT_NAME], timeout=150)
+        if apply.returncode != 0:
+            journal = run(
+                ["journalctl", "-u", QOS_UNIT_NAME, "-n", "30", "--no-pager"],
+                timeout=15,
+            ).stdout
+            raise HelperError("QoS-Anwendung: " + journal.strip()[-1600:])
+        return {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        _restore()
+        return {"ok": False, "error": str(exc)}
+
+
+def qos_runtime() -> dict:
+    return {
+        "ok": True,
+        "service": service_state(QOS_UNIT_NAME),
+        "qdiscs": run(["tc", "qdisc", "show"], timeout=15).stdout[:6000],
+        "classes": run(["tc", "class", "show"], timeout=15).stdout[:6000],
+    }
+
+
+# --------------------------------------------------------------------------
+# Phase 7: diagnostics, scripts/cron, netwatch
+# --------------------------------------------------------------------------
+def _append_log_line(path: Path, text: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+        os.chmod(path, 0o640)
+        try:
+            shutil.chown(path, "root", "scutarius")
+        except (OSError, LookupError):
+            pass
+    except OSError:
+        pass
+
+
+def _load_scripts_state() -> dict:
+    raw = read_json(SCRIPTS_FILE, None)
+    if raw is None:
+        return autmod.default_scripts_state()
+    try:
+        return autmod.normalize_scripts_state(raw)
+    except autmod.AutomationError as exc:
+        raise HelperError(f"scripts.json ungueltig: {exc}") from exc
+
+
+def _load_netwatch_state(script_ids: set[str] | None = None) -> dict:
+    raw = read_json(NETWATCH_FILE, None)
+    if raw is None:
+        return autmod.default_netwatch_state()
+    try:
+        return autmod.normalize_netwatch_state(raw, script_ids)
+    except autmod.AutomationError as exc:
+        raise HelperError(f"netwatch.json ungueltig: {exc}") from exc
+
+
+def _snapshot_paths(paths: list[Path]) -> dict[Path, tuple[bytes, int, int, int] | None]:
+    snap: dict[Path, tuple[bytes, int, int, int] | None] = {}
+    for path in paths:
+        if path.exists():
+            st = path.stat()
+            snap[path] = (path.read_bytes(), st.st_mode & 0o777, st.st_uid, st.st_gid)
+        else:
+            snap[path] = None
+    return snap
+
+
+def _restore_paths(snap: dict[Path, tuple[bytes, int, int, int] | None]) -> None:
+    for path, data in snap.items():
+        if data is None:
+            path.unlink(missing_ok=True)
+            continue
+        raw, mode, uid, gid = data
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".restore.tmp")
+        tmp.write_bytes(raw)
+        os.chmod(tmp, mode)
+        try:
+            shutil.chown(tmp, uid, gid)
+        except (OSError, LookupError):
+            pass
+        os.replace(tmp, path)
+
+
+def _validate_shell_syntax(text: str) -> None:
+    test_path = Path(f"/run/scutarius-script-syntax-{secrets.token_hex(4)}.sh")
+    try:
+        write_file(test_path, text, 0o700)
+        proc = run(["/bin/bash", "-n", str(test_path)], timeout=20)
+        if proc.returncode != 0:
+            detail = (proc.stderr.strip() or proc.stdout.strip())[-800:]
+            raise HelperError("Skript-Syntaxfehler (bash -n): " + detail)
+    finally:
+        test_path.unlink(missing_ok=True)
+
+
+def _script_runtime_data() -> dict:
+    raw = read_json(SCRIPT_RUNTIME_FILE, None)
+    if not isinstance(raw, dict):
+        raw = {}
+    if not isinstance(raw.get("scripts"), dict):
+        raw["scripts"] = {}
+    return raw
+
+
+def _netwatch_runtime_data() -> dict:
+    raw = read_json(NETWATCH_RUNTIME_FILE, None)
+    if not isinstance(raw, dict):
+        raw = {}
+    if not isinstance(raw.get("monitors"), dict):
+        raw["monitors"] = {}
+    return raw
+
+
+def _write_private_json(path: Path, data: dict) -> None:
+    write_file(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", 0o600)
+
+
+def scripts_apply() -> dict:
+    try:
+        state = _load_scripts_state()
+        script_ids = {item["id"] for item in state["scripts"]}
+        raw_net = read_json(NETWATCH_FILE, None)
+        if raw_net is not None:
+            try:
+                autmod.normalize_netwatch_state(raw_net, script_ids)
+            except autmod.AutomationError as exc:
+                raise HelperError(
+                    "Skript wird noch von Netwatch referenziert oder State ungueltig: "
+                    + str(exc)
+                ) from exc
+        rendered = {
+            item["id"]: autmod.render_script_file(item) for item in state["scripts"]
+        }
+        for text in rendered.values():
+            _validate_shell_syntax(text)
+        cron_text = autmod.render_cron_file(state)
+    except (autmod.AutomationError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    existing = sorted(Path("/usr/local/sbin").glob("scutarius-script-*"))
+    snap = _snapshot_paths(existing + [CRON_FILE])
+    backup_dir = BACKUP_ROOT / f"scripts-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for path, data in snap.items():
+            if data is not None:
+                (backup_dir / path.name).write_bytes(data[0])
+    except OSError as exc:
+        return {"ok": False, "error": f"Skript-Backup fehlgeschlagen: {exc}"}
+
+    def rollback() -> None:
+        for path in Path("/usr/local/sbin").glob("scutarius-script-*"):
+            if path not in snap:
+                path.unlink(missing_ok=True)
+        try:
+            _restore_paths(snap)
+        except OSError as exc:
+            _log_net(f"SCRIPTS rollback failed: {exc}")
+
+    try:
+        desired: set[Path] = set()
+        for script_id, text in rendered.items():
+            path = Path(autmod.script_path(script_id))
+            write_file(path, text, 0o700)
+            try:
+                shutil.chown(path, "root", "root")
+            except (OSError, LookupError):
+                pass
+            desired.add(path)
+        for path in existing:
+            if path not in desired:
+                path.unlink(missing_ok=True)
+        write_file(CRON_FILE, cron_text, 0o644)
+        if service_state("cron") != "active":
+            proc = run(["systemctl", "enable", "--now", "cron"], timeout=30)
+            if proc.returncode != 0:
+                raise HelperError(
+                    "cron-Dienst nicht startbar: "
+                    + (proc.stderr.strip() or proc.stdout.strip())[:500]
+                )
+        return {
+            "ok": True,
+            "scripts": len(state["scripts"]),
+            "jobs": len(state["jobs"]),
+            "enabled_jobs": sum(
+                1 for job in state["jobs"] if job.get("enabled", True)
+            ),
+        }
+    except Exception as exc:  # noqa: BLE001
+        rollback()
+        return {"ok": False, "error": str(exc)}
+
+
+def _decode_timeout_part(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
+def script_execute(script_id: str, source: str = "manual") -> dict:
+    scripts_state = _load_scripts_state()
+    script = next(
+        (item for item in scripts_state["scripts"] if item["id"] == script_id), None
+    )
+    if script is None:
+        return {"ok": False, "error": f"Skript {script_id} nicht gefunden"}
+    path = Path(autmod.script_path(script_id))
+    if not path.exists():
+        return {
+            "ok": False,
+            "error": "Skriptdatei fehlt - Skripte anwenden/neu speichern",
+        }
+    lock_path = Path(f"/run/scutarius-script-{script_id}.lock")
+    lock_fd = None
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"ok": False, "error": "Skript laeuft bereits"}
+    except OSError as exc:
+        if lock_fd is not None:
+            os.close(lock_fd)
+        return {"ok": False, "error": f"Skript-Lock fehlgeschlagen: {exc}"}
+    try:
+        env = {
+            **os.environ,
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HOME": "/root",
+            "LANG": "C.UTF-8",
+        }
+        started = time.time()
+        timed_out = False
+        exit_code = 0
+        output = ""
+        try:
+            proc = subprocess.run(
+                ["/bin/bash", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=int(script["timeout_s"]),
+                env=env,
+                cwd="/",
+            )
+            exit_code = proc.returncode
+            output = (proc.stdout or "") + (proc.stderr or "")
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            exit_code = 124
+            output = (
+                _decode_timeout_part(exc.stdout) + _decode_timeout_part(exc.stderr)
+            )
+            output += f"\n[Timeout nach {script['timeout_s']}s - Prozess beendet]"
+        duration_ms = int((time.time() - started) * 1000)
+        clipped = diagmod.clip_output(output, 16000)
+        success = exit_code == 0 and not timed_out
+        source_clean = str(source or "manual")[:64]
+        _append_log_line(
+            SCRIPTS_LOG_FILE,
+            f"source={source_clean} script={script_id} name={script['name']!r} "
+            f"exit={exit_code} timed_out={int(timed_out)} duration_ms={duration_ms}",
+        )
+        runtime = _script_runtime_data()
+        runtime["scripts"][script_id] = {
+            "time": int(time.time()),
+            "source": source_clean,
+            "success": success,
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "duration_ms": duration_ms,
+            "output_tail": clipped[-600:],
+        }
+        try:
+            _write_private_json(SCRIPT_RUNTIME_FILE, runtime)
+        except OSError as exc:
+            _log_net(f"SCRIPT runtime write failed: {exc}")
+        if not success:
+            try:
+                _send_webhook(
+                    "scripts",
+                    {
+                        "script_id": script_id,
+                        "name": script["name"],
+                        "source": source_clean,
+                        "exit_code": exit_code,
+                        "timed_out": timed_out,
+                        "duration_ms": duration_ms,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - notifications must not break scripts
+                _append_log_line(MONITORING_LOG_FILE, f"webhook hook error: {exc}")
+        return {
+            "ok": True,
+            "success": success,
+            "script_id": script_id,
+            "name": script["name"],
+            "source": source_clean,
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "duration_ms": duration_ms,
+            "output": clipped,
+        }
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
+
+
+def script_run(script_id: str, source: str = "manual") -> dict:
+    sid = str(script_id or "").strip().lower()
+    if not autmod.ID_RE.fullmatch(sid):
+        return {"ok": False, "error": "Ungueltige Skript-ID"}
+    src = "cron" if str(source or "").strip().lower() == "cron" else "manual"
+    return script_execute(sid, src)
+
+
+def scripts_runtime() -> dict:
+    data = _script_runtime_data()
+    log_lines: list[str] = []
+    try:
+        text = SCRIPTS_LOG_FILE.read_text(encoding="utf-8", errors="replace")
+        log_lines = [line.rstrip("\n") for line in text.splitlines()[-60:]]
+    except OSError:
+        pass
+    return {"ok": True, "runtime": data.get("scripts", {}), "log": log_lines}
+
+
+def netwatch_apply() -> dict:
+    try:
+        scripts_state = _load_scripts_state()
+        script_ids = {item["id"] for item in scripts_state["scripts"]}
+        state = _load_netwatch_state(script_ids)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    timer = Path(f"/etc/systemd/system/{NETWATCH_TIMER}")
+    if not timer.exists():
+        return {"ok": False, "error": f"{NETWATCH_TIMER} ist nicht installiert"}
+    proc = run(["systemctl", "enable", "--now", NETWATCH_TIMER], timeout=30)
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "error": "Netwatch-Timer nicht aktivierbar: "
+            + (proc.stderr.strip() or proc.stdout.strip())[:500],
+        }
+    runtime = _netwatch_runtime_data()
+    desired = {item["id"] for item in state["monitors"]}
+    pruned = {
+        key: value
+        for key, value in (runtime.get("monitors") or {}).items()
+        if key in desired
+    }
+    if pruned != runtime.get("monitors"):
+        runtime["monitors"] = pruned
+        try:
+            _write_private_json(NETWATCH_RUNTIME_FILE, runtime)
+        except OSError:
+            pass
+    return {"ok": True, "monitors": len(state["monitors"])}
+
+
+def netwatch_status() -> dict:
+    return {"ok": True, "runtime": _netwatch_runtime_data()}
+
+
+def netwatch_run(force: bool = False) -> dict:
+    try:
+        scripts_state = _load_scripts_state()
+        script_ids = {item["id"] for item in scripts_state["scripts"]}
+        state = _load_netwatch_state(script_ids)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    runtime = _netwatch_runtime_data()
+    entries = runtime["monitors"]
+    now = time.time()
+    checked = 0
+    up_count = 0
+    down_count = 0
+    for monitor in state["monitors"]:
+        mid = monitor["id"]
+        entry = entries.get(mid) if isinstance(entries.get(mid), dict) else {}
+        if not monitor.get("enabled", True):
+            continue
+        try:
+            last_check = float(entry.get("last_check") or 0)
+        except (TypeError, ValueError):
+            last_check = 0.0
+        if not force and last_check and now - last_check < int(monitor["interval_s"]):
+            continue
+        checked += 1
+        ok, latency, error = diagmod.probe_netwatch(
+            monitor["host"],
+            monitor["probe"],
+            int(monitor["port"]),
+            int(monitor["timeout_ms"]),
+        )
+        status = "up" if ok else "down"
+        if ok:
+            up_count += 1
+        else:
+            down_count += 1
+        prev = str(entry.get("status") or "unknown")
+        new_entry = {
+            **entry,
+            "status": status,
+            "latency_ms": latency,
+            "last_check": int(now),
+            "last_error": error or "",
+        }
+        if prev != status:
+            new_entry["last_change"] = int(now)
+            if prev in ("up", "down"):
+                direction = "up" if status == "up" else "down"
+                script_id = (
+                    monitor["up_script_id"]
+                    if direction == "up"
+                    else monitor["down_script_id"]
+                )
+                trigger = {
+                    "time": int(now),
+                    "direction": direction,
+                    "from": prev,
+                    "to": status,
+                    "script_id": script_id,
+                    "success": None,
+                    "exit_code": None,
+                    "error": "",
+                }
+                if script_id:
+                    try:
+                        res = script_execute(
+                            script_id, f"netwatch:{mid}:{direction}"
+                        )
+                    except Exception as exc:  # noqa: BLE001 - monitor run must continue
+                        res = {"ok": False, "error": str(exc)[:200]}
+                    if res.get("ok"):
+                        trigger["success"] = bool(res.get("success"))
+                        trigger["exit_code"] = res.get("exit_code")
+                    else:
+                        trigger["success"] = False
+                        trigger["error"] = str(res.get("error") or "")[:200]
+                new_entry["last_trigger"] = trigger
+                _append_log_line(
+                    NETWATCH_LOG_FILE,
+                    f"monitor={mid} name={monitor['name']!r} {prev}->{status} "
+                    f"latency_ms={latency} script={script_id or '-'} "
+                    f"script_ok={trigger['success']}",
+                )
+                try:
+                    _send_webhook(
+                        "netwatch",
+                        {
+                            "monitor_id": mid,
+                            "name": monitor["name"],
+                            "host": monitor["host"],
+                            "probe": monitor["probe"],
+                            "port": int(monitor["port"]),
+                            "previous": prev,
+                            "status": status,
+                            "direction": "up" if status == "up" else "down",
+                            "latency_ms": latency,
+                            "error": str(error or "")[:200],
+                            "script_id": script_id,
+                            "script_success": trigger.get("success"),
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    _append_log_line(MONITORING_LOG_FILE, f"webhook hook error: {exc}")
+            else:
+                _append_log_line(
+                    NETWATCH_LOG_FILE,
+                    f"monitor={mid} name={monitor['name']!r} initial={status} "
+                    f"latency_ms={latency} error={error[:120]}",
+                )
+        entries[mid] = new_entry
+    desired = {item["id"] for item in state["monitors"]}
+    runtime["monitors"] = {
+        key: value for key, value in entries.items() if key in desired
+    }
+    runtime["last_run"] = int(now)
+    try:
+        _write_private_json(NETWATCH_RUNTIME_FILE, runtime)
+    except OSError as exc:
+        return {"ok": False, "error": f"Netwatch-Runtime nicht schreibbar: {exc}"}
+    return {
+        "ok": True,
+        "checked": checked,
+        "up": up_count,
+        "down": down_count,
+    }
+
+
+def _parse_json_payload(payload: str) -> dict:
+    try:
+        data = json.loads(payload or "{}")
+    except ValueError as exc:
+        raise HelperError(f"JSON-Parameter ungueltig: {exc}") from exc
+    if not isinstance(data, dict):
+        raise HelperError("JSON-Parameter muss ein Objekt sein")
+    return data
+
+
+def _run_capture_argv(
+    argv: list[str], timeout: float
+) -> tuple[int, str, bool, int]:
+    env = {
+        **os.environ,
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG": "C.UTF-8",
+    }
+    started = time.time()
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+        )
+        return (
+            proc.returncode,
+            (proc.stdout or "") + (proc.stderr or ""),
+            False,
+            int((time.time() - started) * 1000),
+        )
+    except subprocess.TimeoutExpired as exc:
+        output = _decode_timeout_part(exc.stdout) + _decode_timeout_part(exc.stderr)
+        return 124, output, True, int((time.time() - started) * 1000)
+    except FileNotFoundError as exc:
+        raise HelperError(f"Befehl nicht gefunden: {argv[0]}") from exc
+    except OSError as exc:
+        raise HelperError(f"Befehl fehlgeschlagen: {exc}") from exc
+
+
+def terminal_run(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload)
+        argv, display, timeout = diagmod.build_terminal(params)
+    except (HelperError, diagmod.DiagnosticsError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if not Path(argv[0]).exists():
+        return {"ok": False, "error": f"{argv[0]} ist nicht installiert"}
+    try:
+        rc, output, timed_out, duration_ms = _run_capture_argv(argv, timeout + 3)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "command": display,
+        "output": diagmod.clip_output(output),
+        "exit_code": rc,
+        "timed_out": timed_out,
+        "duration_ms": duration_ms,
+    }
+
+
+def scan_run(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload)
+        argv, display, timeout = diagmod.build_scan(params)
+    except (HelperError, diagmod.DiagnosticsError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if not Path(argv[0]).exists():
+        return {"ok": False, "error": "nmap ist nicht installiert (Provisioning ausfuehren)"}
+    try:
+        rc, output, timed_out, duration_ms = _run_capture_argv(argv, timeout + 5)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "command": display,
+        "output": diagmod.clip_output(output),
+        "exit_code": rc,
+        "timed_out": timed_out,
+        "duration_ms": duration_ms,
+    }
+
+
+def capture_run(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload)
+        interfaces = set(_known_network_interfaces()) | {"lo"}
+        try:
+            interfaces |= {entry.name for entry in Path("/sys/class/net").iterdir()}
+        except OSError:
+            pass
+        argv, display, timeout = diagmod.build_capture(params, sorted(interfaces))
+    except (HelperError, diagmod.DiagnosticsError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if not Path(argv[0]).exists():
+        return {"ok": False, "error": "tcpdump ist nicht installiert"}
+    full = ["/usr/bin/timeout", "-s", "INT", str(int(timeout)), *argv]
+    try:
+        rc, output, timed_out, duration_ms = _run_capture_argv(
+            full, float(timeout) + 5.0
+        )
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "command": display,
+        "output": diagmod.clip_output(output),
+        "exit_code": rc,
+        "timed_out": bool(timed_out or rc == 124),
+        "duration_ms": duration_ms,
+    }
+
+
+def torch_data() -> dict:
+    interfaces: dict[str, dict] = {}
+
+    def _stat(path: Path) -> int:
+        try:
+            return int(path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            return 0
+
+    try:
+        for entry in sorted(Path("/sys/class/net").iterdir(), key=lambda p: p.name):
+            name = entry.name
+            if name == "lo":
+                continue
+            stats = entry / "statistics"
+            interfaces[name] = {
+                "rx_bytes": _stat(stats / "rx_bytes"),
+                "tx_bytes": _stat(stats / "tx_bytes"),
+                "rx_packets": _stat(stats / "rx_packets"),
+                "tx_packets": _stat(stats / "tx_packets"),
+                "rx_errors": _stat(stats / "rx_errors"),
+                "tx_errors": _stat(stats / "tx_errors"),
+                "rx_dropped": _stat(stats / "rx_dropped"),
+                "tx_dropped": _stat(stats / "tx_dropped"),
+                "operstate": (entry / "operstate").read_text(encoding="utf-8").strip()
+                if (entry / "operstate").exists()
+                else "unknown",
+            }
+    except OSError:
+        pass
+    flows: list[dict] = []
+    flows_error = ""
+    conntrack_bin = shutil.which("conntrack") or (
+        "/usr/sbin/conntrack" if Path("/usr/sbin/conntrack").exists() else ""
+    )
+    if conntrack_bin:
+        try:
+            proc = run([conntrack_bin, "-L", "-o", "extended"], timeout=12)
+            if proc.returncode == 0:
+                flows = diagmod.parse_conntrack(proc.stdout, 40)
+            else:
+                flows_error = (proc.stderr or proc.stdout).strip()[:300]
+        except Exception as exc:  # noqa: BLE001
+            flows_error = str(exc)[:300]
+    else:
+        flows_error = "conntrack ist nicht installiert"
+    return {
+        "ok": True,
+        "time": time.time(),
+        "interfaces": interfaces,
+        "flows": flows,
+        "flows_error": flows_error,
+    }
+
+
+# --------------------------------------------------------------------------
+# Phase 8: DNS-Filter (dnsmasq drop-in, sources fetch)
+# --------------------------------------------------------------------------
+def _load_dns_filter_state() -> dict:
+    raw = read_json(DNS_FILTER_FILE, None)
+    if raw is None:
+        return dnsfmod.default_state()
+    try:
+        return dnsfmod.normalize_state(raw)
+    except dnsfmod.DnsFilterError as exc:
+        raise HelperError(f"dns-filter.json ungueltig: {exc}") from exc
+
+
+def dns_filter_status() -> dict:
+    try:
+        state = _load_dns_filter_state()
+        summary = dnsfmod.summary(state)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "summary": summary,
+        "dnsmasq": service_state("dnsmasq"),
+        "config_file": str(DNS_FILTER_CONF),
+        "config_exists": DNS_FILTER_CONF.exists(),
+    }
+
+
+def dns_filter_apply() -> dict:
+    try:
+        state = _load_dns_filter_state()
+        rendered = dnsfmod.render_filter_conf(state)
+        _dnsmasq_test(rendered)
+    except (HelperError, dnsfmod.DnsFilterError) as exc:
+        return {"ok": False, "error": str(exc)}
+    current: str | None = None
+    if DNS_FILTER_CONF.exists():
+        try:
+            current = DNS_FILTER_CONF.read_text(encoding="utf-8")
+        except OSError as exc:
+            return {"ok": False, "error": f"{DNS_FILTER_CONF} nicht lesbar: {exc}"}
+    summary = dnsfmod.summary(state)
+    if current == rendered:
+        return {
+            "ok": True,
+            "changed": False,
+            "dnsmasq_restarted": False,
+            "enabled": state["enabled"],
+            "mode": state["mode"],
+            **summary,
+        }
+    snap = _snapshot_paths([DNS_FILTER_CONF])
+    backup_dir = BACKUP_ROOT / (
+        f"{dnsfmod.BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+    )
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if current is not None:
+            (backup_dir / "scutarius-filter.conf").write_text(current, encoding="utf-8")
+    except OSError as exc:
+        return {"ok": False, "error": f"DNS-Filter-Backup fehlgeschlagen: {exc}"}
+    def _dnsmasq_wanted() -> bool:
+        if service_state("dnsmasq") == "active":
+            return True
+        proc = run(["systemctl", "is-enabled", "dnsmasq"], timeout=10)
+        return proc.returncode == 0 and proc.stdout.strip() in (
+            "enabled",
+            "enabled-runtime",
+        )
+
+    wanted_before = _dnsmasq_wanted()
+
+    def rollback() -> None:
+        try:
+            _restore_paths(snap)
+        except OSError as exc:
+            _log_net(f"DNS-FILTER rollback restore failed: {exc}")
+        if wanted_before:
+            try:
+                run(["systemctl", "reset-failed", "dnsmasq"], timeout=15)
+                run(["systemctl", "restart", "dnsmasq"], timeout=60)
+                _wait_unit("dnsmasq", 20)
+            except Exception as exc:  # noqa: BLE001
+                _log_net(f"DNS-FILTER rollback restart failed: {exc}")
+
+    try:
+        write_file(DNS_FILTER_CONF, rendered, 0o644)
+        try:
+            shutil.chown(DNS_FILTER_CONF, "root", "root")
+        except (OSError, LookupError):
+            pass
+        restarted = False
+        if wanted_before:
+            run(["systemctl", "reset-failed", "dnsmasq"], timeout=15)
+            proc = run(["systemctl", "restart", "dnsmasq"], timeout=60)
+            if proc.returncode != 0:
+                raise HelperError(
+                    "dnsmasq-Restart fehlgeschlagen: "
+                    + (proc.stderr.strip() or proc.stdout.strip())[:400]
+                )
+            if not _wait_unit("dnsmasq", 20):
+                raise HelperError("dnsmasq ist nach Neustart nicht aktiv")
+            restarted = True
+        return {
+            "ok": True,
+            "changed": True,
+            "dnsmasq_restarted": restarted,
+            "enabled": state["enabled"],
+            "mode": state["mode"],
+            **summary,
+        }
+    except Exception as exc:  # noqa: BLE001
+        rollback()
+        return {"ok": False, "error": f"DNS-Filter konnte nicht angewendet werden: {exc}"}
+
+
+class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if urllib.parse.urlsplit(target).scheme.lower() not in ("http", "https"):
+            raise urllib.error.HTTPError(
+                target, code, "Redirect auf unerlaubtes Schema", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def dns_filter_fetch(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    sources = params.get("sources")
+    if not isinstance(sources, list) or not sources:
+        return {"ok": False, "error": "Keine Quellen zum Laden"}
+    if len(sources) > dnsfmod.MAX_SOURCES:
+        return {"ok": False, "error": "Zu viele Quellen"}
+    opener = urllib.request.build_opener(_LimitedRedirectHandler())
+    results: dict[str, dict] = {}
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("id") or "")
+        try:
+            url = dnsfmod.normalize_source_url(item.get("url"))
+        except dnsfmod.DnsFilterError as exc:
+            results[sid] = {"ok": False, "error": str(exc)[:200]}
+            continue
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "scutarius-dnsfilter/1.0",
+                    "Accept": "text/plain,*/*",
+                },
+            )
+            with opener.open(req, timeout=15) as resp:
+                status = getattr(resp, "status", 200)
+                if status != 200:
+                    raise HelperError(f"HTTP {status}")
+                data = resp.read(dnsfmod.MAX_BLOCKLIST_BYTES + 1)
+            if len(data) > dnsfmod.MAX_BLOCKLIST_BYTES:
+                results[sid] = {
+                    "ok": False,
+                    "error": f"Liste zu gross (max. {dnsfmod.MAX_BLOCKLIST_BYTES // 1000000} MB)",
+                }
+                continue
+            parsed = dnsfmod.parse_blocklist(data.decode("utf-8", "replace"))
+            if not parsed["domains"]:
+                results[sid] = {
+                    "ok": False,
+                    "error": "Keine gueltigen Domains in der Liste gefunden",
+                }
+                continue
+            results[sid] = {
+                "ok": True,
+                "domains": parsed["domains"],
+                "count": len(parsed["domains"]),
+                "skipped": parsed["skipped"],
+                "truncated": parsed["truncated"],
+                "lines": parsed["lines"],
+            }
+        except urllib.error.HTTPError as exc:
+            results[sid] = {"ok": False, "error": f"HTTP {exc.code}: {exc.reason}"[:200]}
+        except urllib.error.URLError as exc:
+            results[sid] = {"ok": False, "error": f"Abruf fehlgeschlagen: {exc.reason}"[:200]}
+        except Exception as exc:  # noqa: BLE001 - one broken source must not abort others
+            results[sid] = {"ok": False, "error": str(exc)[:200]}
+    return {"ok": True, "results": results}
+
+
+# --------------------------------------------------------------------------
+# Phase 9: Monitoring (SNMP, remote syslog, webhook notifications)
+# --------------------------------------------------------------------------
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url, code, "Redirect nicht erlaubt", headers, fp
+        )
+
+
+def _append_monitoring_log(message: str) -> None:
+    _append_log_line(MONITORING_LOG_FILE, message)
+
+
+def _deliver_webhook(cfg: dict, event: str, payload: dict, timeout: float = 5.0) -> dict:
+    url = str(cfg.get("url") or "")
+    if not url:
+        return {"ok": False, "error": "Webhook-URL fehlt"}
+    body = json.dumps(
+        {
+            "event": event,
+            "time": int(time.time()),
+            "host": "fw01",
+            **payload,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "scutarius-monitoring/1.0",
+        "Accept": "application/json, */*",
+    }
+    if cfg.get("secret"):
+        headers["X-Scutarius-Secret"] = str(cfg["secret"])
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200) or 0)
+            sample = resp.read(512).decode("utf-8", "replace")
+        if 200 <= status < 300:
+            return {"ok": True, "status": status, "response": sample[:200]}
+        return {"ok": False, "status": status, "error": f"HTTP {status}"}
+    except urllib.error.HTTPError as exc:
+        return {
+            "ok": False,
+            "status": int(exc.code),
+            "error": f"HTTP {exc.code}: {exc.reason}"[:200],
+        }
+    except urllib.error.URLError as exc:
+        return {"ok": False, "error": f"Verbindung fehlgeschlagen: {exc.reason}"[:200]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:200]}
+
+
+def _send_webhook(event: str, payload: dict) -> dict:
+    try:
+        state = _load_monitoring_state()
+    except HelperError as exc:
+        _append_monitoring_log(f"webhook event={event} config-error={exc}")
+        return {"ok": False, "error": str(exc)}
+    cfg = state.get("webhook") or {}
+    if (
+        not cfg.get("enabled")
+        or not cfg.get("url")
+        or not (cfg.get("events") or {}).get(event)
+    ):
+        return {"ok": True, "skipped": True}
+    res = _deliver_webhook(cfg, event, payload)
+    _append_monitoring_log(
+        f"webhook event={event} ok={int(bool(res.get('ok')))} "
+        f"status={res.get('status', '-')} error={str(res.get('error') or '')[:160]}"
+    )
+    return res
+
+
+def monitoring_status() -> dict:
+    try:
+        state = _load_monitoring_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "summary": monmod.summary(state),
+        "services": {
+            "snmpd": service_state("snmpd"),
+            "rsyslog": service_state("rsyslog"),
+        },
+        "files": {
+            "snmp": SNMP_CONF.exists(),
+            "syslog": SYSLOG_CONF.exists(),
+        },
+    }
+
+
+def webhook_test() -> dict:
+    try:
+        state = _load_monitoring_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    cfg = state["webhook"]
+    if not cfg.get("enabled") or not cfg.get("url"):
+        return {"ok": False, "error": "Webhook ist nicht aktiviert"}
+    res = _deliver_webhook(cfg, "test", {"message": "scutarius Webhook-Test"})
+    _append_monitoring_log(
+        f"webhook event=test ok={int(bool(res.get('ok')))} "
+        f"status={res.get('status', '-')} error={str(res.get('error') or '')[:160]}"
+    )
+    if not res.get("ok"):
+        return {
+            "ok": False,
+            "error": "Webhook-Test fehlgeschlagen: " + str(res.get("error") or ""),
+        }
+    return {
+        "ok": True,
+        "status": res.get("status"),
+        "response": res.get("response", ""),
+    }
+
+
+def monitoring_apply(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        previous: dict | None = None
+        if isinstance(params.get("previous"), dict):
+            try:
+                previous = monmod.normalize_state(params["previous"])
+            except monmod.MonitoringError:
+                previous = None
+        state = _load_monitoring_state()
+        try:
+            snmp_text = monmod.render_snmpd_conf(state)
+            syslog_text = monmod.render_syslog_conf(state)
+            current_snmp = (
+                SNMP_CONF.read_text(encoding="utf-8") if SNMP_CONF.exists() else None
+            )
+            current_syslog = (
+                SYSLOG_CONF.read_text(encoding="utf-8") if SYSLOG_CONF.exists() else None
+            )
+        except (monmod.MonitoringError, OSError) as exc:
+            raise HelperError(str(exc)) from exc
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    syslog_desired = syslog_text if state["syslog"]["enabled"] else None
+    snmp_changed = current_snmp != snmp_text
+    syslog_changed = current_syslog != syslog_desired
+    new_sig = monmod.firewall_signature(state)
+    if previous is not None:
+        firewall_changed = monmod.firewall_signature(previous) != new_sig
+    else:
+        firewall_changed = bool(state["snmp"]["enabled"])
+    summary = monmod.summary(state)
+    if not snmp_changed and not syslog_changed and not firewall_changed:
+        return {
+            "ok": True,
+            "changed": False,
+            "snmpd_restarted": False,
+            "rsyslog_restarted": False,
+            "firewall_updated": False,
+            "summary": summary,
+        }
+
+    snap = _snapshot_paths([SNMP_CONF, SYSLOG_CONF])
+    backup_dir = BACKUP_ROOT / (
+        f"{monmod.BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+    )
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for path, data in snap.items():
+            if data is not None:
+                (backup_dir / path.name).write_bytes(data[0])
+    except OSError as exc:
+        return {"ok": False, "error": f"Ueberwachungs-Backup fehlgeschlagen: {exc}"}
+    firewall_applied = False
+
+    def rollback() -> None:
+        try:
+            _restore_paths(snap)
+        except OSError as exc:
+            _log_net(f"MONITORING rollback restore failed: {exc}")
+        prev_eff = previous if previous is not None else monmod.default_state()
+        if snmp_changed and Path("/usr/sbin/snmpd").exists():
+            try:
+                if prev_eff["snmp"]["enabled"]:
+                    run(["systemctl", "reset-failed", "snmpd"], timeout=15)
+                    run(["systemctl", "enable", "snmpd"], timeout=20)
+                    run(["systemctl", "restart", "snmpd"], timeout=30)
+                    _wait_unit("snmpd", 20)
+                else:
+                    run(["systemctl", "disable", "--now", "snmpd"], timeout=30)
+            except Exception as exc:  # noqa: BLE001
+                _log_net(f"MONITORING rollback snmpd failed: {exc}")
+        if syslog_changed:
+            try:
+                if service_state("rsyslog") == "active":
+                    run(["systemctl", "restart", "rsyslog"], timeout=30)
+                    _wait_unit("rsyslog", 20)
+            except Exception as exc:  # noqa: BLE001
+                _log_net(f"MONITORING rollback rsyslog failed: {exc}")
+        if firewall_applied:
+            try:
+                result = apply_firewall(monitoring_state=prev_eff)
+                if not result.get("ok"):
+                    _log_net(
+                        "MONITORING rollback firewall failed: "
+                        + str(result.get("error") or "")[:200]
+                    )
+            except Exception as exc:  # noqa: BLE001
+                _log_net(f"MONITORING rollback firewall failed: {exc}")
+
+    try:
+        SNMP_CONF.parent.mkdir(parents=True, exist_ok=True)
+        write_file(SNMP_CONF, snmp_text, 0o640)
+        try:
+            shutil.chown(SNMP_CONF, "root", "Debian-snmp")
+        except (OSError, LookupError):
+            try:
+                shutil.chown(SNMP_CONF, "root", "root")
+            except (OSError, LookupError):
+                pass
+        SYSLOG_CONF.parent.mkdir(parents=True, exist_ok=True)
+        if syslog_desired is not None:
+            write_file(SYSLOG_CONF, syslog_desired, 0o644)
+            try:
+                shutil.chown(SYSLOG_CONF, "root", "root")
+            except (OSError, LookupError):
+                pass
+        else:
+            SYSLOG_CONF.unlink(missing_ok=True)
+        if syslog_changed:
+            proc = run(["rsyslogd", "-N1"], timeout=30)
+            if proc.returncode != 0:
+                raise HelperError(
+                    "rsyslog-Konfiguration ungueltig: "
+                    + (proc.stderr.strip() or proc.stdout.strip())[-400:]
+                )
+            if service_state("rsyslog") == "active":
+                proc = run(["systemctl", "restart", "rsyslog"], timeout=30)
+                if proc.returncode != 0 or not _wait_unit("rsyslog", 20):
+                    raise HelperError(
+                        "rsyslog-Restart fehlgeschlagen: "
+                        + (proc.stderr.strip() or proc.stdout.strip())[:300]
+                    )
+        snmp_restarted = False
+        if snmp_changed:
+            if state["snmp"]["enabled"]:
+                if not Path("/usr/sbin/snmpd").exists():
+                    raise HelperError("snmpd ist nicht installiert")
+                run(["systemctl", "reset-failed", "snmpd"], timeout=15)
+                run(["systemctl", "enable", "snmpd"], timeout=20)
+                proc = run(["systemctl", "restart", "snmpd"], timeout=30)
+                if proc.returncode != 0 or not _wait_unit("snmpd", 20):
+                    tail = ""
+                    try:
+                        tail = run(
+                            ["journalctl", "-u", "snmpd", "-n", "5", "--no-pager"],
+                            timeout=10,
+                        ).stdout.strip()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise HelperError(
+                        "snmpd startet nicht: "
+                        + ((proc.stderr.strip() or proc.stdout.strip() or tail))[-400:]
+                    )
+                snmp_restarted = True
+            else:
+                run(["systemctl", "disable", "--now", "snmpd"], timeout=30)
+                snmp_restarted = True
+        if firewall_changed:
+            firewall_applied = True
+            result = apply_firewall(monitoring_state=state)
+            if not result.get("ok"):
+                raise HelperError(
+                    "Firewall (SNMP-Freigaben) fehlgeschlagen: "
+                    + str(result.get("error") or "")
+                )
+        return {
+            "ok": True,
+            "changed": True,
+            "snmpd_restarted": snmp_restarted,
+            "rsyslog_restarted": bool(syslog_changed and service_state("rsyslog") == "active"),
+            "firewall_updated": firewall_applied,
+            "summary": summary,
+        }
+    except Exception as exc:  # noqa: BLE001
+        rollback()
+        return {
+            "ok": False,
+            "error": f"Ueberwachung konnte nicht angewendet werden: {exc}",
+        }
+
+
+# --------------------------------------------------------------------------
+# Phase 10: Konfigurations-Backups (erstellen, listen, laden, wiederherstellen)
+# --------------------------------------------------------------------------
+def _bak_bool(value: object, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "on", "yes", "ja")
+
+
+def _bak_specs(include_system: bool, include_secrets: bool) -> list[dict]:
+    specs: list[dict] = []
+
+    def add(source: Path, archive: str, mode: int, owner: str, group: str, restore: bool = True) -> None:
+        sensitive = cfgmod.classify_sensitive(archive)
+        if sensitive and not include_secrets:
+            return
+        specs.append(
+            {
+                "source": source,
+                "archive": archive,
+                "mode": mode,
+                "owner": owner,
+                "group": group,
+                "sensitive": sensitive,
+                "restore": restore,
+            }
+        )
+
+    for name in cfgmod.STATE_FILES:
+        add(STATE / name, f"state/{name}", 0o600, "scutarius", "scutarius", restore=name != "schema.json")
+    add(STATE / "secret.key", "state/secret.key", 0o600, "scutarius", "scutarius")
+    for archive, (source, mode, owner, group, _sensitive) in cfgmod.TLS_FILES.items():
+        add(Path(source), archive, mode, owner, group)
+    if CERT_STORE.is_dir():
+        for entry in sorted(CERT_STORE.iterdir()):
+            if not entry.is_dir() or not cfgmod.CERT_ID_RE.fullmatch(entry.name):
+                continue
+            for filename in sorted(cfgmod.CERT_FILES):
+                add(entry / filename, f"certificates/{entry.name}/{filename}", 0o600, "root", "root")
+    if PKI_CA_DIR.is_dir():
+        for filename in ("ca.crt", "ca.key", "ca.crl", "index.txt", "serial", "ca.cnf"):
+            add(PKI_CA_DIR / filename, f"pki/ca/{filename}", 0o600, "root", "root")
+    if PKI_ISSUED_DIR.is_dir():
+        for entry in sorted(PKI_ISSUED_DIR.iterdir()):
+            if not entry.is_dir() or not re.fullmatch(r"[a-f0-9]{12}", entry.name):
+                continue
+            for filename in ("cert.pem", "key.pem", "req.csr"):
+                add(entry / filename, f"pki/issued/{entry.name}/{filename}", 0o600, "root", "root")
+    try:
+        acme_state = _load_acme_state()
+        acme_domain = acmemod.primary_domain(acme_state)
+    except Exception:  # noqa: BLE001
+        acme_domain = ""
+    if acme_domain:
+        live_dir = Path(acmemod.live_dir(acme_domain))
+        for filename in ("fullchain.pem", "privkey.pem", "cert.pem", "chain.pem"):
+            add(live_dir / filename, f"acme/live/{acme_domain}/{filename}", 0o600 if filename == "privkey.pem" else 0o644, "root", "root")
+    if include_system:
+        for path in sorted(WG_DIR.glob("wg[0-9]*.conf")):
+            archive = f"wireguard/{path.name}"
+            if archive not in cfgmod.SYSTEM_FILES:
+                add(path, archive, 0o600, "root", "root")
+        for path in sorted(WG_DIR.glob("wg[0-9]*.key")):
+            archive = f"wireguard/{path.name}"
+            if archive not in cfgmod.SYSTEM_FILES:
+                add(path, archive, 0o600, "root", "root")
+        for path in sorted(STATE.glob("wg-wg*.pub")):
+            name = path.name[len("wg-"):-len(".pub")]
+            archive = f"wireguard/{name}.pub"
+            if archive not in cfgmod.SYSTEM_FILES:
+                add(path, archive, 0o644, "scutarius", "scutarius")
+        for archive, (source, mode, owner, group, _sensitive) in cfgmod.SYSTEM_FILES.items():
+            add(
+                Path(source),
+                archive,
+                mode,
+                owner,
+                group,
+                restore=not archive.startswith("netplan/"),
+            )
+        for path in sorted(Path("/usr/local/sbin").glob("scutarius-script-*")):
+            if path.is_file() and not path.is_symlink():
+                add(path, f"scripts/{path.name}", 0o700, "root", "root", restore=False)
+    return specs
+
+
+def _bak_read_specs(specs: list[dict]) -> tuple[dict[str, bytes], list[str]]:
+    files: dict[str, bytes] = {}
+    missing: list[str] = []
+    for spec in specs:
+        source: Path = spec["source"]
+        if not source.is_file():
+            missing.append(spec["archive"])
+            continue
+        try:
+            data = source.read_bytes()
+        except OSError as exc:
+            raise HelperError(f"Backup-Datei {source} nicht lesbar: {exc}") from exc
+        if len(data) > cfgmod.MAX_FILE_BYTES:
+            raise HelperError(f"Datei {source} zu gross fuer ein Backup")
+        files[spec["archive"]] = data
+    return files, missing
+
+
+def _bak_schema_version() -> int:
+    raw = read_json(STATE / "schema.json", None)
+    if isinstance(raw, dict):
+        try:
+            version = int(raw.get("version") or 0)
+        except (TypeError, ValueError):
+            version = 0
+        if version > 0:
+            return version
+    return int(migmod.CURRENT_SCHEMA)
+
+
+def _bak_make_tar(files: dict[str, bytes], include_system: bool, include_secrets: bool) -> tuple[bytes, dict]:
+    manifest = {
+        "format_version": cfgmod.FORMAT_VERSION,
+        "created_at": int(time.time()),
+        "hostname": socket.gethostname(),
+        "schema_version": _bak_schema_version(),
+        "include_system": bool(include_system),
+        "include_secrets": bool(include_secrets),
+        "files": cfgmod.build_manifest_entries(files),
+    }
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=6) as tar:
+        manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        info = tarfile.TarInfo(cfgmod.MANIFEST_NAME)
+        info.size = len(manifest_bytes)
+        info.mtime = int(time.time())
+        info.mode = 0o644
+        tar.addfile(info, io.BytesIO(manifest_bytes))
+        for path in sorted(files):
+            data = files[path]
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            info.mtime = int(time.time())
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue(), manifest
+
+
+def _bak_create_file(include_system: bool, include_secrets: bool) -> tuple[Path, dict, list[str]]:
+    BACKUP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    specs = _bak_specs(include_system, include_secrets)
+    files, missing = _bak_read_specs(specs)
+    if not files:
+        raise HelperError("Keine Backup-Dateien gefunden")
+    payload, manifest = _bak_make_tar(files, include_system, include_secrets)
+    if len(payload) > cfgmod.MAX_ARCHIVE_BYTES:
+        raise HelperError("Backup waere zu gross (max. 12 MB)")
+    filename = (
+        f"{cfgmod.BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}.tar.gz"
+    )
+    target = BACKUP_ROOT / filename
+    tmp = BACKUP_ROOT / f".{filename}.tmp"
+    tmp.write_bytes(payload)
+    os.chmod(tmp, 0o600)
+    try:
+        shutil.chown(tmp, "root", "root")
+    except (OSError, LookupError):
+        pass
+    os.replace(tmp, target)
+    return target, cfgmod.summarize_manifest(manifest, files), missing
+
+
+def config_backup_create(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        include_system = _bak_bool(params.get("include_system"), True)
+        include_secrets = _bak_bool(params.get("include_secrets"), True)
+        target, summary, missing = _bak_create_file(include_system, include_secrets)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "id": target.name,
+        "filename": target.name,
+        "size": target.stat().st_size,
+        "summary": summary,
+        "skipped_missing": missing,
+    }
+
+
+def _bak_manifest_summary(path: Path) -> tuple[dict | None, str]:
+    try:
+        with tarfile.open(path, mode="r:gz") as tar:
+            member = None
+            for candidate in tar.getmembers():
+                name = candidate.name[2:] if candidate.name.startswith("./") else candidate.name
+                if name == cfgmod.MANIFEST_NAME and candidate.isfile():
+                    member = candidate
+                    break
+            if member is None:
+                return None, "manifest.json fehlt"
+            handle = tar.extractfile(member)
+            if handle is None:
+                return None, "manifest.json nicht lesbar"
+            manifest = json.loads(handle.read().decode("utf-8"))
+        if not isinstance(manifest, dict):
+            return None, "manifest.json ist korrupt"
+        empty_files = {str(e.get("path")): b"" for e in (manifest.get("files") or []) if isinstance(e, dict)}
+        return cfgmod.summarize_manifest(manifest, empty_files), ""
+    except Exception as exc:  # noqa: BLE001
+        return None, str(exc)[:200]
+
+
+def _bak_list_items() -> list[dict]:
+    items: list[dict] = []
+    if not BACKUP_ROOT.is_dir():
+        return items
+    for path in BACKUP_ROOT.glob(f"{cfgmod.BACKUP_PREFIX}*.tar.gz"):
+        if not cfgmod.is_backup_id(path.name) or not path.is_file():
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        summary, error = _bak_manifest_summary(path)
+        item = {
+            "id": path.name,
+            "filename": path.name,
+            "size": int(stat.st_size),
+            "mtime": int(stat.st_mtime),
+            "valid": summary is not None and not error,
+            "error": error,
+            "summary": summary or {},
+        }
+        if summary:
+            item["created_at"] = summary.get("created_at")
+            item["schema_version"] = summary.get("schema_version")
+            item["hostname"] = summary.get("hostname")
+            item["sensitive_files"] = summary.get("sensitive_files")
+        items.append(item)
+    items.sort(key=lambda entry: int(entry.get("mtime") or 0), reverse=True)
+    return items
+
+
+def config_backup_list() -> dict:
+    return {"ok": True, "backups": _bak_list_items()}
+
+
+def _bak_path(backup_id: str) -> Path:
+    value = str(backup_id or "").strip()
+    if not cfgmod.is_backup_id(value):
+        raise HelperError("Ungueltige Backup-ID")
+    return BACKUP_ROOT / value
+
+
+def config_backup_read(backup_id: str) -> dict:
+    try:
+        path = _bak_path(backup_id)
+        if not path.is_file():
+            return {"ok": False, "error": "Backup nicht gefunden"}
+        data = path.read_bytes()
+        validated = cfgmod.validate_tar_bytes(data, migmod.CURRENT_SCHEMA)
+    except (HelperError, cfgmod.BackupError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "id": path.name,
+        "filename": path.name,
+        "size": len(data),
+        "content_b64": base64.b64encode(data).decode("ascii"),
+        "summary": validated["summary"],
+    }
+
+
+def config_backup_delete(backup_id: str) -> dict:
+    try:
+        path = _bak_path(backup_id)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not path.exists():
+        return {"ok": False, "error": "Backup nicht gefunden"}
+    try:
+        path.unlink()
+    except OSError as exc:
+        return {"ok": False, "error": f"Backup konnte nicht geloescht werden: {exc}"}
+    return {"ok": True, "deleted": path.name}
+
+
+def config_backup_prune(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        keep_raw = params.get("keep", 10)
+        keep = int(keep_raw)
+    except (HelperError, TypeError, ValueError):
+        return {"ok": False, "error": "keep muss eine ganze Zahl sein"}
+    if keep < 0 or keep > 1000:
+        return {"ok": False, "error": "keep muss zwischen 0 und 1000 liegen"}
+    victims = cfgmod.select_prune(_bak_list_items(), keep)
+    deleted: list[str] = []
+    for filename in victims:
+        try:
+            _bak_path(filename).unlink(missing_ok=True)
+            deleted.append(filename)
+        except OSError as exc:
+            return {"ok": False, "error": f"Backup {filename} konnte nicht geloescht werden: {exc}"}
+    return {"ok": True, "keep": keep, "deleted": deleted, "count": len(deleted)}
+
+
+def _bak_decode_payload(payload: str) -> tuple[dict, bytes]:
+    params = _parse_json_payload(payload or "{}")
+    encoded = str(params.get("content_b64") or "")
+    if not encoded:
+        raise HelperError("Kein Archiv angegeben")
+    try:
+        data = base64.b64decode(encoded.encode("ascii"), validate=True)
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise HelperError("Archiv ist kein gueltiges Base64") from exc
+    if len(data) > cfgmod.MAX_ARCHIVE_BYTES:
+        raise HelperError("Archiv zu gross (max. 12 MB)")
+    return params, data
+
+
+def config_backup_inspect(payload: str) -> dict:
+    try:
+        _params, data = _bak_decode_payload(payload)
+        validated = cfgmod.validate_tar_bytes(data, migmod.CURRENT_SCHEMA)
+    except (HelperError, cfgmod.BackupError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "sha256": cfgmod.sha256_hex(data),
+        "size": len(data),
+        "summary": validated["summary"],
+    }
+
+
+def _bak_target(archive_path: str) -> dict | None:
+    path = str(archive_path or "")
+    if path.startswith("state/"):
+        name = path[len("state/"):]
+        return {
+            "target": STATE / name,
+            "mode": 0o600,
+            "owner": "scutarius",
+            "group": "scutarius",
+            "restore": name != "schema.json",
+        }
+    if path in cfgmod.TLS_FILES:
+        source, mode, owner, group, _sens = cfgmod.TLS_FILES[path]
+        return {"target": Path(source), "mode": mode, "owner": owner, "group": group, "restore": True}
+    if path.startswith("acme/live/"):
+        bits = path.split("/")
+        if len(bits) == 4 and bits[3] in ("fullchain.pem", "privkey.pem", "cert.pem", "chain.pem"):
+            return {
+                "target": Path(acmemod.LE_LIVE_DIR) / bits[2] / bits[3],
+                "mode": 0o600 if bits[3] == "privkey.pem" else 0o644,
+                "owner": "root",
+                "group": "root",
+                "restore": True,
+            }
+        return None
+    if path.startswith("pki/ca/"):
+        return {"target": PKI_CA_DIR / path[len("pki/ca/"):], "mode": 0o600, "owner": "root", "group": "root", "restore": True}
+    if path.startswith("pki/issued/"):
+        bits = path.split("/")
+        if len(bits) == 4 and re.fullmatch(r"[a-f0-9]{12}", bits[2]) and bits[3] in ("cert.pem", "key.pem", "req.csr"):
+            return {
+                "target": PKI_ISSUED_DIR / bits[2] / bits[3],
+                "mode": 0o600,
+                "owner": "root",
+                "group": "root",
+                "restore": True,
+            }
+        return None
+    if path.startswith("certificates/"):
+        bits = path.split("/")
+        if len(bits) == 3 and cfgmod.CERT_ID_RE.fullmatch(bits[1]) and bits[2] in cfgmod.CERT_FILES:
+            return {
+                "target": CERT_STORE / bits[1] / bits[2],
+                "mode": 0o600,
+                "owner": "root",
+                "group": "root",
+                "restore": True,
+            }
+        return None
+    if path.startswith("wireguard/"):
+        match = re.fullmatch(r"wireguard/(wg[0-9]{1,3})\.(conf|key|pub)", path)
+        if match:
+            name, kind = match.group(1), match.group(2)
+            if kind == "conf":
+                return {"target": WG_DIR / f"{name}.conf", "mode": 0o600, "owner": "root", "group": "root", "restore": True}
+            if kind == "key":
+                return {"target": WG_DIR / f"{name}.key", "mode": 0o600, "owner": "root", "group": "root", "restore": True}
+            return {"target": STATE / f"wg-{name}.pub", "mode": 0o644, "owner": "scutarius", "group": "scutarius", "restore": True}
+    if path in cfgmod.SYSTEM_FILES:
+        source, mode, owner, group, _sens = cfgmod.SYSTEM_FILES[path]
+        return {
+            "target": Path(source),
+            "mode": mode,
+            "owner": owner,
+            "group": group,
+            "restore": not path.startswith("netplan/"),
+        }
+    return None
+
+
+def _bak_snapshot(paths: list[Path]) -> dict[Path, tuple[bytes, int, int, int] | None]:
+    snap: dict[Path, tuple[bytes, int, int, int] | None] = {}
+    for path in paths:
+        try:
+            if path.is_file():
+                stat = path.stat()
+                snap[path] = (path.read_bytes(), stat.st_mode & 0o777, stat.st_uid, stat.st_gid)
+            else:
+                snap[path] = None
+        except OSError:
+            snap[path] = None
+    return snap
+
+
+def _bak_write_file(path: Path, data: bytes, mode: int, owner: str, group: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent == CERT_STORE or CERT_STORE in path.parents and path.parent.parent == CERT_STORE:
+        try:
+            shutil.chown(path.parent, "root", "root")
+            os.chmod(path.parent, 0o700)
+        except (OSError, LookupError):
+            pass
+    tmp = path.with_name(path.name + ".bak.tmp")
+    tmp.write_bytes(data)
+    os.chmod(tmp, mode)
+    try:
+        shutil.chown(tmp, owner, group)
+    except (OSError, LookupError):
+        pass
+    os.replace(tmp, path)
+
+
+def _bak_restore_snapshot(snap: dict[Path, tuple[bytes, int, int, int] | None]) -> None:
+    for path, data in snap.items():
+        if data is None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            continue
+        raw, mode, uid, gid = data
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".bak.tmp")
+        tmp.write_bytes(raw)
+        os.chmod(tmp, mode)
+        try:
+            os.chown(tmp, uid, gid)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+
+
+def _bak_apply_chain() -> tuple[bool, str]:
+    steps = [
+        ("scripts", lambda: scripts_apply()),
+        ("dns-filter", lambda: dns_filter_apply()),
+        ("monitoring", lambda: monitoring_apply("{}")),
+        ("multiwan", lambda: multiwan_apply()),
+        ("pbr", lambda: pbr_apply()),
+        ("ntp", lambda: ntp_apply()),
+        ("routing", lambda: routing_apply()),
+        ("qos", lambda: qos_apply()),
+        ("wireguard", lambda: apply_wireguard()),
+        ("ipsec-psk", lambda: apply_psk()),
+        ("ipsec-reload", lambda: ipsec_reload()),
+        ("ocserv", lambda: ocserv_apply()),
+        ("ipsec-s2s", lambda: ipsec_s2s_apply()),
+        ("acme-deploy", lambda: acme_deploy() if _acme_live_domain(_load_acme_state()) else {"ok": True, "skipped": True}),
+        ("suricata", lambda: suricata_apply()),
+        ("firewall", lambda: apply_firewall()),
+    ]
+    for name, func in steps:
+        try:
+            result = func()
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{name}: {exc}"
+        if isinstance(result, dict) and result.get("ok") is False:
+            return False, f"{name}: {result.get('error') or 'unbekannter Fehler'}"
+    return True, ""
+
+
+def config_backup_restore(payload: str) -> dict:
+    try:
+        params, data = _bak_decode_payload(payload)
+        confirmed = params.get("confirm")
+        if not (confirmed is True or str(confirmed or "").strip().lower() in ("yes", "on", "true", "1")):
+            raise HelperError("Restore wurde nicht bestaetigt (confirm fehlt)")
+        restore_secrets = _bak_bool(params.get("restore_secrets"), True)
+        validated = cfgmod.validate_tar_bytes(data, migmod.CURRENT_SCHEMA)
+    except (HelperError, cfgmod.BackupError) as exc:
+        return {"ok": False, "error": str(exc)}
+    files: dict[str, bytes] = validated["files"]
+    manifest = validated["manifest"]
+    summary = validated["summary"]
+
+    planned: list[dict] = []
+    for archive_path in sorted(files):
+        if archive_path == cfgmod.MANIFEST_NAME:
+            continue
+        spec = _bak_target(archive_path)
+        if spec is None:
+            continue
+        sensitive = cfgmod.classify_sensitive(archive_path)
+        planned.append(
+            {
+                "archive": archive_path,
+                "data": files[archive_path],
+                "target": spec["target"],
+                "mode": spec["mode"],
+                "owner": spec["owner"],
+                "group": spec["group"],
+                "sensitive": sensitive,
+                "restore_flag": bool(spec.get("restore", True)),
+            }
+        )
+    to_write = [
+        item
+        for item in planned
+        if item["restore_flag"] and (restore_secrets or not item["sensitive"])
+    ]
+    deferred = [item["archive"] for item in planned if not item["restore_flag"]]
+    skipped_sensitive = [
+        item["archive"]
+        for item in planned
+        if item["restore_flag"] and item["sensitive"] and not restore_secrets
+    ]
+    schema_archive = "state/schema.json"
+    snap_targets: list[Path] = []
+    seen_targets: set[Path] = set()
+    for item in planned:
+        target: Path = item["target"]
+        if target not in seen_targets:
+            seen_targets.add(target)
+            snap_targets.append(target)
+    if schema_archive in files:
+        schema_target = STATE / "schema.json"
+        if schema_target not in seen_targets:
+            snap_targets.append(schema_target)
+    try:
+        pre_backup, _pre_summary, _missing = _bak_create_file(True, True)
+    except HelperError as exc:
+        return {"ok": False, "error": f"Pre-Restore-Backup fehlgeschlagen: {exc}"}
+    snap = _bak_snapshot(snap_targets)
+
+    def rollback(detail: str) -> dict:
+        _bak_restore_snapshot(snap)
+        ok2, err2 = _bak_apply_chain()
+        note = f" | Rollback-Apply: {'ok' if ok2 else err2}"
+        return {
+            "ok": False,
+            "error": f"Restore fehlgeschlagen ({detail}); Ausgangszustand wiederhergestellt ({pre_backup.name}){note}",
+            "pre_backup": pre_backup.name,
+        }
+
+    try:
+        for item in to_write:
+            _bak_write_file(item["target"], item["data"], int(item["mode"]), str(item["owner"]), str(item["group"]))
+        if schema_archive in files:
+            _bak_write_file(STATE / "schema.json", files[schema_archive], 0o600, "scutarius", "scutarius")
+        migrated_to = int(migmod.ensure_current(STATE))
+        for candidate in list(STATE.glob("*.json")) + [STATE / "secret.key"]:
+            if candidate.is_file():
+                try:
+                    shutil.chown(candidate, "scutarius", "scutarius")
+                except (OSError, LookupError):
+                    pass
+        mig_backups = STATE / "migration-backups"
+        if mig_backups.is_dir():
+            for root, dirs, names in os.walk(mig_backups):
+                try:
+                    shutil.chown(root, "scutarius", "scutarius")
+                except (OSError, LookupError):
+                    pass
+                for dirname in dirs:
+                    try:
+                        shutil.chown(os.path.join(root, dirname), "scutarius", "scutarius")
+                    except (OSError, LookupError):
+                        pass
+                for filename in names:
+                    try:
+                        shutil.chown(os.path.join(root, filename), "scutarius", "scutarius")
+                    except (OSError, LookupError):
+                        pass
+        if any(str(item["archive"]).startswith("systemd/") for item in to_write):
+            run(["systemctl", "daemon-reload"], timeout=30)
+    except Exception as exc:  # noqa: BLE001
+        return rollback(str(exc))
+    ok_chain, chain_error = _bak_apply_chain()
+    if not ok_chain:
+        return rollback(chain_error)
+    warnings = list(summary.get("warnings") or [])
+    if "netplan/60-scutarius.yaml" in files:
+        warnings.append("Netplan-Datei wurde mitgesichert, aber nicht direkt angewendet (Interfaces-Seite pruefen)")
+    if any(str(item["archive"]).startswith("tls/") for item in to_write) or any(
+        str(item["archive"]) == "state/config.json" for item in to_write
+    ):
+        warnings.append("TLS/Management-Einstellungen werden erst nach scutarius-Neustart voll wirksam")
+    return {
+        "ok": True,
+        "pre_backup": pre_backup.name,
+        "restored_files": len(to_write),
+        "skipped_sensitive": skipped_sensitive,
+        "deferred_files": deferred,
+        "schema_version": migrated_to,
+        "summary": summary,
+        "warnings": warnings,
+    }
+
+
+# --------------------------------------------------------------------------
+# Phase 11: Multi-WAN (Failover / Balance, Policy-Routing)
+# --------------------------------------------------------------------------
+def _mw_interface_names() -> list[str]:
+    names = set(_known_network_interfaces())
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict):
+        for item in raw.get("interfaces") or []:
+            if isinstance(item, dict) and item.get("name"):
+                names.add(str(item["name"]).strip().lower())
+    try:
+        for entry in Path("/sys/class/net").iterdir():
+            if entry.name != "lo":
+                names.add(entry.name.strip().lower())
+    except OSError:
+        pass
+    names.discard("lo")
+    return sorted(name for name in names if re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", name))
+
+
+def _load_multiwan_state() -> dict:
+    raw = read_json(MULTIWAN_FILE, None)
+    if raw is None:
+        return mwmod.default_state()
+    try:
+        return mwmod.normalize_state(raw, _mw_interface_names())
+    except mwmod.MultiwanError as exc:
+        raise HelperError(f"multiwan.json ungueltig: {exc}") from exc
+
+
+def _mw_runtime_data() -> dict:
+    raw = read_json(MULTIWAN_RUNTIME_FILE, None)
+    if not isinstance(raw, dict):
+        raw = {}
+    if not isinstance(raw.get("providers"), dict):
+        raw["providers"] = {}
+    return raw
+
+
+def _mw_iface_ipv4(iface: str) -> str:
+    proc = run(["ip", "-4", "-o", "addr", "show", "dev", iface, "scope", "global", "primary"], timeout=10)
+    for line in (proc.stdout or "").splitlines():
+        match = re.search(r"inet\s+(\d{1,3}(?:\.\d{1,3}){3})/", line)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def _mw_probe(provider: dict) -> tuple[bool, float | None, str]:
+    iface = str(provider["iface"])
+    ptype = str(provider.get("probe_type") or "ping")
+    timeout_ms = int(provider.get("probe_timeout_ms") or 1000)
+    if ptype == "none":
+        carrier = Path(f"/sys/class/net/{iface}/carrier")
+        operstate = Path(f"/sys/class/net/{iface}/operstate")
+        try:
+            if carrier.exists() and carrier.read_text().strip() == "1":
+                return True, 0.0, ""
+            if operstate.exists() and operstate.read_text().strip() == "up":
+                return True, 0.0, ""
+        except OSError as exc:
+            return False, None, str(exc)
+        return False, None, "Link down"
+    target = str(provider.get("probe_host") or provider.get("gateway") or "1.1.1.1")
+    if ptype == "tcp":
+        port = int(provider.get("probe_port") or 53)
+        src = _mw_iface_ipv4(iface)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(max(0.1, timeout_ms / 1000.0))
+        started = time.perf_counter()
+        try:
+            if src:
+                sock.bind((src, 0))
+            sock.connect((target, port))
+            return True, round((time.perf_counter() - started) * 1000.0, 1), ""
+        except OSError as exc:
+            return False, None, str(exc)
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+    # ping
+    wait = max(1, int((timeout_ms + 999) // 1000))
+    argv = ["/usr/bin/ping", "-n", "-c", "1", "-W", str(wait), "-I", iface, target]
+    started = time.perf_counter()
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_ms / 1000.0 + 2)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return False, None, str(exc)[:200]
+    latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+    if proc.returncode == 0:
+        match = re.search(r"time[=<]([\d.]+)\s*ms", proc.stdout or "")
+        if match:
+            latency_ms = float(match.group(1))
+        return True, latency_ms, ""
+    lines = [line.strip() for line in ((proc.stdout or "") + (proc.stderr or "")).splitlines() if line.strip()]
+    return False, None, (lines[-1] if lines else f"ping exit {proc.returncode}")[:200]
+
+
+def _mw_source_ifaces(state: dict) -> list[str]:
+    provider_ifaces = {str(p["iface"]) for p in state.get("providers") or []}
+    result: list[str] = []
+    raw = read_json(INTERFACES_FILE, None)
+    zones = {}
+    if isinstance(raw, dict):
+        zones = raw.get("zones") or {}
+        for item in raw.get("interfaces") or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip().lower()
+            zone = str(item.get("zone") or "")
+            if not name or name == "lo" or name in provider_ifaces:
+                continue
+            if (zones.get(zone) or {}).get("outbound"):
+                if name not in result:
+                    result.append(name)
+    try:
+        wg_names = [item["name"] for item in config().get("wg_interfaces") or []]
+    except Exception:  # noqa: BLE001
+        wg_names = ["wg0"]
+    known = _mw_interface_names()
+    for wg_name in wg_names:
+        if wg_name in known and wg_name not in result and wg_name not in provider_ifaces:
+            result.append(wg_name)
+    if "wg0" in known and "wg0" not in result and "wg0" not in provider_ifaces:
+        result.append("wg0")
+    return result
+
+
+def _mw_render_and_run(state: dict, healthy_ids: set[str] | None) -> dict:
+    sources = _mw_source_ifaces(state)
+    cfg = {}
+    try:
+        cfg = read_json(CONFIG_FILE, {})
+    except HelperError:
+        cfg = {}
+    ipsec_pool = str(cfg.get("ipsec_pool") or "10.20.0.0/24")
+    text = mwmod.render_apply_script(state, healthy_ids, sources, ipsec_pool)
+    snap = _snapshot_paths([MULTIWAN_SCRIPT, MULTIWAN_UNIT, MULTIWAN_TIMER])
+    try:
+        write_file(MULTIWAN_SCRIPT, text, 0o755)
+        try:
+            shutil.chown(MULTIWAN_SCRIPT, "root", "root")
+        except (OSError, LookupError):
+            pass
+        write_file(MULTIWAN_UNIT, MULTIWAN_SERVICE_TEXT, 0o644)
+        write_file(MULTIWAN_TIMER, MULTIWAN_TIMER_TEXT, 0o644)
+        proc = run(["systemctl", "daemon-reload"], timeout=30)
+        if proc.returncode != 0:
+            raise HelperError("systemctl daemon-reload fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+        proc = run(["systemctl", "enable", "--now", MULTIWAN_TIMER_NAME], timeout=30)
+        if proc.returncode != 0:
+            raise HelperError("Multi-WAN-Timer nicht aktivierbar: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+        proc = run([str(MULTIWAN_SCRIPT)], timeout=60)
+        if proc.returncode != 0:
+            raise HelperError(
+                "Multi-WAN-Skript fehlgeschlagen: "
+                + (proc.stderr.strip() or proc.stdout.strip())[-600:]
+            )
+        return {"ok": True, "sources": sources}
+    except Exception as exc:  # noqa: BLE001
+        _restore_paths(snap)
+        try:
+            run(["systemctl", "daemon-reload"], timeout=30)
+        except Exception:  # noqa: BLE001
+            pass
+        raise HelperError(str(exc)) from exc
+
+
+def _mw_probe_all(state: dict, force: bool) -> tuple[dict, set[str], int]:
+    runtime = _mw_runtime_data()
+    entries = runtime["providers"]
+    now = time.time()
+    healthy: set[str] = set()
+    checked = 0
+    for provider in state.get("providers") or []:
+        if not provider.get("enabled", True):
+            continue
+        pid = provider["id"]
+        entry = entries.get(pid) if isinstance(entries.get(pid), dict) else {}
+        try:
+            last_check = float(entry.get("last_check") or 0)
+        except (TypeError, ValueError):
+            last_check = 0.0
+        if not force and entry.get("status") in ("up", "down") and last_check and now - last_check < int(provider["probe_interval_s"]):
+            if entry.get("status") == "up":
+                healthy.add(pid)
+            continue
+        checked += 1
+        ok, latency, error = _mw_probe(provider)
+        status = "up" if ok else "down"
+        if ok:
+            healthy.add(pid)
+        new_entry = {
+            **entry,
+            "status": status,
+            "latency_ms": latency,
+            "last_check": int(now),
+            "last_error": error or "",
+            "failures": 0 if ok else int(entry.get("failures") or 0) + 1,
+        }
+        if str(entry.get("status") or "unknown") != status:
+            new_entry["last_change"] = int(now)
+        entries[pid] = new_entry
+    desired = {str(p["id"]) for p in state.get("providers") or []}
+    runtime["providers"] = {key: value for key, value in entries.items() if key in desired}
+    return runtime, healthy, checked
+
+
+def multiwan_apply() -> dict:
+    try:
+        state = _load_multiwan_state()
+        runtime, healthy, _checked = _mw_probe_all(state, True)
+        result = _mw_render_and_run(state, healthy)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    signature = list(mwmod.selection_signature(state, healthy))
+    runtime["signature"] = [signature[0], [list(item) for item in signature[1]], list(signature[2])]
+    runtime["last_run"] = int(time.time())
+    try:
+        _write_private_json(MULTIWAN_RUNTIME_FILE, runtime)
+    except OSError as exc:
+        return {"ok": False, "error": f"Multi-WAN-Runtime nicht schreibbar: {exc}"}
+    active = mwmod.effective_providers(state, healthy)
+    return {
+        "ok": True,
+        "mode": state.get("mode"),
+        "providers": len(state.get("providers") or []),
+        "healthy": len(healthy),
+        "active": [p["id"] for p in active],
+        "sources": result.get("sources") or [],
+    }
+
+
+def multiwan_run(force: bool = False) -> dict:
+    try:
+        state = _load_multiwan_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    runtime, healthy, checked = _mw_probe_all(state, force)
+    signature = list(mwmod.selection_signature(state, healthy))
+    sig_value = [signature[0], [list(item) for item in signature[1]], sorted(signature[2])]
+    previous_sig = runtime.get("signature")
+    changed = previous_sig != sig_value or not MULTIWAN_SCRIPT.exists()
+    applied = False
+    if changed:
+        try:
+            _mw_render_and_run(state, healthy)
+            applied = True
+        except HelperError as exc:
+            return {"ok": False, "error": str(exc)}
+    runtime["signature"] = sig_value
+    runtime["last_run"] = int(time.time())
+    try:
+        _write_private_json(MULTIWAN_RUNTIME_FILE, runtime)
+    except OSError as exc:
+        return {"ok": False, "error": f"Multi-WAN-Runtime nicht schreibbar: {exc}"}
+    active = mwmod.effective_providers(state, healthy)
+    return {
+        "ok": True,
+        "checked": checked,
+        "healthy": len(healthy),
+        "active": [p["id"] for p in active],
+        "applied": applied,
+    }
+
+
+def multiwan_status() -> dict:
+    try:
+        state = _load_multiwan_state()
+        summary = mwmod.summary(state)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "summary": summary,
+        "runtime": _mw_runtime_data(),
+        "services": {
+            "timer": service_state(MULTIWAN_TIMER_NAME),
+            "service": service_state(MULTIWAN_SERVICE_NAME),
+        },
+        "script_exists": MULTIWAN_SCRIPT.exists(),
+    }
+
+
+# --------------------------------------------------------------------------
+# Phase 13: PKI (CA/CSR/Zertifikate) + IPsec Site-to-Site
+# --------------------------------------------------------------------------
+def _load_pki_state() -> dict:
+    raw = read_json(PKI_FILE, None)
+    if raw is None:
+        return pkimod.default_state()
+    try:
+        return pkimod.normalize_state(raw)
+    except pkimod.PkiError as exc:
+        raise HelperError(f"pki.json ungueltig: {exc}") from exc
+
+
+def _save_pki_state(state: dict) -> None:
+    write_file(PKI_FILE, json.dumps(state, ensure_ascii=False, indent=2) + "\n", 0o600)
+    try:
+        shutil.chown(PKI_FILE, "scutarius", "scutarius")
+    except (OSError, LookupError):
+        pass
+
+
+def _pki_ensure_dirs() -> None:
+    for path in (PKI_DIR, PKI_CA_DIR, PKI_CA_DIR / "newcerts", PKI_ISSUED_DIR):
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            shutil.chown(path, "root", "root")
+        except (OSError, LookupError):
+            pass
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+    index = PKI_CA_DIR / "index.txt"
+    if not index.exists():
+        index.write_text("", encoding="utf-8")
+        os.chmod(index, 0o600)
+    serial = PKI_CA_DIR / "serial"
+    if not serial.exists():
+        serial.write_text("1000\n", encoding="utf-8")
+        os.chmod(serial, 0o600)
+    write_file(PKI_CA_DIR / "ca.cnf", pkimod.render_ca_config(pkimod.PKI_DIR), 0o644)
+
+
+def _pki_cert_info(path: Path) -> dict:
+    info = _cert_openssl_info(path)
+    proc = run(["openssl", "x509", "-in", str(path), "-noout", "-serial"], timeout=15)
+    serial = ""
+    if proc.returncode == 0:
+        match = re.search(r"serial=([0-9A-Fa-f]+)", proc.stdout or "")
+        if match:
+            serial = match.group(1)
+    return {**info, "serial": serial}
+
+
+def _pki_ca_exists() -> bool:
+    return (PKI_CA_DIR / "ca.crt").is_file() and (PKI_CA_DIR / "ca.key").is_file()
+
+
+def pki_status() -> dict:
+    try:
+        state = _load_pki_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    ca_info = _pki_cert_info(PKI_CA_DIR / "ca.crt") if _pki_ca_exists() else {}
+    certs = []
+    for record in state.get("certificates") or []:
+        entry_dir = PKI_ISSUED_DIR / record["id"]
+        certs.append(
+            {
+                **record,
+                "cert_exists": (entry_dir / "cert.pem").is_file(),
+                "key_exists": (entry_dir / "key.pem").is_file(),
+                "csr_exists": (entry_dir / "req.csr").is_file(),
+            }
+        )
+    return {
+        "ok": True,
+        "summary": pkimod.summary(state),
+        "ca": state.get("ca"),
+        "ca_info": ca_info,
+        "ca_exists": _pki_ca_exists(),
+        "crl_exists": (PKI_CA_DIR / "ca.crl").is_file(),
+        "certificates": certs,
+    }
+
+
+def pki_ca_create(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        cn = pkimod._text(params.get("common_name") or "fw01 CA", "CA-Common-Name", 253, required=True)
+        if "/" in cn or "=" in cn:
+            raise HelperError("CA-Common-Name darf kein / oder = enthalten")
+        days = int(params.get("days") or 3650)
+        if not 1 <= days <= 36500:
+            raise HelperError("CA-Gueltigkeit muss zwischen 1 und 36500 Tagen liegen")
+        key_bits = int(params.get("key_bits") or 4096)
+        if key_bits not in (2048, 3072, 4096):
+            raise HelperError("CA-Schluesselbits muessen 2048, 3072 oder 4096 sein")
+    except (HelperError, pkimod.PkiError, TypeError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if _pki_ca_exists():
+        return {"ok": False, "error": "CA existiert bereits"}
+    try:
+        _pki_ensure_dirs()
+        proc = run(
+            [
+                "openssl", "req", "-x509", "-newkey", f"rsa:{key_bits}", "-sha256",
+                "-days", str(days), "-nodes",
+                "-keyout", str(PKI_CA_DIR / "ca.key"),
+                "-out", str(PKI_CA_DIR / "ca.crt"),
+                "-subj", f"/CN={cn}",
+                "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            ],
+            timeout=180,
+        )
+        if proc.returncode != 0:
+            raise HelperError("CA-Erstellung fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[-800:])
+        for name in ("ca.key",):
+            os.chmod(PKI_CA_DIR / name, 0o600)
+        state = _load_pki_state()
+        state["ca"] = {
+            "common_name": cn,
+            "days": days,
+            "key_bits": key_bits,
+            "created_at": int(time.time()),
+        }
+        _save_pki_state(state)
+    except (HelperError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "ca": state["ca"], "info": _pki_cert_info(PKI_CA_DIR / "ca.crt")}
+
+
+def _pki_san_addext(sans: list[str]) -> str:
+    value = ",".join(sans)
+    return f"subjectAltName={value}" if value else ""
+
+
+def _pki_sign(work_dir: Path, csr_path: Path, cert_path: Path, sans: list[str], cert_type: str, days: int) -> None:
+    ext_path = work_dir / "ext.cnf"
+    write_file(ext_path, pkimod.render_extensions(cert_type, sans), 0o644)
+    proc = run(
+        [
+            "openssl", "ca", "-batch", "-config", str(PKI_CA_DIR / "ca.cnf"),
+            "-in", str(csr_path), "-out", str(cert_path),
+            "-days", str(days), "-extensions", "usr_cert", "-extfile", str(ext_path), "-notext",
+        ],
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        raise HelperError("Zertifikat signieren fehlgeschlagen: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-1000:])
+    verify = run(["openssl", "verify", "-CAfile", str(PKI_CA_DIR / "ca.crt"), str(cert_path)], timeout=30)
+    if verify.returncode != 0 or "OK" not in (verify.stdout or ""):
+        raise HelperError("Zertifikat-Verifikation fehlgeschlagen: " + (verify.stderr.strip() or verify.stdout.strip())[-500:])
+
+
+def pki_issue(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        mode = str(params.get("mode") or "direct").strip().lower()
+        if mode not in ("direct", "csr-create", "csr-sign"):
+            raise HelperError("Modus muss direct, csr-create oder csr-sign sein")
+        state = _load_pki_state()
+        existing = None
+        existing_id = str(params.get("id") or "").strip().lower()
+        if existing_id:
+            existing = next((c for c in state["certificates"] if c["id"] == existing_id), None)
+            if existing is None:
+                raise HelperError("Zertifikat nicht gefunden")
+        name = pkimod._text(params.get("name") if params.get("name") is not None else (existing or {}).get("name"), "Zertifikatsname", 64, required=True)
+        if any(c["name"].casefold() == name.casefold() and c["id"] != existing_id for c in state["certificates"]):
+            raise HelperError(f"Zertifikatsname {name!r} existiert bereits")
+        cn_raw = params.get("cn") if params.get("cn") is not None else (existing or {}).get("cn")
+        cn = pkimod.normalize_cn(cn_raw)
+        cert_type = str(params.get("type") or (existing or {}).get("type") or "server").strip().lower()
+        if cert_type not in pkimod.CERT_TYPES:
+            raise HelperError("Ungueltiger Zertifikatstyp")
+        days = int(params.get("days") or (existing or {}).get("days") or 825)
+        if not 1 <= days <= 3650:
+            raise HelperError("Gueltigkeit muss zwischen 1 und 3650 Tagen liegen")
+        sans = pkimod.normalize_sans(params.get("sans") if params.get("sans") is not None else (existing or {}).get("sans") or [])
+        if not sans:
+            sans = pkimod.default_sans_for_cn(cn)
+        key_bits = int(params.get("key_bits") or 2048)
+        if key_bits not in (2048, 3072, 4096):
+            raise HelperError("Schluesselbits muessen 2048, 3072 oder 4096 sein")
+        if not _pki_ca_exists():
+            raise HelperError("Keine CA vorhanden - zuerst CA erstellen")
+        _pki_ensure_dirs()
+    except (HelperError, pkimod.PkiError, TypeError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    cert_id = existing_id or uuid.uuid4().hex[:12]
+    target_dir = PKI_ISSUED_DIR / cert_id
+    work_dir = PKI_ISSUED_DIR / f".{cert_id}.work"
+    try:
+        if work_dir.exists():
+            shutil.rmtree(work_dir)
+        work_dir.mkdir(parents=True, mode=0o700)
+        csr_path = work_dir / "req.csr"
+        cert_path = work_dir / "cert.pem"
+        key_path = work_dir / "key.pem"
+        record = {
+            "id": cert_id,
+            "name": name,
+            "cn": cn,
+            "sans": sans,
+            "type": cert_type,
+            "days": days,
+            "created_at": int(time.time()) if not existing else int(existing.get("created_at") or time.time()),
+            "serial": "",
+            "fingerprint_sha256": "",
+            "subject": "",
+            "issuer": "",
+            "not_before": "",
+            "not_after": "",
+            "status": "active",
+            "revoked_at": 0,
+            "has_key": False,
+            "source": "issued",
+        }
+        if mode == "direct":
+            record["source"] = "direct"
+            adv = _pki_san_addext(sans)
+            cmd = [
+                "openssl", "req", "-newkey", f"rsa:{key_bits}", "-nodes",
+                "-keyout", str(key_path), "-out", str(csr_path), "-subj", f"/CN={cn}",
+            ]
+            if adv:
+                cmd += ["-addext", adv]
+            proc = run(cmd, timeout=180)
+            if proc.returncode != 0:
+                raise HelperError("Schluessel/CSR erzeugen fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[-800:])
+            record["has_key"] = True
+            _pki_sign(work_dir, csr_path, cert_path, sans, cert_type, days)
+        elif mode == "csr-create":
+            record["source"] = "csr-create"
+            record["status"] = "csr-pending"
+            adv = _pki_san_addext(sans)
+            cmd = [
+                "openssl", "req", "-newkey", f"rsa:{key_bits}", "-nodes",
+                "-keyout", str(key_path), "-out", str(csr_path), "-subj", f"/CN={cn}",
+            ]
+            if adv:
+                cmd += ["-addext", adv]
+            proc = run(cmd, timeout=180)
+            if proc.returncode != 0:
+                raise HelperError("CSR-Erstellung fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[-800:])
+            record["has_key"] = True
+        else:  # csr-sign
+            record["source"] = "csr-sign"
+            if existing is not None:
+                stored_csr = target_dir / "req.csr"
+                if not stored_csr.is_file():
+                    raise HelperError("Gespeicherte CSR fehlt fuer dieses Zertifikat")
+                shutil.copy2(stored_csr, csr_path)
+                if (target_dir / "key.pem").is_file():
+                    record["has_key"] = True
+            else:
+                csr_pem = pkimod.validate_pem(params.get("csr_pem"), "csr", "CSR")
+                csr_path.write_text(csr_pem, encoding="utf-8")
+                os.chmod(csr_path, 0o600)
+            _pki_sign(work_dir, csr_path, cert_path, sans, cert_type, days)
+            if existing is not None and (target_dir / "key.pem").is_file():
+                shutil.copy2(target_dir / "key.pem", key_path)
+                record["has_key"] = True
+        if cert_path.is_file():
+            info = _pki_cert_info(cert_path)
+            record.update(
+                {
+                    "serial": info.get("serial") or "",
+                    "fingerprint_sha256": info.get("fingerprint_sha256") or "",
+                    "subject": info.get("subject") or "",
+                    "issuer": info.get("issuer") or "",
+                    "not_before": info.get("not_before") or "",
+                    "not_after": info.get("not_after") or "",
+                    "status": "active",
+                }
+            )
+        for file_path in work_dir.iterdir():
+            if file_path.is_file():
+                try:
+                    os.chmod(file_path, 0o600)
+                except OSError:
+                    pass
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        os.rename(work_dir, target_dir)
+        try:
+            os.chmod(target_dir, 0o700)
+        except OSError:
+            pass
+        if existing is not None:
+            state["certificates"] = [record if c["id"] == cert_id else c for c in state["certificates"]]
+        else:
+            state["certificates"].append(record)
+        _save_pki_state(state)
+        return {"ok": True, "certificate": record, "mode": mode}
+    except (HelperError, pkimod.PkiError, OSError) as exc:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        return {"ok": False, "error": str(exc)}
+
+
+def pki_revoke(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        cert_id = str(params.get("id") or "").strip().lower()
+        reason = str(params.get("reason") or "keyCompromise").strip()
+        if reason not in ("keyCompromise", "superseded", "cessationOfOperation", "unspecified"):
+            raise HelperError("Ungueltiger Widerrufsgrund")
+        state = _load_pki_state()
+        record = next((c for c in state["certificates"] if c["id"] == cert_id), None)
+        if record is None:
+            raise HelperError("Zertifikat nicht gefunden")
+        if record.get("status") == "revoked":
+            raise HelperError("Zertifikat ist bereits widerrufen")
+        cert_path = PKI_ISSUED_DIR / cert_id / "cert.pem"
+        if not cert_path.is_file():
+            raise HelperError("Zertifikatsdatei fehlt (CSR-pending kann nicht widerrufen werden)")
+        _pki_ensure_dirs()
+        proc = run(
+            ["openssl", "ca", "-config", str(PKI_CA_DIR / "ca.cnf"), "-revoke", str(cert_path), "-crl_reason", reason],
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            raise HelperError("Widerruf fehlgeschlagen: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-800:])
+        proc = run(
+            ["openssl", "ca", "-config", str(PKI_CA_DIR / "ca.cnf"), "-gencrl", "-out", str(PKI_CA_DIR / "ca.crl")],
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            raise HelperError("CRL-Erstellung fehlgeschlagen: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-800:])
+        try:
+            os.chmod(PKI_CA_DIR / "ca.crl", 0o644)
+        except OSError:
+            pass
+        record["status"] = "revoked"
+        record["revoked_at"] = int(time.time())
+        _save_pki_state(state)
+        return {"ok": True, "certificate": record}
+    except (HelperError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def pki_read(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        kind = str(params.get("kind") or "cert").strip().lower()
+        cert_id = str(params.get("id") or "").strip().lower()
+        if kind == "ca":
+            path = PKI_CA_DIR / "ca.crt"
+            filename = "fw01-ca.crt"
+        elif kind == "ca-key":
+            path = PKI_CA_DIR / "ca.key"
+            filename = "fw01-ca.key"
+        elif kind in ("cert", "key", "csr"):
+            if not re.fullmatch(r"[a-f0-9]{12}", cert_id):
+                raise HelperError("Ungueltige Zertifikats-ID")
+            filename_map = {"cert": "cert.pem", "key": "key.pem", "csr": "req.csr"}
+            path = PKI_ISSUED_DIR / cert_id / filename_map[kind]
+            filename = f"{cert_id}-{filename_map[kind]}"
+        else:
+            raise HelperError("Ungueltige Download-Art")
+        if not path.is_file():
+            raise HelperError("Datei nicht gefunden")
+        content = path.read_text(encoding="utf-8")
+        return {"ok": True, "filename": filename, "content": content, "kind": kind, "id": cert_id}
+    except (HelperError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def pki_assign(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        cert_id = str(params.get("id") or "").strip().lower()
+        target_kind = str(params.get("target") or "").strip().lower()
+        if target_kind not in ("gui", "ocserv"):
+            raise HelperError("Ziel muss gui oder ocserv sein")
+        state = _load_pki_state()
+        record = next((c for c in state["certificates"] if c["id"] == cert_id), None)
+        if record is None or record.get("status") != "active":
+            raise HelperError("Nur aktive Zertifikate koennen zugewiesen werden")
+        cert_path = PKI_ISSUED_DIR / cert_id / "cert.pem"
+        key_path = PKI_ISSUED_DIR / cert_id / "key.pem"
+        if not cert_path.is_file() or not key_path.is_file():
+            raise HelperError("Zertifikat oder privater Schluessel fehlt")
+        cert_data = cert_path.read_bytes()
+        key_data = key_path.read_bytes()
+        if target_kind == "gui":
+            tls_dir = STATE / "tls"
+            tls_dir.mkdir(parents=True, exist_ok=True)
+            _bak_write_file(tls_dir / "cert.pem", cert_data, 0o644, "scutarius", "scutarius")
+            _bak_write_file(tls_dir / "key.pem", key_data, 0o600, "scutarius", "scutarius")
+            scheduled = _restart_scutarius_detached(f"pki-{secrets.token_hex(4)}", 2)
+            return {"ok": True, "target": target_kind, "restart_scheduled": bool(scheduled)}
+        _bak_write_file(OCSERV_CERT, cert_data, 0o640, "root", "ocserv")
+        _bak_write_file(OCSERV_KEY, key_data, 0o640, "root", "ocserv")
+        result = ocserv_apply()
+        if not isinstance(result, dict) or result.get("ok") is False:
+            raise HelperError("OpenConnect-Apply fehlgeschlagen: " + str((result or {}).get("error") or ""))
+        return {"ok": True, "target": target_kind}
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _load_ipsec_state(cert_ids: set[str] | None = None) -> dict:
+    raw = read_json(STATE / "ipsec.json", None)
+    if raw is None:
+        return s2smod.default_state()
+    try:
+        return s2smod.normalize_state(raw, cert_ids)
+    except s2smod.S2sError as exc:
+        raise HelperError(f"ipsec.json ungueltig: {exc}") from exc
+
+
+def ipsec_s2s_apply() -> dict:
+    try:
+        pki_state = _load_pki_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    cert_ids = {str(c["id"]) for c in pki_state.get("certificates") or []}
+    records = {str(c["id"]): c for c in pki_state.get("certificates") or []}
+    try:
+        state = _load_ipsec_state(cert_ids)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    desired_certs: dict[str, Path] = {}
+    desired_keys: dict[str, Path] = {}
+    for conn in state.get("connections") or []:
+        if not conn.get("enabled"):
+            continue
+        for cert_id, is_local in ((conn.get("local_cert_id") or "", True), (conn.get("remote_cert_id") or "", False)):
+            if not cert_id:
+                continue
+            record = records.get(cert_id)
+            if record is None or record.get("status") != "active":
+                return {"ok": False, "error": f"Verbindung {conn['name']}: Zertifikat {cert_id} ist nicht aktiv"}
+            cert_path = PKI_ISSUED_DIR / cert_id / "cert.pem"
+            if not cert_path.is_file():
+                return {"ok": False, "error": f"Verbindung {conn['name']}: Zertifikatsdatei {cert_id} fehlt"}
+            desired_certs[cert_id] = cert_path
+            if is_local:
+                key_path = PKI_ISSUED_DIR / cert_id / "key.pem"
+                if not key_path.is_file():
+                    return {"ok": False, "error": f"Verbindung {conn['name']}: privater Schluessel fuer {cert_id} fehlt"}
+                desired_keys[cert_id] = key_path
+    SWANCTL_CERT_DIR.mkdir(parents=True, exist_ok=True)
+    SWANCTL_KEY_DIR.mkdir(parents=True, exist_ok=True)
+    existing_certs = sorted(SWANCTL_CERT_DIR.glob("scutarius-*.crt"))
+    existing_keys = sorted(SWANCTL_KEY_DIR.glob("scutarius-*.key"))
+    snap = _snapshot_paths([S2S_CONF_FILE, S2S_SECRETS_FILE, *existing_certs, *existing_keys])
+    written: list[Path] = []
+
+    def rollback() -> None:
+        _restore_paths(snap)
+        for path in written:
+            if path not in snap:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        run(["swanctl", "--load-all"], timeout=60)
+
+    try:
+        write_file(S2S_CONF_FILE, s2smod.render_connections(state), 0o644)
+        write_file(S2S_SECRETS_FILE, s2smod.render_secrets(state), 0o600)
+        for cert_id, source in desired_certs.items():
+            target = SWANCTL_CERT_DIR / f"scutarius-{cert_id}.crt"
+            _bak_write_file(target, source.read_bytes(), 0o644, "root", "root")
+            written.append(target)
+        for cert_id, source in desired_keys.items():
+            target = SWANCTL_KEY_DIR / f"scutarius-{cert_id}.key"
+            _bak_write_file(target, source.read_bytes(), 0o600, "root", "root")
+            written.append(target)
+        for path in existing_certs:
+            if path.name.removeprefix("scutarius-").removesuffix(".crt") not in desired_certs:
+                path.unlink(missing_ok=True)
+        for path in existing_keys:
+            if path.name.removeprefix("scutarius-").removesuffix(".key") not in desired_keys:
+                path.unlink(missing_ok=True)
+        proc = run(["swanctl", "--load-all"], timeout=60)
+        if proc.returncode != 0:
+            raise HelperError("swanctl --load-all fehlgeschlagen: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-1000:])
+        return {
+            "ok": True,
+            "connections": len(state.get("connections") or []),
+            "enabled": sum(1 for c in state.get("connections") or [] if c.get("enabled")),
+        }
+    except Exception as exc:  # noqa: BLE001
+        rollback()
+        return {"ok": False, "error": f"Site-to-Site konnte nicht angewendet werden: {exc}"}
+
+
+# --------------------------------------------------------------------------
+# Phase 14: Let's Encrypt (ACME HTTP-01, Renewal, Deploy auf GUI/ocserv)
+# --------------------------------------------------------------------------
+def _load_acme_state() -> dict:
+    raw = read_json(ACME_FILE, None)
+    if raw is None:
+        return acmemod.default_state()
+    try:
+        return acmemod.normalize_state(raw)
+    except acmemod.AcmeError as exc:
+        raise HelperError(f"acme.json ungueltig: {exc}") from exc
+
+
+def _save_acme_state(state: dict) -> None:
+    write_file(ACME_FILE, json.dumps(state, ensure_ascii=False, indent=2) + "\n", 0o600)
+    try:
+        shutil.chown(ACME_FILE, "scutarius", "scutarius")
+    except (OSError, LookupError):
+        pass
+
+
+def _acme_update_runtime(**fields: object) -> dict:
+    state = _load_acme_state()
+    state.update(fields)
+    _save_acme_state(state)
+    return state
+
+
+def _acme_live_domain(state: dict) -> str:
+    primary = acmemod.primary_domain(state)
+    if primary and (Path(acmemod.live_dir(primary)) / "fullchain.pem").is_file():
+        return primary
+    live_root = Path(acmemod.LE_LIVE_DIR)
+    if live_root.is_dir():
+        for entry in sorted(live_root.iterdir()):
+            if entry.is_dir() and (entry / "fullchain.pem").is_file() and (entry / "privkey.pem").is_file():
+                return entry.name
+    return primary
+
+
+def _acme_cert_info(state: dict) -> dict:
+    domain = _acme_live_domain(state)
+    if not domain:
+        return {}
+    cert_path = Path(acmemod.live_dir(domain)) / "fullchain.pem"
+    if not cert_path.is_file():
+        return {}
+    info = _cert_openssl_info(cert_path)
+    checkend = run(["openssl", "x509", "-noout", "-checkend", "0", "-in", str(cert_path)], timeout=15)
+    info["valid"] = checkend.returncode == 0
+    serial = run(["openssl", "x509", "-noout", "-serial", "-in", str(cert_path)], timeout=15)
+    match = re.search(r"serial=([0-9A-Fa-f]+)", serial.stdout or "")
+    info["serial"] = match.group(1) if match else ""
+    info["domain"] = domain
+    return info
+
+
+def _acme_fingerprint(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    proc = run(["openssl", "x509", "-noout", "-fingerprint", "-sha256", "-in", str(path)], timeout=15)
+    match = re.search(r"=([0-9A-F:]+)", proc.stdout or "")
+    return match.group(1) if match else ""
+
+
+def _acme_ensure_units() -> None:
+    ACME_RENEW_SERVICE.parent.mkdir(parents=True, exist_ok=True)
+    write_file(ACME_RENEW_SERVICE, ACME_RENEW_SERVICE_TEXT, 0o644)
+    write_file(ACME_RENEW_TIMER, ACME_RENEW_TIMER_TEXT, 0o644)
+    proc = run(["systemctl", "daemon-reload"], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError("systemctl daemon-reload fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+    proc = run(["systemctl", "enable", "--now", ACME_RENEW_TIMER_NAME], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError("ACME-Renewal-Timer nicht aktivierbar: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+
+
+@contextmanager
+def _acme_port80_rule():
+    proc = run(
+        ["nft", "--handle", "add", "rule", "inet", "fw", "input", "tcp", "dport", "80", "accept", 'comment "acme-http01"'],
+        timeout=20,
+    )
+    handle = None
+    if proc.returncode == 0:
+        listing = run(["nft", "--handle", "list", "chain", "inet", "fw", "input"], timeout=20)
+        for line in (listing.stdout or "").splitlines():
+            if "acme-http01" in line:
+                match = re.search(r"handle\s+(\d+)", line)
+                if match:
+                    handle = match.group(1)
+                    break
+    try:
+        yield handle
+    finally:
+        if handle:
+            run(["nft", "delete", "rule", "inet", "fw", "input", "handle", handle], timeout=20)
+
+
+def _acme_run_certbot(args: list[str], label: str) -> dict:
+    if shutil.which("certbot") is None and not Path("/usr/bin/certbot").exists():
+        raise HelperError("certbot ist nicht installiert (Provisioning ausfuehren)")
+    with _acme_port80_rule():
+        proc = run(args, timeout=900)
+    output = ((proc.stderr or "") + (proc.stdout or "")).strip()
+    if proc.returncode != 0:
+        detail = output[-1200:]
+        _acme_update_runtime(last_run=int(time.time()), last_error=f"{label}: {detail}"[:400])
+        raise HelperError(f"{label} fehlgeschlagen: {detail}")
+    return {"output": output[-2000:]}
+
+
+def _acme_deploy_internal() -> dict:
+    state = _load_acme_state()
+    domain = _acme_live_domain(state)
+    if not domain:
+        raise HelperError("Kein Let's-Encrypt-Zertifikat vorhanden (zuerst ausstellen)")
+    live = Path(acmemod.live_dir(domain))
+    fullchain = live / "fullchain.pem"
+    privkey = live / "privkey.pem"
+    if not fullchain.is_file() or not privkey.is_file():
+        raise HelperError(f"Zertifikat-Dateien fehlen unter {live}")
+    cert_data = fullchain.read_bytes()
+    key_data = privkey.read_bytes()
+    live_fp = _acme_fingerprint(fullchain)
+    targets = state.get("targets") or {}
+    deployed: list[str] = []
+    skipped: list[str] = []
+    restart_gui = False
+    if targets.get("gui", True):
+        gui_fp = _acme_fingerprint(STATE / "tls" / "cert.pem")
+        if live_fp and gui_fp == live_fp:
+            skipped.append("gui (bereits aktuell)")
+        else:
+            _bak_write_file(STATE / "tls" / "cert.pem", cert_data, 0o644, "scutarius", "scutarius")
+            _bak_write_file(STATE / "tls" / "key.pem", key_data, 0o600, "scutarius", "scutarius")
+            deployed.append("gui")
+            restart_gui = True
+    if targets.get("ocserv", True):
+        oc_fp = _acme_fingerprint(OCSERV_CERT)
+        if live_fp and oc_fp == live_fp:
+            skipped.append("ocserv (bereits aktuell)")
+        else:
+            _bak_write_file(OCSERV_CERT, cert_data, 0o640, "root", "ocserv")
+            _bak_write_file(OCSERV_KEY, key_data, 0o640, "root", "ocserv")
+            result = ocserv_apply()
+            if not isinstance(result, dict) or result.get("ok") is False:
+                raise HelperError("ocserv-Apply fehlgeschlagen: " + str((result or {}).get("error") or ""))
+            deployed.append("ocserv")
+    if deployed:
+        _acme_update_runtime(last_deploy=int(time.time()))
+    if restart_gui:
+        _restart_scutarius_detached(f"acme-{secrets.token_hex(4)}", 5)
+    return {"ok": True, "domain": domain, "deployed": deployed, "skipped": skipped, "restart_gui": restart_gui}
+
+
+def acme_apply() -> dict:
+    try:
+        state = _load_acme_state()
+        _acme_ensure_units()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "summary": acmemod.summary(state, _acme_cert_info(state) or None)}
+
+
+def acme_status() -> dict:
+    try:
+        state = _load_acme_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    cert_info = _acme_cert_info(state)
+    return {
+        "ok": True,
+        "summary": acmemod.summary(state, cert_info or None),
+        "cert_info": cert_info,
+        "timer": service_state(ACME_RENEW_TIMER_NAME),
+    }
+
+
+def acme_issue() -> dict:
+    try:
+        state = _load_acme_state()
+        acmemod.validate_issue_ready(state)
+        _acme_ensure_units()
+        result = _acme_run_certbot(acmemod.build_issue_args(state), "Ausstellung")
+    except (HelperError, acmemod.AcmeError) as exc:
+        return {"ok": False, "error": str(exc)}
+    _acme_update_runtime(last_run=int(time.time()), last_error="")
+    try:
+        deployed = _acme_deploy_internal()
+        deploy_note = deployed.get("deployed") or deployed.get("skipped") or []
+    except HelperError as exc:
+        return {"ok": False, "error": f"Zertifikat ausgestellt, Deploy fehlgeschlagen: {exc}"}
+    return {"ok": True, "output": result.get("output", ""), "deployed": deploy_note}
+
+
+def acme_renew(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        dry_run = _bak_bool(params.get("dry_run"), False)
+        state = _load_acme_state()
+        _acme_ensure_units()
+        if not _acme_live_domain(state):
+            raise HelperError("Kein vorhandenes Zertifikat zum Erneuern (zuerst ausstellen)")
+        result = _acme_run_certbot(acmemod.build_renew_args(state, dry_run), "Erneuerung")
+    except (HelperError, acmemod.AcmeError) as exc:
+        return {"ok": False, "error": str(exc)}
+    _acme_update_runtime(last_run=int(time.time()), last_error="")
+    deployed: dict | None = None
+    if not dry_run:
+        try:
+            deployed = _acme_deploy_internal()
+        except HelperError as exc:
+            return {"ok": False, "error": f"Erneuerung ok, Deploy fehlgeschlagen: {exc}"}
+    return {"ok": True, "dry_run": dry_run, "output": result.get("output", ""), "deploy": deployed}
+
+
+def acme_deploy() -> dict:
+    try:
+        return _acme_deploy_internal()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+# --------------------------------------------------------------------------
+# Phase 15: Policy-Based Routing (Regeln -> Provider-/Gateway-Tabellen)
+# --------------------------------------------------------------------------
+def _load_pbr_state() -> dict:
+    raw = read_json(PBR_FILE, None)
+    if raw is None:
+        return pbrmod.default_state()
+    try:
+        mw = _load_multiwan_state()
+        provider_ids = {str(p["id"]) for p in mw.get("providers") or []}
+        return pbrmod.normalize_state(raw, provider_ids, _mw_interface_names())
+    except (pbrmod.PbrError, HelperError) as exc:
+        raise HelperError(f"pbr.json ungueltig: {exc}") from exc
+
+
+def _pbr_runtime() -> dict:
+    raw = read_json(PBR_RUNTIME_FILE, None)
+    return raw if isinstance(raw, dict) else {}
+
+
+def pbr_apply() -> dict:
+    try:
+        state = _load_pbr_state()
+        mw_state = _load_multiwan_state()
+        providers_by_id = {str(p["id"]): p for p in mw_state.get("providers") or []}
+        # Ensure provider tables exist before referencing them.
+        if providers_by_id and (mw_state.get("providers") or []):
+            mw_result = multiwan_apply()
+            if not mw_result.get("ok"):
+                raise HelperError("Multi-WAN-Vorbereitung fehlgeschlagen: " + str(mw_result.get("error") or ""))
+        text = pbrmod.render_apply_script(state, providers_by_id)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    snap = _snapshot_paths([PBR_SCRIPT, PBR_UNIT])
+    try:
+        write_file(PBR_SCRIPT, text, 0o755)
+        try:
+            shutil.chown(PBR_SCRIPT, "root", "root")
+        except (OSError, LookupError):
+            pass
+        write_file(PBR_UNIT, PBR_SERVICE_TEXT, 0o644)
+        proc = run(["systemctl", "daemon-reload"], timeout=30)
+        if proc.returncode != 0:
+            raise HelperError("daemon-reload fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+        proc = run(["systemctl", "enable", "scutarius-pbr.service"], timeout=30)
+        if proc.returncode != 0:
+            raise HelperError("scutarius-pbr.service nicht aktivierbar: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+        proc = run([str(PBR_SCRIPT)], timeout=120)
+        if proc.returncode != 0:
+            raise HelperError("PBR-Skript fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[-800:])
+        runtime = {"last_run": int(time.time()), "rules": len(state.get("rules") or []), "enabled": sum(1 for r in state.get("rules") or [] if r.get("enabled", True))}
+        _write_private_json(PBR_RUNTIME_FILE, runtime)
+        return {"ok": True, "summary": pbrmod.summary(state)}
+    except Exception as exc:  # noqa: BLE001
+        _restore_paths(snap)
+        try:
+            run(["systemctl", "daemon-reload"], timeout=30)
+            if PBR_SCRIPT.exists():
+                run([str(PBR_SCRIPT)], timeout=60)
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": False, "error": f"Policy-Routing konnte nicht angewendet werden: {exc}"}
+
+
+def pbr_status() -> dict:
+    try:
+        state = _load_pbr_state()
+        mw_state = _load_multiwan_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    proc = run(["ip", "rule", "show"], timeout=15)
+    return {
+        "ok": True,
+        "summary": pbrmod.summary(state),
+        "runtime": _pbr_runtime(),
+        "providers": [
+            {"id": p["id"], "name": p["name"], "iface": p["iface"], "table_id": p["table_id"], "enabled": p.get("enabled", True)}
+            for p in mw_state.get("providers") or []
+        ],
+        "service": service_state("scutarius-pbr.service"),
+        "script_exists": PBR_SCRIPT.exists(),
+        "ip_rules": (proc.stdout or "")[:4000],
+    }
+
+
+# --------------------------------------------------------------------------
+# Phase 18: Dynamic DNS
+# --------------------------------------------------------------------------
+def _load_ddns_state() -> dict:
+    raw = read_json(DDNS_FILE, None)
+    if raw is None:
+        return ddnsmod.default_state()
+    try:
+        return ddnsmod.normalize_state(raw)
+    except ddnsmod.DdnsError as exc:
+        raise HelperError(f"ddns.json ungueltig: {exc}") from exc
+
+
+def _ddns_runtime() -> dict:
+    raw = read_json(DDNS_RUNTIME_FILE, None)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _ddns_ensure_units() -> None:
+    DDNS_SERVICE.parent.mkdir(parents=True, exist_ok=True)
+    write_file(DDNS_SERVICE, DDNS_SERVICE_TEXT, 0o644)
+    write_file(DDNS_TIMER, DDNS_TIMER_TEXT, 0o644)
+    proc = run(["systemctl", "daemon-reload"], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError("systemctl daemon-reload fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+    proc = run(["systemctl", "enable", "--now", DDNS_TIMER_NAME], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError("DDNS-Timer nicht aktivierbar: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+
+
+def _ddns_current_ip(entry: dict) -> str:
+    iface = str(entry.get("interface") or "")
+    if iface:
+        proc = run(["ip", "-4", "-o", "addr", "show", "dev", iface], timeout=10)
+        if proc.returncode != 0:
+            raise HelperError(f"Interface {iface} nicht gefunden")
+        match = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", proc.stdout or "")
+        if not match:
+            raise HelperError(f"Keine IPv4-Adresse auf {iface}")
+        try:
+            address = ipaddress.ip_address(match.group(1))
+        except ValueError as exc:
+            raise HelperError(f"Ungueltige IPv4-Adresse auf {iface}") from exc
+        if address.is_loopback or address.is_link_local:
+            raise HelperError(f"Keine verwendbare IPv4-Adresse auf {iface}")
+        return str(address)
+    proc = run(
+        [
+            "curl", "-fsS", "--max-time", "15", "--proto", "=http,https",
+            "-A", "scutarius-ddns/1.0", str(entry.get("ip_url") or ""),
+        ],
+        timeout=25,
+    )
+    if proc.returncode != 0:
+        detail = ddnsmod.redact((proc.stderr or proc.stdout or "").strip(), entry) or "curl-Fehler"
+        raise HelperError("IP-Ermittlung fehlgeschlagen: " + detail)
+    text = (proc.stdout or "").strip()
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError as exc:
+        raise HelperError("IP-URL lieferte keine gueltige Adresse: " + ddnsmod.redact(text[:80], entry)) from exc
+    if address.is_loopback or address.is_link_local:
+        raise HelperError("IP-URL lieferte keine oeffentliche Adresse")
+    return str(address)
+
+
+def _ddns_update(entry: dict, ip: str) -> str:
+    request = ddnsmod.build_update_request(entry, ip)
+    cmd = [
+        "curl", "-sS", "--max-time", "20", "--proto", "=http,https",
+        "-A", "scutarius-ddns/1.0",
+    ]
+    if request.get("username"):
+        cmd += ["-u", f"{request['username']}:{request.get('password', '')}"]
+    cmd += ["-w", "\n%{http_code}", request["url"]]
+    proc = run(cmd, timeout=30)
+    output = proc.stdout or ""
+    if proc.returncode != 0:
+        detail = ddnsmod.redact((proc.stderr or output).strip(), entry) or "curl-Fehler"
+        raise HelperError("Update-Anfrage fehlgeschlagen: " + detail)
+    if "\n" in output:
+        body, code = output.rsplit("\n", 1)
+    else:
+        body, code = output, ""
+    body = body.strip()
+    code = code.strip()
+    if not code.isdigit():
+        raise HelperError("Update-Anfrage lieferte keinen HTTP-Status")
+    status = int(code)
+    if not 200 <= status < 300:
+        raise HelperError(f"Provider antwortete mit HTTP {status}: " + ddnsmod.redact(body[:200], entry))
+    mode = request["mode"]
+    if mode == "duckdns":
+        if not body.upper().startswith("OK"):
+            raise HelperError("DuckDNS lehnte das Update ab: " + (ddnsmod.redact(body[:120], entry) or "leere Antwort"))
+    elif mode == "dyndns2":
+        first = body.lower().split()[0] if body.split() else ""
+        if first not in ("good", "nochg", "ok"):
+            raise HelperError("DynDNS2 lehnte das Update ab: " + (ddnsmod.redact(body[:120], entry) or "leere Antwort"))
+    elif mode == "ipv64":
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            status = str(parsed.get("status") or "").strip().lower()
+            info = str(parsed.get("info") or "").strip().lower()
+            if status != "success" or info not in ("good", "nochg"):
+                detail = ddnsmod.redact(info or status or body[:120], entry)
+                raise HelperError("IPv64.net lehnte das Update ab: " + detail[:160])
+            return ddnsmod.redact(body[:200], entry) or f"IPv64.net {info}"
+        first = body.lower().split()[0] if body.split() else ""
+        if first not in ("good", "nochg"):
+            raise HelperError("IPv64.net lehnte das Update ab: " + (ddnsmod.redact(body[:120], entry) or "leere Antwort"))
+    return ddnsmod.redact(body[:200], entry) or f"HTTP {status}"
+
+
+def ddns_apply() -> dict:
+    try:
+        state = _load_ddns_state()
+        _ddns_ensure_units()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "summary": ddnsmod.summary(state),
+        "timer": service_state(DDNS_TIMER_NAME),
+    }
+
+
+def ddns_run(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        force = _bak_bool(params.get("force"), False)
+        only_id = str(params.get("id") or "").strip().lower()
+        state = _load_ddns_state()
+    except (HelperError, ddnsmod.DdnsError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if only_id and ddnsmod.find_entry(state, only_id) is None:
+        return {"ok": False, "error": "DDNS-Eintrag nicht gefunden"}
+    runtime = _ddns_runtime()
+    known_ids = {e["id"] for e in state["entries"]}
+    raw_entries = runtime.get("entries")
+    entries_runtime = {
+        str(k): dict(v)
+        for k, v in (raw_entries.items() if isinstance(raw_entries, dict) else [])
+        if isinstance(v, dict) and str(k) in known_ids
+    }
+    now = int(time.time())
+    checked = updated = skipped = failed = 0
+    errors: list[str] = []
+    for entry in state["entries"]:
+        if only_id:
+            if entry["id"] != only_id:
+                continue
+        elif not entry.get("enabled"):
+            continue
+        checked += 1
+        rec = entries_runtime.get(entry["id"], {})
+        rec["last_check"] = now
+        try:
+            ip = _ddns_current_ip(entry)
+            if not force and rec.get("status") == "ok" and rec.get("ip") == ip:
+                skipped += 1
+                rec.update({"status": "ok", "ip": ip, "last_error": "", "message": "IP unveraendert - kein Update noetig"})
+                entries_runtime[entry["id"]] = rec
+                continue
+            body = _ddns_update(entry, ip)
+            updated += 1
+            rec.update(
+                {
+                    "status": "ok",
+                    "ip": ip,
+                    "message": body,
+                    "last_error": "",
+                    "last_update": now,
+                    "last_success": now,
+                }
+            )
+        except (HelperError, ddnsmod.DdnsError, OSError) as exc:
+            failed += 1
+            message = ddnsmod.redact(str(exc), entry)
+            rec.update({"status": "error", "last_error": message, "message": "", "last_update": now})
+            errors.append(f"{entry['name']}: {message}")
+        entries_runtime[entry["id"]] = rec
+    new_runtime = {"last_run": now, "entries": entries_runtime}
+    try:
+        write_file(DDNS_RUNTIME_FILE, json.dumps(new_runtime, indent=2, ensure_ascii=False) + "\n", 0o600)
+    except OSError as exc:
+        return {"ok": False, "error": f"DDNS-Runtime nicht schreibbar: {exc}"}
+    result = {
+        "ok": True,
+        "checked": checked,
+        "updated": updated,
+        "skipped": skipped,
+        "failed": failed,
+        "last_run": now,
+    }
+    if errors:
+        result["errors"] = errors[:10]
+    return result
+
+
+def ddns_status() -> dict:
+    try:
+        state = _load_ddns_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "summary": ddnsmod.summary(state),
+        "runtime": _ddns_runtime(),
+        "timer": service_state(DDNS_TIMER_NAME),
+    }
+
+
+# --------------------------------------------------------------------------
+# Phase 20: kernel static routes (main table, incl. default)
+# --------------------------------------------------------------------------
+def _load_kernel_routes_state() -> dict:
+    raw = read_json(KERNEL_ROUTES_FILE, None)
+    if raw is None:
+        return kernmod.default_state()
+    try:
+        return kernmod.normalize_state(raw)
+    except kernmod.KernelRoutesError as exc:
+        raise HelperError(f"kernel-routes.json ungueltig: {exc}") from exc
+
+
+def _kernel_routes_runtime() -> dict:
+    raw = read_json(KERNEL_ROUTES_RUNTIME, None)
+    if not isinstance(raw, dict):
+        return {"applied": [], "last_run": 0}
+    applied: list[dict] = []
+    for item in raw.get("applied") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            spec = {
+                "family": str(item.get("family") or ""),
+                "destination": str(item.get("destination") or ""),
+                "gateway": str(item.get("gateway") or ""),
+                "device": str(item.get("device") or ""),
+                "metric": int(item.get("metric") or 0),
+                "onlink": bool(item.get("onlink", False)),
+            }
+            kernmod.render_command(spec, "replace")
+        except (kernmod.KernelRoutesError, TypeError, ValueError):
+            continue
+        applied.append(spec)
+    try:
+        last_run = int(raw.get("last_run") or 0)
+    except (TypeError, ValueError):
+        last_run = 0
+    return {"applied": applied, "last_run": last_run}
+
+
+def _kernel_routes_ensure_unit() -> None:
+    KERNEL_ROUTES_UNIT.parent.mkdir(parents=True, exist_ok=True)
+    write_file(KERNEL_ROUTES_UNIT, KERNEL_ROUTES_SERVICE_TEXT, 0o644)
+    proc = run(["systemctl", "daemon-reload"], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError("systemctl daemon-reload fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+    proc = run(["systemctl", "enable", KERNEL_ROUTES_SERVICE_NAME], timeout=30)
+    if proc.returncode != 0:
+        raise HelperError("scutarius-kernel-routes.service nicht aktivierbar: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
+
+
+def kernel_routes_run() -> dict:
+    try:
+        state = _load_kernel_routes_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    previous = _kernel_routes_runtime().get("applied") or []
+    desired = [kernmod.route_spec(route) for route in state["routes"] if route.get("enabled")]
+    for spec in desired:
+        device = spec.get("device") or ""
+        if device:
+            check = run(["ip", "link", "show", "dev", device], timeout=10)
+            if check.returncode != 0:
+                return {"ok": False, "error": f"Interface {device} nicht gefunden"}
+    applied: list[dict] = []
+    try:
+        for spec in desired:
+            proc = run(kernmod.render_command(spec, "replace"), timeout=15)
+            if proc.returncode != 0:
+                detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-500:]
+                raise HelperError(
+                    f"Kernel-Route {spec['destination']} via {spec.get('gateway') or spec.get('device')} "
+                    f"(Metrik {spec['metric']}): {detail or 'ip route replace fehlgeschlagen'}"
+                )
+            applied.append(spec)
+    except (HelperError, kernmod.KernelRoutesError, OSError) as exc:
+        for spec in reversed(applied):
+            try:
+                run(kernmod.render_command(spec, "del"), timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+        for spec in previous:
+            try:
+                run(kernmod.render_command(spec, "replace"), timeout=15)
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": False, "error": str(exc)}
+    desired_keys = {kernmod.spec_key(spec) for spec in desired}
+    removed = 0
+    for old in previous:
+        if kernmod.spec_key(old) in desired_keys:
+            continue
+        proc = run(kernmod.render_command(old, "del"), timeout=10)
+        if proc.returncode == 0:
+            removed += 1
+    runtime = {"last_run": int(time.time()), "applied": desired}
+    try:
+        write_file(KERNEL_ROUTES_RUNTIME, json.dumps(runtime, indent=2, ensure_ascii=False) + "\n", 0o600)
+    except OSError as exc:
+        return {"ok": False, "error": f"Kernel-Routen-Runtime nicht schreibbar: {exc}"}
+    return {"ok": True, "applied": len(desired), "removed": removed, "routes": desired}
+
+
+def kernel_routes_apply() -> dict:
+    try:
+        state = _load_kernel_routes_state()
+        _kernel_routes_ensure_unit()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    result = kernel_routes_run()
+    if not result.get("ok"):
+        return result
+    return {
+        "ok": True,
+        "summary": kernmod.summary(state),
+        "service": service_state(KERNEL_ROUTES_SERVICE_NAME),
+        "applied": result.get("applied", 0),
+        "removed": result.get("removed", 0),
+        "last_run": _kernel_routes_runtime().get("last_run", 0),
+    }
+
+
+def kernel_routes_status() -> dict:
+    try:
+        state = _load_kernel_routes_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    runtime = _kernel_routes_runtime()
+    return {
+        "ok": True,
+        "summary": kernmod.summary(state),
+        "runtime": runtime,
+        "service": service_state(KERNEL_ROUTES_SERVICE_NAME),
+    }
+
+
+# --------------------------------------------------------------------------
+# entry point
+# --------------------------------------------------------------------------
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(json.dumps({"ok": False, "error": "keine Aktion"}))
+        return 2
+    action, args = argv[0], argv[1:]
+
+    try:
+        if action == "ping":
+            result = {"ok": True}
+        elif action == "status":
+            result = status()
+        elif action == "nft-ruleset":
+            result = nft_ruleset()
+        elif action == "firewall-apply":
+            result = apply_firewall()
+        elif action == "wg-apply":
+            result = apply_wireguard()
+        elif action == "wg-show":
+            result = wg_show(args[0] if args else "wg0")
+        elif action == "wg-interface-keys":
+            result = wg_interface_keys(args[0] if args else "wg0")
+        elif action == "ipsec-status":
+            result = ipsec_status()
+        elif action == "ipsec-psk-apply":
+            result = apply_psk()
+        elif action == "ipsec-reload":
+            result = ipsec_reload()
+        elif action == "ocserv-status":
+            result = ocserv_status()
+        elif action == "ocserv-apply":
+            result = ocserv_apply()
+        elif action == "ocserv-ldap-test":
+            result = ocserv_ldap_test()
+        elif action == "ocserv-radius-test":
+            result = ocserv_radius_test()
+        elif action == "ocserv-user-set":
+            username = args[0] if args else ""
+            group_id = args[1] if len(args) > 1 else "default"
+            password = sys.stdin.read() if not sys.stdin.isatty() else ""
+            if password.endswith("\n"):
+                password = password[:-1]
+            result = ocserv_user_set(username, password, group_id)
+        elif action == "ocserv-user-delete":
+            result = ocserv_user_delete(args[0] if args else "")
+        elif action == "dashboard-data":
+            result = dashboard_data()
+        elif action == "ntp-status":
+            result = ntp_status()
+        elif action == "ntp-apply":
+            result = ntp_apply()
+        elif action == "routing-apply":
+            result = routing_apply()
+        elif action == "routing-status":
+            result = routing_status()
+        elif action == "qos-apply":
+            result = qos_apply()
+        elif action == "qos-runtime":
+            result = qos_runtime()
+        elif action == "cert-list":
+            result = cert_list()
+        elif action == "cert-generate":
+            result = cert_generate(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "cert-import":
+            result = cert_import(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "cert-delete":
+            result = cert_delete(args[0] if args else "")
+        elif action == "system-power":
+            result = system_power(args[0] if args else "")
+        elif action == "interfaces-status":
+            result = interfaces_status()
+        elif action == "interfaces-plan":
+            result = interfaces_plan()
+        elif action == "interfaces-adopt":
+            result = interfaces_adopt()
+        elif action == "interfaces-apply":
+            result = interfaces_apply()
+        elif action == "interfaces-l2-regenerate":
+            result = interfaces_l2_regenerate()
+        elif action == "interfaces-confirm":
+            result = interfaces_confirm(args[0] if args else "")
+        elif action == "interfaces-rollback":
+            result = interfaces_rollback()
+        elif action == "interfaces-rollback-timer":
+            result = interfaces_rollback_timer(args[0] if args else "")
+        elif action == "suricata-alerts":
+            result = suricata_alerts(int(args[0]) if args else 100)
+        elif action == "suricata-update":
+            result = suricata_update()
+        elif action == "suricata-apply":
+            result = suricata_apply()
+        elif action == "suricata-base-search":
+            result = suricata_base_search(
+                args[0] if args else "", args[1] if len(args) > 1 else "50"
+            )
+        elif action == "suricata-base-lookup":
+            result = suricata_base_lookup()
+        elif action == "terminal-run":
+            result = terminal_run(sys.stdin.read())
+        elif action == "scan-run":
+            result = scan_run(sys.stdin.read())
+        elif action == "capture-run":
+            result = capture_run(sys.stdin.read())
+        elif action == "torch-data":
+            result = torch_data()
+        elif action == "scripts-apply":
+            result = scripts_apply()
+        elif action == "script-run":
+            result = script_run(
+                args[0] if args else "", args[1] if len(args) > 1 else "manual"
+            )
+        elif action == "scripts-runtime":
+            result = scripts_runtime()
+        elif action == "netwatch-apply":
+            result = netwatch_apply()
+        elif action == "netwatch-status":
+            result = netwatch_status()
+        elif action == "netwatch-run":
+            result = netwatch_run(False)
+        elif action == "netwatch-check":
+            result = netwatch_run(True)
+        elif action == "dns-filter-apply":
+            result = dns_filter_apply()
+        elif action == "dns-filter-fetch":
+            result = dns_filter_fetch(sys.stdin.read())
+        elif action == "dns-filter-status":
+            result = dns_filter_status()
+        elif action == "monitoring-apply":
+            result = monitoring_apply(sys.stdin.read())
+        elif action == "monitoring-status":
+            result = monitoring_status()
+        elif action == "webhook-test":
+            result = webhook_test()
+        elif action == "config-backup-create":
+            result = config_backup_create(sys.stdin.read())
+        elif action == "config-backup-list":
+            result = config_backup_list()
+        elif action == "config-backup-read":
+            result = config_backup_read(args[0] if args else "")
+        elif action == "config-backup-delete":
+            result = config_backup_delete(args[0] if args else "")
+        elif action == "config-backup-prune":
+            result = config_backup_prune(sys.stdin.read())
+        elif action == "config-backup-inspect":
+            result = config_backup_inspect(sys.stdin.read())
+        elif action == "config-backup-restore":
+            result = config_backup_restore(sys.stdin.read())
+        elif action == "multiwan-apply":
+            result = multiwan_apply()
+        elif action == "multiwan-run":
+            result = multiwan_run(False)
+        elif action == "multiwan-check":
+            result = multiwan_run(True)
+        elif action == "multiwan-status":
+            result = multiwan_status()
+        elif action == "pki-status":
+            result = pki_status()
+        elif action == "pki-ca-create":
+            result = pki_ca_create(sys.stdin.read())
+        elif action == "pki-issue":
+            result = pki_issue(sys.stdin.read())
+        elif action == "pki-revoke":
+            result = pki_revoke(sys.stdin.read())
+        elif action == "pki-read":
+            result = pki_read(sys.stdin.read())
+        elif action == "pki-assign":
+            result = pki_assign(sys.stdin.read())
+        elif action == "ipsec-s2s-apply":
+            result = ipsec_s2s_apply()
+        elif action == "acme-apply":
+            result = acme_apply()
+        elif action == "acme-status":
+            result = acme_status()
+        elif action == "acme-issue":
+            result = acme_issue()
+        elif action == "acme-renew":
+            result = acme_renew(sys.stdin.read())
+        elif action == "acme-deploy":
+            result = acme_deploy()
+        elif action == "pbr-apply":
+            result = pbr_apply()
+        elif action == "pbr-status":
+            result = pbr_status()
+        elif action == "ddns-apply":
+            result = ddns_apply()
+        elif action == "ddns-run":
+            result = ddns_run(sys.stdin.read())
+        elif action == "ddns-status":
+            result = ddns_status()
+        elif action == "kernel-routes-apply":
+            result = kernel_routes_apply()
+        elif action == "kernel-routes-run":
+            result = kernel_routes_run()
+        elif action == "kernel-routes-status":
+            result = kernel_routes_status()
+        elif action == "service":
+            result = service(args[0], args[1])
+        elif action == "logs":
+            result = logs(args[0], int(args[1]) if len(args) > 1 else 200)
+        else:
+            raise HelperError(f"unbekannte Aktion: {action}")
+    except (HelperError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+    except subprocess.TimeoutExpired:
+        print(json.dumps({"ok": False, "error": "Zeitueberschreitung"}))
+        return 1
+    except Exception as exc:  # noqa: BLE001 - never leak a traceback to the web app
+        print(json.dumps({"ok": False, "error": f"interner Fehler: {exc}"}))
+        return 1
+
+    if isinstance(result, str):
+        print(result)
+    else:
+        print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

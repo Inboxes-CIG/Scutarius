@@ -1,0 +1,1064 @@
+# Architektur
+
+## Komponenten
+
+| Komponente | Rolle | Ports |
+|---|---|---|
+| nftables | Zonen-Firewall (IPv4/IPv6), Filter-Chains, NAT (IPv4) | – |
+| Suricata | IDS/IPS umschaltbar (Inline NFQUEUE 0 oder AF_PACKET alert-only), Custom-Regeln, ET-Open-Basissatz | - |
+| WireGuard | Roadwarrior-VPN | UDP 51820 |
+| strongSwan (charon) | IKEv1/IKEv2 Roadwarrior + S2S | UDP 500/4500, ESP, AH |
+| OpenConnect (ocserv) | AnyConnect-kompatibler SSL-VPN-Server, Gruppen-Policies, lokale/LDAP-/RADIUS-Auth und TOTP über PAM-Helfer, TUN `vpns*` | TCP/UDP 443 (WAN) |
+| dnsmasq | DHCP-Server + DNS für LAN/DMZ/IoT | UDP 67, UDP/TCP 53 |
+| scutarius | WebGUI (FastAPI/uvicorn), lauscht auf Management-IP; Rollen/Audit/Dashboard/System | TCP 8443 |
+| chrony | NTP-Client/-Server (System-Tab) | UDP 123 (nur für Allow-Netze) |
+| keepalived | VRRP-Instanzen aus `interfaces.json` (`vrrp`) | IP-Protokoll 112 |
+| mstpd / bridge-stp | RSTP-User-Space-STP für `stp_mode=rstp` | – |
+| scutarius-l2-apply | L2-Runtime (ethtool, ARP, Bridge-VLANs, RSTP, Bond-LACP, VXLAN-DF) | – |
+| fail2ban | SSH/GUI-Bruteforce-Schutz | – |
+
+## Zonenmodell
+
+`/etc/scutarius/interfaces.json` ist die Quelle der Wahrheit:
+
+- feste Zonen `wan`, `lan`, `dmz`, `mgmt`
+- Custom-Zonen (z. B. `iot`) mit Label, Farbe, Outbound-/Management-Schalter
+- Interfaces: Ethernet (physisch, MAC-Match + optionaler MAC-Override), VLAN
+  (`<parent>.<id>`), Bridge (Ports, STP/RSTP, Bridge-VLAN-Filtering), Bond
+  (physische Slaves, LACP/Monitoring), VXLAN (IPv4/IPv6, DF, optional Bridge-
+  Port/PVID)
+- pro Interface: eine IPv4- und/oder IPv6-Adresse, DHCPv4/DHCPv6/SLAAC,
+  MTU, ARP-Modus, optional DHCPv4-Server/DNS; Bridge-Ports/Bond-Slaves sind
+  eigene Interface-Einträge ohne L3-Konfiguration
+- Top-Level `vrrp`: VRRP-Instanzen (Interface, VRID, VIPs, Priorität,
+  Intervall, Preempt, Version/Familie, Auth)
+- Top-Level `dhcp_static` / `dns_static`: statische DHCP-Leases (Interface,
+  MAC, IPv4, Hostname) und DNS-Einträge (Name, A/AAAA/CNAME, Wert)
+- genau ein WAN-Interface; mindestens ein Management-Interface mit statischer
+  IPv4-Adresse (GUI-Bindung)
+
+Die Firewall wird daraus generiert:
+
+- Management: SSH/GUI auf Zonen mit `management = true` (ohne Bridge-Ports/
+  Bond-Slaves)
+- Outbound: L3-Interfaces mit `zone.outbound = true` dürfen nach `wan0` + NAT
+- DMZ/IoT → LAN ist standardmäßig blockiert; WAN → DMZ nur über spätere Ports
+- DHCP/DNS-Ports werden pro aktiviertem Interface freigegeben
+- VRRP: `iifname <if> ip protocol vrrp accept` bzw. `ip6 nexthdr vrrp`
+  pro verwendetem Interface/Familie
+
+## Paketfluss
+
+```
+WAN-Paket
+  ├─ nftables chain "ips" (priority -10) → `queue flags bypass to 0` (Suricata)
+  └─ nftables chain "forward" (priority 0, policy drop)
+       ├─ ct state invalid        → drop
+       ├─ ct established/related  → accept
+       ├─ OpenConnect-Gruppenfilter: vpns* + ip saddr <Gruppen-Pool>
+       │    ├─ Regel accept/drop/reject (Ziel/Proto/Port)
+       │    └─ bei Standardaktion deny: Rest des Pools → drop
+       ├─ <outbound-zone> → wan0  → accept + masquerade
+       ├─ wg0 → wan0/lan0         → accept
+       ├─ vpns* → wan0/LAN, LAN → vpns* → accept (OpenConnect)
+       ├─ 10.20.0.0/24 (IPsec)    → accept
+       └─ Portfreigaben (DNAT)    → accept
+```
+
+Ein `accept` in der IPS-Chain beendet die Filter-Chain nicht: Suricata kann
+Pakete inline verwerfen, die Policy wird trotzdem durchgesetzt.
+
+Suricata hängt an **allen** weitergeleiteten Paketen. Die `bypass`-Option
+sorgt dafür, dass der Verkehr weiterläuft, wenn der IPS-Prozess nicht
+antwortet (fail-open). Regeln mit `drop` blockieren inline.
+
+## Netzwerk-Engine
+
+- **Adoption**: Der GUI-Wizard liest die bestehende Netplan-Konfiguration,
+  schreibt `/etc/netplan/60-scutarius.yaml`, verschiebt die alten Dateien in ein
+  Backup und wendet das Ergebnis mit Rollback-Timer an.
+- **Apply**: Backup → Netplan schreiben → `netplan generate` → Rollback-Timer
+  (120 s) → `keepalived -t`/`bash -n` Vorprüfung → Keepalived-/bridge-stp-/
+  L2-Dateien + `scutarius-l2.service` schreiben → `netplan apply` → verwaiste
+  VLAN/Bridge/Bond/VXLAN-Devices löschen → `scutarius-l2.service` ausführen →
+  Firewall → Keepalived (Start bei VRRP, sonst Stop) → dnsmasq →
+  Management-IP prüfen → Pending-Token.
+- **Bestätigung**: GUI-Button oder `sudo scutarius-ctl net confirm <TOKEN>`.
+- **Rollback**: stellt Netplan, `interfaces.applied.json`, `config.json`,
+  dnsmasq, Firewall, Keepalived-Konfiguration, `bridge-stp.conf`,
+  `scutarius-l2-apply`/Unit wieder her, löscht neu angelegte virtuelle Devices,
+  wendet Netplan/L2/Firewall/Keepalived/dnsmasq erneut an und startet scutarius
+  neu.
+- **Management-IP**: Der Launcher `/usr/local/sbin/scutarius-serve` liest
+  `management_ip` aus `config.json`; bei Änderung wird scutarius neu gestartet.
+
+## Firewall-Modell
+
+- `/etc/scutarius/filter-chains.json`: Namen eigener Chains (reguläre Chains)
+- `/etc/scutarius/filter-rules.json`: Regeln mit Chain, Aktion
+  (`accept/drop/reject/jump`), Proto, IPv4-/IPv6-CIDR oder Adressliste,
+  Port, Ein-/Ausgangsinterface, Connection-State-Liste, Log-Flag, Kommentar
+- `/etc/scutarius/nat-rules.json`: `srcnat` und `dstnat` (IPv4) mit optionalen
+  IPv4-Adresslisten (`source_list`/`dest_list`), Quellfilter bei dstnat
+- `/etc/scutarius/address-lists.json`: benannte Adresslisten (`lists`: Name,
+  `ipv4`/`ipv6`, zusammengefasste Einträge, Beschreibung)
+- `rules.py` rendert daraus:
+  - nft-Sets `al_<name>` in `table inet fw` (und IPv4-Listen in `table ip nat`)
+  - `input` (Policy DROP) mit Benutzerregeln **vor** den eingebauten Diensten
+  - `forward` (Policy DROP) mit Benutzerregeln nach invalid-drop und vor
+    established-accept/Zonen-/VPN-Regeln
+  - `output` (Policy ACCEPT) mit Benutzerregeln
+  - Custom-Chains als reguläre Chains, erreichbar per `jump`
+  - `table ip nat`: System-Masquerade + benutzerdefinierte srcnat/dstnat;
+    dstnat erzeugt automatisch Forward-Accept-Regeln (inkl. Quellfilter)
+- Validierung: Chain-/Jump-Zyklen, Ports nur TCP/UDP, Adressfamilien,
+  Listenzuordnung (Listen existieren, Familien passen, NAT nur IPv4),
+  `nft -c` vor dem Anwenden; bei Fehlern stellt die GUI die vorherige
+  State-Datei wieder her.
+
+## OpenConnect (ocserv)
+
+- `/etc/scutarius/openconnect.json`: globale Einstellungen (enabled, Port,
+  IPv4-Fallbacknetz, DNS, Full-Tunnel-Fallback, Client-Limits)
+- `/etc/scutarius/openconnect-groups.json`: VPN-Gruppen mit eigenem IPv4-Pool,
+  Full/Split Tunnel (`routes`/`no_routes`), optionalem DNS, Standardaktion +
+  Filterregeln, LDAP-Gruppen-Mapping sowie (Phase 5) RADIUS-`Filter-Id`/
+  `Class`-Werten und `totp_required`
+- `/etc/scutarius/openconnect-ldap.json`: LDAP/AD-Einstellungen und explizite
+  Benutzerzuordnungen
+- `/etc/scutarius/openconnect-radius.json` (Phase 5): RADIUS-Client-Einstellungen,
+  Secret und explizite Benutzerzuordnungen
+- `/etc/scutarius/openconnect-totp.json` (Phase 5): TOTP-Secrets pro Benutzer
+- `openconnect.py` validiert alles und rendert:
+  - `/etc/ocserv/ocserv.conf` (`auth = "pam"`, `device = vpns`, TLS/DTLS-Port,
+    `config-per-group = /etc/ocserv/config-per-group/`,
+    `default-group-config = .../vpn-default`, globale Fallback-Routen/DNS)
+  - `/etc/ocserv/config-per-group/vpn-<gruppe>` (Pool, Routen, no-route, DNS)
+  - `/etc/ocserv/auth.json` (Gruppen/GIDs inkl. TOTP-/RADIUS-Profil, LDAP-,
+    RADIUS-Konfiguration inkl. Secrets und Benutzerzuordnungen, TOTP-Secrets,
+    `local_passwd_file`; root 0600)
+  - `/etc/pam.d/ocserv` (`pam_exec.so expose_authtok seteuid` →
+    `/usr/local/sbin/scutarius-vpn-auth`, `pam_permit.so` für account)
+- PAM-Helfer `scutarius-vpn-auth` (root, `/usr/bin/python3` + `python3-ldap3`,
+  TOTP/RADIUS in stdlib): prüft lokale Benutzer gegen `/etc/ocserv/ocpasswd`
+  (libcrypt), authentifiziert RADIUS (RFC 2865 Access-Request/User-Password,
+  Response-Authenticator, Filter-Id/Class- und explizite Gruppenauflösung)
+  und LDAP/AD (Service-Bind → Benutzer-Suche → Benutzer-Bind → Gruppensuche
+  `member`/`uniqueMember`/`memberUid`), löst die VPN-Gruppe auf (explizite
+  Zuordnung → Gruppen-Mapping in Gruppenreihenfolge → Standardgruppe),
+  verifiziert TOTP bei `totp_required` (Passwort+Code) und pflegt einen
+  NSS-`extrausers`-Stub (`/var/lib/extrausers/passwd|group`, primäre Gruppe
+  `vpn-<gruppe>`) für `getpwnam()`/`getgrouplist()` in ocserv. Dynamische
+  Benutzer erhalten UIDs ab 60000; lokale/explizite Benutzer 50000+;
+  Gruppen-GIDs 40000+.
+- Root-Helper: `ocserv-apply` (Zertifikat/ocpasswd/Extrausers/PAM/Auth-JSON/
+  Config-per-Group schreiben, `ocpasswd`-Migration `*` → `vpn-default`,
+  `ocserv -t`, Drop-in `10-scutarius-startlimit.conf`, Dienst starten/stoppen,
+  Firewall neu laden, vollständiger Datei-Rollback bei Fehler),
+  `ocserv-status` (Dienst, Zertifikat, lokale Benutzer mit Gruppe,
+  `occtl`-Sitzungen inkl. Gruppe), `ocserv-user-set` (Passwort per stdin +
+  Gruppe per `ocpasswd -g`; leer = nur Gruppe ändern), `ocserv-user-delete`
+  (inkl. Trennen aktiver Sitzungen), `ocserv-ldap-test` (ruft
+  `scutarius-vpn-auth --test`), `ocserv-radius-test` (ruft
+  `scutarius-vpn-auth --test-radius`)
+- `rules.py`: bei aktiviertem OpenConnect WAN TCP/UDP-Port, SSH auf `vpns*`,
+  Gruppen-Filterregeln (`vpns*` + Gruppen-Pool) vor den allgemeinen Regeln,
+  Forward `vpns*` → WAN/LAN und LAN → `vpns*`; Legacy-NAT schließt das
+  OpenConnect-Netz ein
+- Self-signed Zertifikat unter `/etc/ocserv/ssl/` (`server.crt`, `server.key`
+  0640 `root:ocserv`); lokale Benutzer in `/etc/ocserv/ocpasswd` (0640
+  `root:ocserv`)
+- ocserv vergibt pro Client TUN-Geräte `vpns0`, `vpns1`, … → Firewall nutzt
+  die Wildcard `vpns*`
+
+## GUI-Fundament (Phase 1)
+
+- **Rollen/Auth**: `security.py` verwaltet `users.json` (scrypt-Hash, `role`,
+  `created`); Rollen `admin`/`operator`/`readonly`. Middleware löst die Rolle
+  pro Request aus `users.json` auf, blockiert `/system*` für Nicht-Admins und
+  alle POSTs (außer `/logout`) für Read-only. Session-Token bleibt signiert;
+  Rolle wird nicht in den Token geschrieben.
+- **Audit**: `security.audit_log()` schreibt JSON-freie Textzeilen nach
+  `/var/log/scutarius/audit.log` (Login, generischer POST-Audit in Middleware,
+  explizite Benutzer-/NTP-/Zertifikats-/Power-Events).
+- **Dashboard**: `main.py` `/api/dashboard` ruft Root-Helfer `dashboard-data`
+  (CPU `/proc/stat`, Meminfo, Diskstat, `/sys/class/net/*/statistics`,
+  Prozesse `/proc/<pid>/{stat,status,cmdline}`) und berechnet Raten/CPU-%
+  per Delta im Web-Prozess (Lock, 1 s Cache). Template/JS zeichnen Sparklines
+  auf Canvas, aktualisieren alle 2 s.
+- **NTP**: `systemconf.py` validiert `ntp.json` und rendert
+  `/etc/chrony/sources.d/scutarius.sources` + `/etc/chrony/conf.d/scutarius.conf`;
+  Root-Helfer `ntp-apply` verschiebt die Ubuntu-Standardquelle, prüft mit
+  `chronyd -p`, startet chrony neu, lädt die Firewall neu und rollt bei
+  Fehler Dateien+chrony zurück. `rules.py` öffnet UDP 123 in `input` für
+  Allow-Netze (`ip`/`ip6 saddr <CIDR> udp dport 123 accept`).
+- **Zertifikatsspeicher**: `/etc/scutarius/certificates/<id>/` (root 0700/0600)
+  mit `cert.pem`, `key.pem`, `meta.json`; Root-Helfer `cert-list/-generate/
+  -import/-delete` nutzt OpenSSL (Passungsprüfung Zertifikat↔Key).
+- **Konto**: `/account` (GET für alle Rollen) und `/account/password` (POST,
+  auch für Read-only erlaubt, CSRF + aktuelles Passwort) für das eigene
+  Passwort; `/system/users/*` bleibt Admin-only.
+- **Power**: Root-Helfer `system-power` (Whitelist reboot/poweroff) plant
+  `sleep 2; systemctl <action>` als transiente systemd-Unit.
+- **Migrationen**: `migrations.py` (`schema.json`, aktuell Version 3;
+  Backups in `migration-backups/`), läuft beim App-Import und im
+  Provisioning; Version 1 ergänzt Rollen/`created` in `users.json` und legt
+  `ntp.json` an; Version 2 hebt `interfaces.json` auf Version 3 (L2-Felder,
+  `vrrp`-Liste); Version 3 hebt auf Version 4 (`dhcp_static`, `dns_static`)
+  und sichert die Datei jeweils mit.
+- **Theme**: `static/theme.js` setzt `data-theme` (hell/dunkel) vor dem ersten
+  Rendern aus `localStorage` bzw. `prefers-color-scheme`; `style.css` enthält
+  beide Paletten über CSS-Variablen. Dashboard-Sparklines lesen ihre Farben
+  aus den CSS-Variablen und zeichnen bei Theme-Wechsel neu.
+
+## Interfaces/L2 und VRRP (Phase 2)
+
+- `interfaces.py` normalisiert `interfaces.json` v4 inkl. Ethernet-, VLAN-,
+  Bridge-, Bond-, VXLAN- und VRRP-Feldern, prüft Mitgliedschaften/MTU-Grenzen/
+  Zyklen/Adressfamilien und rendert Netplan, dnsmasq, Keepalived, L2-Skript
+  und `bridge-stp.conf`.
+- **Netplan** deckt Ethernet/VLAN/Bond/Bridge/VXLAN-Grundkonfiguration ab
+  (MTU, MAC, Bond-Parameter, Bridge-STP/Priorität). Nicht von Netplan
+  unterstützte Optionen setzt der L2-Helfer:
+  - ethtool `-s` (Speed/Duplex/Autoneg) und `-A` (Pause) pro physischer NIC
+  - ARP-Modi über `/proc/sys/net/ipv4/conf/<if>/*` und `ip link set arp off/on`
+  - Bridge-VLAN-Filtering über `bridge vlan add/del` (PVID/untagged/tagged,
+    Ethertype 802.1Q/802.1ad; beim Abschalten Reset auf VID 1)
+  - Loop-Protect als `bridge link set guard on` + `mstpctl setbpduguard`
+  - RSTP über `bridge-stp.conf` (`MSTP_BRIDGES` = RSTP-Bridges,
+    `MANAGE_MSTPD='y'`), `stp_state=2`, `mstpctl setforcevers rstp`,
+    Priorität/4096; Kernel-STP bleibt für `stp_mode=stp`
+  - Bond-LACP `lacp_active`/`ad_user_port_key` via `ip link set type bond`
+  - VXLAN `df set|unset` via `ip link set type vxlan`
+- **Keepalived**: `render_keepalived()` erzeugt `vrrp_instance`-Blöcke;
+  VRRPv2 IPv4 (none/PASS/AH), VRRPv3 IPv4/IPv6 ohne Auth (`native_ipv6` für
+  IPv6); Validierung mit `keepalived -t`; nur bei Instanzen aktiviert.
+- **Orphan-Cleanup**: Root-Helper vergleicht alte/neue virtuelle Interface-
+  Namen und löscht entfernte Devices per `ip link del`, weil networkd
+  obsolete `.netdev`-Dateien entfernt, vorhandene Devices aber nicht immer.
+- **dnsmasq**: `render_dnsmasq()` validiert/rendert statische DHCP-Leases
+  (`dhcp-host`) und DNS-Einträge (`host-record` für A/AAAA, `cname` für
+  Aliase) zusätzlich zu Interfaces, Ranges und Upstreams; bei statischen
+  DNS-Einträgen ohne aktives DNS/DHCP-Interface wird dnsmasq ebenfalls
+  konfiguriert/gestartet. Firewall öffnet DNS weiterhin nur auf Interfaces mit
+  `dns.enabled`, DHCP nur auf Interfaces mit aktivem DHCP-Server.
+- **Theme/UI**: Hinzufügen-Dialog zeigt dank globalem `[hidden]`-CSS-Schutz
+  ausschließlich das gewählte Typ-Formular; Hell-/Dunkel-Theme ist auf allen
+  Seiten inkl. Login umschaltbar (`theme.js`, Topbar-Button).
+- **RSTP-Paket**: `mstpd` 0.2.0 liegt als gepinntes `.deb` unter
+  `provision/vendor/` (nicht im Resolute-Index) und wird im Provisioning
+  installiert.
+
+## Firewall/NAT und Adresslisten (Phase 3)
+
+- **Adresslisten**: `rules.normalize_address_lists()` validiert Name/Familie/
+  Einträge, fasst Netze mit `ipaddress.collapse_addresses` zusammen und
+  begrenzt auf 256 Einträge. Sets werden als `al_<name>` mit `flags interval`
+  gerendert; IPv4-Listen zusätzlich in `table ip nat`, damit NAT-Regeln sie
+  referenzieren können.
+- **Filterregeln**: `normalize_filter_rule()` prüft Chain (`input`, `forward`,
+  `output`, Custom), Aktion/Jump, Proto, Quelle/Ziel (CIDR oder Liste),
+  Interface-Muster, CT-State und Ports. `forward`-Benutzerregeln werden im
+  Template zwischen `ct state invalid drop` und `ct state established,related
+  accept` eingefügt. Logging nutzt `log prefix "scutarius: <desc> "`; die
+  Custom-Chain-Jump-Zyklusprüfung bleibt erhalten.
+- **NAT**: `normalize_srcnat()`/`normalize_dstnat()` unterstützen IPv4-
+  Adresslisten und Quellfilter; IPv6-Listen werden abgelehnt. DNAT erzeugt
+  die Forward-Accept-Regel mit demselben Quellfilter.
+- **Apply/Rollback**: GUI-Routen validieren zuerst, speichern die State-Datei
+  und rufen `firewall-apply` (Root-Helfer). Der Root-Helfer lädt
+  `address-lists.json` bei jedem Firewall-Render (auch Interface-/NTP-Apply),
+  prüft mit `nft -c` und wendet atomar an; bei Fehler wird die vorherige
+  State-Datei wiederhergestellt. GUI: Tabs Filter/NAT/Adresslisten mit
+  Regel-Edit und Listen-Edit.
+- **NAT-Edit/Reihenfolge**: `srcnat_from_form()`/`dstnat_from_form()` und die
+  Update-Routen ersetzen Regeln per ID; `/firewall/reorder` akzeptiert eine
+  vollständige ID-Liste für `filter`, `srcnat` oder `dstnat`, prüft
+  CSRF/Session und Mengengleichheit, speichert die neue Reihenfolge und ruft
+  `firewall-apply` (Rollback der State-Datei bei Fehler). Die GUI-Tabellen
+  (`data-sortable`) nutzen Griff-Drag-and-Drop und ▲/▼-Buttons; die
+  Filter-Reihenfolge wirkt je Chain, die NAT-Arrays direkt auf die
+  nft-Reihenfolge in Prerouting/Postrouting.
+
+## Routing (FRR) und QoS (tc) (Phase 4)
+
+- **Routing-State/Renderer** (`routing.py`): normalisiert statische Routen,
+  Prefix-/Community-Listen, Route-Maps, BGP, OSPFv2 und OSPFv3 inklusive
+  Familienprüfung, Eindeutigkeit, Bereichsgrenzen und Referenzprüfung
+  (verwendete Listen/Route-Maps, Route-Map-Sequenzen). `render_frr()` erzeugt
+  die vollständige integrierte FRR-Konfiguration (`frr version 10.5`, Listen,
+  Route-Maps, Static-Routen, BGP-Adressfamilien, OSPF/OSPFv3, Top-Level-
+  `interface`-Blöcke für OSPFv3, `line vty`). BGP-Passwörter werden nie in
+  Formulare zurückgerendert; die GUI-Update-Route behält das Passwort bei
+  leerem Feld und löscht es nur über `clear_password`.
+- **FRR-Apply** (`roothelper.py` `routing-apply`): schreibt Kandidat
+  `/etc/frr/scutarius-candidate.conf` (`frr:frr` 0640), prüft mit
+  `vtysh -C -f`, sichert `/etc/frr/frr.conf` + `daemons` nach
+  `/etc/scutarius/backups/routing-*`, aktiviert `bgpd/ospfd/ospf6d/staticd` in
+  `/etc/frr/daemons`, schreibt `frr.conf` (`frr:frr` 0640), startet `frr`
+  neu, wartet auf `active` und prüft `show running-config`. Bei Fehler
+  Rollback + Neustart. Drop-in `10-scutarius-startlimit.conf` setzt
+  `StartLimitIntervalSec=0` für `frr.service`, damit schnelle
+  GUI-Änderungen nicht ins Start-Limit laufen. `routing-status` liefert
+  BGP-/OSPF-/OSPFv3-Summaries und Kernel-Routen für die GUI.
+- **QoS-State/Renderer** (`qos.py`): normalisiert Interface-Raten und Klassen
+  (Priorität 0–7, Rate/Ceil, Summe ≤ Egress, genau eine Standardklasse,
+  CIDR-Match gleicher IP-Familie, max. 32 Klassen) und rendert ein
+  idempotentes Bash-Skript: Qdisc-Reset auf allen bekannten Interfaces +
+  `wg0`, HTB-Root `1:` mit Default-Klasse, Root-Klasse `1:1`, Kindklassen
+  `1:10, 1:20, ...`, `fq_codel`-Leaves, Flower-Filter für Quell-/Zielnetze,
+  Ingress-Qdisc `ffff:` mit `u32`/Police-Drop. `qos-apply` prüft mit
+  `bash -n`, schreibt `/usr/local/sbin/scutarius-qos-apply` (0755) und
+  `scutarius-qos.service` (oneshot, `StartLimitIntervalSec=0`, wanted by
+  multi-user), aktiviert und startet den Dienst; bei Fehler Rollback.
+- **GUI** (`main.py` + `routing.html`/`qos.html`): Tabs bzw. Formulare für
+  alle CRUD-Operationen, CSRF-geschützt, normalisieren vor dem Speichern und
+  rufen bei jeder Mutation den Root-Helfer auf; bei Fehler wird der vorherige
+  State wiederhergestellt und die Fehlermeldung angezeigt. Lesende Ansichten
+  (FRR-Status, tc-Laufzeit) kommen über `routing-status`/`qos-runtime`.
+- **Tests**: `tests/phase4_unit.py` prüft Normalisierung, Fehlerfälle und
+  Renderer; `tests/phase4_live.py` testet die komplette GUI/FRR/tc-Kette
+  inklusive Kernel-Routen, Klasse/Filter/Police und Cleanup.
+
+## OpenConnect Auth – RADIUS/TOTP (Phase 5)
+
+- **State/Renderer** (`openconnect.py`): `normalize_radius_settings()` prüft
+  Server (Hostname/IPv4/IPv6), Port, Secret (druckbares ASCII, 1–128),
+  Timeout 1–15 s, Versuche 1–5, NAS-Identifier, Default-/Benutzergruppen und
+  explizite Zuordnungen (max. 2000, casefold-eindeutig). TOTP-Funktionen
+  normalisieren Base32-Secrets (≥ 10 Byte, kanonisch), generieren 160-Bit-
+  Secrets, berechnen/verifizieren RFC 6238 (SHA1/6/30 s, ±1 Schritt) und
+  bauen `otpauth://`-URIs; `normalize_totp_state()` validiert Benutzer,
+  Secrets und Eindeutigkeit. `render_auth_config(groups, ldap, radius, totp)`
+  ergänzt Gruppen um `radius_groups`/`totp_required`, bildet RADIUS-Benutzer-
+  und Standardgruppen auf `vpn-<id>` ab und schreibt TOTP-Secrets als
+  casefold-Map (`totp.secrets`) in `auth.json`.
+- **PAM-Helfer** (`provision/helper/scutarius-vpn-auth`, eigener Code ohne
+  App-Import): liest `auth.json`, trennt bei vorhandenem TOTP-Secret und
+  gültigem 6-stelligem Suffix den Code vom Passwort (`split_totp_password`),
+  prüft lokale Benutzer (libcrypt), sonst RADIUS (`radius_exchange`:
+  RFC-2865-Paketbau, User-Password-Verschlüsselung, UDP-Timeout/Retries,
+  Response-Authenticator-Prüfung, Filter-Id/Class/Default-Zuordnung) und
+  danach optional LDAP; `finish_login` erzwingt `totp_required` vor
+  `ensure_extrauser`. RADIUS-Passwort ist das Basis-Passwort (ohne TOTP).
+  `--test-radius` prüft Server/Secret über einen Test-Access-Request.
+- **Root-Helfer** (`roothelper.py`): lädt RADIUS/TOTP-State, prüft
+  Systembenutzer-Kollisionen, synchronisiert `extrausers` inkl. expliziter
+  RADIUS-Benutzer, rendert `auth.json` (root 0600) und legt das
+  `ocserv.service`-Drop-in `10-scutarius-startlimit.conf` an
+  (`StartLimitIntervalSec=0`, `reset-failed` vor Restart).
+  `ocserv-apply`-Rollback umfasst weiterhin alle Dateien/Dienste.
+- **GUI** (`main.py` + `openconnect.html`): neuer Tab **RADIUS & TOTP** mit
+  RADIUS-Formular (Secret write-only, Testbutton), Benutzerzuordnungen,
+  TOTP-Tabelle inkl. Secret/`otpauth`-URI/QR (QR über `qrcode` wie WireGuard)
+  und Anlegen/Neu-Erzeugen/Löschen; Gruppenformular um `radius_groups` und
+  `totp_required` erweitert; Grupplöschung prüft RADIUS-Referenzen. Routen:
+  `/openconnect/radius`, `/openconnect/radius/test`,
+  `/openconnect/radius/users/{add,delete}`, `/openconnect/totp/{add,regenerate,delete}`;
+  alle mit CSRF und State-Rollback über `_apply_ocserv_file`.
+- **Migration**: `CURRENT_SCHEMA = 5`; `_migrate_v5` legt
+  `openconnect-radius.json`/`openconnect-totp.json` an und normalisiert
+  bestehende Gruppen (fügt `radius_groups=[]`, `totp_required=false` hinzu),
+  Backup unter `migration-backups/schema-before-5-*`.
+- **Tests**: `tests/phase5_unit.py` (68 Checks inkl. RFC-6238-Vektoren,
+  unabhängiger RADIUS-User-Password-Dekodierung, Response-Authenticator,
+  Gruppenauflösung, Migration v5) und `tests/phase5_live.py` (86 Checks mit
+  unabhängigem Fake-RADIUS-Server über UDP, echtem PAM-Helfer, GUI-CRUD,
+  RADIUS+TOTP und vollständigem Cleanup).
+
+## Suricata IDS/IPS und Regelverwaltung (Phase 6)
+
+- **State** (`suricata.py`): `/etc/scutarius/suricata.json` Version 2 mit `mode`
+  (`ips`/`ids`), `ids_interface` (validiert gegen Netzwerk-Interfaces, nicht
+  `lo`), `rules` (max. 500) und `disabled_sids` (max. 5000, je `sid`, `note`
+  max. 160, `created_at`; sortiert, eindeutig, kein Konflikt mit
+  Custom-Regel-SIDs). `normalize_state()` prüft Modus, Interface, eindeutige
+  Regel-IDs/SIDs und Disable-Einträge; `normalize_rule()` validiert Aktion
+  (`alert`/`drop`/`reject`/`pass`), Protokoll, Quelle/Ziel (`any`, CIDR,
+  `$HOME_NET`/`$EXTERNAL_NET`), Ports/Ranges, Richtung, Meldung (keine
+  `"`/`\`/`;`/Steuerzeichen), Optionen (kein `sid`/`rev`/`msg`, max. 1000) und
+  SID `1000000–1999999`. `render_rule_line()` erzeugt die Suricata-Syntax,
+  `render_custom_rules()` die Datei `/etc/suricata/rules/scutarius-custom.rules`
+  (nur aktive Regeln), `ensure_custom_rule_file()` trägt sie idempotent unter
+  `rule-files` in `/etc/suricata/suricata.yaml` ein, `base_sid_collisions()`
+  findet Überschneidungen mit dem Basissatz. `suggest_sid()` liefert die
+  nächste freie SID. Für die SID-Deaktivierung erzeugen
+  `render_disable_conf()`/`parse_disable_sids()` `/etc/suricata/disable.conf`
+  bzw. lesen den SID-Satz; `active_rule_sids()`, `lookup_base_rules()` und
+  `search_base_rules()` parsen den Basissatz (nur aktive Zeilen bzw. Lookup/
+  Suche inkl. auskommentierter Regeln). `render_systemd_override()` erzeugt
+  den Drop-in `suricata.service.d/override.conf` (`-q 0` für IPS,
+  `--af-packet=<iface>` für IDS).
+- **Firewall-Modus** (`rules.py`/`roothelper.py`): `render_firewall(...,
+  suricata_ips=)` fügt die Chain `ips` (`hook forward priority -10`,
+  `queue flags bypass to 0`) nur im IPS-Modus ein; im IDS-Modus wird sie
+  weggelassen. `apply_firewall(state, suricata_mode=...)` und
+  `_render_firewall_for(state, suricata_mode=...)` nutzen den State
+  (`suricata.json`) oder einen expliziten Modus für Rollbacks; alle
+  bestehenden Firewall-/Interface-/VPN-Apply-Pfade bleiben kompatibel.
+- **Apply** (`suricata-apply`): validiert Kandidatenregeln mit `suricata -T -c
+  /etc/suricata/suricata.yaml -S /etc/suricata/rules/scutarius-candidate.rules`
+  (~0,1 s statt 26 s Volltest), prüft SID-Kollisionen, sichert Dateien nach
+  `/etc/scutarius/backups/suricata-*`. Für SID-Disables vergleicht er den alten/
+  neuen Satz und prüft, ob deaktivierte SIDs noch aktiv im Basissatz stehen;
+  bei Bedarf erzeugt `_generate_suricata_base()` mit `suricata-update
+  --offline --disable-conf <Kandidat> --no-test --no-reload -o <tmp>` aus dem
+  ET-Open-Cache (~3–4 s) einen neuen Basissatz, prüft `active_rule_sids()`
+  gegen die Disable-Liste und ersetzt `/var/lib/suricata/rules/suricata.rules`
+  atomar (temporäre Rollback-Kopie). Danach werden Custom-Datei,
+  `disable.conf`, YAML (bei Bedarf) und Override geschrieben,
+  `daemon-reload`, `suricata` enable/restart und über MainPID +
+  `/var/log/suricata/suricata.log` auf `Engine started.` gewartet
+  (Regel-Ladezeit ~12 s). Reihenfolge: IPS → Restart/Listener zuerst, dann
+  Firewall-Queue; IDS → Firewall ohne Queue zuerst, dann AF_PACKET-Restart.
+  Rollback bei Fehler: Dateien inkl. Basissatz/Kopie wiederherstellen,
+  Firewall im alten Modus anwenden, Dienst im alten Modus neu starten.
+- **Status/GUI** (`main.py`, `ids.html`): `/ids` zeigt Status inkl.
+  Modus/Interface/Custom-/Disabled-Zählern, Modusformular, Custom-Regel-
+  Tabelle mit Bearbeiten/Aktivieren/Deaktivieren/Löschen, Regelformular mit
+  Vorschau, SID-Deaktivierungs-Karte (Tabelle, SID+Notiz-Formular,
+  Basissatz-Suche mit Ergebnisliste) und Alert-Tabelle (Aktion/Interface).
+  Routen `/ids/mode`, `/ids/rules/{add,update,delete,toggle}`,
+  `/ids/sids/{disable,enable}` nutzen CSRF, `normalize_state` und
+  State-Rollback bei Helper-Fehlern. Suche/Lookup laufen über Root-Helfer
+  (`suricata-base-search`, `suricata-base-lookup`; Basissatz ist nur für root
+  lesbar); `status()` liefert Modus-/Custom-/Disabled-Felder,
+  `suricata-alerts` zusätzlich `in_iface`. `suricata-update` bleibt für den
+  Basissatz und liest `/etc/suricata/disable.conf` automatisch.
+- **Migration/Provisioning**: `CURRENT_SCHEMA = 7`; `_migrate_v6` legt
+  `suricata.json` an, `_migrate_v7` hebt Version-1-States auf Version 2
+  (`disabled_sids`) (Backup `schema-before-7-*`); `install.sh` seedet den
+  State, ergänzt Custom-Datei/YAML-Einbindung, rendert `disable.conf` aus dem
+  State vor `suricata-update` und ruft nach dem Suricata-Setup
+  `suricata-apply` auf (erhält Modus und Disable-Liste bei Re-Provisioning).
+  `verify.sh` prüft State v2, YAML-Einbindung, Synchronität von
+  `disable.conf`, dass deaktivierte SIDs im Basissatz nicht aktiv sind,
+  modusabhängig NFQUEUE-Chain bzw. deren Abwesenheit, Prozessargumente und
+  Engine-Start.
+- **Tests**: `tests/phase6_unit.py` (86 Checks), `tests/phase6_live.py`
+  (51 Checks mit Test-Namespace-Traffic, echtem AF_PACKET-Alert und
+  IPS-Drop/Rückwechsel, Cleanup) und `tests/phase6_sid_live.py` (26 Checks:
+  Suche, echte SID deaktivieren/aktivieren, `disable.conf`, auskommentierte
+  Regel, aktive Anzahl, Fehlerfälle, Cleanup).
+
+## Diagnose und Automatisierung (Phase 7)
+
+- **Diagnose-Modul** (`diagnostics.py`): vollständig parametervalidierender
+  argv-Builder ohne Shell. Allowlist `TERMINAL_COMMANDS` (ping, trace/mtr,
+  dns/dig, routes, interfaces, neighbors, sockets, nft, wg, conntrack,
+  journal); `clean_host()` akzeptiert nur IP oder Hostname, `clean_interface()`
+  nur bekannte Interfaces, `_int()` erzwingt Grenzen, `build_scan()` begrenzt
+  CIDR auf 256 Adressen (IPv4 ≥ /24, IPv6 ≥ /120) und Ports auf 128,
+  `build_capture()` baut tcpdump-Filter aus Einzelfeldern (Proto/Host-IP/Port).
+  `clip_output()` kürzt auf 64 KB, `parse_conntrack()` sortiert Flows nach
+  Bytes, `probe_netwatch()` testet TCP-Connect oder ICMP-Ping.
+- **Automatisierungs-Modul** (`automation.py`): State-Normalisierung für
+  `scripts.json`/`netwatch.json`, Skript-ID/Name/Timeout/Inhalt,
+  Cron-Feld-/Makro-Validierung, Skript-/Job-/Monitor-Referenzprüfung,
+  Renderer `render_script_file()` (Shebang + Header + Body) und
+  `render_cron_file()` (`/etc/cron.d/scutarius-scripts`). Max. 100 Skripte,
+  100 Jobs, 50 Monitore; Skriptinhalt max. 16 KB; Timeout 1–300 s; Intervall
+  5–3600 s; Netwatch-Timeout 100–5000 ms.
+- **Root-Helfer** (`roothelper.py`): `terminal-run`, `scan-run`, `capture-run`
+  (Ausgabe gekürzt, Zeitlimit via `timeout -s INT`, Interface-Allowlist inkl.
+  `/sys/class/net` und `lo`), `torch-data` (Interface-Statistiken +
+  `conntrack -L -o extended`), `scripts-apply` (Syntaxprüfung aller Skripte
+  mit `bash -n`, Backup `/etc/scutarius/backups/scripts-*`, atomares Schreiben von
+  `/usr/local/sbin/scutarius-script-*` 0700 root und `/etc/cron.d/scutarius-scripts`
+  0644 root, Entfernen verwaister Skripte, `cron` aktivieren, Rollback),
+  `script-run` (`flock`, Timeout, Ausgabe-Clipping, Runtime/Log),
+  `scripts-runtime`, `netwatch-apply` (Referenzprüfung, Runtime-Bereinigung,
+  Timer aktivieren), `netwatch-run`/`netwatch-check` (fällige bzw. erzwungene
+  Proben, Statuswechsel-Trigger), `netwatch-status`.
+- **Netwatch-Ausführung**: systemd-Timer `scutarius-netwatch.timer` (10 s,
+  `OnBootSec=20s`) startet `scutarius-netwatch.service` (`Type=oneshot`,
+  `ExecStart=/usr/local/sbin/scutarius-root netwatch-run`, Timeout 900 s). Der
+  erste Status setzt nur `status`/`last_check`; erst Wechsel `up ↔ down`
+  schreiben `last_trigger` und starten das konfigurierte Up-/Down-Skript
+  (Ergebnis in Runtime + `/var/log/scutarius/netwatch.log`).
+- **GUI** (`main.py`, `diagnose.html`, `scripts.html`, `app.js`): `/diagnose`
+  mit Tab-Umschaltung (Terminal, IP-Scan & Capture, Torch, Netwatch),
+  `/scripts` (Skripte/Cron/Runtime-Log), `/api/torch` (JSON für 2-s-Polling im
+  CSP-konformen `app.js`). Middleware: `/scripts*` und `/diagnose/netwatch*`
+  sind Admin-only (Audit `access.denied`), Read-only-POSTs global blockiert;
+  Terminal/Scan/Capture dürfen Operator/Admin. Audit-Events `diagnose.*` und
+  `scripts.*`; Netwatch-Ansicht bleibt für alle Rollen sichtbar (Formulare
+  ausgeblendet).
+- **Migration/Provisioning**: `CURRENT_SCHEMA = 8`; `_migrate_v8` legt
+  `scripts.json`/`netwatch.json` an (Backup `schema-before-8-*`).
+  `install.sh` installiert `bind9-dnsutils`, `nmap`, `conntrack`, `tcpdump`,
+  `mtr-tiny`, `iputils-ping`, seedet die States, installiert die
+  Netwatch-Units und ruft `scripts-apply`/`netwatch-apply` auf.
+  `verify.sh` prüft Schema ≥ 8, Tools, States, Skriptdateien (`bash -n`,
+  ausführbar), Cron-Sync, Units/Timer, Torch-Daten und Allowlist-Ablehnung.
+- **Tests**: `tests/phase7_unit.py` (160 Checks) und `tests/phase7_live.py`
+  (119 Checks inkl. Rollen, Audit, Netwatch-Transitions-Triggern, Cleanup).
+
+## DNS-Filter (Phase 8)
+
+- **State** (`dnsfilter.py`): Schema-Version 9; `/etc/scutarius/dns-filter.json`
+  Version 1 mit `enabled`, `mode` (`nullip`/`nxdomain`), `custom_block`,
+  `custom_allow` (je max. 5000, sortiert/dedupliziert) und `sources` (max. 20;
+  `id`, `name`, `description`, `url`, `enabled`, `updated_at`, `error`,
+  `domains` max. 25 000/Quelle, 50 000 gesamt; scutarius 0600). `_migrate_v9`
+  legt fehlende Datei an (Backup `schema-before-9-*`).
+- **Normalisierung/Parser**: `normalize_domain()` prüft Labels/Länge, wandelt
+  IDN zu Punycode und entfernt `*.`/`||domain^`; `parse_domain_input()` für
+  Formulare (Zeilen/Komma/Semikolon, max. 2000); `normalize_source_url()`
+  erlaubt nur http/https ohne Zugangsdaten (max. 500 Zeichen); 
+  `parse_blocklist()` verarbeitet Hosts-Format (IPv4/IPv6-Präfix), einfache
+  Listen und Adblock-Zeilen (`||domain^`), ignoriert Kommentare `#`/`!`,
+  überspringt Ungültiges und liefert `truncated`/`skipped`. `effective_rules()`
+  setzt Allow-Vorrang um (Allow gleich/über Block entfernt Block; Allow-
+  Unterdomains geblockter Parents bleiben als `server=/domain/#`),
+  `render_filter_conf()` erzeugt disabled-Header bzw. `address=/d/0.0.0.0` +
+  `address=/d/::` (nullip) oder `local=/d/` (nxdomain) und `summary()` zählt.
+- **Root-Helfer**: `dns-filter-fetch` lädt Quellen via urllib (nur http/https,
+  max. 3 Redirects, Timeout 15 s, max. 2 MB) und liefert pro Quelle Domains
+  oder Fehler; `dns-filter-apply` validiert State, rendert Drop-in, prüft mit
+  `dnsmasq --test -C <Kandidat>`, sichert `/etc/scutarius/backups/dnsfilter-*`,
+  schreibt `/etc/dnsmasq.d/scutarius-filter.conf` (0644 root), startet dnsmasq
+  bei `active` oder `is-enabled` neu (`reset-failed` + `restart`, `_wait_unit`)
+  und rollt Datei + Dienst bei Fehler zurück; unveränderte Dateien lösen
+  keinen Neustart aus. `dns-filter-status` liefert Summary/dnsmasq/Datei.
+  Drop-in `/etc/systemd/system/dnsmasq.service.d/10-scutarius-startlimit.conf`
+  setzt `StartLimitIntervalSec=0` (schnelle Änderungen).
+- **GUI** (`main.py`, `dns.html`, `dnsfilter_panel.html`, `base.html`): Tab **DNS-Filter**
+  (`/dns?tab=filter`) im gemeinsamen Menüpunkt **DNS**, Alt-URL `/dnsfilter`
+  leitet um; Status, Einstellungen, Custom-Block/Allow-Formulare + Listen,
+  Quellen-Tabelle/Anlegen/Aktualisieren/Toggle/Löschen. Mutationen für
+  Operator/Admin (Read-only-POSTs global blockiert), Audit `dnsfilter.*`.
+  `store.save` vor Helper-Aufruf, Rollback des States bei Helper-Fehler.
+- **Provisioning/Verify**: `install.sh` seedet `dns-filter.json`, installiert
+  den dnsmasq-Startlimit-Drop-in und ruft `dns-filter-apply` auf (idempotent
+  bei Re-Provisioning). `verify.sh` prüft Schema ≥ 9, State-Struktur,
+  Drop-in-Rechte 0644 root, `dnsmasq --test`, Renderer-Synchronität per
+  `/opt/scutarius/venv/bin/python`, Root-Helfer-Status und Startlimit-Drop-in.
+- **Tests**: `tests/phase8_unit.py` (76 Checks) und `tests/phase8_live.py`
+  (97 Checks inkl. lokalem HTTP-Blocklistenserver, echten DNS-Abfragen für
+  Block/Allow/NXDOMAIN, Rollen/Audit, Cleanup).
+
+## Überwachung und Alarme (Phase 9)
+
+- **State** (`monitoring.py`): Schema-Version 10; `/etc/scutarius/monitoring.json`
+  Version 1 mit `snmp` (`enabled`, `community`, `allowed_networks` max. 16,
+  `contact`, `location`), `syslog` (`enabled`, `host`, `port`, `proto`) und
+  `webhook` (`enabled`, `url`, `secret`, `events` mit `netwatch`/`scripts`);
+  scutarius 0600. `_migrate_v10` legt fehlende Datei an (Backup
+  `schema-before-10-*`). Validierung: Community `[A-Za-z0-9._-]{1,64}`,
+  CIDR-Netze ohne `/0`, sichere Kontakt-/Standorttexte, Hostname/IP für
+  Syslog, http/https-Webhook-URL ohne Zugangsdaten, Secret ohne
+  Steuerzeichen, aktiv nur mit Netz/Events.
+- **Renderer**: `render_snmpd_conf()` (deaktiviert Header; aktiv
+  `agentAddress udp:161,udp6:161`, `sysLocation`/`sysContact`/`sysName`/
+  `sysServices`, `rocommunity`/`rocommunity6` je Netz),
+  `render_syslog_conf()` (`*.* action(type="omfwd" ...)`),
+  `summary()`/`firewall_signature()`.
+- **Firewall** (`rules.py`): `render_firewall(..., monitoring=)` und
+  `_snmp_lines()` fügen im Input `ip/ip6 saddr <netz> udp dport 161 accept
+  comment "snmp"` je erlaubtem Netz ein (deaktiviert `# SNMP disabled`);
+  `apply_firewall`/`_render_firewall_for` laden den Monitoring-State und
+  reichen ihn durch.
+- **Root-Helfer**: `monitoring-apply` (Payload mit `previous` für Rollback)
+  rendert `/etc/snmp/snmpd.conf` (0640 root:Debian-snmp) und
+  `/etc/rsyslog.d/60-scutarius-remote.conf` (0644 root, nur wenn aktiv),
+  validiert rsyslog (`rsyslogd -N1`), startet/stoppt snmpd bzw. startet
+  rsyslog neu, wendet die Firewall mit dem neuen State an, sichert Dateien
+  nach `/etc/scutarius/backups/monitoring-*` und rollt Dateien, Dienste und
+  Firewall bei Fehler mit dem vorherigen State zurück. `monitoring-status`
+  liefert Summary/Dienste/Dateien; `webhook-test` sendet einen Test-POST.
+  `_deliver_webhook()` (POST JSON, Timeout 5 s, keine Redirects, optional
+  `X-Scutarius-Secret`) und `_send_webhook()` (Event-Filter, Log
+  `/var/log/scutarius/monitoring.log` root:scutarius 0640) werden aus
+  `script_execute` (Fehlschlag/Timeout) und `netwatch_run` (Statuswechsel
+  up↔down, nicht Initialstatus) aufgerufen.
+- **GUI** (`main.py`, `system.html`): Admin-Tab `/system?tab=monitoring` mit
+  SNMP-, Syslog-, Webhook-Karten inkl. Secret-Handling, Event-Auswahl,
+  Test-Button und Dienststatus; Routen `/system/monitoring/{snmp,syslog,
+  webhook,webhook/test}` mit CSRF, State-Rollback und Audit
+  `system.monitoring.*`.
+- **Provisioning/Verify**: `install.sh` installiert `snmpd`/`snmp`, seedet
+  `monitoring.json` und ruft `monitoring-apply` (Default deaktiviert) auf;
+  `verify.sh` prüft Schema ≥ 10, State, Renderer-Synchronität für
+  `snmpd.conf`/Syslog-Drop-in, Rechte, rsyslog, Helper-Status, snmpd-Status
+  und nft-Freigaben passend zu `enabled`.
+- **Tests**: `tests/phase9_unit.py` (78 Checks: Normalisierung, Renderer,
+  Firewall-Regeln v4/v6, Migration v10) und `tests/phase9_live.py`
+  (78 Checks inkl. Webhook-Test/Fehlerfall, echtem UDP/TCP-Syslog-Versand,
+  snmpget/snmpwalk/falscher Community, Webhook-Events aus Skript-Fehler und
+  Netwatch-Transitions, Rollen/Audit, Cleanup).
+
+## Konfigurations-Backups (Phase 10)
+
+- **State/Migration**: Schema-Version 11; `_migrate_v11` stellt nur sicher,
+  dass `/etc/scutarius/backups` existiert (0700 root; Backups der Migration
+  `schema-before-11-*`). Backups sind `.tar.gz`-Archive
+  `scutarius-config-<YYYYMMDD-HHMMSS>-<token>.tar.gz` (0600 root) mit
+  `manifest.json`.
+- **Modul `configbackup.py`**: Allowlist (`STATE_FILES`, `SYSTEM_FILES` mit
+  Modi/Eigentümern/Secret-Kennzeichnung, TLS, Zertifikatsspeicher
+  `certificates/<[a-f0-9]{8,32}>/{cert,key}.pem|req.csr|chain.pem|meta.json`, generierte
+  Skripte), `classify_sensitive()` (u. a. `secret.key`, `users.json`,
+  RADIUS/TOTP/IPsec/Monitoring-State, WG-/ocserv-/TLS-/Cert-Keys,
+  `snmpd.conf`), `validate_tar_bytes()` (12 MB/25 MB/10 MB/500-Dateien-
+  Limits, nur reguläre Dateien, Traversal-/Link-Schutz, Manifest-/Schema-/
+  SHA-256-/Größenprüfung, keine Extradateien, JSON-Syntaxprüfung),
+  `summarize_manifest()`, `select_prune()` und `is_backup_id()`.
+- **Root-Helfer** (`config-backup-*`): Erstellen (Optionen System/Geheimnisse,
+  Manifest mit Zeit/Host/Schema, atomares Schreiben), Liste (nur Manifest
+  lesen), Read (vollständig validiert, Base64), Delete, Prune (neueste N),
+  Inspect (nur Validierung) und Restore (Bestätigung + optionale Geheimnisse:
+  Pre-Backup, Snapshot aller Ziel-Dateien, Schreiben, Schema-Migration mit
+  `migrations.ensure_current` + `chown`, `daemon-reload`, Apply-Kette
+  Skripte/DNS-Filter/Monitoring/NTP/Routing/QoS/WireGuard/IPsec/OpenConnect/
+  Suricata/Firewall, Rollback mit erneuter Kette bei Fehler). Netplan,
+  generierte Skripte und `state/schema.json` werden übersprungen/deferred.
+- **GUI** (`main.py`, `system.html`): Admin-Tab `/system?tab=backup` mit
+  Erstellen (System/Geheimnisse), Liste (gültig/fehlerhaft, Geheimnis-
+  Kennzeichnung), Download, Löschen, Aufräumen, Multipart-Prüfung und
+  Restore mit Bestätigungs-Checkbox; Audit `system.backup.*`; Operator/
+  Read-only werden durch die `/system`-Middleware blockiert.
+- **Provisioning/Verify**: `install.sh` migriert auf Schema 11; `verify.sh`
+  prüft Schema ≥ 11, `/etc/scutarius/backups` (0700 root), Liste über den
+  Helper, Lesbarkeit des neuesten Archivs (falls vorhanden) sowie Ablehnung
+  leerer Archive und Traversal-IDs.
+- **Tests**: `tests/phase10_unit.py` (69 Checks) und `tests/phase10_live.py`
+  (61 Checks inkl. GUI-Erstellung/Download, Backup ohne Geheimnisse,
+  GUI-Prüfung, manipulierte Archive, Restore ohne/mit Geheimnissen,
+  Rollback bei ungültigem State, Rollen/Audit, Prune/Löschen, Cleanup).
+
+## Multi-WAN, IPv6-Server, PKI &amp; Site-to-Site (Phasen 11–13)
+
+- **Multi-WAN** (`multiwan.py`): State `/etc/scutarius/multiwan.json` v1
+  (Modus failover/balance, Provider mit Priorität/Gewicht/Gateway/Probe/
+  Routing-Tabelle). `render_apply_script()` erzeugt
+  `/usr/local/sbin/scutarius-multiwan-apply` (Provider-Tabellen, `ip rule`
+  für Quell-IP/fwmark, nft-Connmark: Failover fixer Mark, Balance
+  `meta random <= Schwelle`, Masquerade je Ausgang ohne IPsec-Pool, Cleanup
+  der Tabellen 100–107). Root-Helfer: `multiwan-apply` (Sofortprobe +
+  Skript/Unit/Timer + Ausführung mit Rollback), `multiwan-run`/
+  `multiwan-check` (Timer/Force, nur bei Signaturwechsel neu anwenden),
+  `multiwan-status`. `rules.py` erzeugt Ausgangs-/Masquerade- und
+  VPN-Freigaben für **alle** Zone-WAN-Interfaces; strikte
+  Interfaces-Validierung erlaubt ≥ 1 WAN.
+- **IPv6-Server** (`interfaces.py`): Interfaces-State v5 mit
+  `ipv6_server` (Modi slaac/dhcpv6-stateless/dhcpv6-stateful/slaac-dhcpv6,
+  DNS, Lease/RA/Lifetime, Pool mit Auto-Ableitung). `render_radvd()` und
+  `render_kea_dhcp6()` erzeugen `/etc/radvd.conf` bzw.
+  `/etc/kea/kea-dhcp6.conf` (Memfile-Leases); `_apply_network` validiert
+  (`radvd -c`, `kea-dhcp6 -t` als `_kea`), schreibt/entfernt beide Dateien,
+  steuert `radvd`/`kea-dhcp6-server` und nimmt sie in Backup/Rollback auf.
+  Firewall: UDP 547 je Server-Interface. GUI: Interfaces-Tab DHCP &amp; DNS
+  (`POST /interfaces/ipv6-server`) über den Apply-Bestätigungsfluss.
+- **PKI** (`pki.py`): State `/etc/scutarius/pki.json` v1; CA unter
+  `/etc/scutarius/pki/ca` (OpenSSL-CA-Index/Serial, `render_ca_config()`),
+  Zertifikate unter `/etc/scutarius/pki/issued/<id>/`. Root-Helfer:
+  `pki-ca-create`, `pki-issue` (direct/csr-create/csr-sign, jeweils
+  `openssl ca` + Verify), `pki-revoke` (+ CRL), `pki-read`,
+  `pki-assign` (GUI-TLS mit scutarius-Neustart, ocserv mit `ocserv_apply`),
+  `pki-status`. GUI: System-Tab **PKI (CA)**, Admin-only.
+- **Site-to-Site** (`s2s.py`): `ipsec.json` v2 (globaler PSK +
+  `connections`); `render_connections()`/`render_secrets()` für
+  `/etc/swanctl/conf.d/30-scutarius-s2s.conf` und `50-…-secrets.conf`;
+  `ipsec-s2s-apply` kopiert PKI-Zertifikate nach
+  `/etc/swanctl/x509|private`, validiert mit `swanctl --load-all` und rollt
+  zurück. GUI auf der IPsec-Seite.
+- **Migration/Provisioning**: Schema v12 (multiwan), v13 (interfaces v5),
+  v14 (pki + ipsec v2). `install.sh` installiert `radvd`,
+  `kea-dhcp6-server`, `isc-dhcp-client`, seedet States, installiert die
+  Multi-WAN-Units und ruft `multiwan-apply`/`ipsec-s2s-apply` auf;
+  `verify.sh` prüft Schema ≥ 14, Multi-WAN-State/Timer/Skript, radvd/Kea
+  (nur wenn konfiguriert) und PKI-/S2S-Synchronität.
+
+## Let’s Encrypt und Policy-Routing (Phasen 14–15)
+
+- **ACME** (`acme.py`): State `/etc/scutarius/acme.json` v1 (E-Mail, Domains,
+  Schlüsseltyp, Server production/staging, Ziele GUI/ocserv, AGB,
+  `last_run`/`last_error` gekürzt/`last_deploy`). Root-Helfer:
+  `acme-apply` (Renewal-Units + Timer), `acme-status`, `acme-issue`/
+  `acme-renew` (Certbot-Standalone HTTP-01 mit temporärer
+  `acme-http01`-nft-Regel – Handle wird aus der Chain-Liste gelesen und
+  gelöscht –, Fehler gekürzt im State) und `acme-deploy` (Fingerabdruck-
+  Vergleich, Kopie nach GUI-TLS mit verzögertem Neustart und/oder ocserv mit
+  Apply). GUI im PKI-Tab; Audit `system.acme.*`.
+- **Policy-Routing** (`pbr.py`): State `/etc/scutarius/pbr.json` v1
+  (Regeln mit Match Quelle/Ziel/Interface/Proto-Port und Ziel Provider-
+  Tabelle oder Gateway-Tabelle). `render_apply_script()` erzeugt
+  Cleanup der Prioritäten 5000–5099/Tabellen 200–249, direkte
+  `ip rule`-Selektoren bzw. fwmark+nft-Markierung (`inet fw_pbr`,
+  First-Match-Guard) und Gateway-Default-Routen. Root-Helfer:
+  `pbr-apply` (Multi-WAN-Vorbereitung, Skript + `scutarius-pbr.service`,
+  Rollback aus Snapshot) und `pbr-status`. GUI: Routing-Tab
+  „Policy-Routing“ (`/routing?tab=policy`, Audit `routing.policy.*`).
+  Backup-Restore führt `pbr-apply` nach Multi-WAN aus; Backup-Allowlist
+  enthält `pbr.json`, `acme.json` und `acme/live/<domain>/*` sowie die
+  PBR-/ACME-Renewal-Units.
+- **Migration/Provisioning**: Schema v15 (acme), v16 (pbr).
+  `install.sh` installiert `certbot`, seedet beide States, installiert die
+  Renewal-/PBR-Units und ruft `acme-apply`/`pbr-apply`;
+  `verify.sh` prüft Schema ≥ 16, beide States, certbot, Units/Timer,
+  Helper-Status und PBR-Skript (`bash -n`).
+- **Tests**: `tests/phase14_unit.py` (40 Checks) + `tests/phase14_live.py`
+  (37 Checks: Validierung, Staging-Fehlerpfad ohne Restregel, Deploy-
+  Fixture auf GUI/ocserv, Renewal-Fehlerpfad, Rollen) und
+  `tests/phase15_unit.py` (36 Checks) + `tests/phase15_live.py`
+  (37 Checks: Gateway-/Provider-/Port-Regeln mit echten
+  `ip rule`/Tabellen/nft-Marks, Toggle, Validierung, Rollen).
+
+## System-/Zertifikats-UI (Phase 16)
+
+- `system.html`: sieben `data-sys-panel`-Panels in Tab-Reihenfolge und sauber
+  geschlossen; ACME/Let’s-Encrypt-Abschnitt liegt ausschließlich im
+  PKI-Panel.
+- Zertifikate-Panel: Liste plus zwei Dialog-Buttons (`data-cert-open`),
+  Formulare in `#add-cert-dialog` (`data-cert-form`), Steuerung in `app.js`.
+  Eigenes Zertifikat: `cert_import` prüft Cert/Key, CSR/Key, CSR-Signatur
+  und Kette (`openssl verify -partial_chain -CAfile chain.pem cert.pem`) und
+  speichert `req.csr`/`chain.pem`; `configbackup.CERT_FILES` enthält beide
+  Dateien.
+- Tests: `tests/phase16_unit.py` (Panel-/Dialogstruktur, Backup-Allowlist)
+  und `tests/phase16_live.py` (System-Tabs, ACME-Standort, Import/Fehlerfälle,
+  Selbstsigniert, Rechte, Cleanup).
+
+## IPsec Proposals & Profile (Phase 17)
+
+- **Modul `ipsecprofiles.py`**: State `/etc/scutarius/ipsec-profiles.json` v1
+  (`proposals`: IKE/ESP-Strings; `profiles`: IKE-/ESP-Referenz, Version,
+  DPD, Start, MOBIKE). `normalize_state()`, `profile_settings()` und
+  `resolve_connections()`; `s2s.py` führt `profile_id` in Verbindungen.
+- **Main/GUI**: IPsec-Tabs `Site-to-Site` und `Proposals & Profile`
+  (`/ipsec?tab=profiles`), CRUD-Routen
+  `/ipsec/proposals/{add,update,delete}` und
+  `/ipsec/profiles/{add,update,delete}` (Audit `ipsec.proposal.*`/
+  `ipsec.profile.*`), Abhängigkeitsschutz, Profilübernahme in
+  `_s2s_from_form`/`_s2s_commit`; Profil-/Proposal-Änderungen synchronisieren
+  bestehende S2S-Verbindungen und rufen `ipsec-s2s-apply` auf (Rollback bei
+  Fehler). Sidebar ohne separaten LDAP/AD-Eintrag (OpenConnect-Tab bleibt).
+- **Migration/Provisioning**: Schema v17 (`_migrate_v17`),
+  `configbackup.STATE_FILES` enthält `ipsec-profiles.json`; `install.sh`
+  seedet den State und prüft ihn; `verify.sh` validiert den State per Modul.
+- **Tests**: `tests/phase17_unit.py` (56 Checks inkl. Presets) und
+  `tests/phase17_live.py` (53 Checks).
+
+## Dynamic DNS (Phase 18)
+
+- **Modul `ddns.py`**: State `/etc/scutarius/ddns.json` v1 (max. 20 Einträge:
+  Provider duckdns/dyndns2/custom, Host/Domain, Zugangsdaten, Update-URL,
+  Interface bzw. IP-URL); `build_update_request()` für Provider-Requests,
+  `redact()` für Fehlermeldungen.
+- **Root-Helfer**: `ddns-apply` (Units `scutarius-ddns.service`/`.timer`),
+  `ddns-run` (IP per `ip addr` oder curl auf IP-URL; Provider-Update via
+  curl; Skip bei unveränderter IP; Runtime `/run/scutarius-ddns-state.json`),
+  `ddns-status`.
+- **Main/GUI**: Tab **Dynamic DNS** auf `/dns?tab=ddns` (gemeinsamer Menüpunkt **DNS**, Partial `ddns_panel.html`; Alt-URL `/ddns` leitet um) mit
+  Eintragsliste, maskierten Secrets, Runtime-Status, Anlegen/Bearbeiten/Löschen/
+  Toggle und Einzel-/Gesamt-Update; Routen `/ddns/{add,update,delete,toggle,run}`,
+  Audit `ddns.*`.
+- **Migration/Provisioning**: Schema v18 (`_migrate_v18`), `configbackup`
+  führt `ipsec-profiles.json`/`ddns.json` in State-/Sensitive-Listen;
+  `install.sh` seedet `ddns.json` und ruft `ddns-apply`; `verify.sh` prüft
+  State, Units, Timer und `ddns-status`.
+- **Tests**: `tests/phase18_unit.py` (66 Checks) und
+  `tests/phase18_live.py` (53 Checks).
+
+## IPv64.net, IPsec-Presets und Kernel-Routen (Phasen 19–20)
+
+- **IPv64.net** (`ddns.py`): Provider `ipv64` mit Domain + Update-Token,
+  optionalem Endpunkt (`IPV64_UPDATE_URL`), Request `key/domain/ip|ip6` und
+  JSON-Auswertung im Root-Helfer (`ddns-run`).
+- **IPsec-Presets** (`ipsecprofiles.py`): `default_state()`/`preset_state()`
+  liefern 3 IKE- + 3 ESP-Proposals und 3 Profile (IKEv2 Modern AES-GCM, IKEv2
+  Standard AES-CBC, IKEv1 Kompatibel); `_migrate_v19` befüllt nur leere
+  bestehende States.
+- **Kernel-Routen** (`kernelroutes.py`): State `/etc/scutarius/kernel-routes.json`
+  v1; `ip route replace/del` in `main` inkl. Default, Onlink und Metrik.
+  Root-Helfer `kernel-routes-apply|run|status`, Unit
+  `scutarius-kernel-routes.service`, Runtime `/run/scutarius-kernel-routes-state.json`
+  mit Applied-Liste für Cleanup/Rollback; Migration v20.
+- **Tests**: `tests/phase20_unit.py` (52 Checks) und `tests/phase20_live.py`
+  (32 Checks).
+
+## WireGuard Multi-Interface (Phase 21)
+
+- **Modul `wireguard.py`**: State `/etc/scutarius/wireguard.json` v2
+  (`interfaces`: Name `wg0`…`wg999`, Port, IPv4-Netz, Endpoint, Enabled;
+  `peers`: Interface, Adresse, Schlüssel, `full_tunnel`, `allowed_ips`, `dns`).
+  Normalisierung/Legacy-Upgrade, Adressvergabe, Vorschlag neuer Interfaces,
+  `render_interface_conf()` und `client_config()` (Split-Netze + DNS).
+- **Root-Helfer**: `apply_wireguard()` schreibt je Interface `<name>.conf` +
+  Fast-Conf, verwaltet `/etc/wireguard/<name>.key` (root 0600),
+  `/etc/scutarius/wg-<name>.pub` (bzw. `server.key`/`wg-server.pub` für wg0),
+  startet `wg-quick@<name>` oder `wg syncconf`, entfernt gelöschte Interfaces
+  und rollt bei Fehler die Dateien zurück; `wg-show` akzeptiert Interface-Namen.
+  `config()` liefert `wg_interfaces` an Firewall/Rules; Firewall/NAT umfassen
+  alle WG-Interfaces/Ports/Netze. Backup-Allowlist/Restore unterstützt
+  `wireguard/wgN.{conf,key,pub}` dynamisch.
+- **Main/GUI**: `/wireguard` mit Interface-CRUD (`/wireguard/interface/*`),
+  Peer-Auswahl nach Interface, Split-Feldern `allowed_ips`/`dns` und
+  JS-Umschaltung; GUI-Apply ruft `wg-apply` + `firewall-apply`;
+  `/wireguard/peer/<id>` zeigt Interface/AllowedIPs/DNS. Migration v21.
+- **Tests**: `tests/phase21_unit.py` (68 Checks) und
+  `tests/phase21_live.py` (44 Checks).
+
+## Gemeinsamer DNS-Menüpunkt (Phase 22)
+
+- **Navigation**: Ein Sidebar-Punkt **DNS** (`/dns`) bündelt die Tabs
+  **DNS-Server**, **DNS-Filter** und **Dynamic DNS** (`templates/dns.html` mit
+  Partials `dns_server_panel.html`, `dnsfilter_panel.html`, `ddns_panel.html`);
+  `app.js` schaltet die Panels clientseitig, `?tab=...` wählt den Start-Tab.
+- **Routen/Kompatibilität**: `GET /dns` rendert die Seite, `GET /dnsfilter` und
+  `GET /ddns` leiten mit 303 auf `/dns?tab=filter` bzw. `/dns?tab=ddns` (inkl.
+  Query) um. POST-Endpunkte `/dnsfilter/*`, `/ddns/*` sowie
+  `/interfaces/dns` und `/interfaces/dns-static/*` bleiben unverändert; Erfolgs-
+  und Fehler-Redirects führen auf den jeweiligen DNS-Tab.
+- **Abgrenzung**: Globale Upstreams und statische DNS-Einträge liegen im
+  DNS-Server-Tab; `/interfaces?tab=dns` behält Per-Interface-DHCP/DNS, statische
+  DHCP-Leases und IPv6-Server. Kein State-/Schema-Bump (v21).
+- **Tests**: `tests/phase22_unit.py` (18 Checks) und `tests/phase22_live.py`
+  (31 Checks).
+
+## Scutarius 0.0.1_dev Branding & Listen-Add-Panels (Phase 23)
+
+- **Produktkonstanten**: `config.py` definiert `PRODUCT_NAME="Scutarius"`,
+  `PRODUCT_VENDOR="Inboxes"` und `PRODUCT_VERSION="0.0.1_dev"`; `main.py`
+  injiziert sie als Jinja-Globals. Sidebar/Login halten Logo + Hostname oben und
+  zeigen darunter Produktzeile und Version; der Footer nennt Produkt/Version statt
+  der früheren Phasenangabe.
+- **Namensraum**: technische Namen laufen durchgängig unter `scutarius` (Benutzer,
+  Dienst, `/opt/scutarius`, `/etc/scutarius`, `/var/log/scutarius`, Root-Helfer,
+  System-/Timer-Units, generierte Konfigurationen, Backup-Präfix). `install.sh`
+  enthält eine einmalige, idempotente Migration alter Installationen inklusive
+  Benutzer-/Gruppenumbenennung mit erhaltenen UID/GID und Bereinigung alter Pfade;
+  `interfaces-l2-regenerate` schreibt L2-Helfer und -Unit aus dem State neu.
+- **Add-Panels**: `templates/*.html` kapseln alle Anlegeformulare in geschlossenen
+  `details.add-rule` mit `summary.btn.primary` **+ Hinzufügen**; die Panels für
+  Interface-Typauswahl (`#add-iface-panel`) und Zertifikatstypauswahl
+  (`#add-cert-panel`) werden von `app.js` über `toggle`/`data-*`-Attribute gesteuert.
+- **Tests**: `tests/phase23_unit.py` (25 Checks) und `tests/phase23_live.py` (41 Checks).
+
+## WireGuard-Key-/Peer-Bearbeitung und OpenConnect-Benutzer (Phase 24)
+
+- **WireGuard-State**: Interfaces koennen optional `private_key`/`public_key` tragen;
+  `wireguard.normalize_state()` prueft Format und gemeinsames Vorhandensein. `main.py`
+  validiert Paare mit `wg pubkey`, leitet bei nur gegebenem Private Key den Public Key ab
+  und erzeugt beim Anlegen ohne Key-Angaben automatisch ein Paar. `roothelper.py` nutzt
+  `_wg_interface_keypair(name, item)`, schreibt Key/Pub-Dateien und wendet sie an;
+  `wg-interface-keys` ist die lesende Helper-Aktion fuer das Edit-Formular.
+- **Peer-Edit**: `/wireguard/peer/update` aktualisiert Name, Interface, Adresse,
+  Full/Split-Tunnel, AllowedIPs/DNS, Public/Private/Preshared Key; `main.py` prueft
+  Key-Konsistenz und Split-Regeln, `apply_wireguard()` rendert/synct die Konfiguration.
+- **OpenConnect-User-Edit**: `/openconnect` ermittelt `edit_user` aus `ocserv-status`;
+  `/openconnect/users/update` prueft CSRF/Existenz/Passwortregeln und ruft
+  `ocserv-user-set` (ocpasswd + extrausers sync) auf; Audit `openconnect.user.update`.
+- **Redirects**: `back()` trennt Fragmente vor dem Anhaengen von `ok`/`err`.
+- **Tests**: `tests/phase24_unit.py` (24 Checks) und `tests/phase24_live.py` (42 Checks).
+
+## Dateien
+
+| Pfad | Inhalt |
+|---|---|
+| `/etc/scutarius/interfaces.json` | gewünschter Netzwerk-/Zonen-Zustand |
+| `/etc/scutarius/interfaces.applied.json` | zuletzt bestätigter Zustand |
+| `/etc/scutarius/pending.json` | offene Bestätigung (Token, Ablauf, Backup) |
+| `/etc/scutarius/backups/net-*` | Netplan-/dnsmasq-/State-Backups |
+| `/etc/scutarius/filter-chains.json` | eigene Filter-Chains |
+| `/etc/scutarius/filter-rules.json` | Filterregeln (IPv4/IPv6/Chains/Adresslisten) |
+| `/etc/scutarius/nat-rules.json` | srcnat/dstnat-Regeln (IPv4, Adresslisten) |
+| `/etc/scutarius/address-lists.json` | benannte IPv4-/IPv6-Adresslisten (nft-Sets) |
+| `/etc/scutarius/routing.json` | Routing-State (FRR: Static, Policies, BGP, OSPF/OSPFv3) |
+| `/etc/scutarius/qos.json` | QoS-State (tc: Interfaces, Raten, Klassen) |
+| `/etc/scutarius/suricata.json` | Suricata-State Version 2 (Modus ips/ids, IDS-Interface, Custom-Regeln, `disabled_sids`; scutarius 0600) |
+| `/etc/suricata/rules/scutarius-custom.rules` | generierte Custom-Regeln (nur aktive Regeln, root 0644) |
+| `/etc/suricata/disable.conf` | generierte SID-Disable-Liste für `suricata-update` (root 0644) |
+| `/etc/systemd/system/suricata.service.d/override.conf` | generierter Modus-Override (`-q 0` bzw. `--af-packet=<iface>`) |
+| `/etc/scutarius/backups/suricata-*` | Datei-Backups der Suricata-Apply-Vorgänge |
+| `/etc/scutarius/scripts.json` | Skript-/Cron-State Version 1 (`scripts`, `jobs`; scutarius 0600) |
+| `/etc/scutarius/netwatch.json` | Netwatch-State Version 1 (`monitors`; scutarius 0600) |
+| `/usr/local/sbin/scutarius-script-<id>` | generierte verwaltete Bash-Skripte (0700 root) |
+| `/etc/cron.d/scutarius-scripts` | generierte Cron-Jobs (0644 root) |
+| `/etc/systemd/system/scutarius-netwatch.service`, `.timer` | Netwatch-Probe-Unit + 10-s-Timer |
+| `/etc/scutarius/backups/scripts-*` | Datei-Backups der Skript-/Cron-Applies |
+| `/run/scutarius-script-runtime.json` | letzte Skript-Ausführungen (0600 root) |
+| `/run/scutarius-netwatch-state.json` | Netwatch-Status/Trigger-Runtime (0600 root) |
+| `/var/log/scutarius/scripts.log`, `/var/log/scutarius/netwatch.log` | Skript-/Netwatch-Protokoll (root:scutarius 0640) |
+| `/etc/scutarius/dns-filter.json` | DNS-Filter-State Version 1 (Listen/Quellen, scutarius 0600) |
+| `/etc/dnsmasq.d/scutarius-filter.conf` | generierter DNS-Filter-Drop-in (root 0644) |
+| `/etc/systemd/system/dnsmasq.service.d/10-scutarius-startlimit.conf` | deaktiviert dnsmasq-Start-Limit für schnelle Änderungen |
+| `/etc/scutarius/backups/dnsfilter-*` | Datei-Backups der DNS-Filter-Applies |
+| `/etc/scutarius/monitoring.json` | Monitoring-State Version 1 (SNMP/Syslog/Webhook, scutarius 0600) |
+| `/etc/snmp/snmpd.conf` | generierte SNMP-Konfiguration (0640 root:Debian-snmp) |
+| `/etc/rsyslog.d/60-scutarius-remote.conf` | generierte Remote-Syslog-Action (0644 root, nur wenn aktiv) |
+| `/etc/scutarius/backups/monitoring-*` | Datei-Backups der Monitoring-Applies |
+| `/var/log/scutarius/monitoring.log` | Webhook-/Test-Protokoll (root:scutarius 0640) |
+| `/etc/scutarius/kernel-routes.json` | Kernel-Routen-State Version 1 (main inkl. Default, scutarius 0600) |
+| `/run/scutarius-kernel-routes-state.json` | Kernel-Routen-Runtime (angewendete Routen, 0600 root) |
+| `/etc/systemd/system/scutarius-kernel-routes.service` | Boot-Apply der Kernel-Routen |
+| `/etc/scutarius/wireguard.json` | WireGuard-State Version 2 (Interfaces + Peers) |
+| `/etc/wireguard/<name>.conf`, `<name>.key` | generierte Interface-Konfigs/Keys (root 0600; wg0 nutzt `server.key`) |
+| `/etc/scutarius/wg-<name>.pub` | öffentliche Interface-Schlüssel (scutarius 0644) |
+| `/etc/scutarius/backups/scutarius-config-*.tar.gz` | Konfigurations-Backup-Archive (0600 root) |
+| `/etc/scutarius/ipsec.json` | IPsec-S2S-State Version 2 (PSK + Verbindungen inkl. `profile_id`, scutarius 0600) |
+| `/etc/scutarius/ipsec-profiles.json` | IPsec-Proposals/Profile Version 1 (scutarius 0600) |
+| `/etc/scutarius/ddns.json` | Dynamic-DNS-State Version 1 inkl. Secrets (scutarius 0600) |
+| `/run/scutarius-ddns-state.json` | Dynamic-DNS-Runtime (0600 root) |
+| `/etc/systemd/system/scutarius-ddns.service`, `.timer` | DDNS-Update alle 300 s |
+| `/etc/scutarius/multiwan.json` | Multi-WAN-State Version 1 (scutarius 0600) |
+| `/usr/local/sbin/scutarius-multiwan-apply` | generiertes Policy-Routing-Skript (0755 root) |
+| `/etc/systemd/system/scutarius-multiwan.service`, `.timer` | Multi-WAN-Probe (10 s) |
+| `/run/scutarius-multiwan-state.json` | Multi-WAN-Health-Runtime (0600 root) |
+| `/var/log/scutarius/multiwan.log` | Multi-WAN-Protokoll (root:scutarius 0640) |
+| `/etc/radvd.conf` | generierte RA-Konfiguration (0644 root, nur wenn IPv6-Server aktiv) |
+| `/etc/kea/kea-dhcp6.conf` | generierte Kea-DHCPv6-Konfiguration (0644 root, nur stateful) |
+| `/var/lib/kea/kea-leases6.csv` | Kea-DHCPv6-Leases (Memfile, `_kea`) |
+| `/etc/scutarius/pki.json` | PKI-State Version 1 (CA-Metadaten + Zertifikatsliste, scutarius 0600) |
+| `/etc/scutarius/pki/ca/{ca.crt,ca.key,ca.crl,index.txt,serial,ca.cnf}` | interne CA (Schlüssel 0600 root, Verzeichnis 0700 root) |
+| `/etc/scutarius/pki/issued/<id>/{cert.pem,key.pem,req.csr}` | ausgestellte Zertifikate (0600 root) |
+| `/etc/swanctl/conf.d/30-scutarius-s2s.conf`, `50-scutarius-s2s-secrets.conf` | generierte S2S-Verbindungen/Secrets (0644/0600 root) |
+| `/etc/swanctl/x509/scutarius-<id>.crt`, `/etc/swanctl/private/scutarius-<id>.key` | kopierte PKI-Zertifikate/-Schlüssel für S2S (0644/0600 root) |
+| `/etc/scutarius/acme.json` | ACME-State Version 1 (scutarius 0600; E-Mail/Domains/Ziele/Fehler) |
+| `/etc/letsencrypt/live/<domain>/{fullchain,privkey,cert,chain}.pem` | Certbot-Zertifikate (Schlüssel 0600 root) |
+| `/etc/systemd/system/scutarius-acme-renew.service`, `.timer` | ACME-Erneuerung (täglich, randomisiert) |
+| `/etc/scutarius/pbr.json` | Policy-Routing-State Version 1 (scutarius 0600) |
+| `/usr/local/sbin/scutarius-pbr-apply` | generiertes PBR-Skript (0755 root) |
+| `/etc/systemd/system/scutarius-pbr.service` | Boot-Unit für Policy-Routing (nach Multi-WAN) |
+| `/run/scutarius-pbr-state.json` | PBR-Runtime (0600 root) |
+| `/etc/frr/frr.conf`, `/etc/frr/daemons` | generierte FRR-Konfiguration + Daemons (`frr:frr` 0640 / root 0644) |
+| `/etc/systemd/system/frr.service.d/10-scutarius-startlimit.conf` | deaktiviert FRR-Start-Limit für schnelle GUI-Änderungen |
+| `/usr/local/sbin/scutarius-qos-apply` | generiertes tc-Skript (QoS-Shaping/Filter/Police) |
+| `/etc/systemd/system/scutarius-qos.service` | Boot-/Apply-Unit für QoS |
+| `/etc/scutarius/openconnect.json` | globale OpenConnect-Einstellungen (GUI) |
+| `/etc/scutarius/openconnect-groups.json` | VPN-Gruppen (Pool, Tunnel, Filter, LDAP-Mapping) |
+| `/etc/scutarius/openconnect-ldap.json` | LDAP/AD-Einstellungen + Benutzerzuordnungen |
+| `/etc/scutarius/openconnect-radius.json` | RADIUS-Client-Einstellungen, Secret, Benutzerzuordnungen |
+| `/etc/scutarius/openconnect-totp.json` | TOTP-Secrets pro VPN-Benutzer (scutarius 0600) |
+| `/etc/systemd/system/ocserv.service.d/10-scutarius-startlimit.conf` | deaktiviert ocserv-Start-Limit für schnelle GUI-Änderungen |
+| `/etc/scutarius/ntp.json` | NTP-Client/-Server-Einstellungen (Phase 1) |
+| `/etc/scutarius/schema.json`, `/etc/scutarius/migration-backups/` | State-Schema-Version und Migrationsbackups |
+| `/etc/scutarius/certificates/<id>/` | Zertifikatsspeicher (`cert.pem`, `key.pem`, optional `req.csr`, `chain.pem`, `meta.json`; root 0700/0600) |
+| `/var/log/scutarius/audit.log` | Audit-Log (Login, POSTs, Benutzer-/Systemänderungen) |
+| `/etc/ocserv/ocserv.conf` | generierte ocserv-Konfiguration (`auth = "pam"`) |
+| `/etc/ocserv/config-per-group/vpn-<id>` | generierte Gruppen-Konfiguration (Dateiname = Gruppenname) |
+| `/etc/ocserv/auth.json` | Auth-/Gruppen-/LDAP-/RADIUS-/TOTP-Konfiguration für PAM-Helfer (`root` 0600) |
+| `/etc/ocserv/ocpasswd` | lokale OpenConnect-Benutzer (`benutzer:vpn-<gruppe>:hash`, `root:ocserv` 0640) |
+| `/etc/pam.d/ocserv` | generierter PAM-Stack (`pam_exec` → `scutarius-vpn-auth`) |
+| `/usr/local/sbin/scutarius-vpn-auth` | PAM-Helfer für lokale/LDAP/RADIUS-Auth, TOTP und extrausers-Gruppenbindung |
+| `/var/lib/extrausers/passwd`, `/var/lib/extrausers/group` | NSS-Extrausers-Stubs (VPN-Benutzer/-Gruppen, `root` 0644) |
+| `/etc/ocserv/ssl/` | self-signed Serverzertifikat + Key (`root:ocserv`) |
+| `/etc/netplan/60-scutarius.yaml` | generierte Netplan-Konfiguration |
+| `/usr/local/sbin/scutarius-l2-apply` | generierter L2-Runtime-Helfer (Phase 2) |
+| `/etc/systemd/system/scutarius-l2.service` | Boot-/Apply-Unit für L2-Helfer |
+| `/etc/keepalived/keepalived.conf` | generierte VRRP-Konfiguration (root 0600) |
+| `/etc/bridge-stp.conf` | RSTP-Bridge-Liste für bridge-stp/mstpd |
+| `/etc/dnsmasq.d/scutarius.conf` | generierte DHCP/DNS-Konfiguration |
+| `/etc/nftables.conf` | generiertes Ruleset (Quelle: `webgui/app/rules.py`) |
+| `/etc/scutarius/*.json` | GUI-Zustand (Regeln, Peers, PSK, Config) |
+| `/etc/scutarius/tls/` | self-signed Zertifikat |
+| `/etc/wireguard/wg0.conf` | generiert aus `wireguard.json` (weitere `<name>.conf` dynamisch) |
+| `/etc/swanctl/conf.d/20-connections.conf` | IKEv1/IKEv2-Verbindungen |
+| `/etc/swanctl/conf.d/10-psk.conf` | PSK (0600, vom Helper geschrieben) |
+| `/var/log/suricata/eve.json` | IDS-Alerts |
+| `/var/log/scutarius/auth.log` | GUI-Loginversuche (fail2ban) |
+| `/var/log/scutarius/net.log` | Netzwerk-Apply/Rollback-Protokoll |
+| `/opt/scutarius/app` | WebGUI-Code inkl. `interfaces.py` |
+| `/usr/local/sbin/scutarius-root` | Root-Helper (sudo-Allowlist) |
+| `/usr/local/sbin/scutarius-serve` | launcher für die Management-Bindung |
+| `/usr/local/sbin/scutarius-netrollback` | Rollback-Timer (systemd transient) |
+| `/usr/local/sbin/scutarius-ctl` | Konsolen-CLI für Bestätigung/Rollback |
+
+## Rechte
+
+- `scutarius` (Systembenutzer, nologin) besitzt `/etc/scutarius` und `/var/log/scutarius`.
+- Schreibende Systemaktionen laufen ausschließlich über `scutarius-root`
+  (`/etc/sudoers.d/80-scutarius`, NOPASSWD nur für dieses Skript).
+- Der Helper validiert Aktion und Argumente, erzeugt Regeln, prüft sie mit
+  `nft -c`/`netplan generate`/`dnsmasq --test`/`ocserv -t` und wendet sie erst dann an.
+- OpenConnect-Passwörter werden nie als Argument übergeben, sondern per stdin
+  an `ocpasswd` bzw. den PAM-Helfer gereicht; `ocserv.conf`, Zertifikat/Key,
+  `auth.json`, `scutarius-vpn-auth` und `ocpasswd` gehören `root` (Zertifikat/Key
+  und `ocpasswd` zusätzlich Gruppe `ocserv`, Modus 0640; `auth.json` 0600) und
+  sind für `scutarius` nicht lesbar. `scutarius`-Root-Aktionen schreiben die Dateien
+  über den Helper; `/etc/ocserv/auth.json` enthält das LDAP-Bind-Passwort sowie
+  RADIUS-Secret und TOTP-Secrets (root 0600).
+- NSS `extrausers` ist in `/etc/nsswitch.conf` hinter `files` eingetragen
+  (`passwd: files extrausers ...`, `group: files extrausers ...`); dadurch
+  bleiben Systemkonten unberührt und `getpwnam()` liefert die VPN-Gruppe.
+- Die scutarius-Unit läuft mit `PrivateTmp=yes`; CA-Zertifikate für LDAP müssen
+  daher außerhalb von `/tmp` liegen (z. B. `/etc/ssl/certs/...`). Ebenso sehen
+  über die GUI/`script-run` gestartete Skripte ein isoliertes `/tmp`; für
+  gemeinsame Dateien mit Cron/Netwatch-Timer `/run` oder `/var/log/scutarius`
+  nutzen. Skripte/Cron und Netwatch-Trigger sind Admin-only; erzeugte Skripte
+  und `/etc/cron.d/scutarius-scripts` gehören `root` (0700/0644), States gehören
+  `scutarius` (0600).
+- Der DNS-Filter-Drop-in `/etc/dnsmasq.d/scutarius-filter.conf` gehört `root`
+  (0644); der State `dns-filter.json` `scutarius` (0600). Quellen-Downloads und
+  Apply laufen als root über `scutarius-root` (URL-Validierung, http/https,
+  2-MB-Limit, nur Domains); `dnsmasq` liest `/etc/dnsmasq.d` per `CONFIG_DIR`
+  aus `/etc/default/dnsmasq`.
+- `/etc/snmp/snmpd.conf` gehört `root:Debian-snmp` (0640, vom Dienst
+  `snmpd` unter Benutzer/Gruppe `Debian-snmp` lesbar), das Syslog-Drop-in
+  `root` (0644); `monitoring.json` gehört `scutarius` (0600, enthält SNMP-
+  Community und Webhook-Secret). SNMP-Freigaben werden ausschließlich über
+  die generierte Firewall (erlaubte Netze) und `rocommunity`/`rocommunity6`
+  begrenzt.
+- Konfigurations-Backup-Archive unter `/etc/scutarius/backups/` gehören `root`
+  (Dateien 0600, Verzeichnis 0700). Archive mit Geheimnissen enthalten
+  Passwort-Hashes und private Schlüssel und sind nur über den Admin-only-
+  System-Tab herunterladbar; Restore/Prüfung laufen ausschließlich über
+  `scutarius-root` mit Allowlist- und SHA-256-Validierung.
+- PKI-Dateien (`/etc/scutarius/pki/ca`, `.../issued/...`) gehören `root`
+  (Verzeichnisse 0700, Dateien 0600); der CA-Schlüssel ist nur über die
+  CLI auf der VM bzw. den auditierten Download (Admin) lesbar. Der PKI-
+  State `pki.json` gehört `scutarius` (0600, nur Metadaten, keine Schlüssel).
+  S2S-Secrets (`50-scutarius-s2s-secrets.conf`, private Schlüssel in
+  `/etc/swanctl/private`) sind 0600 root.
+- Let’s-Encrypt-Schlüssel unter `/etc/letsencrypt/live/<domain>/privkey.pem`
+  sind 0600 root (Certbot), der State `acme.json` gehört `scutarius` (0600).
+  Die temporäre ACME-Port-80-Regel wird vom Root-Helfer per Handle aus der
+  Chain-Liste gelöscht und ist nicht persistent. PBR-Regeln liegen in
+  `pbr.json` (scutarius 0600); das generierte Skript ist 0755 root.
+- Der Rollback-Timer läuft als transiente systemd-Unit außerhalb des
+  scutarius-Cgroups und kann die GUI gefahrlos neu starten.
+- `fwadmin` (Linux/SSH) hat Passwort-freies sudo (Lab-Komfort). Für Produktion
+  entfernen: `sudo rm /etc/sudoers.d/90-fwadmin`. Der GUI-Benutzer `admin` ist
+  davon unabhängig (nur WebGUI, kein Linux-Login).
+
+## Boot-Reihenfolge
+
+1. netplan setzt alle Interfaces aus `60-scutarius.yaml` (wan0 DHCP, lan0 statisch,
+   VLANs/Bridges/Bonds/VXLAN, IPv6)
+2. `scutarius-l2.service` setzt ethtool/ARP/Bridge-VLANs/RSTP/Bond-LACP/VXLAN-DF
+3. `nftables.service` lädt `/etc/nftables.conf` (im IPS-Modus mit
+   NFQUEUE-Chain `ips` samt Bypass, im IDS-Modus ohne Queue)
+4. `suricata.service` startet gemäß Override: IPS inline an NFQUEUE 0 oder
+   IDS/alert-only per AF_PACKET auf dem konfigurierten Interface
+5. `keepalived` startet, falls VRRP-Instanzen konfiguriert sind
+6. `wg-quick@wg0`, `strongswan`, `ocserv` starten
+7. `frr.service` startet zebra/bgpd/ospfd/ospf6d/staticd und lädt
+   `/etc/frr/frr.conf` (statische Routen im Kernel)
+8. `dnsmasq` startet, falls DHCP/DNS konfiguriert ist
+9. `scutarius-qos.service` setzt Qdiscs zurück und wendet HTB/Klassen/Filter/
+   Ingress-Police an
+10. `scutarius-serve` bindet an die Management-IP
+11. `fail2ban` ergänzt eigene nftables-Regeln
+12. `cron` startet und liest `/etc/cron.d/scutarius-scripts` (verwaltete Jobs);
+    `scutarius-netwatch.timer` startet nach 20 s und danach alle 10 s
+    `scutarius-netwatch.service` (`scutarius-root netwatch-run`) für fällige
+    Netwatch-Monitore inkl. Up-/Down-Skript-Triggern
+13. `dnsmasq` lädt `/etc/dnsmasq.d/scutarius.conf` (DHCP/DNS) und
+    `/etc/dnsmasq.d/scutarius-filter.conf` (DNS-Filter, sofern aktiviert) aus
+    `/etc/dnsmasq.d`
+14. `rsyslog` startet (lädt `60-scutarius-remote.conf`, falls aktiviert);
+    `snmpd` startet nur bei `snmp.enabled=true` in `monitoring.json`
+    (deaktiviert bleibt der Dienst gestoppt, Firewall ohne UDP-161-Regeln)
+15. Konfigurations-Backups werden nicht beim Boot angewendet; sie liegen
+    unter `/etc/scutarius/backups/` und wirken erst nach Download/Restore über
+    den System-Tab (mit Pre-Backup und Rollback)
+16. `scutarius-multiwan.timer` prüft alle 10 s fällige Provider und wendet bei
+    Statuswechseln das Policy-Routing neu an (`multiwan-run`)
+17. `radvd`/`kea-dhcp6-server` starten nur bei aktivierten IPv6-Servern
+    (bzw. stateful DHCPv6); `strongSwan` lädt zusätzlich die generierten
+    S2S-Verbindungen aus `30-scutarius-s2s.conf`
+18. `scutarius-pbr.service` führt nach dem Multi-WAN-Skript das
+    Policy-Routing an (`ip rule`/fwmark + Routing-Tabellen);
+    `scutarius-acme-renew.timer` prüft täglich die Erneuerung der
+    Let’s-Encrypt-Zertifikate (Deploy nur bei neuem Zertifikat)

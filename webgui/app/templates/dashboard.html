@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block content %}
+{% if status_error %}<div class="flash err">Status nicht verfügbar: {{ status_error }}</div>{% endif %}
+{% if telemetry_error %}<div class="flash err">Live-Telemetrie nicht verfügbar: {{ telemetry_error }}</div>{% endif %}
+
+<div data-dashboard-live>
+  <div class="grid kpi-grid">
+    <section class="card metric">
+      <h2>System</h2>
+      <dl class="kv">
+        <dt>Hostname</dt><dd>{{ status.hostname if status else '-' }}</dd>
+        <dt>Kernel</dt><dd>{{ status.kernel if status else '-' }}</dd>
+        <dt>Uptime</dt><dd data-dash="uptime">{{ telemetry.uptime|duration if telemetry else '-' }}</dd>
+        <dt>Load</dt><dd data-dash="load">{{ telemetry.load|join(' / ') if telemetry else '-' }}</dd>
+        <dt>CPU-Kerne</dt><dd>{{ telemetry.cpu_count if telemetry else '-' }}</dd>
+        <dt>Uhrzeit</dt><dd data-dash="time">{{ status.time if status else '-' }}</dd>
+      </dl>
+    </section>
+
+    <section class="card metric">
+      <div class="metric-head"><h2>CPU</h2><span class="live-pill"><span class="live-dot"></span>live</span></div>
+      <div class="metric-value"><span data-dash="cpu-pct">{{ telemetry.cpu_pct if telemetry else '0.0' }}</span><small>%</small></div>
+      <div class="bar"><span data-bar="cpu" style="width: {{ telemetry.cpu_pct if telemetry else 0 }}%"></span></div>
+      <div class="metric-foot">{{ telemetry.cpu_count if telemetry else '-' }} Kerne · Load <span data-dash="load-small">{{ telemetry.load|join(' / ') if telemetry else '-' }}</span></div>
+      <canvas class="spark wide" data-spark="__cpu__" width="320" height="48"></canvas>
+    </section>
+
+    <section class="card metric">
+      <h2>Arbeitsspeicher</h2>
+      <div class="metric-value"><span data-dash="mem-pct">{{ telemetry.mem.percent if telemetry else '0.0' }}</span><small>%</small></div>
+      <div class="bar"><span data-bar="mem" style="width: {{ telemetry.mem.percent if telemetry else 0 }}%"></span></div>
+      <div class="metric-foot"><span data-dash="mem-used">{{ telemetry.mem.used|bytes if telemetry else '-' }} / {{ telemetry.mem.total|bytes if telemetry else '-' }}</span></div>
+      <div class="metric-foot">Swap: <span data-dash="swap-used">{{ telemetry.mem.swap_used|bytes if telemetry else '-' }} / {{ telemetry.mem.swap_total|bytes if telemetry else '-' }}</span> (<span data-dash="swap-pct">{{ telemetry.mem.swap_percent if telemetry else 0 }}</span> %)</div>
+    </section>
+
+    <section class="card metric">
+      <h2>Disk (/)</h2>
+      <div class="metric-value"><span data-dash="disk-pct">{{ telemetry.disk.percent if telemetry else '0.0' }}</span><small>%</small></div>
+      <div class="bar"><span data-bar="disk" style="width: {{ telemetry.disk.percent if telemetry else 0 }}%"></span></div>
+      <div class="metric-foot"><span data-dash="disk-used">{{ telemetry.disk.used|bytes if telemetry else '-' }} / {{ telemetry.disk.total|bytes if telemetry else '-' }}</span></div>
+      <p class="muted small" style="margin:10px 0 0">Live-Telemetrie alle 2 Sekunden über /api/dashboard.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Traffic je Interface</h2>
+      <span class="muted small">RX/TX-Raten und Sparkline (60 Messpunkte)</span>
+    </div>
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Interface</th>
+          <th>Status</th>
+          <th>RX Rate</th>
+          <th>TX Rate</th>
+          <th>RX / TX gesamt</th>
+          <th>Pakete/s</th>
+          <th>Verlauf</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% if status and status.interfaces %}
+        {% for i in status.interfaces if i.name != 'lo' %}
+        {% set n = telemetry.net.get(i.name, {}) if telemetry else {} %}
+        <tr>
+          <td>
+            <strong>{{ i.name }}</strong><br>
+            <span class="muted small">{{ i.addr }}</span>
+          </td>
+          <td>
+            <span class="badge {{ 'ok' if i.state == 'up' else 'warn' }}" data-iface-state="{{ i.name }}">{{ i.state }}</span>
+          </td>
+          <td><span data-iface-rx-rate="{{ i.name }}">0 B/s</span></td>
+          <td><span data-iface-tx-rate="{{ i.name }}">0 B/s</span></td>
+          <td class="small">
+            <span data-iface-rx-total="{{ i.name }}">{{ n.rx_bytes|bytes if n else '-' }}</span> /
+            <span data-iface-tx-total="{{ i.name }}">{{ n.tx_bytes|bytes if n else '-' }}</span>
+          </td>
+          <td class="small">
+            <span data-iface-rx-pps="{{ i.name }}">0</span> /
+            <span data-iface-tx-pps="{{ i.name }}">0</span>
+          </td>
+          <td><canvas class="spark" data-spark="{{ i.name }}" width="150" height="30"></canvas></td>
+        </tr>
+        {% endfor %}
+      {% else %}
+        <tr><td colspan="7" class="muted">Keine Interface-Daten verfügbar.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </section>
+
+  <div class="grid two">
+    <section class="card">
+      <div class="card-head">
+        <h2>Prozesse <span class="muted small">(top <span data-dash="proc-count">{{ telemetry.process_count if telemetry else 0 }}</span>, nach CPU/RAM)</span></h2>
+        <span class="muted small">btop-artig · read-only</span>
+      </div>
+      <div class="table-scroll">
+        <table class="table process-table">
+          <thead><tr><th>PID</th><th>User</th><th class="right">CPU %</th><th class="right">RAM</th><th>Status</th><th>Kommando</th></tr></thead>
+          <tbody data-dash-procs>
+          {% if telemetry and telemetry.processes %}
+            {% for p in telemetry.processes %}
+            <tr>
+              <td>{{ p.pid }}</td>
+              <td>{{ p.user }}</td>
+              <td class="right">{{ p.cpu_pct }}</td>
+              <td class="right">{{ p.rss_kb|bytes }}</td>
+              <td>{{ p.state }}</td>
+              <td class="proc-cmd">{{ p.command }}</td>
+            </tr>
+            {% endfor %}
+          {% else %}
+            <tr><td colspan="6" class="muted">Keine Prozessdaten verfügbar.</td></tr>
+          {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Dienste</h2>
+        <span class="muted small">Status &amp; Neustart</span>
+      </div>
+      <table class="table">
+        <thead><tr><th>Dienst</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+        <tbody>
+        {% for unit, label in units.items() %}
+          <tr>
+            <td>{{ label }} <span class="muted small">{{ unit }}</span></td>
+            <td>
+              {% set st = status.services[unit] if status and unit in status.services else 'unknown' %}
+              <span class="badge {{ 'ok' if st == 'active' else 'bad' }}" data-svc="{{ unit }}">{{ st }}</span>
+            </td>
+            <td class="right">
+              {% if unit in ('suricata', 'strongswan', 'wg-quick@wg0', 'ocserv', 'fail2ban') %}
+              <form method="post" action="/service" class="inline" data-confirm="{{ label }} neu starten?">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="unit" value="{{ unit }}">
+                <input type="hidden" name="action" value="restart">
+                <input type="hidden" name="next" value="/">
+                <button class="btn tiny" type="submit">Neustart</button>
+              </form>
+              {% else %}-{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="muted small" style="margin-bottom:0">Suricata: {{ status.suricata.version if status else 'unbekannt' }} · {{ status.suricata.rules if status else 0 }} Regeln.</p>
+    </section>
+  </div>
+</div>
+{% endblock %}

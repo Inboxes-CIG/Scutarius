@@ -1,0 +1,1097 @@
+{% extends "base.html" %}
+{% block content %}
+{% if status_error %}
+  <div class="flash err">Netzwerkstatus nicht verfuegbar: {{ status_error }}</div>
+{% endif %}
+
+{% if status and status.pending %}
+<section class="card pending">
+  <h2>Netzwerk-Aenderung wartet auf Bestaetigung</h2>
+  {% set p = status.pending %}
+  <p>
+    Token: <code>{{ p.token }}</code> &middot; Ablauf: {{ p.expires|ts }}
+    {% if p.expired %}<span class="badge bad">abgelaufen</span>{% endif %}
+  </p>
+  <div class="grid two">
+    <form method="post" action="/interfaces/confirm">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="token" value="{{ p.token }}">
+      <button class="btn primary" type="submit">Aenderung bestaetigen</button>
+    </form>
+    <form method="post" action="/interfaces/rollback" data-confirm="Aenderung sofort zurueckrollen?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn danger" type="submit">Sofort zurueckrollen</button>
+    </form>
+  </div>
+  <p class="muted small">
+    Falls die GUI nicht mehr erreichbar ist, auf der VM-Konsole bestaetigen:
+    <code>sudo scutarius-ctl net confirm {{ p.token }}</code>
+    oder <code>sudo scutarius-ctl net rollback</code>.
+  </p>
+</section>
+{% endif %}
+
+{% if not status %}
+  <section class="card"><p class="muted">Kein Status verfuegbar.</p></section>
+{% elif not status.adopted %}
+  <section class="card">
+    <h2>Netzwerk uebernehmen</h2>
+    <p>
+      scutarius uebernimmt die bestehende Netplan-Konfiguration in eine verwaltete
+      Datei (<code>/etc/netplan/60-scutarius.yaml</code>). Danach koennen Ethernet,
+      WAN, LAN, DMZ, VLANs, Bridges, Bonds, VXLANs und VRRP in der GUI bearbeitet werden.
+    </p>
+    {% if status.errors %}
+      <div class="flash err">Bitte zuerst beheben: {{ status.errors|join(' · ') }}</div>
+    {% endif %}
+    {% if status.proposal %}
+      <table class="table">
+        <thead><tr><th>Interface</th><th>Typ</th><th>Zone</th><th>Adresse</th></tr></thead>
+        <tbody>
+        {% for i in status.proposal.interfaces %}
+          <tr>
+            <td><strong>{{ i.name }}</strong></td>
+            <td>{{ i.kind }}</td>
+            <td>{{ i.zone }}</td>
+            <td><code>{% if i.addresses %}{{ i.addresses|join(', ') }}{% elif i.dhcp4 or i.dhcp6 %}{% if i.dhcp4 %}DHCPv4{% endif %}{% if i.dhcp4 and i.dhcp6 %} + {% endif %}{% if i.dhcp6 %}DHCPv6{% endif %}{% else %}-{% endif %}</code></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <details>
+        <summary>Netplan-Vorschau</summary>
+        <pre class="code">{{ status.proposal_netplan }}</pre>
+      </details>
+      <form method="post" action="/interfaces/adopt"
+            data-confirm="Netzwerk uebernehmen? Die GUI kann kurz nicht erreichbar sein. Konsolenzugang bereithalten.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn primary" type="submit" {{ 'disabled' if status.errors }}>Netzwerk uebernehmen</button>
+      </form>
+    {% else %}
+      <p class="muted">Keine bestehende Netplan-Konfiguration erkannt.</p>
+    {% endif %}
+    <p class="muted small">
+      Alte Netplan-Dateien werden gesichert. Bei Problemen greift nach 120 s der
+      automatische Rollback; Bestaetigung auch per <code>sudo scutarius-ctl net confirm &lt;TOKEN&gt;</code>.
+    </p>
+  </section>
+
+{% else %}
+  {% set maps = {'bridge_of': {}, 'bond_of': {}} %}
+  {% set ns = namespace(bridge_of={}, bond_of={}) %}
+  {% for i in status.interfaces %}
+    {% if i.kind == 'bridge' %}
+      {% for m in i.members or [] %}{% set _ = ns.bridge_of.update({m: i.name}) %}{% endfor %}
+    {% elif i.kind == 'bond' %}
+      {% for s in i.slaves or [] %}{% set _ = ns.bond_of.update({s: i.name}) %}{% endfor %}
+    {% endif %}
+  {% endfor %}
+  <div class="tabs" data-net-tabs data-initial-tab="{{ active_tab or 'ifaces' }}">
+    <button class="tab {{ 'active' if (active_tab or 'ifaces') == 'ifaces' }}" type="button" data-net-tab="ifaces">Schnittstellen</button>
+    <button class="tab {{ 'active' if active_tab == 'vrrp' }}" type="button" data-net-tab="vrrp">VRRP</button>
+    <button class="tab {{ 'active' if active_tab == 'zones' }}" type="button" data-net-tab="zones">Zonen</button>
+    <button class="tab {{ 'active' if active_tab == 'dns' }}" type="button" data-net-tab="dns">DHCP &amp; DNS</button>
+  </div>
+
+  <!-- ------------------------------------------------------------ interfaces -->
+  <section data-net-panel="ifaces" {{ 'hidden' if active_tab and active_tab != 'ifaces' }}>
+    <div class="grid zone-strip">
+      {% for zid, z in status.zones.items() %}
+        {% set count = status.interfaces | selectattr('zone', 'equalto', zid) | list | length %}
+        <div class="zone-chip" style="border-color: {{ z.color }}44; background: {{ z.color }}10">
+          <span class="zone-dot" style="background: {{ z.color }}"></span>
+          <strong>{{ z.label }}</strong>
+          <span class="muted small">{{ count }} Interface{{ 's' if count != 1 }}</span>
+        </div>
+      {% endfor %}
+    </div>
+
+
+    <section class="card">
+      <h2>Schnittstellen</h2>
+      <p class="muted small">Management-IP: <code>{{ status.management.ip if status.management else '-' }}</code>
+        ({{ status.management.interface if status.management else '-' }})
+        &middot; L2-Aenderungen werden zusammen mit Netplan/Keepalived uebernommen.</p>
+      <div class="table-scroll">
+      <table class="table">
+        <thead>
+          <tr><th>Name</th><th>Zone</th><th>Typ</th><th>Adresse</th><th>L2 / Ports</th><th>Status</th><th>DHCP/DNS</th><th></th></tr>
+        </thead>
+        <tbody>
+        {% for i in status.interfaces %}
+          {% set link = inv_map.get(i.name) %}
+          {% set z = status.zones.get(i.zone, {}) %}
+          {% set dhcp = i.dhcp_server or {} %}
+          {% set dns = i.dns or {} %}
+          {% set kind_label = {'physical':'Ethernet','vlan':'VLAN','bridge':'Bridge','bond':'Bond','vxlan':'VXLAN'}.get(i.kind, i.kind) %}
+          <tr>
+            <td>
+              <strong>{{ i.name }}</strong>
+              {% if ns.bridge_of.get(i.name) %}<br><span class="badge">Port &rarr; {{ ns.bridge_of.get(i.name) }}</span>{% endif %}
+              {% if ns.bond_of.get(i.name) %}<br><span class="badge">Slave &rarr; {{ ns.bond_of.get(i.name) }}</span>{% endif %}
+            </td>
+            <td><span class="badge zone-badge" style="border-color: {{ z.color }}66; background: {{ z.color }}18"><span class="zone-dot" style="background: {{ z.color }}"></span>{{ z.label or i.zone }}</span></td>
+            <td>{{ kind_label }}</td>
+            <td><code>{% if i.addresses %}{{ i.addresses|join(', ') }}{% elif i.dhcp4 or i.dhcp6 %}{% if i.dhcp4 %}DHCPv4{% endif %}{% if i.dhcp4 and i.dhcp6 %} + {% endif %}{% if i.dhcp6 %}DHCPv6{% endif %}{% else %}-{% endif %}</code></td>
+            <td class="small">
+              <span>MTU {{ i.mtu }} &middot; ARP {{ i.arp_mode }}</span>
+              {% if i.mac and i.kind != 'physical' %}<br><span class="muted">MAC {{ i.mac }}</span>{% endif %}
+              {% if i.kind == 'physical' %}
+                {% if i.mac_override %}<br><span class="muted">MAC-Override {{ i.mac_override }}</span>{% endif %}
+                <br><span class="muted">{% if i.autoneg %}Auto ({{ i.pause_mode }}){% else %}{{ i.speed }} Mb/s {{ i.duplex }}{% endif %}{% if i.loop_protect %} &middot; <span class="badge warn">Loop-Protect</span>{% endif %}</span>
+              {% elif i.kind == 'vlan' %}
+                <br><span class="muted">{{ i.link }} / VLAN {{ i.id }}</span>
+              {% elif i.kind == 'bridge' %}
+                <br><span class="muted">STP {{ i.stp_mode }}{% if i.stp_mode != 'none' %} (Prio {{ i.stp_priority }}){% endif %} &middot; VLAN-Filter {{ 'an' if i.vlan_filtering else 'aus' }}{% if i.vlan_filtering %} (PVID {{ i.pvid }}, {{ i.ethertype }}){% endif %}</span>
+                <br><span class="muted">Ports: {{ (i.members or [])|join(', ') or '-' }}</span>
+              {% elif i.kind == 'bond' %}
+                <br><span class="muted">{{ i.mode }} &middot; Slaves: {{ (i.slaves or [])|join(', ') or '-' }}</span>
+                <br><span class="muted">Monitor {{ i.monitor }}{% if i.mode == '802.3ad' %} &middot; LACP {{ 'active' if i.lacp_active else 'passive' }} {{ i.lacp_rate }} &middot; Key {{ i.lacp_user_key }}{% endif %} &middot; Min-Links {{ i.min_links }}</span>
+              {% elif i.kind == 'vxlan' %}
+                <br><span class="muted">{{ i.link }} / VNI {{ i.id }} &middot; {{ i.local }} &rarr; {{ i.remote }}:{{ i.port }} &middot; {{ i.family }} &middot; DF {{ 'an' if i.df else 'aus' }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if link %}
+                <span class="badge {{ 'ok' if link.state == 'up' else 'warn' }}">{{ link.state }}</span>
+              {% else %}
+                <span class="badge warn">wartet auf Apply</span>
+              {% endif %}
+            </td>
+            <td class="small">
+              {% if dhcp.enabled %}<span class="badge ok">DHCP</span>{% endif %}
+              {% if dns.enabled %}<span class="badge ok">DNS</span>{% endif %}
+              {% if not dhcp.enabled and not dns.enabled %}<span class="muted">-</span>{% endif %}
+            </td>
+            <td class="right nowrap">
+              <a class="btn tiny" href="/interfaces?edit={{ i.name|urlencode }}">Bearbeiten</a>
+              <form method="post" action="/interfaces/delete" class="inline"
+                    data-confirm="Interface {{ i.name }} entfernen? Die Aenderung wird erst nach Apply aktiv.">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="name" value="{{ i.name }}">
+                <button class="btn tiny danger" type="submit">Entfernen</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if status.unused_physical %}
+        <p class="muted small">Unbenutzte physische NICs:
+          {% for nic in status.unused_physical %}
+            <code>{{ nic.name }}</code> ({{ nic.mac }}){% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </p>
+      {% endif %}
+    </section>
+
+    {% if edit %}
+    {% set dhcp = edit.dhcp_server or {} %}
+    {% set dns = edit.dns or {} %}
+    <section class="card edit-card" id="edit">
+      <h2>Interface {{ edit.name }} bearbeiten <span class="badge">{{ edit.kind }}</span></h2>
+      {% if edit.zone in ('wan', 'lan') or edit.kind == 'physical' %}
+        <div class="flash err">
+          Achtung: Aenderungen an diesem Interface koennen die GUI-/SSH-Verbindung kappen.
+          Konsolenzugang bereithalten! Bestaetigung per GUI oder
+          <code>sudo scutarius-ctl net confirm &lt;TOKEN&gt;</code>.
+        </div>
+      {% endif %}
+      {% if ns.bridge_of.get(edit.name) or ns.bond_of.get(edit.name) %}
+        <div class="flash ok">
+          Dieses Interface ist {{ 'Bridge-Port von ' ~ ns.bridge_of.get(edit.name) if ns.bridge_of.get(edit.name) else 'Bond-Slave von ' ~ ns.bond_of.get(edit.name) }}.
+          Fuer Bridge-Ports/Bond-Slaves sind keine IP-, DHCP- oder DNS-Einstellungen erlaubt.
+        </div>
+      {% endif %}
+      <form method="post" action="/interfaces/update" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ edit.name }}">
+        <label>Zone
+          <select name="zone">
+            {% for zid, z in status.zones.items() %}
+              <option value="{{ zid }}" {{ 'selected' if zid == edit.zone }}>{{ z.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>MTU
+          <input name="mtu" type="number" min="68" max="65535" value="{{ edit.mtu or 1500 }}">
+        </label>
+        <label>IPv4-Adresse (CIDR)
+          <input name="address4" value="{{ edit.addresses|ipv4 }}" placeholder="192.168.77.1/24">
+        </label>
+        <label>IPv6-Adresse (CIDR)
+          <input name="address6" value="{{ edit.addresses|ipv6 }}" placeholder="fd00:77::1/64">
+        </label>
+        <label class="check"><input type="checkbox" name="dhcp4" {{ 'checked' if edit.dhcp4 }}> DHCPv4-Client</label>
+        <label class="check"><input type="checkbox" name="dhcp6" {{ 'checked' if edit.dhcp6 }}> DHCPv6-Client</label>
+        <label class="check"><input type="checkbox" name="accept_ra" {{ 'checked' if edit.accept_ra }}> Router Advertisements (SLAAC)</label>
+        <label>ARP-Modus
+          <select name="arp_mode">
+            {% for mode in arp_modes %}
+              <option value="{{ mode }}" {{ 'selected' if edit.arp_mode == mode }}>{{ mode }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>IPv4-Gateway (nur WAN)
+          <input name="gateway" value="{{ edit.gateway or '' }}" placeholder="leer = kein Gateway">
+        </label>
+        <label>IPv6-Gateway (nur WAN)
+          <input name="gateway6" value="{{ edit.gateway6 or '' }}" placeholder="leer = kein Gateway">
+        </label>
+        <label>DNS-Server (nur WAN, Komma)
+          <input name="dns_servers" value="{{ edit.dns_servers|join(', ') }}">
+        </label>
+
+        {% if edit.kind == 'physical' %}
+          <label>MAC (Match / permanent)
+            <input value="{{ edit.mac }}" disabled>
+          </label>
+          <label>MAC-Override (optional)
+            <input name="mac_override" value="{{ edit.mac_override or '' }}" placeholder="z. B. 02:11:22:33:44:55">
+          </label>
+          <label class="check"><input type="checkbox" name="autoneg" data-autoneg {{ 'checked' if edit.autoneg }}> Autonegotiation</label>
+          <label>Geschwindigkeit (Mb/s, nur fest)
+            <select name="speed" data-autoneg-speed {{ 'disabled' if edit.autoneg }}>
+              <option value="10" {{ 'selected' if edit.speed == 10 }}>10</option>
+              <option value="100" {{ 'selected' if edit.speed == 100 }}>100</option>
+              <option value="1000" {{ 'selected' if edit.speed == 1000 }}>1000</option>
+              <option value="2500" {{ 'selected' if edit.speed == 2500 }}>2500</option>
+              <option value="5000" {{ 'selected' if edit.speed == 5000 }}>5000</option>
+              <option value="10000" {{ 'selected' if edit.speed == 10000 }}>10000</option>
+              <option value="25000" {{ 'selected' if edit.speed == 25000 }}>25000</option>
+              <option value="40000" {{ 'selected' if edit.speed == 40000 }}>40000</option>
+              <option value="100000" {{ 'selected' if edit.speed == 100000 }}>100000</option>
+            </select>
+          </label>
+          <label>Duplex (nur fest)
+            <select name="duplex" data-autoneg-duplex {{ 'disabled' if edit.autoneg }}>
+              <option value="full" {{ 'selected' if edit.duplex == 'full' }}>full</option>
+              <option value="half" {{ 'selected' if edit.duplex == 'half' }}>half</option>
+            </select>
+          </label>
+          <label>Flow-Control / Pause
+            <select name="pause_mode">
+              <option value="auto" {{ 'selected' if edit.pause_mode != 'manual' }}>auto (Treiber)</option>
+              <option value="manual" {{ 'selected' if edit.pause_mode == 'manual' }}>manuell</option>
+            </select>
+          </label>
+          <div class="inline-row">
+            <label class="check"><input type="checkbox" name="pause_rx" {{ 'checked' if edit.pause_rx }}> Pause RX</label>
+            <label class="check"><input type="checkbox" name="pause_tx" {{ 'checked' if edit.pause_tx }}> Pause TX</label>
+          </div>
+          <label class="check span2"><input type="checkbox" name="loop_protect" {{ 'checked' if edit.loop_protect }}> Loop-Protect (Mapping: BPDU-Guard + STP/RSTP auf der Bridge)</label>
+        {% else %}
+          <label>MAC-Override (optional)
+            <input name="mac" value="{{ edit.mac or '' }}" placeholder="leer = automatisch">
+          </label>
+        {% endif %}
+
+        {% if edit.kind == 'vlan' %}
+          <label>Parent / VLAN-ID
+            <input value="{{ edit.link }} / VLAN {{ edit.id }}" disabled>
+          </label>
+        {% elif edit.kind == 'vxlan' %}
+          <label>Parent / VNI
+            <input value="{{ edit.link }} / VNI {{ edit.id }}" disabled>
+          </label>
+          <label>IP-Version
+            <select name="family">
+              <option value="ipv4" {{ 'selected' if edit.family != 'ipv6' }}>IPv4</option>
+              <option value="ipv6" {{ 'selected' if edit.family == 'ipv6' }}>IPv6</option>
+            </select>
+          </label>
+          <label>Local-IP (VTEP)
+            <input name="local" value="{{ edit.local }}" required>
+          </label>
+          <label>Remote-IP (VTEP)
+            <input name="remote" value="{{ edit.remote }}" required>
+          </label>
+          <label>UDP-Port
+            <input name="port" type="number" min="1" max="65535" value="{{ edit.port or 4789 }}">
+          </label>
+          <label class="check"><input type="checkbox" name="df" {{ 'checked' if edit.df }}> DF (Don't Fragment) setzen</label>
+          <label>Bridge (optional)
+            <select name="bridge">
+              <option value="">-- kein Bridge-Port (L3/VTEP) --</option>
+              {% for b in bridges %}
+                <option value="{{ b.name }}" {{ 'selected' if vxlan_bridge_name == b.name }}>{{ b.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Bridge-Port PVID
+            <input name="bridge_pvid" type="number" min="1" max="4094" value="{{ vxlan_bridge_pvid or 1 }}">
+          </label>
+          <p class="muted small span2">Als Bridge-Port (Bridge/PVID) darf das VXLAN keine eigene IP-/DHCP-Konfiguration haben - IP-Felder dann leer lassen.</p>
+        {% elif edit.kind == 'bridge' %}
+          {% set _stp = edit.stp_mode or ('stp' if edit.stp else 'none') %}
+          <label>STP-Modus
+            <select name="stp_mode">
+              {% for mode in stp_modes %}
+                <option value="{{ mode }}" {{ 'selected' if _stp == mode }}>{{ mode }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>STP-Prioritaet
+            <select name="stp_priority">
+              {% for prio in [0, 4096, 8192, 12288, 16384, 20480, 24576, 28672, 32768, 36864, 40960, 45056, 49152, 53248, 57344, 61440] %}
+                <option value="{{ prio }}" {{ 'selected' if (edit.stp_priority or 32768) == prio }}>{{ prio }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Bridge-PVID (CPU/Default)
+            <input name="pvid" type="number" min="1" max="4094" value="{{ edit.pvid or 1 }}">
+          </label>
+          <label>Ethertype
+            <select name="ethertype">
+              {% for code, label in ethertypes %}
+                <option value="{{ code }}" {{ 'selected' if (edit.ethertype or '8100') == code }}>{{ code }} ({{ label }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="check span2"><input type="checkbox" name="vlan_filtering" {{ 'checked' if edit.vlan_filtering }}> Bridge VLAN-Filtering aktiv (PVID/ethertype und Port-VLANs anwenden)</label>
+          <div class="span2">
+            <label>Bridge-Ports und VLAN-Konfiguration</label>
+            {% if edit_bridge_ports %}
+            <table class="table port-vlan-table">
+              <thead><tr><th>Port</th><th>Typ</th><th>PVID</th><th>Tagged VLANs (Komma)</th><th>Weitere Untagged VLANs (Komma)</th></tr></thead>
+              <tbody>
+              {% for p in edit_bridge_ports %}
+                <tr>
+                  <td><label class="check"><input type="checkbox" name="members" value="{{ p.name }}" {{ 'checked' if p.selected }}> {{ p.name }}</label></td>
+                  <td class="small muted">{{ p.kind }}</td>
+                  <td><input name="port_pvid_{{ p.name }}" type="number" min="1" max="4094" value="{{ p.pvid }}"></td>
+                  <td><input name="port_tagged_{{ p.name }}" value="{{ p.tagged }}" placeholder="z. B. 10, 20"></td>
+                  <td><input name="port_untagged_{{ p.name }}" value="{{ p.untagged }}" placeholder="optional"></td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+            {% else %}
+              <p class="muted small">Keine geeigneten Port-Interfaces vorhanden. Zuerst physische Interfaces (ohne IP) anlegen.</p>
+            {% endif %}
+          </div>
+        {% elif edit.kind == 'bond' %}
+          <label class="span2">Bond-Slaves (physische Interfaces)
+            <select name="slaves" multiple size="4">
+              {% for p in physical_interfaces %}
+                <option value="{{ p.name }}" {{ 'selected' if p.name in (edit.slaves or []) }}>{{ p.name }} ({{ p.zone }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Bond-Modus
+            <select name="mode">
+              {% for mode in bond_modes %}
+                <option value="{{ mode }}" {{ 'selected' if edit.mode == mode }}>{{ mode }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Link-Monitoring
+            <select name="monitor">
+              <option value="mii" {{ 'selected' if edit.monitor != 'arp' }}>MII (Carrier)</option>
+              <option value="arp" {{ 'selected' if edit.monitor == 'arp' }}>ARP</option>
+            </select>
+          </label>
+          <label>MII-Intervall (ms)
+            <input name="mii_interval" type="number" min="1" max="60000" value="{{ edit.mii_interval or 100 }}">
+          </label>
+          <label>ARP-Intervall (ms)
+            <input name="arp_interval" type="number" min="0" max="60000" value="{{ edit.arp_interval or 0 }}">
+          </label>
+          <label>ARP-Ziele (IPv4, Komma)
+            <input name="arp_targets" value="{{ (edit.arp_targets or [])|join(', ') }}" placeholder="192.168.56.1">
+          </label>
+          <label>ARP-Validierung
+            <select name="arp_validate">
+              {% for val in bond_arp_validates %}
+                <option value="{{ val }}" {{ 'selected' if edit.arp_validate == val }}>{{ val }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Transmit-Hash-Policy
+            <select name="transmit_hash_policy">
+              {% for policy in bond_hash_policies %}
+                <option value="{{ policy }}" {{ 'selected' if edit.transmit_hash_policy == policy }}>{{ policy }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Min-Links
+            <input name="min_links" type="number" min="0" max="255" value="{{ edit.min_links or 0 }}">
+          </label>
+          <label>LACP-Rate
+            <select name="lacp_rate">
+              <option value="slow" {{ 'selected' if edit.lacp_rate != 'fast' }}>slow</option>
+              <option value="fast" {{ 'selected' if edit.lacp_rate == 'fast' }}>fast</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="lacp_active" {{ 'checked' if edit.lacp_active }}> LACP active (sonst passive)</label>
+          <label>LACP-User-Key (0-1023)
+            <input name="lacp_user_key" type="number" min="0" max="1023" value="{{ edit.lacp_user_key or 0 }}">
+          </label>
+          <label>LACP Ad-Select
+            <select name="ad_select">
+              <option value="stable" {{ 'selected' if edit.ad_select == 'stable' }}>stable</option>
+              <option value="bandwidth" {{ 'selected' if edit.ad_select == 'bandwidth' }}>bandwidth</option>
+              <option value="count" {{ 'selected' if edit.ad_select == 'count' }}>count</option>
+            </select>
+          </label>
+        {% endif %}
+
+        <label class="span2">DHCP-Server
+          <span class="check"><input type="checkbox" name="dhcp_enabled" {{ 'checked' if dhcp.enabled }}> aktiv (nur mit statischer Adresse, nicht im WAN)</span>
+        </label>
+        <label>Start
+          <input name="dhcp_start" value="{{ dhcp.start or '' }}" placeholder="192.168.77.100">
+        </label>
+        <label>Ende
+          <input name="dhcp_end" value="{{ dhcp.end or '' }}" placeholder="192.168.77.200">
+        </label>
+        <label>Lease
+          <input name="dhcp_lease" value="{{ dhcp.lease or '12h' }}">
+        </label>
+        <label class="check"><input type="checkbox" name="dns_enabled" {{ 'checked' if dns.enabled }}> DNS-Server auf diesem Interface</label>
+        <div class="span2 right">
+          <a class="btn" href="/interfaces">Abbrechen</a>
+          <button class="btn primary" type="submit">Speichern</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
+
+    <details class="add-rule" id="add-iface-panel">
+      <summary class="btn primary">+ Hinzufügen</summary>
+
+      <div data-add-chooser>
+        <p class="muted">Welchen Typ möchtest du anlegen?</p>
+        <div class="add-type-grid">
+          <button type="button" class="add-type" data-add-type="physical">
+            <strong>Ethernet</strong><span class="muted small">Physische NIC konfigurieren</span>
+          </button>
+          <button type="button" class="add-type" data-add-type="vlan">
+            <strong>VLAN</strong><span class="muted small">802.1Q auf Parent</span>
+          </button>
+          <button type="button" class="add-type" data-add-type="bridge">
+            <strong>Bridge</strong><span class="muted small">Ports, STP/RSTP, VLAN-Filter</span>
+          </button>
+          <button type="button" class="add-type" data-add-type="bond">
+            <strong>Bond</strong><span class="muted small">Link-Aggregation / LACP</span>
+          </button>
+          <button type="button" class="add-type" data-add-type="vxlan">
+            <strong>VXLAN</strong><span class="muted small">VXLAN-Tunnel (IPv4/IPv6)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- physical add -->
+      <form method="post" action="/interfaces/add" class="form-grid" data-add-form="physical" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="physical">
+        <label class="span2">NIC
+          <select name="nic">
+            {% for nic in status.unused_physical %}<option value="{{ nic.name }}|{{ nic.mac }}">{{ nic.name }} ({{ nic.mac }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Name <input name="name" placeholder="dmz0" required></label>
+        <label>Zone
+          <select name="zone">{% for zid, z in status.zones.items() %}<option value="{{ zid }}" {{ 'selected' if zid == 'dmz' }}>{{ z.label }}</option>{% endfor %}</select>
+        </label>
+        <label>IPv4 (CIDR) <input name="address4" placeholder="192.168.77.1/24"></label>
+        <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:77::1/64"></label>
+        <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
+        <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label class="check"><input type="checkbox" name="accept_ra"> SLAAC (accept-ra)</label>
+        <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
+        <label>ARP-Modus
+          <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>MAC-Override <input name="mac_override" placeholder="optional"></label>
+        <label class="check"><input type="checkbox" name="autoneg" data-autoneg checked> Autonegotiation</label>
+        <label>Speed (fest)
+          <select name="speed" data-autoneg-speed>
+            {% for sp in [10, 100, 1000, 2500, 5000, 10000, 25000, 40000, 100000] %}<option value="{{ sp }}">{{ sp }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Duplex (fest)
+          <select name="duplex" data-autoneg-duplex><option value="full">full</option><option value="half">half</option></select>
+        </label>
+        <label>Flow-Control
+          <select name="pause_mode"><option value="auto">auto (Treiber)</option><option value="manual">manuell</option></select>
+        </label>
+        <div class="inline-row">
+          <label class="check"><input type="checkbox" name="pause_rx"> Pause RX</label>
+          <label class="check"><input type="checkbox" name="pause_tx"> Pause TX</label>
+        </div>
+        <label class="check span2"><input type="checkbox" name="loop_protect"> Loop-Protect (benoetigt Bridge-Mitglied mit STP/RSTP)</label>
+        <div class="span2 right">
+          <button type="button" class="btn" data-add-back>Zurück</button>
+          <button class="btn primary" type="submit">NIC speichern</button>
+        </div>
+      </form>
+
+      <!-- vlan add -->
+      <form method="post" action="/interfaces/add" class="form-grid" data-add-form="vlan" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="vlan">
+        <label>Parent
+          <select name="link">{% for p in parents %}<option value="{{ p.name }}">{{ p.name }} ({{ p.kind }})</option>{% endfor %}</select>
+        </label>
+        <label>VLAN-ID <input name="id" type="number" min="1" max="4094" required></label>
+        <label>Zone
+          <select name="zone">{% for zid, z in status.zones.items() %}<option value="{{ zid }}" {{ 'selected' if zid == 'dmz' }}>{{ z.label }}</option>{% endfor %}</select>
+        </label>
+        <label>IPv4 (CIDR) <input name="address4" placeholder="192.168.20.1/24"></label>
+        <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:20::1/64"></label>
+        <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
+        <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
+        <label>ARP-Modus
+          <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>MAC-Override <input name="mac" placeholder="optional"></label>
+        <div class="span2 right">
+          <button type="button" class="btn" data-add-back>Zurück</button>
+          <button class="btn primary" type="submit">VLAN speichern</button>
+        </div>
+      </form>
+
+      <!-- bridge add -->
+      <form method="post" action="/interfaces/add" class="form-grid" data-add-form="bridge" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="bridge">
+        <label>Name <input name="name" placeholder="br0" required></label>
+        <label>Zone
+          <select name="zone">{% for zid, z in status.zones.items() %}<option value="{{ zid }}" {{ 'selected' if zid == 'dmz' }}>{{ z.label }}</option>{% endfor %}</select>
+        </label>
+        <label class="span2">Mitglieder (Interfaces)
+          <select name="members" multiple size="4">
+            {% for i in bridge_member_candidates %}<option value="{{ i.name }}">{{ i.name }} ({{ i.kind }}, {{ i.zone }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>IPv4 (CIDR) <input name="address4" placeholder="192.168.88.1/24"></label>
+        <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:88::1/64"></label>
+        <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
+        <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
+        <label>ARP-Modus
+          <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>MAC-Override <input name="mac" placeholder="optional"></label>
+        <label>STP-Modus
+          <select name="stp_mode">{% for mode in stp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>STP-Prioritaet
+          <select name="stp_priority">
+            {% for prio in [0, 4096, 8192, 12288, 16384, 20480, 24576, 28672, 32768, 36864, 40960, 45056, 49152, 53248, 57344, 61440] %}
+              <option value="{{ prio }}" {{ 'selected' if prio == 32768 }}>{{ prio }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="vlan_filtering"> Bridge VLAN-Filtering</label>
+        <label>PVID <input name="pvid" type="number" min="1" max="4094" value="1"></label>
+        <label>Ethertype
+          <select name="ethertype">{% for code, label in ethertypes %}<option value="{{ code }}">{{ code }} ({{ label }})</option>{% endfor %}</select>
+        </label>
+        <p class="muted small span2">Port-VLANs (tagged/untagged/PVID pro Port) nach dem Anlegen unter „Bearbeiten“ konfigurieren.</p>
+        <div class="span2 right">
+          <button type="button" class="btn" data-add-back>Zurück</button>
+          <button class="btn primary" type="submit">Bridge speichern</button>
+        </div>
+      </form>
+
+      <!-- bond add -->
+      <form method="post" action="/interfaces/add" class="form-grid" data-add-form="bond" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="bond">
+        <label>Name <input name="name" placeholder="bond0" required></label>
+        <label>Zone
+          <select name="zone">{% for zid, z in status.zones.items() %}<option value="{{ zid }}" {{ 'selected' if zid == 'dmz' }}>{{ z.label }}</option>{% endfor %}</select>
+        </label>
+        <label class="span2">Slaves (physische Interfaces, ohne bestehende Bridge/Bond)
+          <select name="slaves" multiple size="4">
+            {% for i in free_bond_slaves %}<option value="{{ i.name }}">{{ i.name }} ({{ i.zone }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>IPv4 (CIDR) <input name="address4" placeholder="192.168.90.1/24"></label>
+        <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:90::1/64"></label>
+        <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
+        <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
+        <label>ARP-Modus
+          <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>MAC-Override <input name="mac" placeholder="optional"></label>
+        <label>Bond-Modus
+          <select name="mode">{% for mode in bond_modes %}<option value="{{ mode }}" {{ 'selected' if mode == '802.3ad' }}>{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>Link-Monitoring
+          <select name="monitor"><option value="mii">MII (Carrier)</option><option value="arp">ARP</option></select>
+        </label>
+        <label>MII-Intervall (ms) <input name="mii_interval" type="number" min="1" max="60000" value="100"></label>
+        <label>ARP-Intervall (ms) <input name="arp_interval" type="number" min="0" max="60000" value="0"></label>
+        <label>ARP-Ziele (IPv4, Komma) <input name="arp_targets" placeholder="192.168.56.1"></label>
+        <label>ARP-Validierung
+          <select name="arp_validate">{% for val in bond_arp_validates %}<option value="{{ val }}">{{ val }}</option>{% endfor %}</select>
+        </label>
+        <label>Transmit-Hash-Policy
+          <select name="transmit_hash_policy">{% for policy in bond_hash_policies %}<option value="{{ policy }}">{{ policy }}</option>{% endfor %}</select>
+        </label>
+        <label>Min-Links <input name="min_links" type="number" min="0" max="255" value="0"></label>
+        <label>LACP-Rate
+          <select name="lacp_rate"><option value="slow">slow</option><option value="fast">fast</option></select>
+        </label>
+        <label class="check"><input type="checkbox" name="lacp_active" checked> LACP active (sonst passive)</label>
+        <label>LACP-User-Key (0-1023) <input name="lacp_user_key" type="number" min="0" max="1023" value="0"></label>
+        <label>LACP Ad-Select
+          <select name="ad_select"><option value="stable">stable</option><option value="bandwidth">bandwidth</option><option value="count">count</option></select>
+        </label>
+        <div class="span2 right">
+          <button type="button" class="btn" data-add-back>Zurück</button>
+          <button class="btn primary" type="submit">Bond speichern</button>
+        </div>
+      </form>
+
+      <!-- vxlan add -->
+      <form method="post" action="/interfaces/add" class="form-grid" data-add-form="vxlan" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="vxlan">
+        <label>Name <input name="name" placeholder="vxlan100"></label>
+        <label>Parent
+          <select name="link">{% for p in vxlan_parents %}<option value="{{ p.name }}">{{ p.name }} ({{ p.kind }})</option>{% endfor %}</select>
+        </label>
+        <label>VNI <input name="id" type="number" min="1" max="16777215" required></label>
+        <label>Port <input name="port" type="number" min="1" max="65535" value="4789"></label>
+        <label>IP-Version
+          <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select>
+        </label>
+        <label>Local-IP (VTEP) <input name="local" placeholder="192.168.56.10" required></label>
+        <label>Remote-IP (VTEP) <input name="remote" placeholder="192.168.56.11" required></label>
+        <label class="check"><input type="checkbox" name="df" checked> DF (Don't Fragment) setzen</label>
+        <label>Zone
+          <select name="zone">{% for zid, z in status.zones.items() %}<option value="{{ zid }}" {{ 'selected' if zid == 'dmz' }}>{{ z.label }}</option>{% endfor %}</select>
+        </label>
+        <label>IPv4 (CIDR) <input name="address4" placeholder="10.100.0.1/24"></label>
+        <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:100::1/64"></label>
+        <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1450"></label>
+        <label>ARP-Modus
+          <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
+        </label>
+        <label>MAC-Override <input name="mac" placeholder="optional"></label>
+        <label>Bridge (optional)
+          <select name="bridge">
+            <option value="">-- kein Bridge-Port (L3/VTEP) --</option>
+            {% for b in bridges %}<option value="{{ b.name }}">{{ b.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Bridge-Port PVID <input name="bridge_pvid" type="number" min="1" max="4094" value="1"></label>
+        <p class="muted small span2">VXLAN-MTU maximal Parent-MTU minus 50 (z. B. 1450 bei 1500). Als Bridge-Port (Bridge/PVID) das VXLAN ohne eigene IP/DHCP anlegen.</p>
+        <div class="span2 right">
+          <button type="button" class="btn" data-add-back>Zurück</button>
+          <button class="btn primary" type="submit">VXLAN speichern</button>
+        </div>
+      </form>
+    </details>
+  </section>
+
+  <!-- ------------------------------------------------------------------ vrrp -->
+  <section data-net-panel="vrrp" {{ 'hidden' if (active_tab or 'ifaces') != 'vrrp' }}>
+    <section class="card">
+      <div class="card-head">
+        <h2>VRRP-Instanzen (keepalived)</h2>
+        <span class="badge {{ 'ok' if status.keepalived_active else 'warn' }}">keepalived {{ 'aktiv' if status.keepalived_active else 'inaktiv' }}</span>
+      </div>
+      <p class="muted small">
+        VRRP wird ueber keepalived umgesetzt. Firewall-Regeln fuer IP-Protokoll 112 werden automatisch
+        fuer die verwendeten Interfaces erzeugt. VRRPv2 unterstuetzt IPv4 mit optional PASS/AH;
+        VRRPv3 unterstuetzt IPv4/IPv6 ohne Authentifizierung.
+      </p>
+      <div class="table-scroll">
+      <table class="table">
+        <thead>
+          <tr><th>Name</th><th>Interface</th><th>VRID</th><th>Virtuelle IPs</th><th>Prioritaet</th><th>Intervall</th><th>Preempt</th><th>Auth</th><th>Version</th><th></th></tr>
+        </thead>
+        <tbody>
+        {% for v in status.vrrp or [] %}
+          <tr>
+            <td><strong>{{ v.name }}</strong></td>
+            <td><code>{{ v.interface }}</code></td>
+            <td>{{ v.vrid }}</td>
+            <td><code>{{ (v.vips or [])|join(', ') }}</code></td>
+            <td>{{ v.priority }}</td>
+            <td>{{ v.advert_int }} s</td>
+            <td>{{ 'an' if v.preempt else 'aus' }}</td>
+            <td>{{ 'aus' if v.auth_type == 'none' else ('PASS' if v.auth_type == 'simple' else 'AH') }}</td>
+            <td>v{{ v.version }} / {{ v.family }}</td>
+            <td class="right nowrap">
+              <a class="btn tiny" href="/interfaces?tab=vrrp&edit_vrrp={{ v.name|urlencode }}#edit-vrrp">Bearbeiten</a>
+              <form method="post" action="/interfaces/vrrp/delete" class="inline"
+                    data-confirm="VRRP-Instanz {{ v.name }} entfernen? Die Aenderung wird erst nach Apply aktiv.">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="name" value="{{ v.name }}">
+                <button class="btn tiny danger" type="submit">Entfernen</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="10" class="muted">Keine VRRP-Instanzen konfiguriert.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    {% if edit_vrrp %}
+    <section class="card edit-card" id="edit-vrrp">
+      <h2>VRRP {{ edit_vrrp.name }} bearbeiten</h2>
+      <form method="post" action="/interfaces/vrrp/update" class="form-grid" data-vrrp-form>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ edit_vrrp.name }}">
+        <label>Name <input value="{{ edit_vrrp.name }}" disabled></label>
+        <label>Interface
+          <select name="interface">
+            {% for i in vrrp_interfaces %}
+              <option value="{{ i.name }}" {{ 'selected' if i.name == edit_vrrp.interface }}>{{ i.name }} ({{ i.kind }}, {{ i.zone }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>VRID (1-255) <input name="vrid" type="number" min="1" max="255" value="{{ edit_vrrp.vrid }}" required></label>
+        <label>Prioritaet (1-254) <input name="priority" type="number" min="1" max="254" value="{{ edit_vrrp.priority }}"></label>
+        <label>Advert-Intervall (s) <input name="advert_int" type="number" min="1" max="255" value="{{ edit_vrrp.advert_int }}"></label>
+        <label class="check"><input type="checkbox" name="preempt" {{ 'checked' if edit_vrrp.preempt }}> Preempt</label>
+        <label>Version
+          <select name="version" data-vrrp-version>
+            <option value="2" {{ 'selected' if edit_vrrp.version == 2 }}>2</option>
+            <option value="3" {{ 'selected' if edit_vrrp.version == 3 }}>3</option>
+          </select>
+        </label>
+        <label>VRRPv3-Protokoll
+          <select name="family" data-vrrp-family>
+            <option value="ipv4" {{ 'selected' if edit_vrrp.family != 'ipv6' }}>IPv4</option>
+            <option value="ipv6" {{ 'selected' if edit_vrrp.family == 'ipv6' }}>IPv6</option>
+          </select>
+        </label>
+        <label>Authentifizierung
+          <select name="auth_type" data-vrrp-auth>
+            <option value="none" {{ 'selected' if edit_vrrp.auth_type == 'none' }}>none</option>
+            <option value="simple" {{ 'selected' if edit_vrrp.auth_type == 'simple' }}>simple (PASS)</option>
+            <option value="ah" {{ 'selected' if edit_vrrp.auth_type == 'ah' }}>ah</option>
+          </select>
+        </label>
+        <label>Auth-Passwort (1-8 Zeichen, leer = unveraendert)
+          <input name="auth_pass" type="password" autocomplete="new-password" placeholder="{{ 'unveraendert' if edit_vrrp.auth_type != 'none' else 'nur bei simple/ah' }}">
+        </label>
+        <label class="span2">Virtuelle IPs (CIDR, Komma oder Zeilen)
+          <textarea name="vips" rows="2" required>{{ (edit_vrrp.vips or [])|join(', ') }}</textarea>
+        </label>
+        <div class="span2 right">
+          <a class="btn" href="/interfaces?tab=vrrp">Abbrechen</a>
+          <button class="btn primary" type="submit">Speichern</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/interfaces/vrrp/add" class="form-grid" data-vrrp-form>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if not vrrp_interfaces %}
+          <div class="flash err span2">Kein geeignetes Interface vorhanden (Bridge-Ports/Bond-Slaves sind nicht erlaubt).</div>
+        {% endif %}
+        <label>Name <input name="name" placeholder="vrrp-lan" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" required></label>
+        <label>Interface
+          <select name="interface">
+            {% for i in vrrp_interfaces %}
+              <option value="{{ i.name }}">{{ i.name }} ({{ i.kind }}, {{ i.zone }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>VRID (1-255) <input name="vrid" type="number" min="1" max="255" value="51" required></label>
+        <label>Prioritaet (1-254) <input name="priority" type="number" min="1" max="254" value="100"></label>
+        <label>Advert-Intervall (s) <input name="advert_int" type="number" min="1" max="255" value="1"></label>
+        <label class="check"><input type="checkbox" name="preempt" checked> Preempt</label>
+        <label>Version
+          <select name="version" data-vrrp-version>
+            <option value="2">2</option>
+            <option value="3" selected>3</option>
+          </select>
+        </label>
+        <label>VRRPv3-Protokoll
+          <select name="family" data-vrrp-family>
+            <option value="ipv4">IPv4</option>
+            <option value="ipv6">IPv6</option>
+          </select>
+        </label>
+        <label>Authentifizierung
+          <select name="auth_type" data-vrrp-auth>
+            <option value="none" selected>none</option>
+            <option value="simple">simple (PASS)</option>
+            <option value="ah">ah</option>
+          </select>
+        </label>
+        <label>Auth-Passwort (1-8 Zeichen, nur v2)
+          <input name="auth_pass" type="password" autocomplete="new-password" placeholder="nur bei simple/ah">
+        </label>
+        <label class="span2">Virtuelle IPs (CIDR, Komma oder Zeilen)
+          <textarea name="vips" rows="2" required placeholder="192.168.56.250/24"></textarea>
+        </label>
+        <div class="span2 right">
+          <button class="btn primary" type="submit">VRRP speichern</button>
+        </div>
+      </form>
+    </details>
+  </section>
+
+  <!-- ----------------------------------------------------------------- zones -->
+  <section data-net-panel="zones" {{ 'hidden' if active_tab and active_tab != 'zones' }}>
+    <div class="grid two">
+      {% for zid, z in status.zones.items() %}
+        {% set members = status.interfaces | selectattr('zone', 'equalto', zid) | list %}
+        <section class="card zone-card">
+          <h2><span class="zone-dot" style="background: {{ z.color }}"></span> {{ z.label }}
+            <span class="muted small">({{ zid }})</span>
+            {% if z.fixed %}<span class="badge">fest</span>{% endif %}
+          </h2>
+          <p class="muted small">
+            {% if members %}Mitglieder: {{ members|map(attribute='name')|join(', ') }}{% else %}Keine Interfaces{% endif %}
+          </p>
+          <form method="post" action="/interfaces/zone/update" class="form-grid">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ zid }}">
+            <label>Label <input name="label" value="{{ z.label }}"></label>
+            <label>Farbe <input type="color" name="color" value="{{ z.color }}"></label>
+            <label class="check"><input type="checkbox" name="outbound" {{ 'checked' if z.outbound }}> Outbound ins Internet + NAT</label>
+            <label class="check"><input type="checkbox" name="management" {{ 'checked' if z.management }}> Management (SSH/GUI)</label>
+            <div class="span2 right"><button class="btn" type="submit">Speichern</button></div>
+          </form>
+          {% if not z.fixed and not members %}
+          <form method="post" action="/interfaces/zone/delete" data-confirm="Zone {{ zid }} loeschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ zid }}">
+            <button class="btn tiny danger" type="submit">Zone loeschen</button>
+          </form>
+          {% endif %}
+        </section>
+      {% endfor %}
+    </div>
+
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/interfaces/zone/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>ID <input name="id" placeholder="iot" pattern="[a-z][a-z0-9_-]{1,15}" required></label>
+        <label>Label <input name="label" placeholder="IoT"></label>
+        <label>Farbe <input type="color" name="color" value="#a78bfa"></label>
+        <label class="check"><input type="checkbox" name="outbound" checked> Outbound ins Internet + NAT</label>
+        <label class="check"><input type="checkbox" name="management"> Management (SSH/GUI)</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Zone anlegen</button></div>
+      </form>
+      <p class="muted small">Neue Zonen haben Outbound standardmaessig aktiv; Management ist standardmaessig aus.</p>
+    </details>
+  </section>
+
+  <!-- ------------------------------------------------------------- dhcp/dns -->
+  <section data-net-panel="dns" {{ 'hidden' if active_tab and active_tab != 'dns' }}>
+    <section class="card">
+      <h2>DHCP-Server und DNS pro Interface</h2>
+      <p class="muted small">Die Dienste werden erst nach „Anwenden“ aktiv. DHCP ist im WAN nicht erlaubt; Bridge-Ports/Bond-Slaves sind ausgenommen.</p>
+      <table class="table">
+        <thead><tr><th>Interface</th><th>Adresse</th><th>DHCP-Server</th><th>DNS</th><th></th></tr></thead>
+        <tbody>
+        {% for i in status.interfaces if i.addresses %}
+          {% set dhcp = i.dhcp_server or {} %}
+          {% set dns = i.dns or {} %}
+          <tr>
+            <td><strong>{{ i.name }}</strong></td>
+            <td><code>{{ i.addresses|join(', ') }}</code></td>
+            <td class="small">
+              {% if dhcp.enabled %}aktiv: {{ dhcp.start }} - {{ dhcp.end }} ({{ dhcp.lease }}){% else %}aus{% endif %}
+            </td>
+            <td class="small">{{ 'aktiv' if dns.enabled else 'aus' }}</td>
+            <td class="right"><a class="btn tiny" href="/interfaces?edit={{ i.name|urlencode }}">Bearbeiten</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card" id="dhcp-static">
+      <h2>Statische DHCP-Leases</h2>
+      <p class="muted small">Feste MAC→IP-Zuordnungen (<code>dhcp-host</code> in dnsmasq). Die IP muss im Subnetz des gewaehlten Interfaces mit aktivem DHCP-Server liegen.</p>
+      <table class="table">
+        <thead><tr><th>Interface</th><th>MAC</th><th>IP</th><th>Hostname</th><th></th></tr></thead>
+        <tbody>
+        {% for lease in dhcp_static %}
+          <tr>
+            <td><strong>{{ lease.interface }}</strong></td>
+            <td><code>{{ lease.mac }}</code></td>
+            <td><code>{{ lease.ip }}</code></td>
+            <td>{{ lease.hostname or '-' }}</td>
+            <td class="right nowrap">
+              <a class="btn tiny" href="/interfaces?tab=dns&amp;edit_lease={{ lease.id|urlencode }}#edit-lease">Bearbeiten</a>
+              <form method="post" action="/interfaces/dhcp-static/delete" class="inline"
+                    data-confirm="Statische DHCP-Lease {{ lease.ip }} entfernen? Die Aenderung wird erst nach Apply aktiv.">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="id" value="{{ lease.id }}">
+                <button class="btn tiny danger" type="submit">Entfernen</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="muted">Keine statischen DHCP-Leases konfiguriert.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <details class="add-rule">
+        <summary class="btn primary">+ Hinzufügen</summary>
+      {% if dhcp_server_interfaces %}
+      <form method="post" action="/interfaces/dhcp-static/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Interface
+          <select name="interface">
+            {% for i in dhcp_server_interfaces %}
+              <option value="{{ i.name }}">{{ i.name }} ({{ i.addresses|ipv4 }}, Pool {{ i.dhcp_server.start }}–{{ i.dhcp_server.end }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>MAC-Adresse <input name="mac" placeholder="08:00:27:aa:bb:cc" pattern="[0-9A-Fa-f:]{17}" required></label>
+        <label>IP-Adresse (IPv4) <input name="ip" placeholder="192.168.88.50" required></label>
+        <label>Hostname (optional) <input name="hostname" placeholder="printer"></label>
+        <div class="span2 right">
+          <button class="btn primary" type="submit">Statische Lease speichern</button>
+        </div>
+      </form>
+      {% else %}
+        <p class="muted small">Zuerst den DHCP-Server auf einem Interface mit statischer IPv4-Adresse aktivieren.</p>
+      {% endif %}
+      </details>
+    </section>
+
+    {% if edit_lease %}
+    <section class="card edit-card" id="edit-lease">
+      <h2>Statische DHCP-Lease {{ edit_lease.ip }} bearbeiten</h2>
+      <form method="post" action="/interfaces/dhcp-static/update" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="id" value="{{ edit_lease.id }}">
+        <label>Interface
+          <select name="interface">
+            {% for i in dhcp_server_interfaces %}
+              <option value="{{ i.name }}" {{ 'selected' if i.name == edit_lease.interface }}>{{ i.name }} ({{ i.addresses|ipv4 }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>MAC-Adresse <input name="mac" value="{{ edit_lease.mac }}" pattern="[0-9A-Fa-f:]{17}" required></label>
+        <label>IP-Adresse (IPv4) <input name="ip" value="{{ edit_lease.ip }}" required></label>
+        <label>Hostname (optional) <input name="hostname" value="{{ edit_lease.hostname or '' }}"></label>
+        <div class="span2 right">
+          <a class="btn" href="/interfaces?tab=dns">Abbrechen</a>
+          <button class="btn primary" type="submit">Speichern</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
+
+  </section>
+
+  <!-- ---------------------------------------------------------- preview/apply -->
+  <section class="card" data-net-panel="dns" {{ 'hidden' if active_tab != 'dns' }}>
+    <h2>IPv6-Server (SLAAC / DHCPv6)</h2>
+    <p class="muted small">
+      Router-Advertisements (<code>radvd</code>) und zustandsbehaftetes DHCPv6 (<code>kea-dhcp6</code>) je Interface mit statischer
+      IPv6-Adresse. Das Anwenden nutzt den bestehenden Netzwerk-Bestätigungsfluss (120 s, sonst Rollback). Die Firewall lässt
+      DHCPv6 (UDP 547) auf diesen Interfaces zu. Ohne DNS-Server im Formular werden bei aktivem DNS die Router-Adresse verwendet.
+    </p>
+    {% for i in status.interfaces %}
+      {% set srv = i.ipv6_server or {} %}
+      {% set has_v6 = (i.addresses and (':' in (i.addresses | join(' ')))) %}
+      {% if has_v6 and not ns.bridge_of.get(i.name) and not ns.bond_of.get(i.name) %}
+      <form method="post" action="/interfaces/ipv6-server" class="form-grid" data-confirm="IPv6-Server für {{ i.name }} speichern und Netzwerk-Änderung anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="iface" value="{{ i.name }}">
+        <label class="check"><input type="checkbox" name="enabled" {% if srv.enabled %}checked{% endif %}> IPv6-Server aktiv: <code>{{ i.name }}</code></label>
+        <label>Modus
+          <select name="mode">
+            <option value="slaac" {% if srv.mode == 'slaac' %}selected{% endif %}>Nur SLAAC (RA autonom)</option>
+            <option value="dhcpv6-stateless" {% if srv.mode == 'dhcpv6-stateless' %}selected{% endif %}>Stateless DHCPv6 (nur Optionen/DNS)</option>
+            <option value="dhcpv6-stateful" {% if srv.mode == 'dhcpv6-stateful' %}selected{% endif %}>Stateful DHCPv6 (Adressen)</option>
+            <option value="slaac-dhcpv6" {% if srv.mode == 'slaac-dhcpv6' %}selected{% endif %}>SLAAC + DHCPv6</option>
+          </select>
+        </label>
+        <label>DNS-Server (ein Eintrag pro Zeile, leer = Router bei aktivem DNS)
+          <textarea name="dns_servers" rows="2">{{ (srv.dns_servers or [])|join('\n') }}</textarea>
+        </label>
+        <label>DHCPv6-Leasezeit (s, 60–604800)
+          <input name="lease_time_s" type="number" min="60" max="604800" value="{{ srv.lease_time_s or 3600 }}" required>
+        </label>
+        <label>RA-Intervall (s, 4–1800)
+          <input name="ra_interval_s" type="number" min="4" max="1800" value="{{ srv.ra_interval_s or 30 }}" required>
+        </label>
+        <label>Router-Lebenszeit (s, 0–86400)
+          <input name="router_lifetime_s" type="number" min="0" max="86400" value="{{ srv.router_lifetime_s or 1800 }}" required>
+        </label>
+        <label>Pool-Start (IPv6, leer = Auto bei /64)
+          <input name="pool_start" value="{{ srv.pool_start or '' }}" placeholder="fd00:88::64">
+        </label>
+        <label>Pool-Ende (IPv6)
+          <input name="pool_end" value="{{ srv.pool_end or '' }}" placeholder="fd00:88::c8">
+        </label>
+        <div class="span2 right"><button class="btn primary" type="submit">IPv6-Server für {{ i.name }} speichern &amp; anwenden</button></div>
+      </form>
+      {% endif %}
+    {% endfor %}
+  </section>
+
+  <!-- ---------------------------------------------------------- preview/apply -->
+  <section class="card">
+    <h2>Vorschau und Anwenden</h2>
+    {% if status.errors %}
+      <div class="flash err">Validierung: {{ status.errors|join(' · ') }}</div>
+    {% endif %}
+    {% if plan %}
+      {% if plan.ok %}
+        <p class="muted small">
+          Management-IP nach Apply:
+          <code>{{ plan.management.ip if plan.management else '-' }}</code>
+          {% if plan.dns_active %}&middot; DHCP/DNS aktiv{% endif %}
+        </p>
+        <details>
+          <summary>Netplan anzeigen</summary>
+          <pre class="code">{{ plan.netplan }}</pre>
+        </details>
+        <details>
+          <summary>dnsmasq anzeigen</summary>
+          <pre class="code">{{ plan.dnsmasq }}</pre>
+        </details>
+        <details>
+          <summary>nftables anzeigen</summary>
+          <pre class="code">{{ plan.firewall }}</pre>
+        </details>
+        <details>
+          <summary>Keepalived / VRRP anzeigen</summary>
+          <pre class="code">{{ plan.keepalived }}</pre>
+        </details>
+        <details>
+          <summary>L2-Helfer (ethtool/ARP/Bridge-VLANs/RSTP/VXLAN-DF) anzeigen</summary>
+          <pre class="code">{{ plan.l2_script }}</pre>
+        </details>
+        <details>
+          <summary>bridge-stp.conf anzeigen</summary>
+          <pre class="code">{{ plan.bridge_stp }}</pre>
+        </details>
+        {% if not status.pending %}
+        <form method="post" action="/interfaces/apply"
+              data-confirm="Netzwerk-Aenderungen jetzt anwenden? Die GUI/SSH-Verbindung kann kurz abbrechen.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn primary" type="submit">Aenderungen anwenden</button>
+        </form>
+        {% endif %}
+      {% else %}
+        <div class="flash err">{{ plan.error }}</div>
+      {% endif %}
+    {% endif %}
+    <p class="muted small">
+      Nach dem Anwenden 120 s bestaetigen (GUI oder
+      <code>sudo scutarius-ctl net confirm &lt;TOKEN&gt;</code>), sonst automatischer Rollback.
+    </p>
+  </section>
+{% endif %}
+{% endblock %}

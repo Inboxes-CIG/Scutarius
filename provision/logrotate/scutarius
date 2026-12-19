@@ -1,0 +1,9 @@
+/var/log/scutarius/*.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 scutarius adm
+}
