@@ -3414,9 +3414,6 @@ def openconnect_page(request: Request):
             "totp_entries": len(totp_state["entries"]),
             "errors": state_errors,
         }
-    active_tab = request.query_params.get("tab", "server")
-    if active_tab not in ("server", "groups", "ldap", "auth"):
-        active_tab = "server"
     edit_group_id = request.query_params.get("edit_group", "")
     edit_group = next((g for g in groups_state["groups"] if g["id"] == edit_group_id), None)
     edit_username = request.query_params.get("edit_user", "").strip()
@@ -3424,6 +3421,59 @@ def openconnect_page(request: Request):
         (u for u in (status.get("users") if isinstance(status, dict) else []) if str(u.get("username")) == edit_username),
         None,
     )
+    edit_ldap_raw = request.query_params.get("edit_ldap_user", "").strip()
+    edit_ldap_user = None
+    if edit_ldap_raw:
+        ldap_key = next(
+            (
+                name
+                for name in (ldap_state.get("user_groups") or {})
+                if str(name).casefold() == edit_ldap_raw.casefold()
+            ),
+            None,
+        )
+        if ldap_key is not None:
+            edit_ldap_user = {
+                "username": ldap_key,
+                "group": (ldap_state.get("user_groups") or {})[ldap_key],
+            }
+    edit_radius_raw = request.query_params.get("edit_radius_user", "").strip()
+    edit_radius_user = None
+    if edit_radius_raw:
+        radius_key = next(
+            (
+                name
+                for name in (radius_state.get("user_groups") or {})
+                if str(name).casefold() == edit_radius_raw.casefold()
+            ),
+            None,
+        )
+        if radius_key is not None:
+            edit_radius_user = {
+                "username": radius_key,
+                "group": (radius_state.get("user_groups") or {})[radius_key],
+            }
+    edit_totp_raw = request.query_params.get("edit_totp", "").strip()
+    edit_totp = next(
+        (
+            entry
+            for entry in totp_state["entries"]
+            if entry["username"].casefold() == edit_totp_raw.casefold()
+        ),
+        None,
+    ) if edit_totp_raw else None
+    active_tab = request.query_params.get("tab", "server")
+    if active_tab not in ("server", "groups", "ldap", "auth"):
+        active_tab = "server"
+    if "tab" not in request.query_params:
+        if edit_group_id:
+            active_tab = "groups"
+        elif edit_username:
+            active_tab = "server"
+        elif edit_ldap_raw:
+            active_tab = "ldap"
+        elif edit_radius_raw or edit_totp_raw:
+            active_tab = "auth"
     used_networks = [g["network"] for g in groups_state["groups"]]
     suggested_network = ocmod.suggest_group_network(settings["network"], used_networks)
     group_labels = {g["id"]: g["label"] for g in groups_state["groups"]}
@@ -3447,6 +3497,9 @@ def openconnect_page(request: Request):
         active_tab=active_tab,
         edit_group=edit_group,
         edit_user=edit_user,
+        edit_ldap_user=edit_ldap_user,
+        edit_radius_user=edit_radius_user,
+        edit_totp=edit_totp,
         suggested_network=suggested_network,
         group_labels=group_labels,
         ldap_password_set=bool(ldap_state.get("bind_password")),
@@ -3522,6 +3575,7 @@ async def openconnect_user_update(request: Request):
     if not check_csrf(request.state.session, form):
         return back("/openconnect?tab=server", err="CSRF-Token ungueltig")
     username = str(form.get("username", "")).strip()
+    new_username = str(form.get("new_username", "")).strip()
     group_id = str(form.get("group", "default")).strip() or "default"
     error_url = f"/openconnect?tab=server&edit_user={urllib.parse.quote(username)}#edit-user"
     if not username:
@@ -3532,6 +3586,12 @@ async def openconnect_user_update(request: Request):
         return back(error_url, err="Passwoerter stimmen nicht ueberein")
     if password and len(password) < 8:
         return back(error_url, err="Passwort muss mindestens 8 Zeichen haben")
+    rename_target = ""
+    if new_username and new_username != username:
+        try:
+            rename_target = ocmod.normalize_username(new_username)
+        except ocmod.OpenConnectError as exc:
+            return back(error_url, err=f"Neuer Benutzername: {exc}")
     try:
         status = await run_in_threadpool(json_call, "ocserv-status", timeout=30)
     except HelperError as exc:
@@ -3539,23 +3599,55 @@ async def openconnect_user_update(request: Request):
     users = status.get("users") if isinstance(status, dict) else []
     if not any(str(item.get("username")) == username for item in users or []):
         return back("/openconnect?tab=server", err=f"Benutzer {username} nicht gefunden")
+    renamed = False
+    if rename_target:
+        try:
+            rename_result = await run_in_threadpool(
+                json_call,
+                "ocserv-user-rename",
+                username,
+                rename_target,
+                timeout=30,
+            )
+        except HelperError as exc:
+            return back(error_url, err=f"Benutzer konnte nicht umbenannt werden: {exc}")
+        renamed = bool(rename_result.get("ok", True))
+    target_username = rename_target or username
     try:
         await run_in_threadpool(
             json_call,
             "ocserv-user-set",
-            username,
+            target_username,
             group_id,
             timeout=30,
             input_text=password,
         )
     except HelperError as exc:
-        return back(error_url, err=f"Benutzer konnte nicht gespeichert werden: {exc}")
+        rollback_error = ""
+        if renamed:
+            try:
+                await run_in_threadpool(
+                    json_call,
+                    "ocserv-user-rename",
+                    target_username,
+                    username,
+                    timeout=30,
+                )
+            except HelperError as rollback_exc:
+                rollback_error = f" (Rueckbenennung fehlgeschlagen: {rollback_exc})"
+        return back(error_url, err=f"Benutzer konnte nicht gespeichert werden: {exc}{rollback_error}")
     _audit_action(
         request,
         "openconnect.user.update",
-        f"username={username} group={group_id} password={'changed' if password else 'kept'}",
+        f"username={username}{' renamed_to=' + rename_target if renamed else ''} group={group_id} password={'changed' if password else 'kept'}",
     )
-    msg = f"Benutzer {username} gespeichert (Gruppe {group_id}{', Passwort geändert' if password else ', Passwort unverändert'})"
+    if renamed:
+        msg = (
+            f"Benutzer {username} in {target_username} umbenannt und gespeichert "
+            f"(Gruppe {group_id}{', Passwort geändert' if password else ', Passwort unverändert'})"
+        )
+    else:
+        msg = f"Benutzer {username} gespeichert (Gruppe {group_id}{', Passwort geändert' if password else ', Passwort unverändert'})"
     return back("/openconnect?tab=server", ok=msg)
 
 
@@ -3840,6 +3932,61 @@ async def openconnect_ldap_user_add(request: Request):
     return back("/openconnect?tab=ldap", ok=f"LDAP-/AD-Benutzer {username} der Gruppe {group_id} zugeordnet")
 
 
+@app.post("/openconnect/ldap/users/update")
+async def openconnect_ldap_user_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=ldap", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current_ldap, _ = ocserv_ldap(groups_state)
+    original_raw = str(form.get("original_username", "") or form.get("username", "")).strip()
+    error_url = f"/openconnect?tab=ldap&edit_ldap_user={urllib.parse.quote(original_raw)}#edit-ldap-user"
+    try:
+        original = ocmod.normalize_ldap_username(original_raw)
+        username = ocmod.normalize_ldap_username(form.get("username", original))
+        group_id = ocmod.normalize_group_id(form.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return back(error_url, err=str(exc))
+    if not any(g["id"] == group_id for g in groups_state["groups"]):
+        return back(error_url, err=f"Gruppe {group_id} existiert nicht")
+    user_groups = dict(current_ldap.get("user_groups") or {})
+    existing_key = next(
+        (key for key in user_groups if key.casefold() == original.casefold()), None
+    )
+    if existing_key is None:
+        return back("/openconnect?tab=ldap", err="LDAP-Benutzerzuordnung nicht gefunden")
+    if any(
+        key.casefold() == username.casefold() and key.casefold() != original.casefold()
+        for key in user_groups
+    ):
+        return back(error_url, err=f"LDAP-/AD-Benutzer {username} existiert bereits")
+    updated_groups = {
+        key: value for key, value in user_groups.items() if key.casefold() != original.casefold()
+    }
+    updated_groups[username] = group_id
+    candidate = dict(current_ldap)
+    candidate["user_groups"] = updated_groups
+    try:
+        normalized = ocmod.normalize_ldap_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back(error_url, err=str(exc))
+    error = await _apply_ocserv_file("openconnect-ldap.json", current_ldap, normalized)
+    if error:
+        return back(error_url, err=f"LDAP-Benutzer konnte nicht gespeichert werden: {error}")
+    _audit_action(
+        request,
+        "openconnect.ldap.user.update",
+        f"original={original} username={username} group={group_id}",
+    )
+    if username != existing_key:
+        return back(
+            "/openconnect?tab=ldap",
+            ok=f"LDAP-/AD-Benutzer {existing_key} in {username} umbenannt (Gruppe {group_id})",
+        )
+    return back("/openconnect?tab=ldap", ok=f"LDAP-/AD-Benutzerzuordnung {username} auf Gruppe {group_id} gesetzt")
+
+
 @app.post("/openconnect/ldap/users/delete")
 async def openconnect_ldap_user_delete(request: Request):
     form = await request.form()
@@ -3951,6 +4098,61 @@ async def openconnect_radius_user_add(request: Request):
     return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzer {username} der Gruppe {group_id} zugeordnet")
 
 
+@app.post("/openconnect/radius/users/update")
+async def openconnect_radius_user_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    current, _ = ocserv_radius(groups_state)
+    original_raw = str(form.get("original_username", "") or form.get("username", "")).strip()
+    error_url = f"/openconnect?tab=auth&edit_radius_user={urllib.parse.quote(original_raw)}#edit-radius-user"
+    try:
+        original = ocmod.normalize_radius_username(original_raw)
+        username = ocmod.normalize_radius_username(form.get("username", original))
+        group_id = ocmod.normalize_group_id(form.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return back(error_url, err=str(exc))
+    if not any(g["id"] == group_id for g in groups_state["groups"]):
+        return back(error_url, err=f"Gruppe {group_id} existiert nicht")
+    user_groups = dict(current.get("user_groups") or {})
+    existing_key = next(
+        (key for key in user_groups if key.casefold() == original.casefold()), None
+    )
+    if existing_key is None:
+        return back("/openconnect?tab=auth", err="RADIUS-Benutzerzuordnung nicht gefunden")
+    if any(
+        key.casefold() == username.casefold() and key.casefold() != original.casefold()
+        for key in user_groups
+    ):
+        return back(error_url, err=f"RADIUS-Benutzer {username} existiert bereits")
+    updated_groups = {
+        key: value for key, value in user_groups.items() if key.casefold() != original.casefold()
+    }
+    updated_groups[username] = group_id
+    candidate = dict(current)
+    candidate["user_groups"] = updated_groups
+    try:
+        normalized = ocmod.normalize_radius_settings(candidate, groups_state)
+    except ocmod.OpenConnectError as exc:
+        return back(error_url, err=str(exc))
+    error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
+    if error:
+        return back(error_url, err=f"RADIUS-Benutzer konnte nicht gespeichert werden: {error}")
+    _audit_action(
+        request,
+        "openconnect.radius.user.update",
+        f"original={original} username={username} group={group_id}",
+    )
+    if username != existing_key:
+        return back(
+            "/openconnect?tab=auth",
+            ok=f"RADIUS-Benutzer {existing_key} in {username} umbenannt (Gruppe {group_id})",
+        )
+    return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzerzuordnung {username} auf Gruppe {group_id} gesetzt")
+
+
 @app.post("/openconnect/radius/users/delete")
 async def openconnect_radius_user_delete(request: Request):
     form = await request.form()
@@ -4018,6 +4220,78 @@ async def openconnect_totp_add(request: Request):
     if error:
         return back("/openconnect?tab=auth", err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
     return back("/openconnect?tab=auth", ok=f"TOTP fuer {username} angelegt")
+
+
+@app.post("/openconnect/totp/update")
+async def openconnect_totp_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+    current, _ = ocserv_totp()
+    original_raw = str(form.get("original_username", "") or form.get("username", "")).strip()
+    error_url = f"/openconnect?tab=auth&edit_totp={urllib.parse.quote(original_raw)}#edit-totp"
+    try:
+        original = ocmod.normalize_totp_username(original_raw)
+        username = ocmod.normalize_totp_username(form.get("username", original))
+    except ocmod.OpenConnectError as exc:
+        return back(error_url, err=str(exc))
+    existing = next(
+        (
+            entry
+            for entry in current["entries"]
+            if entry["username"].casefold() == original.casefold()
+        ),
+        None,
+    )
+    if existing is None:
+        return back("/openconnect?tab=auth", err="TOTP-Eintrag nicht gefunden")
+    if any(
+        entry["username"].casefold() == username.casefold()
+        and entry["username"].casefold() != original.casefold()
+        for entry in current["entries"]
+    ):
+        return back(error_url, err=f"TOTP-Eintrag fuer {username} existiert bereits")
+    raw_secret = str(form.get("secret", "")).strip()
+    secret_changed = False
+    if raw_secret:
+        try:
+            secret = ocmod.normalize_totp_secret(raw_secret)
+        except ocmod.OpenConnectError as exc:
+            return back(error_url, err=str(exc))
+        secret_changed = secret != existing["secret"]
+    else:
+        secret = existing["secret"]
+    desc = str(form.get("desc", ""))
+    created_at = int(time.time()) if secret_changed else int(existing.get("created_at") or 0)
+    entries = []
+    for entry in current["entries"]:
+        if entry["username"].casefold() == original.casefold():
+            entries.append(
+                {
+                    "username": username,
+                    "secret": secret,
+                    "desc": desc,
+                    "created_at": created_at,
+                }
+            )
+        else:
+            entries.append(entry)
+    try:
+        normalized = ocmod.normalize_totp_state({"entries": entries})
+    except ocmod.OpenConnectError as exc:
+        return back(error_url, err=str(exc))
+    error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
+    if error:
+        return back(error_url, err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
+    _audit_action(
+        request,
+        "openconnect.totp.update",
+        f"original={original} username={username} secret={'changed' if secret_changed else 'kept'}",
+    )
+    msg = f"TOTP-Eintrag {username} gespeichert"
+    if username != existing["username"]:
+        msg = f"TOTP-Eintrag {existing['username']} in {username} umbenannt"
+    return back("/openconnect?tab=auth", ok=msg)
 
 
 @app.post("/openconnect/totp/regenerate")

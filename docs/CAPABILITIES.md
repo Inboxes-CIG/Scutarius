@@ -1061,3 +1061,17 @@ vor den Änderungen angelegt.
   `wg-quick@<name>` beim Entfernen einer gesetzten MTU zur Wiederherstellung des
   automatischen Standards; Datei-Rollback bleibt erhalten.
 - **Tests**: `tests/phase26_unit.py` und `tests/phase26_live.py`.
+
+
+## Phase 27 - OpenConnect-Feinschliff (umgesetzt)
+
+- **Zuordnungen bearbeiten**: Explizite LDAP-/AD- und RADIUS-Benutzerzuordnungen
+  sind über `#edit-ldap-user`/`#edit-radius-user` (änderbarer Benutzername + Gruppe)
+  bearbeitbar; Routen `/openconnect/{ldap,radius}/users/update`, case-insensitive
+  Duplikatprüfung, Audit.
+- **TOTP bearbeiten**: `#edit-totp`/`/openconnect/totp/update` ändert Benutzername,
+  Beschreibung und optional das Secret (leer = behalten).
+- **Lokale Benutzer umbenennen**: Optionales Feld `new_username`; Helfer
+  `ocserv-user-rename` führt `ocpasswd`, `extrausers` und TOTP-Eintrag mit,
+  wendet die Konfiguration an und rollt bei Fehlern zurück.
+- **Tests**: `tests/phase27_unit.py` und `tests/phase27_live.py`.

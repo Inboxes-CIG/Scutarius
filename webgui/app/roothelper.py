@@ -1749,6 +1749,108 @@ def ocserv_user_set(username: str, password: str, group_id: str = "default") -> 
     return {"ok": True, "user": name, "users": _ocserv_users_public(groups_state)}
 
 
+def ocserv_user_rename(username: str, new_username: str) -> dict:
+    try:
+        old = ocmod.normalize_username(username)
+        new = ocmod.normalize_username(new_username)
+    except ocmod.OpenConnectError as exc:
+        return {"ok": False, "error": str(exc)}
+    if old == new:
+        return {"ok": False, "error": "Neuer Benutzername entspricht dem bisherigen Benutzernamen"}
+    _ensure_ocserv_passwd()
+    entries = _ocserv_passwd_entries()
+    if not any(entry["username"] == old for entry in entries):
+        return {"ok": False, "error": f"Benutzer {old} nicht gefunden"}
+    if any(entry["username"] == new for entry in entries):
+        return {"ok": False, "error": f"Benutzer {new} existiert bereits"}
+    if new in _system_usernames():
+        return {
+            "ok": False,
+            "error": f"Benutzername {new} ist ein Systembenutzer und nicht erlaubt",
+        }
+    totp_new = None
+    totp_raw = read_json(TOTP_FILE, None)
+    if isinstance(totp_raw, dict):
+        raw_entries = totp_raw.get("entries") if isinstance(totp_raw.get("entries"), list) else []
+        has_old = any(
+            isinstance(entry, dict)
+            and str(entry.get("username", "")).casefold() == old.casefold()
+            for entry in raw_entries
+        )
+        if has_old:
+            if any(
+                isinstance(entry, dict)
+                and str(entry.get("username", "")).casefold() == new.casefold()
+                and str(entry.get("username", "")).casefold() != old.casefold()
+                for entry in raw_entries
+            ):
+                return {
+                    "ok": False,
+                    "error": f"TOTP-Eintrag fuer {new} existiert bereits",
+                }
+            renamed_entries = []
+            for entry in raw_entries:
+                if (
+                    isinstance(entry, dict)
+                    and str(entry.get("username", "")).casefold() == old.casefold()
+                ):
+                    item = dict(entry)
+                    item["username"] = new
+                    renamed_entries.append(item)
+                else:
+                    renamed_entries.append(entry)
+            try:
+                totp_new = ocmod.normalize_totp_state({"entries": renamed_entries})
+            except ocmod.OpenConnectError as exc:
+                return {"ok": False, "error": f"TOTP-Eintrag: {exc}"}
+    snap = _snapshot_paths([OCSERV_PASSWD, TOTP_FILE])
+    try:
+        updated_entries = []
+        for entry in entries:
+            item = dict(entry)
+            if item["username"] == old:
+                item["username"] = new
+            updated_entries.append(item)
+        _write_ocserv_passwd_entries(updated_entries)
+        if totp_new is not None:
+            write_file(
+                TOTP_FILE,
+                json.dumps(totp_new, indent=2, ensure_ascii=False) + "\n",
+                0o600,
+            )
+            _chown_scutarius(TOTP_FILE)
+        _sync_extrausers_now()
+    except (OSError, HelperError, ocmod.OpenConnectError) as exc:
+        _restore_paths(snap)
+        try:
+            _sync_extrausers_now()
+        except HelperError:
+            pass
+        return {"ok": False, "error": f"Umbenennen fehlgeschlagen: {exc}"}
+    applied = ocserv_apply()
+    if not applied.get("ok"):
+        _restore_paths(snap)
+        try:
+            _sync_extrausers_now()
+        except HelperError:
+            pass
+        return {
+            "ok": False,
+            "error": "OpenConnect-Konfiguration konnte nicht angewendet werden: "
+            + str(applied.get("error", "unbekannter Fehler")),
+        }
+    if service_state("ocserv") == "active":
+        run(["occtl", "-s", OCSERV_OCCTL_SOCKET, "disconnect", "user", old], timeout=10)
+    settings = _load_ocserv_state()
+    groups_state = _load_groups_state(settings)
+    return {
+        "ok": True,
+        "old_username": old,
+        "user": new,
+        "users": _ocserv_users_public(groups_state),
+    }
+
+
 def ocserv_user_delete(username: str) -> dict:
     try:
         name = ocmod.normalize_username(username)
@@ -7527,6 +7629,10 @@ def main(argv: list[str]) -> int:
             if password.endswith("\n"):
                 password = password[:-1]
             result = ocserv_user_set(username, password, group_id)
+        elif action == "ocserv-user-rename":
+            result = ocserv_user_rename(
+                args[0] if args else "", args[1] if len(args) > 1 else ""
+            )
         elif action == "ocserv-user-delete":
             result = ocserv_user_delete(args[0] if args else "")
         elif action == "dashboard-data":

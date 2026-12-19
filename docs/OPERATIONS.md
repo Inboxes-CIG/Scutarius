@@ -324,7 +324,7 @@ Die Seite hat vier Tabs: **Server**, **Gruppen**, **LDAP / AD** und
   Gruppe ändern (Passwort leer lassen) und löschen. Benutzer werden in
   `/etc/ocserv/ocpasswd` im Format `benutzer:vpn-<gruppe>:hash` gespeichert;
   die Gruppe wird beim Anlegen/Ändern mitgegeben. Löschen trennt aktive
-  Sitzungen des Benutzers.
+  Sitzungen des Benutzers. Im Bearbeiten-Formular kann optional ein **neuer Benutzername** gesetzt werden (leer = unverändert); die Umbenennung aktualisiert `ocpasswd`, `extrausers` und einen vorhandenen TOTP-Eintrag und trennt alte Sitzungen.
 - **Aktive Sitzungen**: aus `occtl` (Benutzer, Gruppe, Quelle, VPN-IP, Gerät,
   verbunden seit, Traffic, Status/TLS/DTLS).
 - Änderungen an Einstellungen, Gruppen oder LDAP/AD werden sofort angewendet:
@@ -421,6 +421,7 @@ PAM-Helfer `/usr/local/sbin/scutarius-vpn-auth` (`pam_exec` in `/etc/pam.d/ocser
   (Vergleich mit `cn`, RDN und vollem DN, case-insensitiv) → Standardgruppe →
   Login abgelehnt. Lokale Benutzer werden nur lokal geprüft (kein Fallback auf
   LDAP bei falschem Passwort).
+- **Zuordnungen bearbeiten**: Jede explizite LDAP-/AD-Benutzerzuordnung in der Tabelle hat **Bearbeiten** (`/openconnect/ldap/users/update`): Benutzername und VPN-Gruppe sind änderbar; Doppelungen werden case-insensitiv abgelehnt.
 - **Test**: Button „Gespeicherte Verbindung testen“ (Service-Bind + Lesen der
   Basis-DN) bzw. `sudo /usr/local/sbin/scutarius-vpn-auth --test`.
 - Passwörter werden nie geloggt; `bind_password` liegt in
@@ -439,6 +440,7 @@ Im Tab **RADIUS & TOTP** der OpenConnect-Seite:
   entfernt es), Timeout pro Versuch (1–15 s), Versuche (1–5),
   NAS-Identifier (Default `fw01`), optionale Standardgruppe und explizite
   **RADIUS-Benutzerzuordnungen** `Loginname → VPN-Gruppe`.
+- **Zuordnungen bearbeiten**: Jede explizite RADIUS-Benutzerzuordnung in der Tabelle hat **Bearbeiten** (`/openconnect/radius/users/update`): Benutzername und VPN-Gruppe sind änderbar; Doppelungen werden case-insensitiv abgelehnt.
 - **Gruppenwerte**: Im Tab **Gruppen** pro VPN-Gruppe RADIUS-`Filter-Id`/
   `Class`-Werte hinterlegen (eine Zeile pro Wert, z. B. `vpn-admins`). Der
   RADIUS-Server liefert diese Attribute in `Access-Accept`; die erste Gruppe
@@ -484,6 +486,7 @@ Das Secret liegt in `/etc/scutarius/openconnect-radius.json` (scutarius 0600) un
   `otpauth://`-URI und QR-Code (aufklappbar `QR / URI`) bereit; `Neu erzeugen`
   ersetzt das Secret (altes wird sofort ungültig), `Entfernen` löscht den
   Eintrag.
+- **Bearbeiten**: Jeder TOTP-Eintrag in der Tabelle hat **Bearbeiten** (`/openconnect/totp/update`): Benutzername und Beschreibung sind änderbar; ein neues Base32-Secret kann optional eingegeben werden (leer = bisheriges Secret behalten).
 - **Client-Anmeldung**: Ist die Gruppe TOTP-pflichtig, gibt der Benutzer als
   Passwort **`Passwort + 6-stelliger TOTP-Code`** ohne Leerzeichen ein
   (z. B. `MeinPasswort123456`). Der PAM-Helfer prüft die letzten 6 Ziffern
@@ -1839,6 +1842,25 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Entfernen einer zuvor gesetzten MTU `wg-quick@<name>` neu, damit der automatische
   Standard wiederhergestellt wird. Rollback umfasst die Konfigurationsdateien.
 - **Tests**: `tests/phase26_unit.py` und `tests/phase26_live.py`.
+
+## Phase 27 - OpenConnect-Feinschliff
+
+- **LDAP-/AD-Zuordnungen bearbeiten**: Route `/openconnect/ldap/users/update`,
+  Formular `#edit-ldap-user` (Benutzername + VPN-Gruppe), Bearbeiten-Link in der
+  Tabelle, case-insensitive Duplikatprüfung, Audit `openconnect.ldap.user.update`.
+- **RADIUS-Zuordnungen bearbeiten**: Route `/openconnect/radius/users/update`,
+  Formular `#edit-radius-user` (Benutzername + VPN-Gruppe), Bearbeiten-Link,
+  Duplikatprüfung, Audit `openconnect.radius.user.update`.
+- **TOTP-Einträge bearbeiten**: Route `/openconnect/totp/update`, Formular
+  `#edit-totp` (Benutzername, Beschreibung, optional neues Secret), Audit
+  `openconnect.totp.update`; leeres Secret behält das bisherige, neues Secret
+  aktualisiert `created_at`.
+- **Lokale Benutzer umbenennen**: Optionales Feld **Neuer Benutzername** im
+  Bearbeiten-Formular; Root-Helfer `ocserv-user-rename` aktualisiert `ocpasswd`,
+  `extrausers` und einen vorhandenen TOTP-Eintrag, wendet `ocserv-apply` an und
+  trennt alte Sitzungen. Bei Fehlern wird die Umbenennung zurückgenommen;
+  Kollisionen mit existierenden oder Systembenutzern werden abgelehnt.
+- **Tests**: `tests/phase27_unit.py` und `tests/phase27_live.py`.
 
 ## Updates
 

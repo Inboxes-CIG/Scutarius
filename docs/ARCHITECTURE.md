@@ -893,6 +893,24 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **GUI/Tests**: MTU-Feld in beiden WireGuard-Interface-Formularen, Anzeige in der
   Liste, Audit-Detail; `tests/phase26_unit.py` und `tests/phase26_live.py`.
 
+## OpenConnect-Feinschliff (Phase 27)
+
+- **Zuordnungen**: `/openconnect/ldap/users/update` und
+  `/openconnect/radius/users/update` bearbeiten Benutzername und Gruppe einer
+  expliziten Zuordnung (case-insensitive Duplikatprüfung, Audit
+  `openconnect.ldap.user.update` bzw. `openconnect.radius.user.update`).
+  `openconnect.html` zeigt dafür `#edit-ldap-user`/`#edit-radius-user` und
+  Bearbeiten-Links in den Tabellen.
+- **TOTP**: `/openconnect/totp/update` ändert Benutzername, Beschreibung und
+  optional das Secret (`#edit-totp`); leeres Secret behält den Wert, ein neues
+  Secret setzt `created_at` neu. Audit `openconnect.totp.update`.
+- **Lokale Benutzer umbenennen**: Optionales `new_username` im Edit-Formular;
+  `ocserv-user-rename` schreibt `ocpasswd`, `extrausers` und ggf. den
+  TOTP-Eintrag um, ruft `ocserv_apply()` (Rollback der Dateien bei Fehler) und
+  trennt alte Sitzungen. `openconnect_user_update` rollt die Umbenennung bei
+  einem anschließenden Fehler von `ocserv-user-set` zurück.
+- **Tests**: `tests/phase27_unit.py` und `tests/phase27_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
