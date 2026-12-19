@@ -2678,6 +2678,11 @@ def _wg_iface_from_form(
         "endpoint": str(form.get("endpoint", "")).strip(),
         "enabled": form.get("enabled") == "on",
     }
+    mtu_raw = form.get("mtu") if hasattr(form, "get") else None
+    if mtu_raw is not None:
+        result["mtu"] = str(mtu_raw).strip()
+    elif existing is not None and existing.get("mtu") is not None:
+        result["mtu"] = existing["mtu"]
     private_key, public_key = _wg_iface_keys_from_form(
         form, existing=existing, generate_keys=generate_keys
     )
@@ -2853,7 +2858,7 @@ async def wireguard_interface_add(request: Request):
     _audit_action(
         request,
         "wireguard.interface.add",
-        f"name={iface.get('name', '')} port={iface.get('port', '')} network={iface.get('network', '')}",
+        f"name={iface.get('name', '')} port={iface.get('port', '')} mtu={iface.get('mtu', 'auto')} network={iface.get('network', '')}",
     )
     return back("/wireguard", ok=f"WireGuard-Interface {iface.get('name', '')} angelegt")
 
@@ -2892,7 +2897,7 @@ async def wireguard_interface_update(request: Request):
     _audit_action(
         request,
         "wireguard.interface.update",
-        f"name={name} port={record.get('port', '')} endpoint={str(record.get('endpoint', ''))[:60]} enabled={int(record.get('enabled', False))}",
+        f"name={name} port={record.get('port', '')} mtu={record.get('mtu', 'auto')} endpoint={str(record.get('endpoint', ''))[:60]} enabled={int(record.get('enabled', False))}",
     )
     return back("/wireguard", ok=f"WireGuard-Interface {name} gespeichert")
 

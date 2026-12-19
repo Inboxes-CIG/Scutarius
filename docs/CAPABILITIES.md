@@ -1048,3 +1048,16 @@ vor den Änderungen angelegt.
   `wan_if`, `lan_if`, `lan_ip`, `lan_net`, `wg_endpoint`), Systemhostname und
   `/etc/hosts` mit Backup/Rollback und bestehendem 120-s-Bestaetigungsflow.
 - **Tests**: `tests/phase25_unit.py` und `tests/phase25_live.py`.
+
+
+## Phase 26 - WireGuard-Interface-MTU (umgesetzt)
+
+- **GUI/State**: Optionales MTU-Feld (576-65535; leer = automatisch) in den
+  Interface-Formularen Anlegen/Bearbeiten, Anzeige in der Interface-Liste;
+  `wireguard.json` speichert `mtu` optional pro Interface, Validierung und
+  Legacy-Kompatibilität in `_optional_mtu()`/`_normalize_interface()`.
+- **Apply**: `MTU = <Wert>` in `/etc/wireguard/<name>.conf` (nicht in der
+  Fast-Config), live per `ip link set dev <name> mtu <Wert>`, Neustart von
+  `wg-quick@<name>` beim Entfernen einer gesetzten MTU zur Wiederherstellung des
+  automatischen Standards; Datei-Rollback bleibt erhalten.
+- **Tests**: `tests/phase26_unit.py` und `tests/phase26_live.py`.

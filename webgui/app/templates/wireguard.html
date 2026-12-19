@@ -17,7 +17,7 @@
       {% for i in interfaces %}
         <tr>
           <td><strong>{{ i.name }}</strong><br><span class="muted small">wg-quick@{{ i.name }}</span></td>
-          <td><code>{{ i.network }}</code></td>
+          <td><code>{{ i.network }}</code>{% if i.mtu %}<br><span class="muted small">MTU {{ i.mtu }}</span>{% else %}<br><span class="muted small">MTU automatisch</span>{% endif %}</td>
           <td><code>{{ i.port }}/udp</code></td>
           <td><code>{{ i.endpoint }}:{{ i.port }}</code></td>
           <td>{{ i.peer_count }}</td>
@@ -62,6 +62,9 @@
         <label>Listen-Port (UDP, 1-65535)
           <input name="port" type="number" min="1" max="65535" value="{{ edit_interface.port }}" required>
         </label>
+        <label>MTU (optional, 576-65535; leer = automatisch)
+          <input name="mtu" type="number" min="576" max="65535" value="{{ edit_interface.mtu if edit_interface.mtu is defined else '' }}" placeholder="leer = automatisch">
+        </label>
         <label>VPN-Netz (IPv4 CIDR, z. B. 10.11.0.0/24)
           <input name="network" value="{{ edit_interface.network }}" maxlength="32" required {% if edit_interface.peer_count %}readonly{% endif %}>
         </label>
@@ -96,6 +99,9 @@
         <label>Listen-Port (UDP, eindeutig)
           <input name="port" type="number" min="1" max="65535" value="{{ suggested_interface.port }}" required>
         </label>
+        <label>MTU (optional, 576-65535; leer = automatisch)
+          <input name="mtu" type="number" min="576" max="65535" value="" placeholder="leer = automatisch">
+        </label>
         <label>VPN-Netz (IPv4 CIDR, eindeutig, /8 bis /30)
           <input name="network" value="{{ suggested_interface.network }}" maxlength="32" placeholder="z. B. 10.11.0.0/24" required>
         </label>
@@ -110,7 +116,7 @@
         </label>
         <label class="check"><input type="checkbox" name="enabled" checked> Interface aktiv</label>
         <div class="span2 right"><button class="btn primary" type="submit">Interface anlegen</button></div>
-        <p class="muted small span2">Das VPN-Netz darf weder LAN-/IPsec-Netz noch andere WireGuard-Netze überlappen. Ports müssen eindeutig sein, da alle Interfaces auf UDP lauschen. Beide Schlüssel leer = neues Schlüsselpaar automatisch; Private Key ohne Public Key leitet den Public Key ab, beide müssen zusammenpassen.</p>
+        <p class="muted small span2">Das VPN-Netz darf weder LAN-/IPsec-Netz noch andere WireGuard-Netze überlappen. Ports müssen eindeutig sein, da alle Interfaces auf UDP lauschen. MTU optional (576-65535; leer = automatisch). Beide Schlüssel leer = neues Schlüsselpaar automatisch; Private Key ohne Public Key leitet den Public Key ab, beide müssen zusammenpassen.</p>
       </form>
     </details>
     {% else %}

@@ -143,13 +143,19 @@ und protokolliert sie. Vorher VM-Snapshot/Backup prüfen.
 ### Interfaces (mehrere)
 
 GUI → **WireGuard → WireGuard-Interfaces**: `+ WireGuard-Interface anlegen`
-(`wg0`…`wg999`) mit eigenem IPv4-Netz, UDP-Port, Endpoint und Enabled. `wg0`
+(`wg0`…`wg999`) mit eigenem IPv4-Netz, UDP-Port, Endpoint, optionaler MTU und Enabled. `wg0`
 bleibt als Standard erhalten und kann nicht gelöscht werden; weitere Interfaces
 nur ohne zugeordnete Peers. Netze dürfen LAN/IPsec/andere WG-Netze nicht
 überlappen, Ports müssen eindeutig sein. Jedes Interface läuft als
 `wg-quick@<name>` mit Key unter `/etc/wireguard/<name>.key` (root 0600).
 Firewall/NAT werden beim Anwenden automatisch für alle WG-Interfaces/Ports/Netze
 aktualisiert; Backups enthalten `wireguard/wgN.{conf,key,pub}`.
+Die **MTU** ist pro Interface optional einstellbar (576-65535; leer =
+automatischer Standard). Sie wird als `MTU = <Wert>` in die wg-quick-Datei
+`/etc/wireguard/<name>.conf` geschrieben (nicht in die Fast-Config für
+`wg syncconf`), beim Anwenden sofort per `ip link set dev <name> mtu <Wert>`
+gesetzt und beim Leeren der Einstellung per wg-quick-Neustart auf den
+automatischen Standard zurückgesetzt.
 
 ### Peer anlegen (GUI)
 
@@ -1817,6 +1823,22 @@ Ersteinrichtungs-Assistent erreichbar; danach leitet `/installer` auf
 /opt/scutarius/venv/bin/python tests/phase25_unit.py
 SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 ```
+
+## Phase 26 - WireGuard-Interface-MTU
+
+- **GUI**: In den Formularen für WireGuard-Interface anlegen und bearbeiten gibt es
+  das optionale Feld **MTU** (576-65535, leer = automatisch); die Interface-Liste
+  zeigt die konfigurierte MTU bzw. `MTU automatisch`.
+- **State**: `wireguard.json` speichert `mtu` optional pro Interface als Integer.
+  Normalisierung prüft 576-65535 (leer/`None` entfernt den Wert); Legacy-Interfaces
+  ohne MTU bleiben unverändert. Audit `wireguard.interface.{add,update}` enthält
+  den MTU-Wert.
+- **Apply**: `render_interface_conf()` schreibt `MTU = <Wert>` in die wg-quick-Datei
+  `/etc/wireguard/<name>.conf`; die Fast-Config bleibt ohne MTU. `apply_wireguard()`
+  setzt die MTU live per `ip link set dev <name> mtu <Wert>` und startet beim
+  Entfernen einer zuvor gesetzten MTU `wg-quick@<name>` neu, damit der automatische
+  Standard wiederhergestellt wird. Rollback umfasst die Konfigurationsdateien.
+- **Tests**: `tests/phase26_unit.py` und `tests/phase26_live.py`.
 
 ## Updates
 

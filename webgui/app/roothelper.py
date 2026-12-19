@@ -713,6 +713,14 @@ def apply_wireguard() -> dict:
                 conf_path.unlink(missing_ok=True)
                 fast_path.unlink(missing_ok=True)
                 continue
+            old_has_mtu = False
+            try:
+                if conf_path.exists():
+                    old_has_mtu = wgmod.parse_conf_mtu(
+                        conf_path.read_text(encoding="utf-8", errors="replace")
+                    ) is not None
+            except OSError:
+                old_has_mtu = False
             private, _public = _wg_interface_keypair(name, item)
             rendered = wgmod.render_interface_conf(item, peers, private)
             write_file(conf_path, rendered["conf"], 0o600)
@@ -725,7 +733,11 @@ def apply_wireguard() -> dict:
             enable_proc = run(["systemctl", "enable", unit], timeout=30)
             if enable_proc.returncode != 0:
                 raise HelperError(f"{unit} nicht aktivierbar: " + (enable_proc.stderr.strip() or enable_proc.stdout.strip())[:300])
-            if run(["wg", "show", name], timeout=10).returncode == 0:
+            running = run(["wg", "show", name], timeout=10).returncode == 0
+            # Clearing a previously configured MTU needs a wg-quick restart so
+            # the kernel interface returns to wg-quick's automatic default MTU.
+            force_restart = running and item.get("mtu") is None and old_has_mtu
+            if running and not force_restart:
                 apply_proc = run(["wg", "syncconf", name, str(fast_path)], timeout=30)
             else:
                 run(["systemctl", "reset-failed", unit], timeout=10)
@@ -736,7 +748,25 @@ def apply_wireguard() -> dict:
                 raise HelperError(
                     f"{name}: " + ((apply_proc.stderr or "") + (apply_proc.stdout or "")).strip()[-800:]
                 )
-            active.append({"name": name, "peers": rendered["peers"], "port": item["port"]})
+            if item.get("mtu") is not None:
+                mtu_value = int(item["mtu"])
+                mtu_proc = run(
+                    ["ip", "link", "set", "dev", name, "mtu", str(mtu_value)],
+                    timeout=15,
+                )
+                if mtu_proc.returncode != 0:
+                    raise HelperError(
+                        f"{name}: MTU {mtu_value} konnte nicht gesetzt werden: "
+                        + (mtu_proc.stderr.strip() or mtu_proc.stdout.strip())[:500]
+                    )
+            active.append(
+                {
+                    "name": name,
+                    "peers": rendered["peers"],
+                    "port": item["port"],
+                    "mtu": item.get("mtu"),
+                }
+            )
         for conf in existing_confs:
             match = re.fullmatch(r"(wg[0-9]{1,3})\.conf", conf.name)
             if not match or match.group(1) in configured_names:

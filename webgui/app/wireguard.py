@@ -23,6 +23,8 @@ MAX_INTERFACES = 16
 MAX_PEERS = 500
 MAX_NETWORKS = 32
 MAX_DNS = 8
+MTU_MIN = 576
+MTU_MAX = 65535
 DEFAULT_DNS = ["1.1.1.1"]
 KEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
 IFACE_RE = re.compile(r"^wg[0-9]{1,3}$")
@@ -90,6 +92,22 @@ def _key(value: object, what: str, required: bool = True) -> str:
     if not KEY_RE.fullmatch(text):
         raise WireGuardError(f"Ungueltiger WireGuard-Schluessel ({what})")
     return text
+
+
+def _optional_mtu(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise WireGuardError("MTU ist ungueltig")
+    text = str(value).strip()
+    if not text:
+        return None
+    if not re.fullmatch(r"\d+", text):
+        raise WireGuardError(f"MTU ist ungueltig: {value!r}")
+    number = int(text)
+    if number < MTU_MIN or number > MTU_MAX:
+        raise WireGuardError(f"MTU muss zwischen {MTU_MIN} und {MTU_MAX} liegen")
+    return number
 
 
 def validate_key(value: object, what: str = "WireGuard-Schluessel", required: bool = True) -> str:
@@ -242,6 +260,7 @@ def _normalize_interface(
         if net.overlaps(other_net):
             raise WireGuardError(f"{name}: Netz {net} ueberlappt mit {other_net}")
     endpoint = _endpoint(raw.get("endpoint"), cfg.get("wg_endpoint", ""))
+    mtu = _optional_mtu(raw.get("mtu"))
     private_key = _key(raw.get("private_key"), f"{name}: PrivateKey", required=False)
     public_key = _key(raw.get("public_key"), f"{name}: PublicKey", required=False)
     if bool(private_key) != bool(public_key):
@@ -253,6 +272,8 @@ def _normalize_interface(
         "endpoint": endpoint,
         "enabled": _bool(raw.get("enabled"), True),
     }
+    if mtu is not None:
+        result["mtu"] = mtu
     if private_key:
         result["private_key"] = private_key
         result["public_key"] = public_key
@@ -426,6 +447,16 @@ def suggest_interface(state: dict, cfg: dict) -> dict:
     }
 
 
+def parse_conf_mtu(text: object) -> int | None:
+    match = re.search(r"(?m)^\s*MTU\s*=\s*(\d+)\s*$", str(text or ""))
+    if not match:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
+
+
 def render_interface_conf(interface: dict, peers: list[dict], private_key: str) -> dict:
     private = _key(private_key, "PrivateKey")
     net = ipaddress.ip_network(interface["network"])
@@ -435,8 +466,10 @@ def render_interface_conf(interface: dict, peers: list[dict], private_key: str) 
         f"Address = {server}",
         f"ListenPort = {interface['port']}",
         f"PrivateKey = {private}",
-        "",
     ]
+    if interface.get("mtu") is not None:
+        lines.append(f"MTU = {interface['mtu']}")
+    lines.append("")
     fast = ["[Interface]", f"ListenPort = {interface['port']}", f"PrivateKey = {private}", ""]
     count = 0
     for peer in peers:

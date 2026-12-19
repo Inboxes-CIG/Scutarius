@@ -781,7 +781,7 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 ## WireGuard Multi-Interface (Phase 21)
 
 - **Modul `wireguard.py`**: State `/etc/scutarius/wireguard.json` v2
-  (`interfaces`: Name `wg0`…`wg999`, Port, IPv4-Netz, Endpoint, Enabled;
+  (`interfaces`: Name `wg0`…`wg999`, Port, IPv4-Netz, Endpoint, optional MTU 576-65535, Enabled;
   `peers`: Interface, Adresse, Schlüssel, `full_tunnel`, `allowed_ips`, `dns`).
   Normalisierung/Legacy-Upgrade, Adressvergabe, Vorschlag neuer Interfaces,
   `render_interface_conf()` und `client_config()` (Split-Netze + DNS).
@@ -877,6 +877,21 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Defaults**: `config.py` und `provision/install.sh` fuehren `hostname` und
   `fqdn`; das Dashboard zeigt zusaetzlich den FQDN.
 - **Tests**: `tests/phase25_unit.py` und `tests/phase25_live.py`.
+
+## WireGuard-Interface-MTU (Phase 26)
+
+- **State**: `wireguard.normalize_state()` speichert `mtu` optional pro Interface
+  (`576-65535`, leer/None entfernt das Feld); Legacy-Interfaces bleiben ohne
+  `mtu`-Schlüssel. `render_interface_conf()` ergänzt `MTU = <Wert>` nur in der
+  wg-quick-Konfiguration, nicht in der Fast-Config für `wg syncconf`;
+  `parse_conf_mtu()` liest die alte MTU aus `<name>.conf`.
+- **Apply**: `apply_wireguard()` setzt die MTU live per
+  `ip link set dev <name> mtu <Wert>` und erzwingt beim Entfernen einer zuvor
+  gesetzten MTU einen `wg-quick@<name>`-Neustart für den automatischen
+  Standard-MTU. Fehler lösen weiterhin Datei-Rollback und Re-Apply des alten
+  States aus.
+- **GUI/Tests**: MTU-Feld in beiden WireGuard-Interface-Formularen, Anzeige in der
+  Liste, Audit-Detail; `tests/phase26_unit.py` und `tests/phase26_live.py`.
 
 ## Dateien
 
