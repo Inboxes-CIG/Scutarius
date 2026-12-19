@@ -156,6 +156,7 @@ SYSTEM_FILES: dict[str, tuple[str, int, str, str, bool]] = {
     "wireguard/server.key": ("/etc/wireguard/server.key", 0o600, "root", "root", True),
     "wireguard/server.pub": ("/etc/scutarius/wg-server.pub", 0o644, "scutarius", "scutarius", False),
     "strongswan/10-psk.conf": ("/etc/swanctl/conf.d/10-psk.conf", 0o600, "root", "root", True),
+    "strongswan/scutarius.conf": ("/etc/strongswan.d/scutarius.conf", 0o644, "root", "root", False),
     "strongswan/20-connections.conf": (
         "/etc/swanctl/conf.d/20-connections.conf",
         0o644,
@@ -219,6 +220,7 @@ SYSTEM_FILES: dict[str, tuple[str, int, str, str, bool]] = {
 RESTORE_SKIP_PREFIXES = ("netplan/", "scripts/")
 RESTORE_SKIP_PATHS = {
     "state/schema.json",
+    "strongswan/20-connections.conf",
 }
 
 TLS_FILES: dict[str, tuple[str, int, str, str, bool]] = {

@@ -956,7 +956,7 @@ table inet fw {{
         # OpenConnect VPN clients (tun devices vpns*)
 {block(ocserv_lines)}
 
-        # IPsec roadwarrior / site-to-site (decapsulated traffic)
+        # IPsec VTI site-to-site (route-based, LAN bridge)
 {block(ipsec_lines)}
 
         # --- dstnat accept rules from NAT ---
@@ -997,6 +997,35 @@ table ip nat {{
 """
 
 
+def _ipsec_policy_net_list(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        return []
+    result: list[str] = []
+    for item in value:
+        try:
+            network = ipaddress.ip_network(str(item), strict=False)
+        except ValueError:
+            continue
+        if network.version != 4 or network.prefixlen == 0:
+            continue
+        text = str(network)
+        if text not in result:
+            result.append(text)
+    return result
+
+
+def _nat_exempt_expr(ipsec_net: str, policy_nets: list[str]) -> str:
+    targets = [ipsec_net]
+    for net in policy_nets:
+        if net not in targets:
+            targets.append(net)
+    if len(targets) == 1:
+        return f"ip daddr != {targets[0]}"
+    return "ip daddr != { " + ", ".join(targets) + " }"
+
+
 def _render_legacy(
     cfg: dict,
     inputs: list[dict],
@@ -1010,6 +1039,7 @@ def _render_legacy(
     nat_set_lines: list[str] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
+    ipsec_policy_nets: list[str] | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -1072,15 +1102,21 @@ def _render_legacy(
         if oc["enabled"]
         else ["        # OpenConnect VPN disabled"]
     )
-    ipsec_lines = [f'        iifname "{wan}" ip saddr {ipsec_net} accept']
+    ipsec_lines = [
+        f'        iifname "vti-*" oifname "{lan}" accept',
+        f'        iifname "{lan}" oifname "vti-*" accept',
+    ]
+    for net in ipsec_policy_nets or []:
+        ipsec_lines.append(f'        iifname "{wan}" ip saddr {net} accept')
     nat_sources = _wg_nat_sources(cfg)
     if oc["enabled"]:
         nat_sources += f", {oc['network']}"
+    exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
     nat_line = (
         f'        # Internet access for LAN/WireGuard/IPsec/OpenConnect clients;\n'
-        f'        # traffic to the IPsec pool stays inside the tunnel.\n'
+        f'        # policy-based S2S remote networks and the legacy IPsec pool stay un-NATed.\n'
         f'        oifname "{wan}" ip saddr {{ {nat_sources} }} '
-        f'ip daddr != {ipsec_net} masquerade'
+        f'{exempt_expr} masquerade'
     )
 
     return _render(
@@ -1129,6 +1165,7 @@ def _render_zones(
     nat_set_lines: list[str] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
+    ipsec_policy_nets: list[str] | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -1262,17 +1299,24 @@ def _render_zones(
         if oc["enabled"]
         else ["        # OpenConnect VPN disabled"]
     )
-    ipsec_lines = [
-        f'        iifname "{_wan}" ip saddr {ipsec_net} accept' for _wan in wan_ifaces
-    ]
+    ipsec_lines = []
+    for name in lan_ifs:
+        ipsec_lines.append(f'        iifname "vti-*" oifname "{name}" accept')
+        ipsec_lines.append(f'        iifname "{name}" oifname "vti-*" accept')
+    for net in ipsec_policy_nets or []:
+        for _wan in wan_ifaces:
+            ipsec_lines.append(f'        iifname "{_wan}" ip saddr {net} accept')
+    if not ipsec_lines:
+        ipsec_lines.append("        # no LAN interface for VTI site-to-site")
 
+    exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
     nat_line = "\n".join(
         [
             "        # Masquerade all outbound traffic (works for static and DHCP",
-            "        # interfaces); traffic to the IPsec pool stays inside the tunnel."
+            "        # interfaces); policy-based S2S remote nets and legacy IPsec pool stay un-NATed."
         ]
         + [
-            f'        oifname "{_wan}" ip daddr != {ipsec_net} masquerade'
+            f'        oifname "{_wan}" {exempt_expr} masquerade'
             for _wan in wan_ifaces
         ]
     )
@@ -1335,6 +1379,7 @@ def render_firewall(
     address_lists: object = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
+    ipsec_policy_nets: object = None,
 ) -> str:
     inputs = [normalize_input_rule(r) for r in input_rules]
     forwards = [normalize_forward(r) for r in port_forwards]
@@ -1353,6 +1398,7 @@ def render_firewall(
             wan = wan_if["name"]
     nat_state = normalize_nat_state(nat_rules or {}, wan, list_index)
     nat = render_nat_rules(nat_state, wan, list_index)
+    policy_nets = _ipsec_policy_net_list(ipsec_policy_nets)
 
     if state and state.get("adopted") and state.get("interfaces"):
         return _render_zones(
@@ -1361,6 +1407,7 @@ def render_firewall(
             nat_set_lines=nat_set_lines,
             suricata_ips=suricata_ips,
             monitoring=monitoring,
+            ipsec_policy_nets=policy_nets,
         )
     return _render_legacy(
         cfg, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
@@ -1368,4 +1415,5 @@ def render_firewall(
         nat_set_lines=nat_set_lines,
         suricata_ips=suricata_ips,
         monitoring=monitoring,
+        ipsec_policy_nets=policy_nets,
     )

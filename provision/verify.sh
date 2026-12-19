@@ -244,9 +244,21 @@ fi
 section "IPsec (strongSwan)"
 if swanctl --list-conns >/tmp/swanctl-conns.txt 2>/dev/null; then
     pass "swanctl erreichbar"
-    if grep -q 'rw-ikev2' /tmp/swanctl-conns.txt; then pass "rw-ikev2 geladen"; else fail "rw-ikev2 fehlt"; fi
-    if grep -q 'rw-ikev1' /tmp/swanctl-conns.txt; then pass "rw-ikev1 geladen"; else fail "rw-ikev1 fehlt"; fi
-    grep -q 'site-a-site' /tmp/swanctl-conns.txt && warn "site-a-site ist geladen (Template)" || pass "site-a-site deaktiviert"
+    if grep -qE 'rw-ikev|rw-pool' /tmp/swanctl-conns.txt; then
+        fail "Roadwarrior-Konfiguration geladen (nicht erlaubt)"
+    else
+        pass "keine Roadwarrior-Verbindungen geladen"
+    fi
+    if [[ -f /etc/swanctl/conf.d/20-connections.conf ]]; then
+        fail "vorgefertigte Verbindungsvorlage 20-connections.conf vorhanden"
+    else
+        pass "keine vorgefertigte Verbindungsvorlage"
+    fi
+    if [[ -f /etc/strongswan.d/scutarius.conf ]] && grep -q 'install_routes = no' /etc/strongswan.d/scutarius.conf; then
+        pass "strongSwan-Defaults fuer VTI (install_routes = no) gesetzt"
+    else
+        warn "strongSwan-Drop-in /etc/strongswan.d/scutarius.conf fehlt"
+    fi
 else
     fail "swanctl nicht erreichbar"
 fi
@@ -265,7 +277,7 @@ if [[ "$OC_ENABLED" = "true" ]]; then
     else
         fail "ocserv.conf fehlt"
     fi
-    if [[ -s /etc/ocserv/ocpasswd ]]; then
+    if [[ -f /etc/ocserv/ocpasswd ]]; then
         pass "ocpasswd vorhanden ($(grep -c ':' /etc/ocserv/ocpasswd 2>/dev/null || echo 0) Benutzer)"
     else
         fail "ocpasswd fehlt"
@@ -331,12 +343,15 @@ if [[ "$OC_ENABLED" = "true" ]]; then
     else
         fail "NSS extrausers / Gruppe vpn-default fehlt"
     fi
-    if grep -q '^vpnuser:' /etc/ocserv/ocpasswd 2>/dev/null; then
-        if getent passwd vpnuser >/dev/null 2>&1; then
-            pass "NSS-Gruppenbindung vpnuser aktiv"
+    oc_first_user=$(cut -d: -f1 /etc/ocserv/ocpasswd 2>/dev/null | head -1)
+    if [[ -n "$oc_first_user" ]]; then
+        if getent passwd "$oc_first_user" >/dev/null 2>&1; then
+            pass "NSS-Gruppenbindung ${oc_first_user} aktiv"
         else
-            fail "NSS-Gruppenbindung vpnuser fehlt"
+            fail "NSS-Gruppenbindung ${oc_first_user} fehlt"
         fi
+    else
+        pass "kein Standard-Benutzer in ocpasswd (Benutzer werden in der GUI angelegt)"
     fi
     LDAP_ENABLED=$(jq -r '.ldap.enabled // false' /etc/ocserv/auth.json 2>/dev/null || echo false)
     if [[ "$LDAP_ENABLED" = "true" ]]; then

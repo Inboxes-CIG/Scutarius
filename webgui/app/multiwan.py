@@ -206,6 +206,7 @@ def render_apply_script(
     healthier_ids: set[str] | None,
     source_ifaces: list[str],
     ipsec_pool: str = "10.20.0.0/24",
+    extra_exempt_nets: object = None,
 ) -> str:
     active = effective_providers(state, healthier_ids)
     providers = enabled_providers(state)
@@ -278,9 +279,25 @@ def render_apply_script(
             pool_net = str(ipaddress.ip_network(pool, strict=False))
         except ValueError:
             pool_net = "10.20.0.0/24"
+        exempt_targets = [pool_net]
+        if isinstance(extra_exempt_nets, (list, tuple)):
+            for item in extra_exempt_nets:
+                try:
+                    net = ipaddress.ip_network(str(item), strict=False)
+                except ValueError:
+                    continue
+                if net.version != 4 or net.prefixlen == 0:
+                    continue
+                text = str(net)
+                if text not in exempt_targets:
+                    exempt_targets.append(text)
+        if len(exempt_targets) == 1:
+            exempt_expr = f"ip daddr != {exempt_targets[0]}"
+        else:
+            exempt_expr = "ip daddr != { " + ", ".join(exempt_targets) + " }"
         for provider in active:
             lines.append(
-                f"nft add rule inet fw_multiwan postrouting oifname {shlex.quote(provider['iface'])} ip daddr != {pool_net} masquerade"
+                f"nft add rule inet fw_multiwan postrouting oifname {shlex.quote(provider['iface'])} {exempt_expr} masquerade"
             )
     lines += ["", "exit 0", ""]
     return "\n".join(lines)

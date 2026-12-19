@@ -5,9 +5,9 @@
 # OpenConnect (ocserv), the Scutarius WebGUI, SSH hardening, fail2ban,
 # logging and updates.
 #
-# There are NO built-in default passwords. ADMIN_PASS, OC_PASS and IPSEC_PSK
-# may be supplied via environment; otherwise strong random values are generated
-# for a first installation and printed once at the end.
+# There are NO built-in default passwords or default VPN users. ADMIN_PASS and
+# IPSEC_PSK may be supplied via environment; otherwise strong random values are
+# generated for a first installation and printed once at the end.
 # ============================================================================
 set -Eeuo pipefail
 
@@ -27,8 +27,6 @@ WG_NET="${WG_NET:-10.10.0.0/24}"
 WG_PORT="${WG_PORT:-51820}"
 IPSEC_POOL="${IPSEC_POOL:-10.20.0.0/24}"
 IPSEC_PSK="${IPSEC_PSK:-}"
-OC_USER="${OC_USER:-vpnuser}"
-OC_PASS="${OC_PASS:-}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASS="${ADMIN_PASS:-}"
 GUI_PORT="${GUI_PORT:-8443}"
@@ -70,10 +68,6 @@ USERS_EXISTED=0
 if [[ -s /etc/scutarius/users.json ]]; then USERS_EXISTED=1; fi
 IPSEC_STATE_EXISTED=0
 if [[ -s /etc/scutarius/ipsec.json ]]; then IPSEC_STATE_EXISTED=1; fi
-OCPASSWD_EXISTED=0
-if [[ -s /etc/ocserv/ocpasswd ]] && grep -q ':' /etc/ocserv/ocpasswd 2>/dev/null; then
-    OCPASSWD_EXISTED=1
-fi
 
 # After a host suspend the VM clock may lag behind and chrony only slews by
 # default. Step it once before apt-get update so repository dates validate.
@@ -125,12 +119,6 @@ if [[ -z "$IPSEC_PSK" ]]; then
 else
     IPSEC_PSK_GENERATED=0
 fi
-if [[ -z "$OC_PASS" ]]; then
-    OC_PASS="$(random_secret)"
-    OC_PASS_GENERATED=1
-else
-    OC_PASS_GENERATED=0
-fi
 if [[ -z "$ADMIN_PASS" ]]; then
     ADMIN_PASS="$(random_secret)"
     ADMIN_PASS_GENERATED=1
@@ -138,12 +126,9 @@ else
     ADMIN_PASS_GENERATED=0
 fi
 validate_secret IPSEC_PSK "$IPSEC_PSK"
-validate_secret OC_PASS "$OC_PASS"
 validate_secret ADMIN_PASS "$ADMIN_PASS"
 SHOW_IPSEC_PSK=0
 if [[ $IPSEC_PSK_GENERATED -eq 1 && $IPSEC_STATE_EXISTED -eq 0 ]]; then SHOW_IPSEC_PSK=1; fi
-SHOW_OC_PASS=0
-if [[ $OC_PASS_GENERATED -eq 1 && $OCPASSWD_EXISTED -eq 0 ]]; then SHOW_OC_PASS=1; fi
 SHOW_ADMIN_PASS=0
 if [[ $ADMIN_PASS_GENERATED -eq 1 && $USERS_EXISTED -eq 0 ]]; then SHOW_ADMIN_PASS=1; fi
 
@@ -221,7 +206,8 @@ if [[ -d "$LEGACY_STATE" || -d "$LEGACY_OPT" || -d "$LEGACY_LOG" || -x "/usr/loc
 
     # Remove stale units, helpers, timers, drop-ins, cron and sudoers entries.
     rm -rf /etc/systemd/system/${LEGACY}*
-    rm -f /etc/systemd/system/timers.target.wants/${LEGACY}-*.timer \
+    rm -f /etc/swanctl/conf.d/20-connections.conf \
+          /etc/systemd/system/timers.target.wants/${LEGACY}-*.timer \
           /etc/systemd/system/multi-user.target.wants/${LEGACY}.service \
           /etc/systemd/system/dnsmasq.service.d/10-${LEGACY}-startlimit.conf \
           /etc/systemd/system/ocserv.service.d/10-${LEGACY}-startlimit.conf \
@@ -787,9 +773,11 @@ wait_active wg-quick@wg0 30 || die "wg0 startet nicht"
 ok "wg0 aktiv ($(wg show wg0 listen-port) /udp, $(wg show wg0 peers | wc -l) Peers)"
 
 # ---------------------------------------------------------------------------
-step "strongSwan (IKEv1 + IKEv2) einrichten"
-install -m 0644 -o root -g root "$SRC/provision/strongswan/20-connections.conf" \
-    /etc/swanctl/conf.d/20-connections.conf
+step "strongSwan (Site-to-Site VTI, route-based) einrichten"
+# No prefabricated / roadwarrior connections; only generated S2S connections.
+rm -f /etc/swanctl/conf.d/20-connections.conf
+install -D -m 0644 -o root -g root "$SRC/provision/strongswan/scutarius.conf" \
+    /etc/strongswan.d/scutarius.conf
 # Ubuntu does not always include conf.d/*.conf from the main swanctl.conf.
 touch /etc/swanctl/swanctl.conf
 if ! grep -qE '^[[:space:]]*include[[:space:]]+conf\.d/\*\.conf' /etc/swanctl/swanctl.conf; then
@@ -803,9 +791,9 @@ wait_active strongswan 40 || die "strongSwan startet nicht"
 /usr/local/sbin/scutarius-root ipsec-reload | jq -e '.ok == true' >/dev/null || die "strongSwan-Konfiguration konnte nicht geladen werden"
 if ! /usr/local/sbin/scutarius-root ipsec-s2s-apply | tee /tmp/ipsec-s2s-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ipsec-s2s-apply.json
-    die "Site-to-Site-Konfiguration (Phase 13) konnte nicht angewendet werden"
+    die "Site-to-Site-Konfiguration konnte nicht angewendet werden"
 fi
-ok "strongSwan aktiv (rw-ikev2, rw-ikev1, site-a-site deaktiviert) + S2S-Apply (Phase 13: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) aktiv)"
+ok "strongSwan aktiv (nur Site-to-Site, VTI route-based: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) Verbindung(en), VTI $(jq -r '(.vti // []) | join(",")' /tmp/ipsec-s2s-apply.json))"
 
 # ---------------------------------------------------------------------------
 step "OpenConnect (ocserv) einrichten"
@@ -817,11 +805,13 @@ if [[ ! -s /etc/ocserv/ssl/server.crt || ! -s /etc/ocserv/ssl/server.key ]]; the
 fi
 chown root:ocserv /etc/ocserv/ssl/server.crt /etc/ocserv/ssl/server.key
 chmod 0640 /etc/ocserv/ssl/server.crt /etc/ocserv/ssl/server.key
-if [[ ! -s /etc/ocserv/ocpasswd ]] || ! grep -q ':' /etc/ocserv/ocpasswd 2>/dev/null; then
-    printf '%s\n%s\n' "$OC_PASS" "$OC_PASS" | ocpasswd -c /etc/ocserv/ocpasswd -g vpn-default "$OC_USER"
+# No default OpenConnect user is created; local users are managed in the WebGUI.
+if [[ ! -e /etc/ocserv/ocpasswd ]]; then
+    install -m 0640 -o root -g ocserv /dev/null /etc/ocserv/ocpasswd
+else
+    chown root:ocserv /etc/ocserv/ocpasswd
+    chmod 0640 /etc/ocserv/ocpasswd
 fi
-chown root:ocserv /etc/ocserv/ocpasswd
-chmod 0640 /etc/ocserv/ocpasswd
 if ! /usr/local/sbin/scutarius-root ocserv-apply | tee /tmp/ocserv-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ocserv-apply.json
     die "OpenConnect-Konfiguration konnte nicht angewendet werden"
@@ -1077,13 +1067,9 @@ if [[ $SHOW_IPSEC_PSK -eq 1 ]]; then
     printf '  IPsec-PSK         : %s  (einmalig angezeigt, in der GUI aenderbar)\n' "$IPSEC_PSK"
 fi
 if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
-    printf '  OpenConnect       : https://<WAN-IP>:%s  (Benutzer: %s' "$OC_PORT_SHOW" "$OC_USER"
-    if [[ $SHOW_OC_PASS -eq 1 ]]; then
-        printf ' / generiertes Passwort: %s' "$OC_PASS"
-    fi
-    printf ')\n'
+    printf '  OpenConnect       : https://<WAN-IP>:%s  (keine Standard-Benutzer; Konten in der WebGUI anlegen)\n' "$OC_PORT_SHOW"
 fi
-if [[ $SHOW_ADMIN_PASS -eq 1 || $SHOW_OC_PASS -eq 1 || $SHOW_IPSEC_PSK -eq 1 ]]; then
+if [[ $SHOW_ADMIN_PASS -eq 1 || $SHOW_IPSEC_PSK -eq 1 ]]; then
     printf '  Hinweis: Generierte Geheimnisse werden nur jetzt angezeigt. Bitte sicher speichern und danach aendern.\n'
 fi
 printf '\n'

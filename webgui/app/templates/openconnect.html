@@ -108,7 +108,7 @@
       <form method="post" action="/openconnect/users" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Benutzername
-        <input name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="vpnuser" required autocomplete="off">
+        <input name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. max.mustermann" required autocomplete="off">
       </label>
       <label>VPN-Gruppe
         <select name="group" required>
@@ -200,7 +200,7 @@
       <li>Ist für die Gruppe TOTP aktiviert, als Passwort <strong>Passwort + 6-stelliger TOTP-Code</strong> eingeben (ohne Leerzeichen, z. B. <code>MeinPasswort123456</code>).</li>
       <li>CLI-Beispiel: <code>openconnect https://&lt;WAN-IP&gt;:{{ settings.port }}</code></li>
     </ol>
-    <p class="muted small">Standardbenutzer nach dem Provisioning: <code>vpnuser</code> (Passwort siehe README / bei Bedarf hier ändern). Self-signed Zertifikat: <code>/etc/ocserv/ssl/server.crt</code>.</p>
+    <p class="muted small">Es wird kein Standard-Benutzer vorgefertigt oder automatisch angelegt; lokale Benutzer werden hier in der Tabelle angelegt und verwaltet. Self-signed Zertifikat: <code>/etc/ocserv/ssl/server.crt</code>.</p>
   </section>
 </div>
 
@@ -712,7 +712,7 @@
       <form method="post" action="/openconnect/totp/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Benutzername (lokal, LDAP/AD oder RADIUS)
-        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. vpnuser" required autocomplete="off">
+        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. max.mustermann" required autocomplete="off">
       </label>
       <label>Secret (Base32, optional; leer = automatisch erzeugen)
         <input name="secret" maxlength="128" placeholder="leer lassen für 160-Bit-Zufallswert" autocomplete="off">

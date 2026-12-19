@@ -29,8 +29,8 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 | **Routing** | FRR mit BGP (IPv4/IPv6, Nachbarn, Netzwerke, Redistribution), OSPFv2, OSPFv3, statischen Routen, Prefix- und Community-Listen, Route-Maps, Policy-Based Routing (Regeln mit Interface/Quelle/Ziel/Port auf Provider- oder Gateway-Tabellen), Kernel-Routen in der `main`-Tabelle inkl. Default-Routen |
 | **Multi-WAN / QoS** | Bis zu acht WAN-Provider mit Priorität/Gewicht, Failover und Lastverteilung, Health-Checks (Ping/TCP/Link), Provider-Tabellen und Connmark-Policy-Routing, NAT je Ausgang; QoS mit HTB-Egress-Shaping, Klassen/Prioritäten/Ceil, Flower-Filtern und Ingress-Rate-Limits |
 | **WireGuard** | Mehrere WireGuard-Interfaces (`wg0` bis `wg999`, Netz, Port, Endpoint, DNS, optionale MTU 576-65535), Public/Private-Key-Verwaltung pro Interface, Schlüsselrotation per Button (Interface und Peer), JSON-Import/Export der gesamten Konfiguration, Read-only-Ansicht ohne Schlüssel/Konfigurationen, Peers mit AllowedIPs, Full- oder Split-Tunnel, eigenen DNS-Servern, Preshared Key, optionalem Peer-Key-Paar, Client-Konfiguration und QR-Code |
-| **IPsec (strongSwan)** | IKEv1- und IKEv2-Roadwarrior mit PSK, Site-to-Site-Verbindungen mit PSK oder Zertifikaten, Traffic-Selector, Toggle, wiederverwendbare IKE-/ESP-Proposals und Verbindungsprofile, Live-Status (SAs/Connections) |
-| **OpenConnect (ocserv)** | AnyConnect-kompatibler TLS/DTLS-VPN-Server, lokale Benutzer mit Gruppen (inkl. Umbenennen), RADIUS-Client mit Filter-Id/Class- und Gruppenmapping, LDAP/Active Directory, LDAP-/AD- und RADIUS-Zuordnungen sowie TOTP-Einträge bearbeitbar, TOTP als zweiter Faktor pro Gruppe (QR/otpauth), Split-Tunnel-/DNS-/Filter-Policies pro VPN-Gruppe, aktive Sitzungen und Serverstatus |
+| **IPsec (strongSwan)** | Ausschließlich Site-to-Site-/LAN-to-LAN-Tunnel (kein Roadwarrior, keine vorgefertigten Verbindungen); pro Verbindung wählbar **VTI (route-based)** mit eigenem VTI-Interface, Mark und automatischen Routen oder **Policy-based** über Traffic-Selector; PSK oder Zertifikate aus der PKI, IKEv1/IKEv2, wiederverwendbare IKE-/ESP-Proposals und Verbindungsprofile, Live-Status inkl. VTI |
+| **OpenConnect (ocserv)** | AnyConnect-kompatibler TLS/DTLS-VPN-Server, lokale Benutzer mit Gruppen (inkl. Umbenennen; keine vorgefertigten Standard-Benutzer), RADIUS-Client mit Filter-Id/Class- und Gruppenmapping, LDAP/Active Directory, LDAP-/AD- und RADIUS-Zuordnungen sowie TOTP-Einträge bearbeitbar, TOTP als zweiter Faktor pro Gruppe (QR/otpauth), Split-Tunnel-/DNS-/Filter-Policies pro VPN-Gruppe, aktive Sitzungen und Serverstatus |
 | **IDS / IPS** | Suricata inline per NFQUEUE 0 (IPS, Drop-Regeln) oder AF_PACKET/Alert-only (IDS), umschaltbar in der GUI, Custom-Regeln mit Syntax- und Kollisionsprüfung, Regelupdate, Deaktivierung von Basis-SIDs inkl. Suche/Notizen |
 | **DNS / Dynamic DNS** | Gemeinsamer Menüpunkt **DNS** mit DNS-Server (globale Upstreams, statische Einträge), DNS-Filter (Blocklisten mit Null-IP/NXDOMAIN, Quellen, Allowlist-Override) und Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, Custom-URL mit Auth) |
 | **Diagnose / Automatisierung** | Allowlist-basiertes Diagnose-Terminal (Ping, MTR, DNS, Routen, Interfaces, nftables, WireGuard, Conntrack, journalctl), nmap-Scan, Packet Capture, Torch/Conntrack-Flows, verwaltete Skripte, Cron-Jobs und Netwatch-Monitore mit Up/Down-Triggern |
@@ -144,11 +144,12 @@ konfiguriert Dienste, Firewall, VPNs, WebGUI, SSH-Härtung, fail2ban und
 Updates. Der Installer erkennt das Repository automatisch über seinen
 Speicherort (`SCUTARIUS_SRC` kann bei Bedarf gesetzt werden).
 
-**Geheimnisse:** Ohne weitere Angaben erzeugt der Installer für Admin-Passwort,
-OpenConnect-Benutzer und IPsec-PSK jeweils einen zufälligen Wert (48 Hex-Zeichen)
-und zeigt sie **nur einmal am Ende** der Installation an. Zum sicher speichern.
-Alternativ können eigene Werte vor dem Aufruf als Umgebungsvariablen gesetzt
-werden; sie müssen mindestens 8 Zeichen lang sein:
+**Geheimnisse:** Ohne weitere Angaben erzeugt der Installer für Admin-Passwort
+und IPsec-PSK jeweils einen zufälligen Wert (48 Hex-Zeichen) und zeigt sie
+**nur einmal am Ende** der Installation an. Zum sicher speichern. Es wird kein
+Standard-OpenConnect-Benutzer angelegt. Alternativ können eigene Werte vor dem
+Aufruf als Umgebungsvariablen gesetzt werden; sie müssen mindestens 8 Zeichen
+lang sein:
 
 | Variable | Bedeutung | Standard |
 |---|---|---|
@@ -158,12 +159,9 @@ werden; sie müssen mindestens 8 Zeichen lang sein:
 | `LAN_NET` | LAN-Netz in CIDR-Schreibweise | `192.168.56.0/24` |
 | `ADMIN_USER` | Erster GUI-Adminbenutzer | `admin` |
 | `ADMIN_PASS` | GUI-Adminpasswort | zufällig erzeugt |
-| `OC_USER` | Erster lokaler OpenConnect-Benutzer | `vpnuser` |
-| `OC_PASS` | OpenConnect-Passwort | zufällig erzeugt |
-| `IPSEC_PSK` | IPsec-Pre-Shared-Key | zufällig erzeugt |
+| `IPSEC_PSK` | IPsec-Pre-Shared-Key (Fallback für S2S-PSK) | zufällig erzeugt |
 | `GUI_PORT` | HTTPS-Port der WebGUI | `8443` |
 | `WG_NET`, `WG_PORT` | WireGuard-Netz und UDP-Port | `10.10.0.0/24`, `51820` |
-| `IPSEC_POOL` | IPsec-Roadwarrior-Pool | `10.20.0.0/24` |
 
 ### 4. Erste Anmeldung
 
@@ -190,11 +188,15 @@ werden; sie müssen mindestens 8 Zeichen lang sein:
 
 ### 5. Erste VPN-Zugänge
 
-- **OpenConnect:** `https://<WAN-IP-oder-DDNS>:443`, Benutzer `OC_USER` und das
-  bei der Installation erzeugte/vorgegebene Passwort. Weitere Benutzer und
-  Gruppen in der GUI unter **OpenConnect**.
-- **IPsec:** PSK aus der Installationsausgabe bzw. `IPSEC_PSK`; änderbar in der
-  GUI unter **IPsec**.
+- **OpenConnect:** `https://<WAN-IP-oder-DDNS>:443`. Es gibt keinen
+  Standard-Benutzer; den ersten lokalen Benutzer in der GUI unter
+  **OpenConnect → Server** anlegen (Gruppe `default`). Weitere Benutzer und
+  Gruppen ebenfalls dort verwalten.
+- **IPsec:** nur Site-to-Site/LAN-to-LAN (kein Roadwarrior, keine vorgefertigten
+  Verbindungen). In der GUI unter **IPsec** eine Verbindung anlegen und pro
+  Verbindung **VTI (route-based)** oder **Policy-based** wählen; PSK aus der
+  Installationsausgabe/`IPSEC_PSK` (pro Verbindung überschreibbar) oder
+  Zertifikate aus der PKI.
 - **WireGuard:** Peers in der GUI unter **WireGuard** anlegen; Client-Konfiguration
   und QR-Code werden dort erzeugt.
 

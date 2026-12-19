@@ -6,10 +6,10 @@
 - SSH: mit dem bei der Ubuntu-Installation angelegten Linux-Benutzer und
   SSH-Schlüssel (`PasswordAuthentication no` nach dem Provisioning)
 - Alle Admin-Aktionen brauchen `sudo` (Linux-Passwort des jeweiligen Benutzers)
-- **Keine Standard-Passwörter**: Admin-Passwort, OpenConnect-Passwort und
+- **Keine Standard-Passwörter oder Standard-VPN-Benutzer**: Admin-Passwort und
   IPsec-PSK werden beim ersten Provisioning zufällig erzeugt und einmal am Ende
-  angezeigt, sofern sie nicht per Umgebungsvariable (`ADMIN_PASS`, `OC_PASS`,
-  `IPSEC_PSK`) vorgegeben wurden.
+  angezeigt, sofern sie nicht per Umgebungsvariable (`ADMIN_PASS`, `IPSEC_PSK`)
+  vorgegeben wurden. Für OpenConnect wird kein Benutzer automatisch angelegt.
 - **Farbschema**: Button **Hellmodus/Dunkelmodus** oben rechts (auch auf der
   Login-Seite). Ohne manuelle Auswahl folgt die GUI der Systemeinstellung
   (`prefers-color-scheme`); die Auswahl wird im Browser (`localStorage`)
@@ -216,103 +216,97 @@ sudo systemctl restart wg-quick@wg1
 
 ---
 
-## IPsec (strongSwan)
+## IPsec (strongSwan) - nur Site-to-Site/LAN-to-LAN
 
-Aktiv: `rw-ikev2` und `rw-ikev1` mit PSK, Pool `10.20.0.0/24`.
-PSK ändern: GUI → IPsec, oder `/etc/scutarius/ipsec.json` + Helper.
+Es gibt **keine Roadwarrior-Konfiguration und keine vorgefertigten Verbindungen**
+mehr. Die frühere Vorlage `/etc/swanctl/conf.d/20-connections.conf` wird beim
+Provisioning entfernt und nicht mehr installiert. IPsec wird ausschließlich für
+Site-to-Site-/LAN-to-LAN-Tunnel über die GUI (Tab **Site-to-Site**) verwendet;
+der globale PSK bleibt als Fallback für PSK-Verbindungen ohne eigenen PSK
+erhalten und ist in der GUI änderbar. Zertifikats-Authentifizierung nutzt die
+PKI (`/system?tab=pki`).
 
-**Site-to-Site mit Proposals & Profilen** (GUI → IPsec → Tab
-**Proposals & Profile**, `/ipsec?tab=profiles`):
+### Modus pro LAN-to-LAN-Verbindung
 
-- **Proposals**: benannte IKE- oder ESP-Proposal-Strings in strongSwan-Syntax,
-  Alternativen kommagetrennt (z. B. IKE
-  `aes256gcm16-prfsha384-ecp384,aes256-sha256-prfsha256-modp2048`, ESP
-  `aes256gcm16-ecp384,aes256-sha256-modp2048`), optional mit Beschreibung.
-- **Profile**: bündeln ein IKE- und ein ESP-Proposal mit IKE-Version (1/2),
-  DPD-Verzögerung/-Aktion, Start-Aktion und MOBIKE. Sie werden im Tab
-  **Site-to-Site** pro Verbindung ausgewählt; das Profil überschreibt die
-  manuellen Proposal-/DPD-Felder. Ohne Profil gelten die manuellen Felder.
-- Verwendete Proposals (in Profilen) und Profile (in S2S-Verbindungen) können
-  nicht gelöscht werden. Änderungen an Profilen oder referenzierten Proposals
-  werden auf bestehende Verbindungen übertragen und per `swanctl --load-all`
-  angewendet; der State liegt unter `/etc/scutarius/ipsec-profiles.json`
-  (0600 scutarius). Audit: `ipsec.proposal.*`, `ipsec.profile.*`.
+Jede Verbindung hat das Feld **Modus**:
+
+- **VTI (route-based)**: Standard. Pro aktiver Verbindung werden ein eigenes
+  VTI-Interface (`vti-...`, max. 15 Zeichen, Standard `vti-<Name>`), eine
+  eindeutige Mark/Key im Bereich `50000–59999` und Routen für die Remote-Netze
+  (`remote_ts`, IPv4) angelegt. strongSwan erhält in der Child-Konfiguration
+  `mark_in`/`mark_out`; `ipsec-s2s-apply` legt das Interface mit
+  `ip link add <vti_if> type vti local <lokale-WAN-IPv4> remote <Remote-IPv4> key <mark>`
+  an, aktiviert es, setzt `net.ipv4.conf.<vti_if>.disable_policy=1` und trägt
+  `ip route replace <remote_net> dev <vti_if>` ein. Die lokale IPv4 wird aus
+  `ip -4 route get <Remote-IPv4>` (bzw. WAN-Interface) ermittelt; der Remote-Host
+  muss per IPv4 oder DNS mit IPv4-Auflösung erreichbar sein. Deaktivieren oder
+  Löschen entfernt Interface und Routen.
+- **Policy-based**: Kein VTI-Interface und keine `mark_in`/`mark_out`-Zeilen;
+  strongSwan nutzt die Traffic-Selector-Policies (`local_ts`/`remote_ts`). Die
+  Firewall gibt eingehenden Traffic von `remote_ts` auf dem WAN-Interface frei
+  (`iifname "wan0" ip saddr <remote_net> accept`) und nimmt die Remote-Netze von
+  der Masquerade aus (auch im Multi-WAN-Masquerade-Skript, sofern aktiv).
+  Ausgehender LAN-Traffic zu den Remote-Netzen wird über die normale Route
+  (WAN/Default) geroutet und von den XFRM-Policies erfasst.
+
+VTI-Traffic wird in der Firewall zwischen LAN und `vti-*` freigegeben
+(`iifname "vti-*" oifname "<lan>" accept` und umgekehrt); die alten
+`ipsec_pool`-Roadwarrior-Regeln für `iifname "wan0" ip saddr 10.20.0.0/24` werden
+nicht mehr erzeugt (der Legacy-Wert bleibt nur als NAT-Ausnahme erhalten).
+
+### State, Konfiguration und Apply
+
+- State `/etc/scutarius/ipsec.json` (Version 2): globaler `psk` und
+  `connections` mit u. a. `mode` (`vti`/`policy`), `vti_if`, `mark`, Remote-Host,
+  Local-/Remote-ID, IKE-Version, Auth (`psk`/`pubkey`), PSK/Zertifikats-IDs,
+  Proposals, `local_ts`/`remote_ts`, DPD, MOBIKE. Fehlende `vti_if`/`mark` bei
+  VTI-Verbindungen werden deterministisch und eindeutig ergänzt.
+- **Proposals & Profile** (Tab **Proposals & Profile**, `/ipsec?tab=profiles`):
+  benannte IKE-/ESP-Proposal-Strings und Profile (IKE-Version, Proposal-Referenzen,
+  DPD, Start-Aktion, MOBIKE). Sie werden pro Verbindung ausgewählt und auf
+  bestehende Verbindungen übertragen; verwendete Proposals/Profile sind gegen
+  Löschen geschützt. Presets (IKEv2 Modern/Standard, IKEv1 Legacy) sind wie
+  bisher vorbelegt. Audit `ipsec.proposal.*`, `ipsec.profile.*`.
+- **Apply**: `/usr/local/sbin/scutarius-root ipsec-s2s-apply` schreibt
+  `/etc/swanctl/conf.d/30-scutarius-s2s.conf` und
+  `50-scutarius-s2s-secrets.conf`, kopiert benötigte Zertifikate/Schlüssel nach
+  `/etc/swanctl/x509|private`, gleicht VTI-Interfaces/Routen ab, lädt mit
+  `swanctl --load-all`, wendet die Firewall an und aktualisiert bei aktivem
+  Multi-WAN dessen NAT-Ausnahmen. Fehler rollen Dateien, Zertifikatskopien und
+  VTI-Änderungen zurück; die GUI stellt den vorherigen State wieder her und
+  wendet ihn erneut an. `/etc/strongswan.d/scutarius.conf` setzt
+  `charon.install_routes = no` und deaktiviert das connmark-Plugin (VTI).
+- GUI-Routen: `/ipsec/s2s/{add,update,delete,toggle}` (Audit `ipsec.s2s.*`);
+  `/ipsec/psk` und `/ipsec/reload` bleiben für globalen PSK/Reload erhalten.
 
 ```bash
-sudo jq . /etc/scutarius/ipsec-profiles.json
-sudo jq '.connections[] | {name, profile_id, version, proposals, esp_proposals, dpd_delay, dpd_action, start_action, mobike}' /etc/scutarius/ipsec.json
+sudo jq '.connections[] | {name, mode, vti_if, mark, remote_host, local_ts, remote_ts, enabled}' /etc/scutarius/ipsec.json
+sudo cat /etc/strongswan.d/scutarius.conf
 sudo cat /etc/swanctl/conf.d/30-scutarius-s2s.conf
 sudo swanctl --list-conns
-```
-
-**Voreingestellte Presets**: Beim ersten Anlegen (oder Upgrade eines leeren
-States) sind übliche Profile vorbelegt: **IKEv2 Modern (AES-GCM)**,
-**IKEv2 Standard (AES-CBC)** und **IKEv1 Kompatibel (Legacy)** mit passenden
-IKE-/ESP-Proposal-Paaren. Eigene Proposals/Profile bleiben unangetastet;
-gelöschte Presets werden nicht automatisch neu erzeugt.
-
-```bash
-sudo swanctl --list-conns
 sudo swanctl --list-sas
-sudo swanctl --load-all
+sudo ip -d link show type vti
+sudo ip route show | grep vti
+sudo /usr/local/sbin/scutarius-root ipsec-status
+sudo /usr/local/sbin/scutarius-root ipsec-s2s-apply | jq .
+sudo nft list ruleset | grep -E 'vti-|192\.168\.|500|4500'
 sudo journalctl -u strongswan -f
 ```
 
-### Windows-Client (IKEv2, PSK)
-
-1. Einstellungen → Netzwerk → VPN → VPN hinzufügen
-2. Anbieter: Windows (integriert), Verbindungstyp: IKEv2
-3. Adresse: WAN-IP/DNS von fw01
-4. Authentifizierung: „Pre-shared key“ → den bei der Installation erzeugten
-   oder selbst gesetzten PSK (in der GUI unter **IPsec** änderbar)
-5. Erweitert → „IPsec-Tunnel“ nicht nötig; UDP 500/4500 müssen erreichbar sein
-
-### Android/iOS
-
-- **Android**: strongSwan-App → „VPN Profile“ → IKEv2, PSK, Server = WAN-IP
-- **iOS/macOS**: IKEv2-Profil mit Shared Secret (Configuration Profile)
-
-### IKEv1 (Legacy)
-
-`rw-ikev1` nutzt Main Mode mit PSK. Für alte Clients ggf. in
-`/etc/swanctl/conf.d/20-connections.conf` `aggressive = yes` ergänzen und
-`sudo swanctl --load-all` ausführen. Schwächer als IKEv2 – nur wenn nötig.
-
-### Site-to-Site
-
-1. `/etc/swanctl/conf.d/20-connections.conf` öffnen
-2. `site-a-site`: `remote_addrs` auf die öffentliche IP der Gegenstelle,
-   `local_ts`/`remote_ts` auf die jeweiligen LAN-Netze setzen
-3. `enabled = no` entfernen (oder auf `yes`)
-4. `sudo swanctl --load-all`
-5. Auf der Gegenseite dieselben Parameter (PSK, IDs, Netze) konfigurieren
-6. Firewall erlaubt UDP 500/4500 + ESP/AH bereits; Rückroute im LAN prüfen
-7. **Wichtig:** In `webgui/app/rules.py` eine Forward-Regel für das Remote-LAN
-   ergänzen (`iifname "wan0" ip saddr 192.168.77.0/24 accept`) und das Remote-Netz
-   von der Masquerade ausnehmen, sonst wird der Standort-Traffic genattet.
-   Danach `sudo /usr/local/sbin/scutarius-root firewall-apply`.
-
-### Zertifikate statt PSK (optional)
+Beispiel VTI-Interface und Route manuell prüfen (Name/Mark aus dem State):
 
 ```bash
-sudo apt-get install -y strongswan-pki
-# CA
-sudo ipsec pki --gen --type rsa --size 3072 > /root/ca.key
-sudo ipsec pki --self --ca --lifetime 3650 --in /root/ca.key \
-     --dn "CN=fw01 CA" --outform pem > /etc/swanctl/x509ca/fw01-ca.pem
-# Serverzertifikat
-sudo ipsec pki --gen --type rsa --size 3072 > /root/server.key
-sudo ipsec pki --pub --in /root/server.key | \
-  sudo ipsec pki --issue --lifetime 1825 --cacert /etc/swanctl/x509ca/fw01-ca.pem \
-    --cakey /root/ca.key --dn "CN=fw01" --san fw01 --san 192.168.56.10 \
-    --outform pem > /etc/swanctl/x509/fw01.pem
-sudo cp /root/server.key /etc/swanctl/private/fw01.key
-chmod 600 /etc/swanctl/private/fw01.key
+sudo ip -d link show dev vti-site-a
+cat /proc/sys/net/ipv4/conf/vti-site-a/disable_policy
+ip route get 192.168.77.10
 ```
 
-Dann in `20-connections.conf` bei der gewünschten Verbindung
-`auth = psk` durch `auth = pubkey` ersetzen, `certs = fw01.pem` ergänzen,
-`sudo swanctl --load-all`. Clients erhalten das CA-Zertifikat.
+Grenzen: VTI wird für IPv4-Unterlay/Remote-Netze umgesetzt; Remote-Host muss
+per IPv4 (oder DNS mit A-Record) auflösbar sein. `remote_ts`-Netze werden im
+VTI-Modus automatisch als Routen in der Haupttabelle eingetragen und sollten
+deshalb dedizierte Site-to-Site-Netze sein. Policy-basierte Verbindungen
+benötigen passende Routen/Traffic-Selector auf beiden Seiten; ausgehender
+LAN-Traffic wird nicht per VTI, sondern über die normale Route erfasst.
 
 ---
 
@@ -324,8 +318,10 @@ AnyConnect-kompatibler SSL-VPN-Server, aktiv im WAN auf **TCP + UDP `443`**
 ### Standardzugang
 
 - URL: `https://<WAN-IP-oder-DDNS>:443`
-- Benutzer: `vpnuser` (bzw. `OC_USER`), Passwort ohne Standardwert (bei der
-  Installation erzeugt/vorgegeben oder in der GUI gesetzt)
+- **Kein Standard-Benutzer**: Beim Provisioning wird kein OpenConnect-Benutzer
+  angelegt und kein Standardpasswort erzeugt. Lokale Benutzer werden in der GUI
+  unter **OpenConnect → Server** angelegt (erste Gruppe `default`); bestehende
+  Benutzer älterer Installationen bleiben erhalten.
 - Serverzertifikat: self-signed unter `/etc/ocserv/ssl/server.crt`
   (SAN `fw01` + LAN-IP); der Client zeigt eine Zertifikatswarnung → akzeptieren.
 - Client: OpenConnect (Windows/macOS/Linux/Android) oder AnyConnect-kompatibel.
@@ -368,8 +364,8 @@ Im Tab **Gruppen**:
   dürfen sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard (`10.10.0.0/24`), IPsec
   (`10.20.0.0/24`) oder anderen Gruppen überschneiden.
 - **`default`** ist die feste Standardgruppe (nicht löschbar); bestehende
-  lokale Benutzer (z. B. `vpnuser`) werden bei der ersten Übernahme auf
-  `vpn-default` migriert.
+  bestehende lokale Benutzer (z. B. aus älteren Installationen) werden bei der
+  ersten Übernahme auf `vpn-default` migriert.
 - **Full Tunnel**: `route = default` für die Gruppe; optional `no-route`-Ausnahmen.
 - **Split Tunnel**: eigene Routen (kommagetrennt) oder leer = automatisch alle
   IPv4-Netze der Nicht-WAN-Interfaces (LAN, DMZ, VLANs, VXLAN; z. B.
@@ -563,7 +559,7 @@ sudo journalctl -t scutarius-vpn-auth -f          # Login-/Gruppen-Log
 sudo nft list ruleset | grep -E 'openconnect|vpn-group|vpns|443'
 sudo scutarius-vpn-auth --test                    # LDAP/AD-Verbindungstest
 sudo scutarius-vpn-auth --test-radius             # RADIUS-Verbindungstest
-getent passwd vpnuser; getent group vpn-default
+getent passwd <benutzer>; getent group vpn-default
 sudo ls -l /etc/ocserv/config-per-group/
 sudo cat /etc/ocserv/config-per-group/vpn-default
 ```
@@ -1393,7 +1389,7 @@ wirksam. Zeitgesteuerte Backups sind optional (Systemd-Timer, Default aus).
 - **Technik**: `/usr/local/sbin/scutarius-multiwan-apply` verwaltet Routing-
   Tabellen 100+ (`ip route`/`ip rule` für Quell-IP und fwmark) und die
   nft-Tabelle `inet fw_multiwan` (Connmark-Auswahl + Masquerade je aktivem
-  Ausgang, IPsec-Pool ausgenommen). Die Firewall (Zone WAN) erlaubt
+  Ausgang; policy-basierte S2S-Remote-Netze und Legacy-IPsec-Pool ausgenommen). Die Firewall (Zone WAN) erlaubt
   Ausgang und NAT über **alle** WAN-Interfaces. Der Timer
   `scutarius-multiwan.timer` (10 s) prüft fällige Provider; Statuswechsel
   werden automatisch angewendet. Laufzeit:
@@ -1445,13 +1441,15 @@ wirksam. Zeitgesteuerte Backups sind optional (Systemd-Timer, Default aus).
     startet in ~2 s neu (ggf. kurz neu verbinden).
   - **ocserv**: kopiert nach `/etc/ocserv/ssl/server.{crt,key}`, ocserv
     wird neu gestartet.
-- **Site-to-Site**: Verbindung mit Name, Remote-Host/-ID, lokaler ID,
-  IKEv1/v2, PSK (pro Verbindung oder global) oder Pubkey mit PKI-Zertifikaten,
-  Proposals, Traffic-Selector-Netzen, DPD und MOBIKE anlegen; anwenden
-  generiert `/etc/swanctl/conf.d/30-scutarius-s2s.conf` und
-  `50-scutarius-s2s-secrets.conf`, kopiert Zertifikate/Schlüssel nach
-  `/etc/swanctl/x509|private` und lädt mit `swanctl --load-all`.
-  Deaktivieren/Löschen entfernt die Einträge (und verwaiste Kopien).
+- **Site-to-Site (LAN-to-LAN)**: Verbindung mit Name, Modus (VTI/Policy),
+  optional VTI-Interface/Mark, Remote-Host/-ID, lokaler ID, IKEv1/v2, PSK (pro
+  Verbindung oder global) oder Pubkey mit PKI-Zertifikaten, Proposals,
+  Traffic-Selector-Netzen, DPD und MOBIKE anlegen. Anwenden generiert
+  `/etc/swanctl/conf.d/30-scutarius-s2s.conf` + Secrets, gleicht VTI-Interfaces/
+  Routen ab (nur Modus VTI), kopiert Zertifikate/Schlüssel nach
+  `/etc/swanctl/x509|private`, lädt mit `swanctl --load-all` und wendet die
+  Firewall (VTI-/Policy-Regeln, NAT-Ausnahmen) an. Deaktivieren/Löschen entfernt
+  Einträge, VTI-Interfaces/Routen und verwaiste Kopien.
 - **Prüfen**:
   ```bash
   sudo jq . /etc/scutarius/pki.json
@@ -1943,6 +1941,39 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Backup-Inhalt**: `backup-schedule.json` ist in der State-Allowlist enthalten;
   Restore warnt, dass der Timer erneut angewendet werden muss.
 - **Tests**: `tests/phase29_unit.py` und `tests/phase29_live.py`.
+
+## Phase 30 - IPsec nur Site-to-Site, VTI oder Policy pro Verbindung
+
+- **Kein Roadwarrior/keine Vorlagen mehr**: `20-connections.conf` wurde entfernt
+  (Provisioning löscht Altbestände); `rw-ikev1`/`rw-ikev2`/`rw-pool` werden nicht
+  mehr erzeugt. `provision/strongswan/scutarius.conf` wird als
+  `/etc/strongswan.d/scutarius.conf` installiert (`install_routes = no`,
+  connmark-Plugin deaktiviert).
+- **Modus pro LAN-to-LAN-Verbindung**: `s2s.normalize_connection()` speichert
+  `mode` (`vti` Standard oder `policy`), `vti_if` (auto `vti-<Name>`, max. 15
+  Zeichen) und `mark` (auto eindeutig 50000–59999; nur VTI). `render_connections()`
+  schreibt `mark_in`/`mark_out` nur für VTI-Verbindungen.
+- **VTI-Apply**: `ipsec_s2s_apply()` ruft `_ipsec_reconcile_vti()` auf (Remote-IPv4
+  auflösen, lokale IPv4 per Route/WAN, `ip link add ... type vti ... key`,
+  `disable_policy=1`, `ip route replace <remote_ts> dev <vti_if>`), lädt
+  strongSwan, wendet die Firewall an und aktualisiert Multi-WAN-Ausnahmen.
+  Deaktivierte/gelöschte Verbindungen entfernen ihre VTI-Interfaces/Routen.
+- **Policy-Modus**: keine VTI-Objekte/mark-Zeilen; `rules.py` nimmt
+  `ipsec_policy_nets` für WAN-Forward-Freigaben und NAT-Ausnahmen (inkl.
+  Multi-WAN-Skript) auf; UI-Formular und Liste zeigen Modus/VTI/Mark.
+- **Tests**: `tests/phase30_unit.py` und `tests/phase30_live.py`.
+
+## Phase 31 - OpenConnect ohne Standard-Benutzer
+
+- **Provisioning**: `install.sh` legt keinen OpenConnect-Benutzer und kein
+  Standardpasswort mehr an (`OC_USER`/`OC_PASS` entfernt); `/etc/ocserv/ocpasswd`
+  wird nur bei fehlender Datei leer mit `0640 root:ocserv` erstellt, bestehende
+  Benutzer bleiben erhalten. `verify.sh` prüft leere ocpasswd bzw. vorhandene
+  Benutzer ohne festen `vpnuser`.
+- **GUI/Helfer**: Die OpenConnect-Seite bewirbt keinen Standardbenutzer;
+  `_ensure_ocserv_passwd()` erzeugt weiterhin nur eine leere Datei. Lokale
+  Benutzer werden ausschließlich explizit über die GUI/Helfer angelegt.
+- **Tests**: `tests/phase31_unit.py` und `tests/phase31_live.py`.
 
 ## Updates
 

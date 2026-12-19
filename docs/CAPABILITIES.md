@@ -683,7 +683,7 @@ vor den Änderungen angelegt.
   im eigenen Table via Gateway oder `default dev`, Subnetz-Route,
   `ip rule from <src>` + `fwmark`, nft `inet fw_multiwan` mit Connmark-
   Auswahl – Failover fixer Mark, Balance `meta random <= Schwelle` gewichtet
-  – und Masquerade je Ausgang ohne IPsec-Pool) und `summary()`.
+  – und Masquerade je Ausgang ohne policy-basierte S2S-Netze/Legacy-IPsec-Pool) und `summary()`.
 - **Root-Helfer**: `multiwan-apply` prüft alle Provider sofort (Ping mit
   `-I <iface>`, TCP mit an Interface-IP gebundenem Socket, Linkstatus
   `none`), rendert `/usr/local/sbin/scutarius-multiwan-apply` plus
@@ -762,7 +762,8 @@ vor den Änderungen angelegt.
 - **GUI**: System-Tab **PKI (CA)** (CA-Formular/Status + Download, Ausstellen/
   CSR-Erzeugen/CSR-Signieren, Tabelle mit Download/Signieren/Zuweisen/
   Widerrufen; Audit `system.pki.*`) und IPsec-Seite mit S2S-CRUD/Toggle
-  (Audit `ipsec.s2s.*`); globaler PSK bleibt für Roadwarrior erhalten.
+  (Audit `ipsec.s2s.*`); globaler PSK bleibt als Fallback für PSK-S2S erhalten
+  (seit Phase 30 ausschließlich Site-to-Site, kein Roadwarrior).
 - **Tests**: `tests/phase13_unit.py` (54 Checks) und `tests/phase13_live.py`
   (63 Checks: CA erstellen, direkt ausstellen + `openssl verify`, CSR
   erzeugen/signieren, externe CSR, GUI-/ocserv-Zuweisung per Fingerabdruck,
@@ -1097,3 +1098,27 @@ vor den Änderungen angelegt.
 - **Retention**: geplante Läufe behalten die neuesten `retention_keep` Backups
   (1–1000); manuelles Aufräumen ist mit diesem Wert vorbelegt.
 - **Tests**: `tests/phase29_unit.py` und `tests/phase29_live.py`.
+
+## Phase 30 - IPsec nur Site-to-Site, VTI oder Policy pro LAN-to-LAN (umgesetzt)
+
+- **Kein Roadwarrior/keine vorgefertigten Verbindungen**: `20-connections.conf`
+  entfernt; `rw-ikev1`/`rw-ikev2`/`rw-pool` werden nicht erzeugt;
+  `/etc/strongswan.d/scutarius.conf` setzt `install_routes = no` und deaktiviert
+  connmark für VTI.
+- **Modus pro Verbindung**: `mode = vti` (Standard, eigenes `vti-...`-Interface,
+  Mark 50000-59999, `mark_in`/`mark_out`, automatische Routen für `remote_ts`,
+  `disable_policy=1`) oder `mode = policy` (Traffic-Selector-Policies ohne VTI;
+  Firewall/NAT-Ausnahmen für Remote-Netze inkl. Multi-WAN).
+- **GUI/Apply**: Modusauswahl und VTI-Felder im S2S-Formular, Modus-Badges in
+  der Liste, VTI-Status; `ipsec-s2s-apply` gleicht VTI/Routen/Firewall/Multi-WAN
+  ab und rollt bei Fehlern zurück.
+- **Tests**: `tests/phase30_unit.py` und `tests/phase30_live.py`.
+
+## Phase 31 - OpenConnect ohne Standard-Benutzer (umgesetzt)
+
+- **Provisioning**: kein automatisch angelegter OpenConnect-Benutzer und kein
+  `OC_USER`/`OC_PASS` mehr; leere `ocpasswd` wird nur bei Bedarf erzeugt,
+  bestehende Benutzer bleiben erhalten.
+- **GUI/Helfer**: kein Standardbenutzer-Hinweis/Placeholder; lokale Benutzer
+  werden ausschließlich explizit in der GUI/über Helfer angelegt.
+- **Tests**: `tests/phase31_unit.py` und `tests/phase31_live.py`.

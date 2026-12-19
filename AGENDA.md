@@ -1,18 +1,22 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 29 (Scutarius 0.0.1_dev)
+Stand: nach Phase 31 (Scutarius 0.0.1_dev)
 
 ## Offen
 
-- [ ] **IPsec nur Site-to-Site**: keine vorgefertigten Verbindungen und keine
-  Roadwarrior-Konfiguration mehr; ausschließlich Site-to-Site-Tunnel.
-- [ ] **IPsec VTI (route-based)**: Site-to-Site-VPNs mit VTI-Interfaces
-  (route-based) statt policy-based umsetzen.
-- [ ] **OpenConnect ohne Default-Benutzer**: keinen vorgefertigten oder
-  automatisch angelegten Standard-VPN-Benutzer mehr anlegen.
+- [ ] Aktuell keine offenen Punkte aus der bisherigen Agenda.
 
 ## Erledigt
 
-Die umgesetzten Phasen 0–29 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+- **Phase 28 - WireGuard-Feinschliff**: Schlüsselrotation pro Interface/Peer,
+  JSON-Import/Export, Read-only ohne Schlüssel/Konfigurationen.
+- **Phase 29 - Backup & Restore**: optional zeitgesteuerte Backups per
+  Systemd-Timer und Retention-Policy.
+- **Phase 30 - IPsec**: nur Site-to-Site/LAN-to-LAN, kein Roadwarrior und keine
+  vorgefertigten Verbindungen; pro Verbindung VTI (route-based) oder
+  Policy-based wählbar.
+- **Phase 31 - OpenConnect**: kein Standard-/Default-Benutzer mehr.
+
+Die umgesetzten Phasen 0–31 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

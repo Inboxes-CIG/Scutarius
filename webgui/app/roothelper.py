@@ -496,6 +496,24 @@ def _load_suricata_state() -> dict:
         raise HelperError(f"Suricata-Zustand ungueltig: {exc}") from exc
 
 
+def _ipsec_policy_nets_from_state(state: dict) -> list[str]:
+    nets: list[str] = []
+    for conn in state.get("connections") or []:
+        if not conn.get("enabled") or str(conn.get("mode") or "vti") != "policy":
+            continue
+        for net in conn.get("remote_ts") or []:
+            try:
+                network = ipaddress.ip_network(str(net), strict=False)
+            except ValueError:
+                continue
+            if network.version != 4 or network.prefixlen == 0:
+                continue
+            text = str(network)
+            if text not in nets:
+                nets.append(text)
+    return nets
+
+
 def _load_ocserv_state() -> dict:
     raw = read_json(OPENCONNECT_FILE, None)
     if raw is None:
@@ -544,6 +562,7 @@ def apply_firewall(
         groups_state = _load_groups_state(ocserv_state)
         ntp_state = _load_ntp_state()
         address_lists = _load_address_lists()
+        ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
         if monitoring_state is None:
             monitoring_state = _load_monitoring_state()
         mode = suricata_mode
@@ -565,6 +584,7 @@ def apply_firewall(
             address_lists=address_lists,
             suricata_ips=(mode == "ips"),
             monitoring=monitoring_state,
+            ipsec_policy_nets=ipsec_policy_nets,
         )
     except (rules.RuleError, HelperError) as exc:
         return {"ok": False, "error": str(exc)}
@@ -846,6 +866,7 @@ def ipsec_status() -> str:
     for title, args in (
         ("Verbindungen", ["swanctl", "--list-conns"]),
         ("SAs", ["swanctl", "--list-sas"]),
+        ("VTI-Interfaces", ["ip", "-o", "link", "show", "type", "vti"]),
     ):
         proc = run(args, timeout=20)
         parts.append(f"### {title}\n{proc.stdout.strip() or '(keine)'}")
@@ -2758,6 +2779,10 @@ def _render_firewall_for(
     mode = suricata_mode
     if mode is None:
         mode = _load_suricata_state().get("mode", "ips")
+    try:
+        ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
+    except HelperError:
+        ipsec_policy_nets = []
     return rules.render_firewall(
         cfg,
         [],
@@ -2772,6 +2797,7 @@ def _render_firewall_for(
         address_lists=address_lists,
         suricata_ips=(mode == "ips"),
         monitoring=monitoring_state,
+        ipsec_policy_nets=ipsec_policy_nets,
     )
 
 
@@ -6103,7 +6129,7 @@ def _bak_target(archive_path: str) -> dict | None:
             "mode": mode,
             "owner": owner,
             "group": group,
-            "restore": not path.startswith("netplan/"),
+            "restore": cfgmod.is_restore_path(path),
         }
     return None
 
@@ -6459,7 +6485,13 @@ def _mw_render_and_run(state: dict, healthy_ids: set[str] | None) -> dict:
     except HelperError:
         cfg = {}
     ipsec_pool = str(cfg.get("ipsec_pool") or "10.20.0.0/24")
-    text = mwmod.render_apply_script(state, healthy_ids, sources, ipsec_pool)
+    try:
+        extra_exempt_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
+    except HelperError:
+        extra_exempt_nets = []
+    text = mwmod.render_apply_script(
+        state, healthy_ids, sources, ipsec_pool, extra_exempt_nets=extra_exempt_nets
+    )
     snap = _snapshot_paths([MULTIWAN_SCRIPT, MULTIWAN_UNIT, MULTIWAN_TIMER])
     try:
         write_file(MULTIWAN_SCRIPT, text, 0o755)
@@ -7022,6 +7054,139 @@ def _load_ipsec_state(cert_ids: set[str] | None = None) -> dict:
         raise HelperError(f"ipsec.json ungueltig: {exc}") from exc
 
 
+def _resolve_ipsec_remote(host: str) -> str:
+    text = str(host or "").strip()
+    try:
+        return str(ipaddress.IPv4Address(text))
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(text, None, socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError as exc:
+        raise HelperError(f"Remote-Host {text!r} nicht als IPv4 aufloesbar: {exc}") from exc
+    for info in infos:
+        try:
+            return str(ipaddress.IPv4Address(info[4][0]))
+        except (IndexError, ValueError):
+            continue
+    raise HelperError(f"Remote-Host {text!r} nicht als IPv4 aufloesbar")
+
+
+def _ipsec_underlay_local(remote_ip: str, cfg: dict) -> str:
+    proc = run(["ip", "-4", "route", "get", remote_ip], timeout=10)
+    if proc.returncode == 0:
+        match = re.search(r"\bsrc\s+(\S+)", proc.stdout)
+        if match:
+            try:
+                return str(ipaddress.IPv4Address(match.group(1)))
+            except ValueError:
+                pass
+    wan = str(cfg.get("wan_if") or "wan0")
+    proc = run(["ip", "-4", "-o", "addr", "show", "dev", wan], timeout=10)
+    if proc.returncode == 0:
+        match = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", proc.stdout)
+        if match:
+            try:
+                return str(ipaddress.IPv4Address(match.group(1)))
+            except ValueError:
+                pass
+    raise HelperError(
+        f"Keine lokale IPv4-Adresse fuer VTI (WAN {wan}, Remote {remote_ip})"
+    )
+
+
+def _managed_vti_interfaces() -> list[str]:
+    proc = run(["ip", "-o", "link", "show"], timeout=15)
+    names: list[str] = []
+    for line in proc.stdout.splitlines():
+        parts = line.split(": ", 2)
+        if len(parts) < 2:
+            continue
+        name = parts[1].split("@", 1)[0].strip()
+        if name.startswith("vti-") and name not in names:
+            names.append(name)
+    return names
+
+
+def _ipsec_remove_vti_interfaces(strict: bool = True) -> None:
+    for name in _managed_vti_interfaces():
+        proc = run(["ip", "link", "del", "dev", name], timeout=15)
+        if proc.returncode != 0 and strict:
+            raise HelperError(
+                f"VTI-Interface {name} konnte nicht entfernt werden: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+
+
+def _ipsec_reconcile_vti(state: dict, cfg: dict) -> list[dict]:
+    _ipsec_remove_vti_interfaces(strict=True)
+    active: list[dict] = []
+    for conn in state.get("connections") or []:
+        if not conn.get("enabled") or str(conn.get("mode") or "vti") != "vti":
+            continue
+        vti_if = str(conn.get("vti_if") or "")
+        mark = int(conn.get("mark") or 0)
+        if not vti_if or mark <= 0:
+            raise HelperError(f"Verbindung {conn.get('name')}: VTI-Interface oder Mark fehlt")
+        remote_ip = _resolve_ipsec_remote(str(conn.get("remote_host") or ""))
+        local_ip = _ipsec_underlay_local(remote_ip, cfg)
+        proc = run(
+            [
+                "ip", "link", "add", vti_if, "type", "vti",
+                "local", local_ip, "remote", remote_ip, "key", str(mark),
+            ],
+            timeout=15,
+        )
+        if proc.returncode != 0:
+            raise HelperError(
+                f"VTI-Interface {vti_if} konnte nicht angelegt werden: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+        proc = run(["ip", "link", "set", "dev", vti_if, "up"], timeout=15)
+        if proc.returncode != 0:
+            raise HelperError(
+                f"VTI-Interface {vti_if} konnte nicht aktiviert werden: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+        proc = run(
+            ["sysctl", "-q", "-w", f"net.ipv4.conf.{vti_if}.disable_policy=1"],
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            raise HelperError(
+                f"disable_policy fuer {vti_if} konnte nicht gesetzt werden: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+        routes: list[str] = []
+        for net in conn.get("remote_ts") or []:
+            try:
+                network = ipaddress.ip_network(str(net), strict=False)
+            except ValueError:
+                continue
+            if network.version != 4 or network.prefixlen == 0:
+                continue
+            proc = run(
+                ["ip", "route", "replace", str(network), "dev", vti_if],
+                timeout=15,
+            )
+            if proc.returncode != 0:
+                raise HelperError(
+                    f"Route {network} ueber {vti_if} fehlgeschlagen: "
+                    + (proc.stderr.strip() or proc.stdout.strip())[:300]
+                )
+            routes.append(str(network))
+        active.append(
+            {
+                "vti_if": vti_if,
+                "mark": mark,
+                "local": local_ip,
+                "remote": remote_ip,
+                "routes": routes,
+            }
+        )
+    return active
+
+
 def ipsec_s2s_apply() -> dict:
     try:
         pki_state = _load_pki_state()
@@ -7068,8 +7233,10 @@ def ipsec_s2s_apply() -> dict:
                     path.unlink(missing_ok=True)
                 except OSError:
                     pass
+        _ipsec_remove_vti_interfaces(strict=False)
         run(["swanctl", "--load-all"], timeout=60)
 
+    cfg = config()
     try:
         write_file(S2S_CONF_FILE, s2smod.render_connections(state), 0o644)
         write_file(S2S_SECRETS_FILE, s2smod.render_secrets(state), 0o600)
@@ -7087,13 +7254,43 @@ def ipsec_s2s_apply() -> dict:
         for path in existing_keys:
             if path.name.removeprefix("scutarius-").removesuffix(".key") not in desired_keys:
                 path.unlink(missing_ok=True)
+        vti_active = _ipsec_reconcile_vti(state, cfg)
         proc = run(["swanctl", "--load-all"], timeout=60)
         if proc.returncode != 0:
             raise HelperError("swanctl --load-all fehlgeschlagen: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-1000:])
+        fw_result = apply_firewall()
+        if not fw_result.get("ok"):
+            raise HelperError(
+                "Firewall nach IPsec-Apply: " + str(fw_result.get("error") or "fehlgeschlagen")
+            )
+        multiwan_refreshed = False
+        if MULTIWAN_UNIT.exists():
+            try:
+                mw_state = _load_multiwan_state()
+                if mw_state.get("providers"):
+                    runtime = _mw_runtime_data()
+                    healthy = {
+                        str(pid)
+                        for pid, entry in (runtime.get("providers") or {}).items()
+                        if isinstance(entry, dict) and str(entry.get("status") or "") == "up"
+                    }
+                    _mw_render_and_run(mw_state, healthy or None)
+                    multiwan_refreshed = True
+            except HelperError:
+                multiwan_refreshed = False
         return {
             "ok": True,
             "connections": len(state.get("connections") or []),
             "enabled": sum(1 for c in state.get("connections") or [] if c.get("enabled")),
+            "vti": [item["vti_if"] for item in vti_active],
+            "vti_routes": sum(len(item["routes"]) for item in vti_active),
+            "policy_connections": sum(
+                1
+                for c in state.get("connections") or []
+                if c.get("enabled") and str(c.get("mode") or "vti") == "policy"
+            ),
+            "vti_details": vti_active,
+            "multiwan_refreshed": multiwan_refreshed,
         }
     except Exception as exc:  # noqa: BLE001
         rollback()

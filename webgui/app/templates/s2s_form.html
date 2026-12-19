@@ -11,6 +11,12 @@
 <label>Remote-ID (leer = Remote-Host)
   <input name="remote_id" value="{{ c.remote_id if c and c.remote_id != c.remote_host else '' }}" maxlength="128">
 </label>
+<label>VTI-Interface (optional; <code>vti-...</code>, max. 15 Zeichen; leer = automatisch)
+  <input name="vti_if" value="{{ c.vti_if if c else '' }}" maxlength="15" pattern="vti-[a-z0-9][a-z0-9_-]{0,10}" placeholder="automatisch">
+</label>
+<label>VTI-Mark/Key (optional, 50000-59999; leer = automatisch)
+  <input name="mark" type="number" min="50000" max="59999" value="{{ c.mark if c and c.mark else '' }}" placeholder="automatisch">
+</label>
 <label>Profil (überschreibt IKE-Version, Proposals, DPD, Start, MOBIKE)
   <select name="profile_id" data-s2s-profile>
     <option value="">Kein Profil (manuell)</option>
@@ -25,6 +31,12 @@
         data-mobike="{{ 1 if prof.mobike else 0 }}"
         {% if c and c.profile_id == prof.id %}selected{% endif %}>{{ prof.name }} (IKEv{{ prof.version }} · {{ prof.ike_name }} / {{ prof.esp_name }})</option>
     {% endfor %}
+  </select>
+</label>
+<label>Modus
+  <select name="mode">
+    <option value="vti" {% if not c or c.mode == 'vti' %}selected{% endif %}>VTI (route-based)</option>
+    <option value="policy" {% if c and c.mode == 'policy' %}selected{% endif %}>Policy-based (Traffic-Selector)</option>
   </select>
 </label>
 <label>Authentifizierung
@@ -63,9 +75,10 @@
 <label>Lokale Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0)
   <input name="local_ts" value="{{ (c.local_ts or [])|join(', ') if c else '' }}" placeholder="192.168.56.0/24">
 </label>
-<label>Remote-Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0)
+<label>Remote-Netze (CIDR, kommagetrennt; werden als Routen über das VTI-Interface eingetragen)
   <input name="remote_ts" value="{{ (c.remote_ts or [])|join(', ') if c else '' }}" placeholder="192.168.77.0/24">
 </label>
+<p class="muted small span2">Modus pro Verbindung wählbar: <strong>VTI (route-based)</strong> legt ein eigenes VTI-Interface (Standard <code>vti-&lt;Name&gt;</code>, Mark 50000–59999) an und routet die Remote-Netze darüber; <strong>Policy-based</strong> nutzt die Traffic-Selector-Policies von strongSwan (Remote-Netze werden in der Firewall freigegeben und nicht maskiert). Es werden keine Roadwarrior-Pools oder vorgefertigten Verbindungen angelegt. Remote-Host muss per IPv4 oder DNS mit IPv4-Auflösung erreichbar sein.</p>
 <label>DPD-Verzögerung (z. B. 30s)
   <input name="dpd_delay" value="{{ c.dpd_delay if c else '30s' }}" maxlength="8" data-s2s-field="dpd_delay">
 </label>

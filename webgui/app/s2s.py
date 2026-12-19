@@ -29,6 +29,10 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_.,:+-]{1,200}$")
 DPD_DELAY_RE = re.compile(r"^\d+[smh]?$")
 AUTH_TYPES = ("psk", "pubkey")
 DPD_ACTIONS = ("clear", "restart", "trap")
+IPSEC_MODES = ("vti", "policy")
+VTI_IF_RE = re.compile(r"^vti-[a-z0-9][a-z0-9_-]{0,10}$")
+VTI_MARK_MIN = 50000
+VTI_MARK_MAX = 59999
 
 
 class S2sError(ValueError):
@@ -145,11 +149,36 @@ def normalize_connection(raw: object, cert_ids: set[str] | None = None) -> dict:
     profile_id = str(raw.get("profile_id") or "").strip().lower()
     if profile_id and not PROFILE_ID_RE.fullmatch(profile_id):
         raise S2sError("Ungueltige IPsec-Profil-ID")
+    mode = str(raw.get("mode") or "vti").strip().lower()
+    if mode not in IPSEC_MODES:
+        raise S2sError("Modus muss vti (route-based) oder policy (policy-based) sein")
+    vti_if = str(raw.get("vti_if") or "").strip().lower()
+    if vti_if and not VTI_IF_RE.fullmatch(vti_if):
+        raise S2sError(
+            "Ungueltiges VTI-Interface (vti-..., max. 15 Zeichen: Kleinbuchstaben, Ziffern, _ -)"
+        )
+    mark_raw = raw.get("mark")
+    if mark_raw is None or (
+        not isinstance(mark_raw, bool) and str(mark_raw).strip() in ("", "0")
+    ):
+        mark = 0
+    else:
+        if isinstance(mark_raw, bool):
+            raise S2sError("Ungueltiger VTI-Mark")
+        try:
+            mark = int(str(mark_raw).strip())
+        except ValueError as exc:
+            raise S2sError("Ungueltiger VTI-Mark") from exc
+        if not VTI_MARK_MIN <= mark <= VTI_MARK_MAX:
+            raise S2sError(f"VTI-Mark muss zwischen {VTI_MARK_MIN} und {VTI_MARK_MAX} liegen")
     return {
         "id": ident,
         "name": name,
         "enabled": _bool(raw.get("enabled"), True),
         "profile_id": profile_id,
+        "mode": mode,
+        "vti_if": vti_if,
+        "mark": mark,
         "remote_host": remote_host,
         "local_id": _peer_id(raw.get("local_id"), "fw01", "Lokale ID"),
         "remote_id": _peer_id(raw.get("remote_id"), remote_host, "Remote-ID"),
@@ -175,6 +204,9 @@ def default_connection() -> dict:
         "name": "site-a-site",
         "enabled": False,
         "profile_id": "",
+        "mode": "vti",
+        "vti_if": "",
+        "mark": 0,
         "remote_host": "203.0.113.10",
         "local_id": "fw01",
         "remote_id": "fw02",
@@ -221,6 +253,44 @@ def normalize_state(raw: object, cert_ids: set[str] | None = None) -> dict:
         ids.add(conn["id"])
         names.add(conn["name"])
         connections.append(conn)
+    vti_conns = [c for c in connections if c["mode"] == "vti"]
+    used_vti: set[str] = set()
+    used_marks: set[int] = set()
+    for conn in vti_conns:
+        if conn["vti_if"]:
+            if conn["vti_if"] in used_vti:
+                raise S2sError(f"Doppeltes VTI-Interface {conn['vti_if']}")
+            used_vti.add(conn["vti_if"])
+        if conn["mark"]:
+            if conn["mark"] in used_marks:
+                raise S2sError(f"Doppelter VTI-Mark {conn['mark']}")
+            used_marks.add(conn["mark"])
+    for conn in vti_conns:
+        if not conn["vti_if"]:
+            base = "vti-" + re.sub(r"[^a-z0-9_-]", "-", conn["name"])[:11].strip("-_")
+            if base == "vti-":
+                base = "vti-site"
+            candidate = base[:15].rstrip("-_")
+            if candidate in used_vti:
+                suffix = 2
+                while True:
+                    tail = f"-{suffix}"
+                    candidate = base[: 15 - len(tail)].rstrip("-_") + tail
+                    if candidate not in used_vti:
+                        break
+                    suffix += 1
+            conn["vti_if"] = candidate
+            used_vti.add(candidate)
+        if not conn["mark"]:
+            allocated = 0
+            for value in range(VTI_MARK_MIN, VTI_MARK_MAX + 1):
+                if value not in used_marks:
+                    allocated = value
+                    break
+            if not allocated:
+                raise S2sError("Keine freien VTI-Marks mehr verfuegbar")
+            conn["mark"] = allocated
+            used_marks.add(allocated)
     return {"version": 2, "psk": psk, "connections": connections}
 
 
@@ -268,6 +338,14 @@ def render_connections(state: dict) -> str:
             f"                local_ts = {local_ts}",
             f"                remote_ts = {remote_ts}",
             f"                esp_proposals = {conn.get('esp_proposals', '')}",
+        ]
+        mark = int(conn.get("mark") or 0)
+        if conn.get("mode", "vti") == "vti" and mark > 0:
+            lines += [
+                f"                mark_in = {mark}",
+                f"                mark_out = {mark}",
+            ]
+        lines += [
             f"                dpd_action = {conn.get('dpd_action', 'restart')}",
             f"                start_action = {conn.get('start_action', 'trap')}",
             "            }",

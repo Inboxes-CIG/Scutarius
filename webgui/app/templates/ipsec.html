@@ -16,9 +16,11 @@
   <section class="card">
     <h2>Authentifizierung</h2>
     <p class="muted small">
-      Aktuell ist <strong>PSK</strong> für IKEv1 und IKEv2 aktiv (Roadwarrior + Site-to-Site).
-      Der PSK gilt für alle PSK-Verbindungen. Zertifikats-Authentifizierung ist vorbereitet,
-      siehe <code>docs/OPERATIONS.md</code>.
+      IPsec wird ausschließlich für <strong>Site-to-Site-Tunnel (LAN-to-LAN)</strong> verwendet.
+      Pro Verbindung ist der Modus <strong>VTI (route-based)</strong> oder
+      <strong>Policy-based (Traffic-Selector)</strong> wählbar. Es gibt keine
+      Roadwarrior-Konfiguration und keine vorgefertigten Verbindungen. Der globale PSK gilt
+      als Fallback für PSK-Verbindungen ohne eigenen PSK; alternativ Zertifikate aus der PKI.
     </p>
     <p>Status: {% if psk_set %}<span class="badge ok">PSK gesetzt</span>{% else %}<span class="badge bad">kein PSK</span>{% endif %}</p>
     <form method="post" action="/ipsec/psk" class="stack">
@@ -32,13 +34,13 @@
   </section>
 
   <section class="card">
-    <h2>Vorbereitete Verbindungen</h2>
+    <h2>LAN-to-LAN: VTI oder Policy-based</h2>
     <dl class="kv">
-      <dt>rw-ikev2</dt><dd>Roadwarrior, IKEv2, PSK, Pool <code>{{ cfg.ipsec_pool }}</code></dd>
-      <dt>rw-ikev1</dt><dd>Legacy-Roadwarrior, IKEv1 Main Mode, PSK</dd>
-      <dt>site-a-site (unten)</dt><dd>Verwaltete Site-to-Site-Verbindungen (PSK oder Zertifikate aus der PKI)</dd>
+      <dt>VTI (route-based)</dt><dd>eigenes VTI-Interface pro aktiver Verbindung (<code>vti-...</code>), eigene Mark (50000–59999) als <code>mark_in</code>/<code>mark_out</code>; Remote-Netze (<code>remote_ts</code>) werden als Routen über das VTI-Interface eingetragen</dd>
+      <dt>Policy-based</dt><dd>kein VTI-Interface; strongSwan-Policies anhand der Traffic-Selector (<code>local_ts</code>/<code>remote_ts</code>); Remote-Netze werden in der Firewall freigegeben und von NAT ausgenommen</dd>
+      <dt>Roadwarrior</dt><dd>nicht konfiguriert und nicht Bestandteil dieser Installation</dd>
     </dl>
-    <p class="muted small">Darunter werden Site-to-Site-Verbindungen in der GUI verwaltet und per <code>swanctl --load-all</code> angewendet. Wiederverwendbare Krypto-Profile liegen im Tab <a href="/ipsec?tab=profiles">Proposals &amp; Profile</a>.</p>
+    <p class="muted small">Darunter werden ausschließlich Site-to-Site-Verbindungen in der GUI verwaltet und per VTI/Policy + <code>swanctl --load-all</code> angewendet. Wiederverwendbare Krypto-Profile liegen im Tab <a href="/ipsec?tab=profiles">Proposals &amp; Profile</a>.</p>
   </section>
 </div>
 
@@ -46,7 +48,7 @@
 <section class="card">
   <div class="card-head">
     <h2>Site-to-Site-Verbindungen</h2>
-    <span class="muted small">Generiert <code>/etc/swanctl/conf.d/30-scutarius-s2s.conf</code> + Secrets; Zertifikate aus der <a href="/system?tab=pki">PKI</a></span>
+    <span class="muted small">LAN-to-LAN: pro Verbindung VTI (route-based) oder Policy-based; generiert <code>/etc/swanctl/conf.d/30-scutarius-s2s.conf</code> + Secrets/VTI; Zertifikate aus der <a href="/system?tab=pki">PKI</a></span>
   </div>
   {% if s2s_state.connections %}
   <div class="table-scroll">
@@ -55,7 +57,7 @@
     <tbody>
     {% for c in s2s_state.connections %}
       <tr>
-        <td><strong>{{ c.name }}</strong><br><code class="small">{{ c.id }}</code><br><span class="muted small">lokal {{ c.local_id }} · remote {{ c.remote_id }}</span></td>
+        <td><strong>{{ c.name }}</strong> <span class="badge {{ 'ok' if c.mode == 'vti' else '' }}">{{ 'VTI' if c.mode == 'vti' else 'Policy' }}</span><br><code class="small">{{ c.id }}</code><br><span class="muted small">lokal {{ c.local_id }} · remote {{ c.remote_id }}</span><br><span class="muted small">{% if c.mode == 'vti' %}VTI <code>{{ c.vti_if }}</code> · Mark {{ c.mark }}{% else %}Policy-based (Traffic-Selector){% endif %}</span></td>
         <td><code>{{ c.remote_host }}</code></td>
         <td>IKEv{{ c.version }} · {{ c.auth }}{% if c.profile_id %}<br><span class="muted small">Profil: {{ profile_names.get(c.profile_id) or c.profile_id }}</span>{% endif %}{% if c.auth == 'pubkey' %}<br><span class="muted small">lokal: {{ c.local_cert_id or '-' }} · remote: {{ c.remote_cert_id or '-' }}</span>{% endif %}</td>
         <td class="small">{{ (c.local_ts or [])|join(', ') or '0.0.0.0/0' }} → {{ (c.remote_ts or [])|join(', ') or '0.0.0.0/0' }}</td>
@@ -85,7 +87,7 @@
   {% if edit_conn %}
   <section class="card edit-card" id="edit-s2s">
     <h2>Verbindung bearbeiten: {{ edit_conn.name }}</h2>
-    <form method="post" action="/ipsec/s2s/update" class="form-grid" data-confirm="Verbindung {{ edit_conn.name }} speichern und strongSwan-Konfiguration laden?" data-s2s-form>
+    <form method="post" action="/ipsec/s2s/update" class="form-grid" data-confirm="VTI-Verbindung {{ edit_conn.name }} speichern, VTI/Routen aktualisieren und strongSwan laden?" data-s2s-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_conn.id }}">
       {% include "s2s_form.html" %}
@@ -95,7 +97,7 @@
 
   <details class="add-rule">
     <summary class="btn primary">+ Hinzufügen</summary>
-    <form method="post" action="/ipsec/s2s/add" class="form-grid" data-confirm="Neue Site-to-Site-Verbindung anlegen und strongSwan-Konfiguration laden?" data-s2s-form>
+    <form method="post" action="/ipsec/s2s/add" class="form-grid" data-confirm="Neue VTI-Site-to-Site-Verbindung anlegen, VTI/Routen erstellen und strongSwan laden?" data-s2s-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% set edit_conn = none %}
       {% include "s2s_form.html" %}
@@ -107,7 +109,7 @@
   <h2>Status</h2>
   {% if ipsec_error %}<div class="flash err">{{ ipsec_error }}</div>{% endif %}
   <pre class="code">{{ status or 'Keine Verbindungen aktiv.' }}</pre>
-  <p class="muted small">Ports im WAN: UDP 500, UDP 4500, ESP, AH (bereits in der Firewall freigegeben).</p>
+  <p class="muted small">Ports im WAN: UDP 500, UDP 4500, ESP, AH (bereits in der Firewall freigegeben). Der Status listet Verbindungen, SAs und die verwalteten VTI-Interfaces. Die Firewall erlaubt Forwarding zwischen LAN und <code>vti-*</code>.</p>
 </section>
 </div>
 

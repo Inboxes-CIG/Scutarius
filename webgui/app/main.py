@@ -7694,6 +7694,12 @@ async def system_pki_assign(request: Request):
 
 
 def _s2s_from_form(form, existing: dict | None = None) -> dict:
+    vti_raw = form.get("vti_if") if hasattr(form, "get") else None
+    if vti_raw is None:
+        vti_raw = (existing or {}).get("vti_if", "")
+    mark_raw = form.get("mark") if hasattr(form, "get") else None
+    if mark_raw is None:
+        mark_raw = (existing or {}).get("mark", "")
     return {
         "id": (existing or {}).get("id") or uuid.uuid4().hex[:12],
         "name": str(form.get("name", "")),
@@ -7701,6 +7707,9 @@ def _s2s_from_form(form, existing: dict | None = None) -> dict:
         "profile_id": str(
             form.get("profile_id", (existing or {}).get("profile_id", ""))
         ).strip(),
+        "mode": str(form.get("mode", (existing or {}).get("mode", "vti")) or "vti"),
+        "vti_if": str(vti_raw),
+        "mark": str(mark_raw),
         "remote_host": str(form.get("remote_host", "")),
         "local_id": str(form.get("local_id", "")),
         "remote_id": str(form.get("remote_id", "")),
@@ -7743,6 +7752,10 @@ async def _s2s_commit(before: dict, candidate: dict, error_url: str = "/ipsec"):
         await run_in_threadpool(json_call, "ipsec-s2s-apply", timeout=120)
     except HelperError as exc:
         store.save(s2smod.STATE_FILE, before)
+        try:
+            await run_in_threadpool(json_call, "ipsec-s2s-apply", timeout=120)
+        except HelperError:
+            pass
         return None, back(error_url, err=f"Site-to-Site: {exc}")
     return normalized, None
 
@@ -7901,6 +7914,10 @@ async def _profiles_commit(
         except HelperError as exc:
             store.save(ipsecprofmod.STATE_FILE, before_profiles)
             store.save(s2smod.STATE_FILE, s2s_before)
+            try:
+                await run_in_threadpool(json_call, "ipsec-s2s-apply", timeout=120)
+            except HelperError:
+                pass
             return back(error_url, err=f"IPsec-Apply: {exc}")
     _audit_action(request, audit_action, detail)
     return back(success_url, ok=ok_message)

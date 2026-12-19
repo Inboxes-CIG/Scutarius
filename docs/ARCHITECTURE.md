@@ -7,7 +7,7 @@
 | nftables | Zonen-Firewall (IPv4/IPv6), Filter-Chains, NAT (IPv4) | – |
 | Suricata | IDS/IPS umschaltbar (Inline NFQUEUE 0 oder AF_PACKET alert-only), Custom-Regeln, ET-Open-Basissatz | - |
 | WireGuard | Roadwarrior-VPN | UDP 51820 |
-| strongSwan (charon) | IKEv1/IKEv2 Roadwarrior + S2S | UDP 500/4500, ESP, AH |
+| strongSwan (charon) | IKEv1/IKEv2 LAN-to-LAN Site-to-Site (VTI route-based oder Policy-based; kein Roadwarrior) | UDP 500/4500, ESP, AH |
 | OpenConnect (ocserv) | AnyConnect-kompatibler SSL-VPN-Server, Gruppen-Policies, lokale/LDAP-/RADIUS-Auth und TOTP über PAM-Helfer, TUN `vpns*` | TCP/UDP 443 (WAN) |
 | dnsmasq | DHCP-Server + DNS für LAN/DMZ/IoT | UDP 67, UDP/TCP 53 |
 | scutarius | WebGUI (FastAPI/uvicorn), lauscht auf Management-IP; Rollen/Audit/Dashboard/System | TCP 8443 |
@@ -956,6 +956,48 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   fehlend) und ruft nach der Helfer-Installation `config-backup-apply` auf.
 - **Tests**: `tests/phase29_unit.py` und `tests/phase29_live.py`.
 
+## IPsec LAN-to-LAN: VTI/Policy pro Verbindung (Phase 30)
+
+- **Modul `s2s.py`**: Verbindung speichert `mode` (`vti`/`policy`), `vti_if`
+  (`^vti-[a-z0-9][a-z0-9_-]{0,10}$`, max. 15 Zeichen) und `mark`
+  (`50000-59999`). `normalize_state()` ergänzt fehlende VTI-Namen/Marks
+  deterministisch nur für VTI-Verbindungen, prüft Eindeutigkeit und akzeptiert
+  `mark = 0` als Auto/Leerwert für Policy-Verbindungen. `render_connections()`
+  schreibt `mark_in`/`mark_out` nur im VTI-Modus.
+- **Root-Helfer `ipsec-s2s-apply`**: `_resolve_ipsec_remote()` (IPv4/DNS-A),
+  `_ipsec_underlay_local()` (`ip -4 route get`/WAN-Fallback),
+  `_ipsec_reconcile_vti()` (entfernt verwaltete `vti-*`, legt aktive VTI-
+  Interfaces an, `disable_policy=1`, Routen via `ip route replace`, nur
+  `remote_ts` IPv4), `swanctl --load-all`, `apply_firewall()` und Multi-WAN-
+  NAT-Refresh. Rollback entfernt partielle VTI-Objekte, stellt Config/Certs
+  wieder her und lädt die alte Konfiguration; Main stellt den alten State
+  wieder her und wendet ihn erneut an. `ipsec-status` zeigt zusätzlich
+  `ip -o link show type vti`.
+- **Firewall (`rules.py`)**: `ipsec_policy_nets` ergänzt WAN-Forward-Regeln
+  (`iifname "wan" ip saddr <remote_net> accept`) und NAT-Ausnahmen
+  (`ip daddr != { ... }`); VTI-Traffic wird zwischen LAN und `vti-*` erlaubt.
+  `_render_firewall_for()` und `apply_firewall()` laden die Policy-Netze aus
+  dem IPsec-State; `multiwan.render_apply_script(..., extra_exempt_nets=...)`
+  nimmt sie in die Multi-WAN-Masquerade-Ausnahmen auf.
+- **GUI/Template**: `s2s_form.html` hat `mode`-Auswahl (vti/policy),
+  `vti_if`/`mark`-Felder; `ipsec.html` zeigt Modus-Badges, VTI/Policy-Karte und
+  keine RW-/Vorlagen-Texte. `_s2s_from_form()` übernimmt Modus/VTI-Felder.
+- **Provisioning**: `provision/strongswan/20-connections.conf` entfernt;
+  `scutarius.conf` Drop-in; `install.sh` löscht Altbestand und prüft
+  `ipsec-s2s-apply` inkl. VTI. `configbackup.py` erlaubt `strongswan/scutarius.conf`
+  und überspringt beim Restore `strongswan/20-connections.conf`.
+- **Tests**: `tests/phase30_unit.py` und `tests/phase30_live.py`.
+
+## OpenConnect ohne Standard-Benutzer (Phase 31)
+
+- **Provisioning**: `install.sh` enthält keine `OC_USER`/`OC_PASS`-Logik und
+  keinen `ocpasswd -c`-Aufruf; `/etc/ocserv/ocpasswd` wird nur bei fehlender
+  Datei leer erzeugt (`0640 root:ocserv`), bestehende Benutzer bleiben erhalten.
+  `verify.sh` akzeptiert leere ocpasswd ohne `vpnuser`-Pflicht.
+- **GUI/Helfer**: `openconnect.html` und `_ensure_ocserv_passwd()` legen keinen
+  Benutzer an; lokale Benutzer entstehen nur durch explizite GUI-/Helper-Aktionen.
+- **Tests**: `tests/phase31_unit.py` und `tests/phase31_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -1059,7 +1101,8 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/etc/scutarius/*.json` | GUI-Zustand (Regeln, Peers, PSK, Config) |
 | `/etc/scutarius/tls/` | self-signed Zertifikat |
 | `/etc/wireguard/wg0.conf` | generiert aus `wireguard.json` (weitere `<name>.conf` dynamisch) |
-| `/etc/swanctl/conf.d/20-connections.conf` | IKEv1/IKEv2-Verbindungen |
+| `/etc/strongswan.d/scutarius.conf` | strongSwan-Defaults für VTI (`install_routes = no`, connmark deaktiviert) |
+| `/etc/swanctl/conf.d/20-connections.conf` | Legacy-Vorlage (wird entfernt, nie wiederhergestellt) |
 | `/etc/swanctl/conf.d/10-psk.conf` | PSK (0600, vom Helper geschrieben) |
 | `/var/log/suricata/eve.json` | IDS-Alerts |
 | `/var/log/scutarius/auth.log` | GUI-Loginversuche (fail2ban) |
