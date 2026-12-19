@@ -31,6 +31,8 @@ UNITS = list(SERVICES.keys())
 
 DEFAULT_CONFIG = {
     "site_name": "fw01",
+    "hostname": "fw01",
+    "fqdn": "fw01.lan",
     "wan_if": "wan0",
     "lan_if": "lan0",
     "lan_ip": "192.168.56.10",
@@ -53,9 +55,17 @@ def load_config() -> dict:
     import json
 
     cfg = dict(DEFAULT_CONFIG)
+    raw: dict = {}
     try:
         with open(STATE_DIR / "config.json", "r", encoding="utf-8") as handle:
-            cfg.update(json.load(handle))
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            raw = loaded
+            cfg.update(raw)
     except (OSError, ValueError):
         pass
+    if "hostname" not in raw and raw.get("site_name"):
+        cfg["hostname"] = str(raw["site_name"])
+    if "fqdn" not in raw:
+        cfg["fqdn"] = f"{cfg.get('hostname') or 'fw01'}.lan"
     return cfg

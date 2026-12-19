@@ -38,6 +38,22 @@ TEST_PASSWORD = secrets.token_urlsafe(18)
     encoding="utf-8",
 )
 (state / "secret.key").write_text("test-secret", encoding="utf-8")
+(state / "interfaces.json").write_text(
+    json.dumps(
+        {
+            "version": 5,
+            "adopted": True,
+            "zones": {},
+            "interfaces": [],
+            "vrrp": [],
+            "dhcp_static": [],
+            "dns_static": [],
+            "dns": {"upstream": ["1.1.1.1", "9.9.9.9"]},
+            "management": {"interface": "lan0", "ip": "192.168.56.10"},
+        }
+    ),
+    encoding="utf-8",
+)
 
 import main  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

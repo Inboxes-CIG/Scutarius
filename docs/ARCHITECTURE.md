@@ -853,6 +853,31 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Redirects**: `back()` trennt Fragmente vor dem Anhaengen von `ok`/`err`.
 - **Tests**: `tests/phase24_unit.py` (24 Checks) und `tests/phase24_live.py` (42 Checks).
 
+## Ersteinrichtungs-Assistent (Phase 25)
+
+- **Modul**: `webgui/app/installer.py` validiert Hostname/FQDN, WAN-Optionen,
+  Management-/LAN-Topologie, optional dediziertes Management-Interface,
+  optionale Bridge (manuelle Mitglieder oder aktive Link-Erkennung) sowie
+  IPv4-/IPv6-Adressen und baut daraus einen normalisierten Interface-State.
+  `normalize_state()` bevorzugt nun die Zone `mgmt` gegenueber `lan`, wenn
+  beide Management-Zonen mit IPv4 existieren; im Assistenten wird `lan` bei
+  dediziertem MGMT aus der Management-Freigabe genommen.
+- **WebGUI**: `/installer` zeigt einen 4-stufigen Assistenten
+  (`templates/installer.html`, Steuerung in `app.js`/`style.css`) mit
+  Schrittnavigation, Link-Erkennung, dynamischem Hinzufuegen weiterer
+  Bridge-Mitglieder und Vorschau. `/` und `/interfaces` leiten vor der
+  Adoption auf `/installer` um; die Sidebar zeigt **Einrichtung** nur solange
+  das Netzwerk nicht uebernommen ist. Nach der Uebernahme leitet `/installer`
+  auf `/interfaces` um (bestehender Pending-/Rollback-Flow).
+- **Root-Helfer**: `installer-plan` (lesende Validierung/Vorschau) und
+  `installer-apply` (nur solange nicht adopted; `_apply_network` mit
+  `cfg_updates`). Die Uebernahme aktualisiert `config.json`, setzt Systemhostname
+  und `/etc/hosts`-Eintrag (mit Backup/Rollback in `_backup_network`/
+  `_restore_files`) und verwendet den bestehenden 120-s-Bestaetigungsflow.
+- **Defaults**: `config.py` und `provision/install.sh` fuehren `hostname` und
+  `fqdn`; das Dashboard zeigt zusaetzlich den FQDN.
+- **Tests**: `tests/phase25_unit.py` und `tests/phase25_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |

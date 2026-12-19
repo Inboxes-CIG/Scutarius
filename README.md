@@ -36,7 +36,7 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 | **Diagnose / Automatisierung** | Allowlist-basiertes Diagnose-Terminal (Ping, MTR, DNS, Routen, Interfaces, nftables, WireGuard, Conntrack, journalctl), nmap-Scan, Packet Capture, Torch/Conntrack-Flows, verwaltete Skripte, Cron-Jobs und Netwatch-Monitore mit Up/Down-Triggern |
 | **Überwachung** | Read-only SNMP-Agent (v2c, erlaubte Netze, automatische Firewall-Freigabe), Remote-Syslog (UDP/TCP), Webhook-Alarme mit optionalem Secret-Header auf Netwatch- und Skript-Ereignisse |
 | **Zertifikate / PKI** | Zertifikatsspeicher, interne CA zum Ausstellen/Widerrufen von Zertifikaten (inkl. CSR und CRL), Zuordnung zu WebGUI/OpenConnect, ACME/Let's Encrypt per certbot (HTTP-01, Staging/Production, automatische Erneuerung) |
-| **System / Verwaltung** | WebGUI mit Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, Hostname/Version im Kopfbereich |
+| **System / Verwaltung** | Erststart-Assistent fuer Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge mit Link-Erkennung) und IPv4/IPv6; WebGUI mit Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, Hostname/Version im Kopfbereich |
 | **Sicherheit / Betrieb** | SSH-Härtung (nur Schlüssel, kein Root-Login), fail2ban für SSH und WebGUI, Unattended-Upgrades, Logrotation, gehärtete Systemdienste, Root-Helfer mit fester Allowlist und sudoers-Einschränkung |
 
 Offene Punkte und geplante Erweiterungen stehen in [AGENDA.md](AGENDA.md).
@@ -175,12 +175,18 @@ werden; sie müssen mindestens 8 Zeichen lang sein:
 3. Mit `ADMIN_USER` (Standard `admin`) und dem bei der Installation erzeugten
    oder vorgegebenen Passwort anmelden.
 4. Das Passwort sofort unter **Konto / Passwort** ändern.
-5. Beim ersten Öffnen von **Interfaces** wird die bestehende Netplan-Konfiguration
-   zur Übernahme angeboten (Vorschau mit Netplan, dnsmasq und nftables). Die
-   Übernahme muss innerhalb von **120 Sekunden bestätigt** werden, sonst wird
+5. Nach der Anmeldung öffnet sich automatisch der **Ersteinrichtungs-Assistent**
+   (`/installer`). Dort werden Hostname und FQDN, das WAN-Interface (DHCPv4 oder
+   statisch), optional ein dediziertes Management-Interface, optional eine
+   Bridge für mehrere LAN-Interfaces (Mitglieder per Auswahl oder aktiver
+   Link-Erkennung, weitere Interfaces hinzufügbar) sowie LAN-Interface/Bridge
+   und die IPv4-/IPv6-Adressen für Management und LAN festgelegt. Eine Vorschau
+   validiert Netplan, dnsmasq und Firewall, bevor die Übernahme bestätigt wird.
+   Die Änderung muss innerhalb von **120 Sekunden** bestätigt werden, sonst wird
    automatisch zurückgerollt.
 6. Alle weiteren Einstellungen (Zonen, VLANs/Bridges/Bonds, DHCP/DNS,
-   Firewall/NAT, Routing, VPNs, IPS, Monitoring, PKI) erfolgen in der WebGUI.
+   Firewall/NAT, Routing, VPNs, IPS, Monitoring, PKI) erfolgen danach in der
+   WebGUI.
 
 ### 5. Erste VPN-Zugänge
 

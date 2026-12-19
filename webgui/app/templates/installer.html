@@ -1,0 +1,319 @@
+{% extends "base.html" %}
+{% block content %}
+{% if installer_error %}<div class="flash err">{{ installer_error }}</div>{% endif %}
+{% if status_error %}<div class="flash err">Netzwerkstatus nicht verfuegbar: {{ status_error }}</div>{% endif %}
+
+<section class="card wizard-card">
+  <div class="card-head">
+    <div>
+      <h2>Ersteinrichtung</h2>
+      <p class="muted small" style="margin:4px 0 0">
+        Hostname, Management-/LAN-Topologie und Adressen festlegen. Weitere Interface-Details,
+        VLANs, DHCP/DNS, Firewall und VPN folgen danach in der WebGUI.
+      </p>
+    </div>
+    <span class="badge warn">Erster Start</span>
+  </div>
+
+  <form method="post" action="/installer/preview" class="wizard-form" data-wizard data-wizard-start="{{ wizard_step or '1' }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="wizard_step" value="{{ wizard_step or '1' }}" data-wizard-step-input>
+
+    <ol class="wizard-progress" aria-label="Fortschritt">
+      <li data-wizard-progress="1"><span>1</span> Hostname &amp; WAN</li>
+      <li data-wizard-progress="2"><span>2</span> Management</li>
+      <li data-wizard-progress="3"><span>3</span> LAN / Bridge</li>
+      <li data-wizard-progress="4"><span>4</span> Pruefen &amp; uebernehmen</li>
+    </ol>
+
+    {% if not links %}
+    <div class="flash err">
+      Keine physischen Netzwerk-Interfaces erkannt. Bitte Verkabelung/Treiber pruefen und neu laden.
+    </div>
+    {% endif %}
+
+    <!-- ---------------------------------------------------------- step 1 -->
+    <section class="wizard-step" data-wizard-step="1">
+      <h3>Hostname und FQDN</h3>
+      <div class="form-grid">
+        <label>Hostname (kurz)
+          <input name="hostname" value="{{ values.hostname }}" maxlength="63" required
+                 pattern="[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" autocomplete="off"
+                 placeholder="z. B. fw01" data-hostname-input>
+        </label>
+        <label>FQDN (vollstaendiger Name)
+          <input name="fqdn" value="{{ values.fqdn }}" maxlength="253" required
+                 pattern="[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]"
+                 placeholder="z. B. fw01.example.lan" data-fqdn-input>
+        </label>
+      </div>
+      <p class="muted small">Der FQDN muss mit dem Hostnamen beginnen. Die Felder werden fuer
+        Systemhostname und Anzeige in Scutarius verwendet.</p>
+
+      <h3>WAN (Internet)</h3>
+      <div class="form-grid">
+        <label>WAN-Interface
+          <select name="wan_if" required>
+            {% for link in links %}
+            <option value="{{ link.name }}" data-state="{{ link.state or '' }}" data-mac="{{ link.mac or '' }}"
+                    {{ 'selected' if values.wan_if == link.name }}>
+              {{ link.name }} ({{ link.mac }}, {{ link.state or 'unknown' }})
+            </option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="check wizard-check">
+          <input type="checkbox" name="wan_dhcp4" {{ 'checked' if values.wan_dhcp4 }} data-wan-dhcp>
+          WAN per DHCPv4 beziehen (empfohlen)
+        </label>
+        <div class="span2 wizard-subsection" data-wan-static>
+          <p class="muted small" data-wan-static-note>Statische WAN-Adresse (nur wenn DHCPv4 aus ist):</p>
+          <div class="form-grid">
+            <label>WAN IPv4 (CIDR)
+              <input name="wan_address4" value="{{ values.wan_address4 }}" placeholder="z. B. 203.0.113.2/24">
+            </label>
+            <label>WAN IPv4-Gateway (optional)
+              <input name="wan_gateway" value="{{ values.wan_gateway }}" placeholder="z. B. 203.0.113.1">
+            </label>
+            <label>WAN IPv6 (CIDR, optional)
+              <input name="wan_address6" value="{{ values.wan_address6 }}" placeholder="z. B. 2001:db8::2/64">
+            </label>
+            <label>WAN IPv6-Gateway (optional)
+              <input name="wan_gateway6" value="{{ values.wan_gateway6 }}" placeholder="z. B. 2001:db8::1">
+            </label>
+          </div>
+        </div>
+      </div>
+      <p class="muted small">WAN-Details (Multi-WAN, DNS, QoS usw.) werden spaeter in der WebGUI gepflegt.</p>
+    </section>
+
+    <!-- ---------------------------------------------------------- step 2 -->
+    <section class="wizard-step" data-wizard-step="2">
+      <h3>Management-Interface</h3>
+      <div class="form-grid">
+        <label class="check span2 wizard-check">
+          <input type="checkbox" name="dedicated_mgmt" {{ 'checked' if values.dedicated_mgmt }} data-dedicated-mgmt>
+          Separates, dediziertes Management-Interface verwenden
+        </label>
+        <p class="muted small span2">
+          Ohne dediziertes Interface liegt die Management-IP auf dem LAN-Interface bzw. der LAN-Bridge.
+          Mit dediziertem Interface wird die Zone <strong>MGMT</strong> fuer SSH/WebGUI verwendet und
+          die LAN-Zone bleibt ohne Management-Freigabe.
+        </p>
+      </div>
+
+      <div class="wizard-subsection" data-mgmt-fields>
+        <div class="form-grid">
+          <label>Management-Interface
+            <select name="mgmt_if">
+              <option value="__auto__" {{ 'selected' if not values.mgmt_if or values.mgmt_if == '__auto__' }}>
+                Automatisch per Link-Erkennung (aktiv/Up, nicht WAN/LAN)
+              </option>
+              {% for link in links %}
+              <option value="{{ link.name }}" data-state="{{ link.state or '' }}" {{ 'selected' if values.mgmt_if == link.name }}>
+                {{ link.name }} ({{ link.mac }}, {{ link.state or 'unknown' }})
+              </option>
+              {% endfor %}
+            </select>
+          </label>
+          <div class="wizard-detect-row">
+            <button class="btn tiny" type="button" data-detect-link="mgmt_if" data-detect-exclude="wan_if,lan_if">
+              Aktiven Link erkennen
+            </button>
+            <span class="muted small" data-detect-result></span>
+          </div>
+          <label>Management IPv4 (CIDR, Pflicht bei dediziertem Interface)
+            <input name="mgmt_ipv4" value="{{ values.mgmt_ipv4 }}" placeholder="z. B. 10.0.0.10/24">
+          </label>
+          <label>Management IPv6 (CIDR, optional)
+            <input name="mgmt_ipv6" value="{{ values.mgmt_ipv6 }}" placeholder="z. B. fd00:10::10/64">
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- step 3 -->
+    <section class="wizard-step" data-wizard-step="3">
+      <h3>LAN / Bridge</h3>
+      <div class="form-grid">
+        <label class="check span2 wizard-check">
+          <input type="checkbox" name="create_bridge" {{ 'checked' if values.create_bridge }} data-create-bridge>
+          Bridge/Switch fuer mehrere LAN-Interfaces anlegen
+        </label>
+      </div>
+
+      <div class="wizard-subsection" data-bridge-fields>
+        <div class="form-grid">
+          <label>Bridge-Name
+            <input name="bridge_name" value="{{ values.bridge_name or 'br0' }}" maxlength="15"
+                   pattern="[a-z0-9][a-z0-9_.-]{0,14}" placeholder="br0">
+          </label>
+          <label class="check wizard-check">
+            <input type="checkbox" name="bridge_auto" {{ 'checked' if values.bridge_auto }} data-bridge-auto>
+            Bridge-Mitglieder automatisch per Link-Erkennung (alle aktiven Links ausser WAN/Management)
+          </label>
+          <div class="span2" data-bridge-manual>
+            <label>Bridge-Mitglieder (physische Interfaces, Mehrfachauswahl)
+              <select name="bridge_members" multiple size="4" data-bridge-members>
+                {% for link in links %}
+                <option value="{{ link.name }}" data-state="{{ link.state or '' }}" {{ 'selected' if link.name in values.bridge_members }}>
+                  {{ link.name }} ({{ link.mac }}, {{ link.state or 'unknown' }})
+                </option>
+                {% endfor %}
+              </select>
+            </label>
+            <p class="muted small" style="margin:10px 0 4px">Weitere Interfaces zur Bridge hinzufuegen?</p>
+            <div data-extra-members></div>
+            <button class="btn tiny" type="button" data-add-member>+ Weiteres Interface hinzufuegen</button>
+            <span class="muted small" data-detect-result></span>
+            <button class="btn tiny" type="button" data-detect-link="bridge_members" data-detect-exclude="wan_if,mgmt_if">
+              Aktiven Link fuer Bridge erkennen
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="wizard-subsection" data-lan-if-fields>
+        <div class="form-grid">
+          <label>LAN-Interface
+            <select name="lan_if" data-lan-if>
+              <option value="__auto__" {{ 'selected' if not values.lan_if or values.lan_if == '__auto__' }}>
+                Automatisch per Link-Erkennung (aktiv/Up, nicht WAN/Management)
+              </option>
+              {% for bridge in bridges %}
+              <option value="{{ bridge.name }}" {{ 'selected' if values.lan_if == bridge.name }}>
+                {{ bridge.name }} (Bridge{% if bridge.members %}: {{ bridge.members|join(', ') }}{% endif %})
+              </option>
+              {% endfor %}
+              {% for link in links %}
+              <option value="{{ link.name }}" data-state="{{ link.state or '' }}" {{ 'selected' if values.lan_if == link.name }}>
+                {{ link.name }} ({{ link.mac }}, {{ link.state or 'unknown' }})
+              </option>
+              {% endfor %}
+            </select>
+          </label>
+          <div class="wizard-detect-row">
+            <button class="btn tiny" type="button" data-detect-link="lan_if" data-detect-exclude="wan_if,mgmt_if">
+              Aktiven Link erkennen
+            </button>
+            <span class="muted small" data-detect-result></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <label>LAN IPv4 (Bridge/Interface, CIDR)
+          <input name="lan_ipv4" value="{{ values.lan_ipv4 }}" placeholder="z. B. 192.168.10.1/24" required>
+        </label>
+        <label>LAN IPv6 (Bridge/Interface, CIDR, optional)
+          <input name="lan_ipv6" value="{{ values.lan_ipv6 }}" placeholder="z. B. fd00:10::1/64">
+        </label>
+      </div>
+      <p class="muted small">
+        Ungenutzte NICs bleiben zunaechst unkonfiguriert in der Zone DMZ und koennen spaeter in
+        <strong>Interfaces</strong> als VLAN, DMZ, Bond, VXLAN oder weitere LAN-Ports eingerichtet werden.
+      </p>
+    </section>
+
+    <!-- ---------------------------------------------------------- step 4 -->
+    <section class="wizard-step" data-wizard-step="4">
+      <h3>Zusammenfassung</h3>
+      <div class="grid two wizard-summary">
+        <div class="card">
+          <h2>Host &amp; WAN</h2>
+          <dl class="kv">
+            <dt>Hostname</dt><dd><code>{{ values.hostname }}</code></dd>
+            <dt>FQDN</dt><dd><code>{{ values.fqdn }}</code></dd>
+            <dt>WAN-Interface</dt><dd><code>{{ values.wan_if }}</code></dd>
+            <dt>WAN-Modus</dt><dd>{{ 'DHCPv4' if values.wan_dhcp4 else 'Statisch' }}{% if values.wan_address4 %} ({{ values.wan_address4 }}){% endif %}</dd>
+          </dl>
+        </div>
+        <div class="card">
+          <h2>Management &amp; LAN</h2>
+          <dl class="kv">
+            <dt>Management</dt><dd>{% if values.dedicated_mgmt %}dediziert <code>{{ values.mgmt_if or '__auto__' }}</code>{% else %}auf LAN{% endif %}</dd>
+            <dt>Management-IP</dt><dd><code>{{ values.mgmt_ipv4 if values.dedicated_mgmt and values.mgmt_ipv4 else (values.lan_ipv4 or '-') }}</code></dd>
+            <dt>LAN</dt><dd>{% if values.create_bridge %}Bridge <code>{{ values.bridge_name or 'br0' }}</code>{% if values.bridge_auto %} (Link-Erkennung){% elif values.bridge_members %} ({{ values.bridge_members|join(', ') }}){% endif %}{% else %}<code>{{ values.lan_if or '__auto__' }}</code>{% endif %}</dd>
+            <dt>LAN-IP</dt><dd><code>{{ values.lan_ipv4 or '-' }}</code>{% if values.lan_ipv6 %} / <code>{{ values.lan_ipv6 }}</code>{% endif %}</dd>
+          </dl>
+        </div>
+      </div>
+
+      {% if preview %}
+      <div class="flash ok">Vorschau erfolgreich validiert. Bitte Angaben pruefen und anschliessend uebernehmen.</div>
+      <div class="grid two">
+        <section class="card">
+          <h2>Vorschau: Management</h2>
+          <dl class="kv">
+            <dt>Management-Interface</dt><dd><code>{{ preview.summary.mgmt_interface if preview.summary.dedicated_mgmt else preview.summary.lan_interface }}</code></dd>
+            <dt>Management-IP</dt><dd><code>{{ preview.management.ip if preview.management else '-' }}</code></dd>
+            <dt>LAN-Interface</dt><dd><code>{{ preview.summary.lan_interface }}</code> ({{ preview.summary.lan_kind }})</dd>
+            <dt>Bridge-Mitglieder</dt><dd><code>{{ preview.summary.bridge_members|join(', ') if preview.summary.bridge_members else '-' }}</code></dd>
+          </dl>
+        </section>
+        <section class="card">
+          <h2>Vorschau: Adressen</h2>
+          <dl class="kv">
+            <dt>WAN</dt><dd><code>{{ preview.summary.wan_interface }}</code> {% if preview.summary.wan_dhcp4 %}DHCPv4{% else %}{{ preview.summary.wan_ipv4 }}{% endif %}</dd>
+            <dt>Management IPv4</dt><dd><code>{{ preview.summary.mgmt_ipv4 }}</code></dd>
+            <dt>Management IPv6</dt><dd><code>{{ preview.summary.mgmt_ipv6 or '-' }}</code></dd>
+            <dt>LAN IPv4</dt><dd><code>{{ preview.summary.lan_ipv4 }}</code></dd>
+            <dt>LAN IPv6</dt><dd><code>{{ preview.summary.lan_ipv6 or '-' }}</code></dd>
+          </dl>
+        </section>
+      </div>
+      <details open>
+        <summary>Netplan-Vorschau</summary>
+        <pre class="code">{{ preview.netplan }}</pre>
+      </details>
+      <details>
+        <summary>DNSMASQ-Vorschau</summary>
+        <pre class="code">{{ preview.dnsmasq }}</pre>
+      </details>
+      <details>
+        <summary>Firewall-Vorschau</summary>
+        <pre class="code">{{ preview.firewall }}</pre>
+      </details>
+      {% else %}
+      <p class="muted small">Noch keine aktuelle Vorschau. Mit <strong>Vorschau aktualisieren</strong> werden
+        Netplan, dnsmasq und Firewall vor der Uebernahme validiert und angezeigt.</p>
+      {% endif %}
+
+      <div class="flash err">
+        <strong>Hinweis:</strong> Beim Uebernehmen wird die bestehende Netplan-Konfiguration in die
+        verwaltete Datei <code>/etc/netplan/60-scutarius.yaml</code> uebernommen. Die GUI kann dabei kurz
+        nicht erreichbar sein. Die Aenderung muss innerhalb von <strong>120 Sekunden</strong> auf der
+        folgenden Seite bestaetigt werden, sonst wird automatisch zurueckgerollt. Alternativ auf der
+        Konsole <code>sudo scutarius-ctl net confirm &lt;TOKEN&gt;</code> oder
+        <code>sudo scutarius-ctl net rollback</code>.
+      </div>
+    </section>
+
+    <div class="wizard-nav">
+      <button class="btn" type="button" data-wizard-prev>Zurueck</button>
+      <button class="btn primary" type="button" data-wizard-next>Weiter</button>
+      <button class="btn" type="submit" formaction="/installer/preview" formmethod="post" data-wizard-preview>
+        Vorschau aktualisieren
+      </button>
+      <button class="btn primary" type="submit" formaction="/installer/apply" formmethod="post"
+              data-wizard-apply data-confirm="Netzwerk-Konfiguration jetzt uebernehmen? Die GUI kann kurz nicht erreichbar sein. Konsolenzugang bereithalten.">
+        Netzwerk uebernehmen
+      </button>
+    </div>
+  </form>
+
+  <template id="bridge-member-template">
+    <div class="inline-row" data-extra-member-row>
+      <select name="bridge_members" data-state-select>
+        <option value="">-- Interface waehlen --</option>
+        {% for link in links %}
+        <option value="{{ link.name }}" data-state="{{ link.state or '' }}">
+          {{ link.name }} ({{ link.mac }}, {{ link.state or 'unknown' }})
+        </option>
+        {% endfor %}
+      </select>
+      <button class="btn tiny danger" type="button" data-remove-member>Entfernen</button>
+    </div>
+  </template>
+</section>
+{% endblock %}

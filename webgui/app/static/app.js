@@ -409,6 +409,204 @@
     });
   }
 
+  // First-run installer wizard
+  var wizard = document.querySelector("[data-wizard]");
+  if (wizard) {
+    wizard.classList.add("wizard-ready");
+    var wizardSteps = wizard.querySelectorAll("[data-wizard-step]");
+    var wizardPrev = wizard.querySelector("[data-wizard-prev]");
+    var wizardNext = wizard.querySelector("[data-wizard-next]");
+    var wizardPreview = wizard.querySelector("[data-wizard-preview]");
+    var wizardApply = wizard.querySelector("[data-wizard-apply]");
+    var wizardStepInput = wizard.querySelector("[data-wizard-step-input]");
+    var wizardCurrent = parseInt(wizard.getAttribute("data-wizard-start") || "1", 10);
+    if (!(wizardCurrent >= 1 && wizardCurrent <= 4)) wizardCurrent = 1;
+
+    var setWizardDisabled = function (root, disabled) {
+      if (!root) return;
+      root.querySelectorAll("input, select, textarea, button").forEach(function (el) {
+        el.disabled = disabled;
+      });
+    };
+
+    var showWizardStep = function (step) {
+      wizardCurrent = Math.max(1, Math.min(4, step));
+      wizardSteps.forEach(function (section) {
+        section.classList.toggle("active", section.getAttribute("data-wizard-step") === String(wizardCurrent));
+      });
+      wizard.querySelectorAll("[data-wizard-progress]").forEach(function (item) {
+        var number = parseInt(item.getAttribute("data-wizard-progress"), 10);
+        item.classList.toggle("active", number === wizardCurrent);
+        item.classList.toggle("done", number < wizardCurrent);
+      });
+      if (wizardStepInput) wizardStepInput.value = String(wizardCurrent);
+      if (wizardPrev) wizardPrev.hidden = wizardCurrent === 1;
+      if (wizardNext) wizardNext.hidden = wizardCurrent === 4;
+      if (wizardPreview) wizardPreview.hidden = wizardCurrent !== 4;
+      if (wizardApply) wizardApply.hidden = wizardCurrent !== 4;
+    };
+
+    var invalidInStep = function (step) {
+      var section = wizard.querySelector('[data-wizard-step="' + step + '"]');
+      if (!section) return false;
+      var fields = section.querySelectorAll("input, select, textarea");
+      for (var i = 0; i < fields.length; i++) {
+        var field = fields[i];
+        if (field.disabled) continue;
+        if (field.checkValidity && !field.checkValidity()) {
+          field.reportValidity();
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (wizardPrev) {
+      wizardPrev.addEventListener("click", function () { showWizardStep(wizardCurrent - 1); });
+    }
+    if (wizardNext) {
+      wizardNext.addEventListener("click", function () {
+        if (invalidInStep(wizardCurrent)) return;
+        showWizardStep(wizardCurrent + 1);
+      });
+    }
+
+    var hostInput = wizard.querySelector("[data-hostname-input]");
+    var fqdnInput = wizard.querySelector("[data-fqdn-input]");
+    if (hostInput && fqdnInput) {
+      var fqdnTouched = false;
+      fqdnInput.addEventListener("input", function () { fqdnTouched = true; });
+      hostInput.addEventListener("input", function () {
+        var host = hostInput.value.trim().toLowerCase();
+        if (fqdnTouched || !host) return;
+        var current = fqdnInput.value.trim();
+        var suffix = current.indexOf(".") >= 0 ? current.slice(current.indexOf(".")) : ".lan";
+        fqdnInput.value = host + suffix;
+      });
+    }
+
+    var wanDhcp = wizard.querySelector("[data-wan-dhcp]");
+    var wanStatic = wizard.querySelector("[data-wan-static]");
+    var syncWan = function () {
+      if (!wanDhcp || !wanStatic) return;
+      var dhcp = wanDhcp.checked;
+      wanStatic.hidden = dhcp;
+      setWizardDisabled(wanStatic, dhcp);
+    };
+    if (wanDhcp) {
+      wanDhcp.addEventListener("change", syncWan);
+      syncWan();
+    }
+
+    var dedicatedMgmt = wizard.querySelector("[data-dedicated-mgmt]");
+    var mgmtFields = wizard.querySelector("[data-mgmt-fields]");
+    var syncMgmt = function () {
+      if (!dedicatedMgmt || !mgmtFields) return;
+      var on = dedicatedMgmt.checked;
+      mgmtFields.hidden = !on;
+      setWizardDisabled(mgmtFields, !on);
+    };
+    if (dedicatedMgmt) {
+      dedicatedMgmt.addEventListener("change", syncMgmt);
+      syncMgmt();
+    }
+
+    var createBridge = wizard.querySelector("[data-create-bridge]");
+    var bridgeFields = wizard.querySelector("[data-bridge-fields]");
+    var lanIfFields = wizard.querySelector("[data-lan-if-fields]");
+    var bridgeAuto = wizard.querySelector("[data-bridge-auto]");
+    var bridgeManual = wizard.querySelector("[data-bridge-manual]");
+    var syncTopology = function () {
+      var bridgeOn = !!(createBridge && createBridge.checked);
+      if (bridgeFields) {
+        bridgeFields.hidden = !bridgeOn;
+        setWizardDisabled(bridgeFields, !bridgeOn);
+      }
+      if (lanIfFields) {
+        lanIfFields.hidden = bridgeOn;
+        setWizardDisabled(lanIfFields, bridgeOn);
+      }
+      if (bridgeManual && bridgeAuto) {
+        var auto = bridgeOn && bridgeAuto.checked;
+        bridgeManual.hidden = auto;
+        if (auto) setWizardDisabled(bridgeManual, true);
+        else if (bridgeOn) setWizardDisabled(bridgeManual, false);
+      }
+    };
+    if (createBridge) createBridge.addEventListener("change", syncTopology);
+    if (bridgeAuto) bridgeAuto.addEventListener("change", syncTopology);
+
+    var memberTemplate = document.getElementById("bridge-member-template");
+    var extraMembers = wizard.querySelector("[data-extra-members]");
+    var addMember = wizard.querySelector("[data-add-member]");
+    if (addMember && memberTemplate && extraMembers) {
+      addMember.addEventListener("click", function () {
+        extraMembers.appendChild(memberTemplate.content.cloneNode(true));
+        syncTopology();
+        var selects = extraMembers.querySelectorAll("select");
+        if (selects.length) selects[selects.length - 1].focus();
+      });
+      extraMembers.addEventListener("click", function (event) {
+        var button = event.target && event.target.closest ? event.target.closest("[data-remove-member]") : null;
+        if (!button) return;
+        var row = button.closest("[data-extra-member-row]");
+        if (row) row.remove();
+      });
+    }
+    if (createBridge) syncTopology();
+
+    wizard.querySelectorAll("[data-detect-link]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var targetName = button.getAttribute("data-detect-link");
+        var excluded = {};
+        (button.getAttribute("data-detect-exclude") || "").split(",").forEach(function (name) {
+          name = name.trim();
+          if (!name) return;
+          var control = wizard.querySelector('[name="' + name + '"]');
+          if (control && control.value && control.value !== "__auto__") excluded[control.value] = true;
+        });
+        var result = button.parentElement ? button.parentElement.querySelector("[data-detect-result]") : null;
+        if (targetName === "bridge_members") {
+          var select = wizard.querySelector("[data-bridge-members]");
+          if (!select) return;
+          var options = select.options;
+          for (var i = 0; i < options.length; i++) {
+            var option = options[i];
+            if (option.getAttribute("data-state") !== "up" || excluded[option.value]) continue;
+            option.selected = true;
+            if (result) result.textContent = "Erkannt: " + option.value;
+            return;
+          }
+          if (result) result.textContent = "Kein aktiver Link gefunden";
+          return;
+        }
+        var target = wizard.querySelector('[name="' + targetName + '"]');
+        if (!target) return;
+        var candidates = target.options;
+        for (var j = 0; j < candidates.length; j++) {
+          var candidate = candidates[j];
+          if (candidate.value === "__auto__" || candidate.getAttribute("data-state") !== "up") continue;
+          if (excluded[candidate.value]) continue;
+          target.value = candidate.value;
+          if (result) result.textContent = "Erkannt: " + candidate.value;
+          return;
+        }
+        if (result) result.textContent = "Kein aktiver Link gefunden";
+      });
+    });
+
+    wizard.addEventListener("submit", function (event) {
+      var submitter = event.submitter || null;
+      if (submitter && submitter.hasAttribute("data-confirm")) {
+        if (!window.confirm(submitter.getAttribute("data-confirm"))) {
+          event.preventDefault();
+        }
+      }
+    });
+
+    showWizardStep(wizardCurrent);
+  }
+
   // Service status refresh (dashboard)
   function refreshServices() {
     if (!document.querySelector("[data-svc]")) return;

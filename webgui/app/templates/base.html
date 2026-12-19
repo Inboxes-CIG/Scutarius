@@ -23,6 +23,9 @@
 
     <nav class="nav">
       <div class="nav-section">Übersicht</div>
+      {% if not network_adopted %}
+      <a class="{{ 'active' if page == 'installer' }}" href="/installer"><span class="ico">✦</span>Einrichtung</a>
+      {% endif %}
       <a class="{{ 'active' if page == 'dashboard' }}" href="/"><span class="ico">▦</span>Dashboard</a>
 
       <div class="nav-section">Netzwerk</div>

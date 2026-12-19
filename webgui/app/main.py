@@ -40,6 +40,7 @@ import ddns as ddnsmod
 import diagnostics as diagmod
 import dnsfilter as dnsfmod
 import interfaces as ifaces
+import installer as installermod
 import ipsecprofiles as ipsecprofmod
 import kernelroutes as kernmod
 import migrations
@@ -142,6 +143,14 @@ templates.env.filters["ipv6"] = lambda values: next(
 )
 
 
+def network_adopted() -> bool:
+    try:
+        raw = store.load("interfaces.json", {})
+    except store.StateError:
+        return False
+    return bool(isinstance(raw, dict) and raw.get("adopted"))
+
+
 def page(request: Request, name: str, title: str, page_name: str, **ctx):
     session = getattr(request.state, "session", None) or {}
     role = session.get("role", "")
@@ -154,6 +163,7 @@ def page(request: Request, name: str, title: str, page_name: str, **ctx):
         "role": role,
         "role_label": security.ROLES.get(role, role),
         "cfg": load_config(),
+        "network_adopted": network_adopted(),
         "ok": request.query_params.get("ok", "")[:300],
         "err": request.query_params.get("err", "")[:300],
         **ctx,
@@ -752,6 +762,8 @@ def _dashboard_snapshot() -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
+    if not network_adopted():
+        return RedirectResponse("/installer", status_code=303)
     try:
         status = get_status(max_age=0)
         error = ""
@@ -4061,6 +4073,136 @@ async def openconnect_totp_delete(request: Request):
 
 
 # --------------------------------------------------------------------------
+# first-run installer wizard
+# --------------------------------------------------------------------------
+def _installer_status() -> tuple[dict | None, str]:
+    try:
+        return json_call("interfaces-status", timeout=60), ""
+    except HelperError as exc:
+        return None, str(exc)
+
+
+def _installer_render(
+    request: Request,
+    values: dict,
+    preview: dict | None = None,
+    wizard_step: str = "1",
+    error: str = "",
+):
+    status, status_error = _installer_status()
+    inventory = (status or {}).get("inventory") or []
+    links = installermod.physical_links(inventory)
+    state = (status or {}).get("proposal") or (status or {}).get("state") or {}
+    bridges = [
+        item
+        for item in (state.get("interfaces") or [])
+        if isinstance(item, dict) and item.get("kind") == "bridge"
+    ]
+    return page(
+        request,
+        "installer.html",
+        "Einrichtung",
+        "installer",
+        values=values,
+        links=links,
+        bridges=bridges,
+        preview=preview,
+        wizard_step=wizard_step if wizard_step in ("1", "2", "3", "4") else "1",
+        installer_error=error,
+        status=status,
+        status_error=status_error,
+    )
+
+
+@app.get("/installer", response_class=HTMLResponse)
+def installer_page(request: Request):
+    if network_adopted():
+        return RedirectResponse("/interfaces", status_code=303)
+    status, _status_error = _installer_status()
+    inventory = (status or {}).get("inventory") or []
+    state = (status or {}).get("proposal") or (status or {}).get("state")
+    values = installermod.default_form(state, inventory, load_config())
+    return _installer_render(request, values)
+
+
+@app.post("/installer/preview", response_class=HTMLResponse)
+async def installer_preview(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/installer", err="CSRF-Token ungueltig")
+    if net_pending():
+        return back("/installer", err="Es laeuft noch eine Bestaetigung")
+    if network_adopted():
+        return back("/interfaces", err="Netzwerk wurde bereits uebernommen")
+    values = installermod.values_from_form(form)
+    step = str(form.get("wizard_step") or "4")
+    try:
+        preview = await run_in_threadpool(
+            json_call,
+            "installer-plan",
+            timeout=120,
+            input_text=json.dumps(values),
+        )
+    except HelperError as exc:
+        return _installer_render(
+            request,
+            values,
+            preview=None,
+            wizard_step=step,
+            error=f"Vorschau fehlgeschlagen: {exc}",
+        )
+    return _installer_render(request, values, preview=preview, wizard_step="4")
+
+
+@app.post("/installer/apply")
+async def installer_apply(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/installer", err="CSRF-Token ungueltig")
+    if net_pending():
+        return back("/installer", err="Es laeuft noch eine Bestaetigung")
+    if network_adopted():
+        return back("/interfaces", err="Netzwerk wurde bereits uebernommen")
+    values = installermod.values_from_form(form)
+    step = str(form.get("wizard_step") or "4")
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "installer-apply",
+            timeout=240,
+            input_text=json.dumps(values),
+        )
+    except HelperError as exc:
+        _audit_action(
+            request,
+            "installer.apply.failed",
+            f"hostname={str(values.get('hostname', ''))[:64]} error={str(exc)[:160]}",
+        )
+        return _installer_render(
+            request,
+            values,
+            preview=None,
+            wizard_step=step,
+            error=f"Uebernahme fehlgeschlagen: {exc}",
+        )
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    _audit_action(
+        request,
+        "installer.apply",
+        "hostname={} fqdn={} wan={} lan={} mgmt={}".format(
+            str(summary.get("hostname", ""))[:63],
+            str(summary.get("fqdn", ""))[:120],
+            str(summary.get("wan_interface", ""))[:15],
+            str(summary.get("lan_interface", ""))[:15],
+            str(summary.get("mgmt_interface", ""))[:15],
+        ),
+    )
+    if result.get("pending"):
+        return back("/interfaces", ok="Ersteinrichtung uebernommen - Aenderung jetzt bestaetigen")
+    return back("/interfaces", ok="Ersteinrichtung uebernommen")
+
+
+# --------------------------------------------------------------------------
 # interfaces
 # --------------------------------------------------------------------------
 async def _net_post(request: Request, tab: str | None = None, error_url: str | None = None):
@@ -4084,6 +4226,8 @@ async def _net_post(request: Request, tab: str | None = None, error_url: str | N
 
 @app.get("/interfaces", response_class=HTMLResponse)
 def interfaces_page(request: Request):
+    if not network_adopted():
+        return RedirectResponse("/installer", status_code=303)
     try:
         status = json_call("interfaces-status", timeout=60)
         status_error = ""

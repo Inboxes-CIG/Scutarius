@@ -1033,3 +1033,18 @@ vor den Änderungen angelegt.
   Pruefung auf existierenden Benutzer, `ocserv-user-set`, Audit `openconnect.user.update`.
 - **Redirect-Helfer**: `back()` haengt Query-Parameter vor Fragmente an.
 - **Tests**: `tests/phase24_unit.py` (24 Checks) und `tests/phase24_live.py` (42 Checks).
+
+## Phase 25 - Ersteinrichtungs-Assistent (Installer-Wizard, umgesetzt)
+
+- **Assistent `/installer`**: Vier Schritte fuer Hostname/FQDN, WAN (DHCPv4
+  oder statisch inkl. optionaler Gateways), optional dediziertes
+  Management-Interface (Name oder aktive Link-Erkennung), LAN/Bridge (Name,
+  Mitglieder per Auswahl oder Link-Erkennung, dynamisches Hinzufuegen weiterer
+  Mitglieder) sowie IPv4-/IPv6-Adressen. Vorschau validiert Netplan, dnsmasq
+  und Firewall; ungenutzte NICs bleiben in DMZ.
+- **Validierung/Apply**: `webgui/app/installer.py` baut den normalisierten State;
+  Root-Helfer `installer-plan`/`installer-apply`; Uebernahme nur vor der ersten
+  Adoption, aktualisiert `config.json` (`site_name`, `hostname`, `fqdn`,
+  `wan_if`, `lan_if`, `lan_ip`, `lan_net`, `wg_endpoint`), Systemhostname und
+  `/etc/hosts` mit Backup/Rollback und bestehendem 120-s-Bestaetigungsflow.
+- **Tests**: `tests/phase25_unit.py` und `tests/phase25_live.py`.

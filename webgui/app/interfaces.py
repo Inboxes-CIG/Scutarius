@@ -1434,9 +1434,9 @@ def normalize_state(
             if parsed.version == 4:
                 management_candidates.append((item, parsed.ip))
                 break
-    preferred = next((c for c in management_candidates if c[0]["zone"] == "lan"), None)
+    preferred = next((c for c in management_candidates if c[0]["zone"] == "mgmt"), None)
     if preferred is None:
-        preferred = next((c for c in management_candidates if c[0]["zone"] == "mgmt"), None)
+        preferred = next((c for c in management_candidates if c[0]["zone"] == "lan"), None)
     if preferred is None and management_candidates:
         preferred = management_candidates[0]
     if preferred is None:

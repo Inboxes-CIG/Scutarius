@@ -1781,6 +1781,43 @@ Alternativ: VM-Snapshot in VirtualBox (GUI → Snapshots) vor Änderungen.
   ein neues Passwort (mindestens 8 Zeichen, zweimal) setzen. Leeres Passwort behaelt das
   bisherige; der Benutzername ist read-only. Audit `openconnect.user.update`.
 
+## Ersteinrichtungs-Assistent (Phase 25)
+
+Beim ersten Start (solange `/etc/scutarius/interfaces.json` noch nicht
+`adopted: true` enthält) fuehrt die WebGUI nach der Anmeldung automatisch auf
+`/installer`. Der Assistent arbeitet in vier Schritten:
+
+1. **Hostname/FQDN und WAN**: Hostname (kurz), FQDN (muss mit dem Hostnamen
+   beginnen), WAN-Interface sowie DHCPv4 oder statische WAN-Adressen inkl.
+   optionaler Gateways.
+2. **Management**: optional ein dediziertes Management-Interface per Name oder
+   aktiver Link-Erkennung (`__auto__`) mit IPv4-/IPv6-Adresse. Ohne dediziertes
+   Interface liegt das Management auf LAN; mit dediziertem Interface wird die
+   Zone `mgmt` fuer SSH/GUI verwendet und die LAN-Zone verliert die
+   Management-Freigabe.
+3. **LAN/Bridge**: LAN als physisches Interface, vorhandene Bridge oder per
+   Link-Erkennung; optional neue Bridge (Name, Mitglieder per Auswahl oder
+   aktiver Link-Erkennung, weitere Mitglieder dynamisch hinzufuegbar) sowie
+   LAN-IPv4/IPv6. Ungenutzte NICs bleiben zunaechst unkonfiguriert in DMZ.
+4. **Pruefen & uebernehmen**: Vorschau validiert Netplan, dnsmasq und Firewall;
+   die Uebernahme schreibt `/etc/netplan/60-scutarius.yaml`, `interfaces.json`,
+   `config.json` (u. a. `site_name`, `hostname`, `fqdn`, `wan_if`, `lan_if`,
+   `lan_ip`, `lan_net`, `wg_endpoint`), setzt den Systemhostnamen und startet den
+   bestehenden 120-s-Bestaetigungs-/Rollback-Flow.
+
+Der Root-Helfer bietet dafuer die validierten Aktionen `installer-plan`
+(lesende Vorschau) und `installer-apply`; die Payload wird in
+`webgui/app/installer.py` geprueft. Vor der ersten Uebernahme ist der
+Ersteinrichtungs-Assistent erreichbar; danach leitet `/installer` auf
+`/interfaces` um. Ein bereits uebernommenes Netzwerk wird nicht ueberschrieben.
+
+### Tests
+
+```bash
+/opt/scutarius/venv/bin/python tests/phase25_unit.py
+SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
+```
+
 ## Updates
 
 - Sicherheitsupdates automatisch (unattended-upgrades, kein Auto-Reboot)

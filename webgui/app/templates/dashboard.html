@@ -9,6 +9,7 @@
       <h2>System</h2>
       <dl class="kv">
         <dt>Hostname</dt><dd>{{ status.hostname if status else '-' }}</dd>
+        <dt>FQDN</dt><dd>{{ cfg.fqdn if cfg.fqdn else '-' }}</dd>
         <dt>Kernel</dt><dd>{{ status.kernel if status else '-' }}</dd>
         <dt>Uptime</dt><dd data-dash="uptime">{{ telemetry.uptime|duration if telemetry else '-' }}</dd>
         <dt>Load</dt><dd data-dash="load">{{ telemetry.load|join(' / ') if telemetry else '-' }}</dd>

@@ -11,6 +11,7 @@ Output is JSON for everything except the read-only text actions
 from __future__ import annotations
 
 import base64
+import copy
 import fcntl
 import io
 import ipaddress
@@ -40,6 +41,7 @@ import configbackup as cfgmod  # noqa: E402
 import ddns as ddnsmod  # noqa: E402
 import diagnostics as diagmod  # noqa: E402
 import dnsfilter as dnsfmod  # noqa: E402
+import installer as installermod  # noqa: E402
 import kernelroutes as kernmod  # noqa: E402
 import migrations as migmod  # noqa: E402
 import monitoring as monmod  # noqa: E402
@@ -2332,6 +2334,32 @@ def _check_rstp_requirements(state: dict) -> None:
         raise HelperError("RSTP benoetigt den bridge-stp-Helfer aus dem Paket mstpd")
 
 
+def _apply_os_hostname(hostname: str, fqdn: str = "") -> None:
+    proc = run(["hostnamectl", "set-hostname", hostname], timeout=20)
+    if proc.returncode != 0:
+        write_file(Path("/etc/hostname"), hostname + "\n", 0o644)
+        run(["hostname", hostname], timeout=10)
+    if not fqdn:
+        return
+    hosts = Path("/etc/hosts")
+    try:
+        lines = hosts.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    new_line = f"127.0.1.1\t{fqdn}\t{hostname}"
+    output: list[str] = []
+    replaced = False
+    for line in lines:
+        if line.strip().startswith("127.0.1.1") and not replaced:
+            output.append(new_line)
+            replaced = True
+        else:
+            output.append(line)
+    if not replaced:
+        output.append(new_line)
+    write_file(hosts, "\n".join(output) + "\n", 0o644)
+
+
 def _backup_network() -> Path:
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
     backup = BACKUP_ROOT / f"net-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
@@ -2339,6 +2367,10 @@ def _backup_network() -> Path:
     for path in sorted(NETPLAN_DIR.glob("*")):
         if path.is_file():
             shutil.copy2(path, backup / "netplan" / path.name)
+    (backup / "hostname.current").write_text(socket.gethostname() + "\n", encoding="utf-8")
+    for src, fname in ((Path("/etc/hostname"), "hostname"), (Path("/etc/hosts"), "hosts")):
+        if src.exists():
+            shutil.copy2(src, backup / fname)
     for name in ("config.json", "interfaces.applied.json"):
         path = STATE / name
         if path.exists():
@@ -2394,6 +2426,17 @@ def _restore_files(backup: Path) -> None:
         shutil.copy2(config_src, CONFIG_FILE)
         os.chmod(CONFIG_FILE, 0o600)
         _chown_scutarius(CONFIG_FILE)
+
+    for dest, fname in ((Path("/etc/hostname"), "hostname"), (Path("/etc/hosts"), "hosts")):
+        src = backup / fname
+        if src.exists():
+            shutil.copy2(src, dest)
+            os.chmod(dest, 0o644)
+    old_host_file = backup / "hostname.current"
+    if old_host_file.exists():
+        old_host = old_host_file.read_text(encoding="utf-8").strip()
+        if old_host and old_host != socket.gethostname():
+            _apply_os_hostname(old_host)
 
     nft_src = backup / "nftables.conf"
     if nft_src.exists():
@@ -2565,8 +2608,11 @@ def _render_firewall_for(
     state: dict,
     suricata_mode: str | None = None,
     monitoring_state: dict | None = None,
+    cfg_override: dict | None = None,
 ) -> str:
     cfg = config()
+    if cfg_override:
+        cfg = {**cfg, **cfg_override}
     filter_rules, chains, nat_rules = _firewall_state()
     ocserv_state = _load_ocserv_state()
     groups_state = _load_groups_state(ocserv_state)
@@ -2594,7 +2640,11 @@ def _render_firewall_for(
     )
 
 
-def _apply_network(state: dict, adopt: bool) -> dict:
+def _apply_network(
+    state: dict,
+    adopt: bool,
+    cfg_updates: dict | None = None,
+) -> dict:
     if _read_pending() is not None:
         return {"ok": False, "error": "Es laeuft noch eine Bestaetigung. Bitte zuerst bestaetigen oder rollback."}
 
@@ -2620,7 +2670,7 @@ def _apply_network(state: dict, adopt: bool) -> dict:
         dns_text, dns_active = ifaces.render_dnsmasq(state)
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
-        firewall_text = _render_firewall_for(state)
+        firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
         keepalived_text = ifaces.render_keepalived(state)
         stp_conf_text = ifaces.render_bridge_stp_conf(state)
         l2_text = ifaces.render_l2_script(state)
@@ -2643,6 +2693,16 @@ def _apply_network(state: dict, adopt: bool) -> dict:
     unit = ""
     pending = None
     try:
+        if cfg_updates:
+            cfg = read_json(CONFIG_FILE, {})
+            cfg.update(cfg_updates)
+            write_file(CONFIG_FILE, json.dumps(cfg, indent=2) + "\n", 0o600)
+            _chown_scutarius(CONFIG_FILE)
+            if cfg_updates.get("hostname"):
+                _apply_os_hostname(
+                    str(cfg_updates.get("hostname") or ""),
+                    str(cfg_updates.get("fqdn") or ""),
+                )
         if adopt:
             # First write the desired state so the GUI can show the pending state.
             _write_network_state(state)
@@ -2898,6 +2958,77 @@ def interfaces_status() -> dict:
         else:
             result["proposal_netplan"] = ""
             result["proposal_dnsmasq"] = ""
+    return result
+
+
+def _installer_base_state(inv: list[dict]) -> dict:
+    try:
+        return ifaces.state_from_netplan(inv)
+    except (ifaces.InterfaceError, rules.RuleError):
+        return ifaces.default_state()
+
+
+def _installer_build(raw_text: str) -> dict:
+    payload = installermod.validate_payload(raw_text, None)
+    inv = ifaces.inventory()
+    base = _installer_base_state(inv)
+    cfg = read_json(CONFIG_FILE, {})
+    try:
+        return installermod.build_state(copy.deepcopy(payload), base, inv, cfg)
+    except (installermod.InstallerError, ifaces.InterfaceError) as exc:
+        raise HelperError(str(exc)) from exc
+
+
+def installer_plan(raw_text: str) -> dict:
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict) and raw.get("adopted"):
+        return {"ok": False, "error": "Netzwerk wurde bereits uebernommen"}
+    built = _installer_build(raw_text)
+    state = built["state"]
+    cfg_updates = built["config_updates"]
+    try:
+        netplan_text = ifaces.render_netplan(state)
+        dns_text, _dns_active = ifaces.render_dnsmasq(state)
+        radvd_text, radvd_count = ifaces.render_radvd(state)
+        kea_text, kea_count = ifaces.render_kea_dhcp6(state)
+        firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
+        keepalived_text = ifaces.render_keepalived(state)
+        l2_text = ifaces.render_l2_script(state)
+        _dnsmasq_test(dns_text)
+        if radvd_count:
+            _radvd_test(radvd_text)
+        if kea_count:
+            _kea_test(kea_text)
+        _validate_l2_script_syntax(l2_text)
+        if state.get("vrrp"):
+            _validate_keepalived_text(keepalived_text)
+        _check_rstp_requirements(state)
+    except (ifaces.InterfaceError, rules.RuleError, HelperError) as exc:
+        raise HelperError(str(exc)) from exc
+    return {
+        "ok": True,
+        "summary": built["summary"],
+        "netplan": netplan_text,
+        "dnsmasq": dns_text,
+        "firewall": firewall_text,
+        "management": state.get("management"),
+    }
+
+
+def installer_apply(raw_text: str) -> dict:
+    if _read_pending() is not None:
+        return {"ok": False, "error": "Es laeuft noch eine Bestaetigung"}
+    raw = read_json(INTERFACES_FILE, None)
+    if isinstance(raw, dict) and raw.get("adopted"):
+        return {"ok": False, "error": "Netzwerk wurde bereits uebernommen"}
+    built = _installer_build(raw_text)
+    result = _apply_network(
+        built["state"],
+        adopt=True,
+        cfg_updates=built["config_updates"],
+    )
+    if result.get("ok"):
+        result["summary"] = built["summary"]
     return result
 
 
@@ -7394,6 +7525,10 @@ def main(argv: list[str]) -> int:
             result = system_power(args[0] if args else "")
         elif action == "interfaces-status":
             result = interfaces_status()
+        elif action == "installer-plan":
+            result = installer_plan(sys.stdin.read())
+        elif action == "installer-apply":
+            result = installer_apply(sys.stdin.read())
         elif action == "interfaces-plan":
             result = interfaces_plan()
         elif action == "interfaces-adopt":

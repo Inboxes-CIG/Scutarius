@@ -338,6 +338,8 @@ state.mkdir(parents=True, exist_ok=True)
 
 cfg = {
     "site_name": "fw01",
+    "hostname": "fw01",
+    "fqdn": "fw01.lan",
     "wan_if": os.environ["WAN_IF"],
     "lan_if": os.environ["LAN_IF"],
     "lan_ip": os.environ["LAN_IP"],

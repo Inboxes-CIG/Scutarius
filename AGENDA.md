@@ -1,15 +1,9 @@
 # Scutarius – Agenda
 
-Stand: nach Phase 24 (Scutarius 0.0.1_dev)
+Stand: nach Phase 25 (Scutarius 0.0.1_dev)
 
 ## Offen
 
-- [ ] **Ersteinrichtungs-Assistent (Installer-Wizard)**: Hostname und FQDN,
-  Management-Interface (optional dediziert, per Name oder Link-Erkennung),
-  optionale Bridge für mehrere LAN-Interfaces (Mitglieder per Name oder
-  Link-Erkennung, Nachfrage für weitere Interfaces), LAN-Interface bzw. Bridge,
-  sowie IPv4-/IPv6-Adressen für Management und LAN. Übrige Interface-Details
-  bleiben in der WebGUI.
 - [ ] **WireGuard Interface-MTU**: MTU pro WireGuard-Interface im GUI-Formular
   (Anlegen/Bearbeiten) konfigurierbar machen, im State optional speichern,
   validieren (z. B. 576–65535 bzw. sinnvoller Bereich) und beim Apply in
@@ -25,6 +19,6 @@ Stand: nach Phase 24 (Scutarius 0.0.1_dev)
 
 ## Erledigt
 
-Die umgesetzten Phasen 0–24 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0-25 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

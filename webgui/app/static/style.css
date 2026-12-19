@@ -468,6 +468,53 @@ details[open] summary { margin-bottom: 8px; color: var(--text); }
 @media (max-width: 600px) { .add-type-grid { grid-template-columns: 1fr; } }
 
 .chip-row .badge { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ------------------------------------------------------- installer wizard */
+.wizard-card { max-width: 1080px; }
+.wizard-form { margin-top: 16px; }
+.wizard-progress {
+  display: flex; gap: 6px; list-style: none; margin: 0 0 20px; padding: 0;
+  flex-wrap: wrap;
+}
+.wizard-progress li {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 180px;
+  padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px;
+  color: var(--muted); font-size: 12px; background: var(--panel);
+}
+.wizard-progress li span {
+  display: inline-flex; width: 22px; height: 22px; align-items: center;
+  justify-content: center; border-radius: 50%; background: var(--input-bg);
+  border: 1px solid var(--border); font-weight: 700; font-size: 11px;
+}
+.wizard-progress li.active { color: var(--text); border-color: var(--accent-dim); }
+.wizard-progress li.active span, .wizard-progress li.done span {
+  background: var(--accent); color: var(--primary-text); border-color: transparent;
+}
+.wizard-progress li.done { color: var(--text); }
+.wizard-step { border: 1px solid var(--border-soft); border-radius: 11px; padding: 18px; margin-bottom: 14px; }
+.wizard-step h3 { margin: 0 0 8px; font-size: 13.5px; color: var(--card-title); }
+.wizard-step h3 + .muted { margin-top: 0; }
+.wizard-step .form-grid { margin-top: 8px; }
+.wizard-subsection {
+  border: 1px dashed var(--border); border-radius: 10px; padding: 12px 14px;
+  margin: 12px 0; background: var(--panel);
+}
+.wizard-check { align-self: end; padding-bottom: 9px; }
+.wizard-detect-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
+.wizard-summary .card { margin-bottom: 0; }
+.wizard-nav {
+  display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+  justify-content: flex-end; margin-top: 16px;
+}
+.wizard-nav [data-wizard-prev] { margin-right: auto; }
+.wizard-ready .wizard-step { display: none; }
+.wizard-ready .wizard-step.active { display: block; }
+@media (max-width: 700px) {
+  .wizard-step { padding: 14px; }
+  .wizard-nav { justify-content: stretch; }
+  .wizard-nav .btn { flex: 1 1 140px; }
+}
+
 .add-rule { margin-top: 14px; }
 .add-rule summary {
   list-style: none;
