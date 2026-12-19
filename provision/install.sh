@@ -30,6 +30,8 @@ IPSEC_PSK="${IPSEC_PSK:-}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASS="${ADMIN_PASS:-}"
 GUI_PORT="${GUI_PORT:-8443}"
+SITE_HOSTNAME="${SCUTARIUS_HOSTNAME:-fw01}"
+SITE_FQDN="${SCUTARIUS_FQDN:-${SITE_HOSTNAME}.lan}"
 
 C_OK=$'\033[1;32m'; C_WARN=$'\033[1;33m'; C_ERR=$'\033[1;31m'; C_STEP=$'\033[1;36m'; C_OFF=$'\033[0m'
 step() { printf '\n%s==> %s%s\n' "$C_STEP" "$*" "$C_OFF"; }
@@ -57,12 +59,96 @@ validate_secret() {
     fi
 }
 
+usage() {
+    cat <<'EOF'
+Scutarius Installer (Ubuntu 26.04 LTS, als root/sudo ausfuehren)
+
+Aufruf:
+  sudo bash provision/install.sh [Optionen]
+
+Ohne Optionen startet auf einem Terminal (Konsole/SSH -t) automatisch der
+interaktive Konsolen-Assistent. Bei nicht-interaktivem Aufruf (Pipe/Cron) werden
+die Umgebungsvariablen bzw. Standardwerte verwendet.
+
+Optionen:
+  -i, --interactive       Assistent erzwingen (auch bei umgeleitetem stdin)
+      --non-interactive   Keine Abfragen; Werte aus Umgebung/Standard verwenden
+  -n, --dry-run           Nur Eingaben pruefen und Zusammenfassung anzeigen
+      --backup-only       Nur Pre-Installations-Backup der Konfiguration erstellen
+  -h, --help              Diese Hilfe anzeigen
+
+Wichtige Umgebungsvariablen:
+  WAN_IF LAN_IF LAN_IP LAN_NET GUI_PORT
+  SCUTARIUS_HOSTNAME SCUTARIUS_FQDN
+  WG_NET WG_PORT ADMIN_USER ADMIN_PASS IPSEC_PSK
+  SCUTARIUS_INTERACTIVE=auto|1|0
+
+Vor jeder Installation wird automatisch ein Pre-Installations-Backup unter
+/var/backups/scutarius/preinstall-<zeitstempel>.tar.gz (0600 root) erstellt.
+EOF
+}
+
+INTERACTIVE_MODE="${SCUTARIUS_INTERACTIVE:-auto}"
+DRY_RUN=0
+BACKUP_ONLY=0
+for arg in "$@"; do
+    case "$arg" in
+        -i|--interactive) INTERACTIVE_MODE=1 ;;
+        --non-interactive|--auto|-y) INTERACTIVE_MODE=0 ;;
+        -n|--dry-run) DRY_RUN=1 ;;
+        --backup-only) BACKUP_ONLY=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "Unbekannte Option: $arg (siehe --help)" ;;
+    esac
+done
+
 [[ $EUID -eq 0 ]] || die "install.sh muss als root laufen"
 [[ -d "$SRC/provision" ]] || die "Provisioning-Bundle fehlt unter $SRC"
-for iface in "$WAN_IF" "$LAN_IF"; do
-    ip link show dev "$iface" >/dev/null 2>&1 \
-        || die "Interface '$iface' nicht gefunden (vorhanden: $(ip -o link show | awk -F': ' '{print $2}' | tr '\n' ' '))"
-done
+[[ -f "$SCRIPT_DIR/console_wizard.sh" ]] || die "provision/console_wizard.sh fehlt neben install.sh"
+# shellcheck source=provision/console_wizard.sh
+source "$SCRIPT_DIR/console_wizard.sh"
+
+case "${INTERACTIVE_MODE,,}" in
+    1|yes|true|on) WIZARD=1 ;;
+    0|no|false|off) WIZARD=0 ;;
+    auto)
+        if [[ -t 0 && -t 1 ]]; then WIZARD=1; else WIZARD=0; fi
+        ;;
+    *) die "SCUTARIUS_INTERACTIVE muss auto, 1 oder 0 sein" ;;
+esac
+
+if [[ $BACKUP_ONLY -eq 1 ]]; then
+    create_preinstall_backup
+    printf 'Pre-Installations-Backup: %s\n' "$PREINSTALL_BACKUP"
+    exit 0
+fi
+
+if [[ $WIZARD -eq 1 ]]; then
+    wizard_run
+else
+    if ! wiz_validate_all; then
+        die "Konfiguration ungueltig (Details oben)."
+    fi
+    wiz_print_summary
+fi
+
+if [[ $DRY_RUN -eq 1 ]]; then
+    printf 'Dry-Run: keine Pakete installiert und keine Dateien geaendert.\n'
+    exit 0
+fi
+
+create_preinstall_backup
+if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
+    wizard_apply_bootstrap_netplan
+fi
+if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
+    if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
+        sleep 2
+    fi
+fi
+if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
+    die "LAN-IP $LAN_IP ist auf $LAN_IF nicht aktiv - bitte Netzwerk konfigurieren (z. B. Bootstrap-Netzplan) und Installer erneut starten."
+fi
 
 USERS_EXISTED=0
 if [[ -s /etc/scutarius/users.json ]]; then USERS_EXISTED=1; fi
@@ -315,6 +401,7 @@ ok "Python-Abhaengigkeiten installiert"
 # --- initial state (root, then chown) --------------------------------------
 LAN_IF="$LAN_IF" WAN_IF="$WAN_IF" LAN_IP="$LAN_IP" LAN_NET="$LAN_NET" \
 WG_NET="$WG_NET" WG_PORT="$WG_PORT" IPSEC_POOL="$IPSEC_POOL" IPSEC_PSK="$IPSEC_PSK" \
+SITE_HOSTNAME="$SITE_HOSTNAME" SITE_FQDN="$SITE_FQDN" GUI_PORT="$GUI_PORT" \
 /opt/scutarius/venv/bin/python - <<'PY'
 import ipaddress, json, os, secrets
 from pathlib import Path
@@ -323,16 +410,16 @@ state = Path("/etc/scutarius")
 state.mkdir(parents=True, exist_ok=True)
 
 cfg = {
-    "site_name": "fw01",
-    "hostname": "fw01",
-    "fqdn": "fw01.lan",
+    "site_name": os.environ.get("SITE_HOSTNAME") or "fw01",
+    "hostname": os.environ.get("SITE_HOSTNAME") or "fw01",
+    "fqdn": os.environ.get("SITE_FQDN") or "fw01.lan",
     "wan_if": os.environ["WAN_IF"],
     "lan_if": os.environ["LAN_IF"],
     "lan_ip": os.environ["LAN_IP"],
     "lan_net": os.environ["LAN_NET"],
     "management_interface": os.environ["LAN_IF"],
     "management_ip": os.environ["LAN_IP"],
-    "gui_port": 8443,
+    "gui_port": int(os.environ.get("GUI_PORT") or 8443),
     "wg_endpoint": os.environ["LAN_IP"],
     "wg_net": os.environ["WG_NET"],
     "wg_port": int(os.environ["WG_PORT"]),
@@ -351,7 +438,7 @@ try:
     existing = json.loads((state / "config.json").read_text())
     existing.setdefault("management_ip", os.environ["LAN_IP"])
     existing.setdefault("management_interface", os.environ["LAN_IF"])
-    existing.setdefault("gui_port", 8443)
+    existing.setdefault("gui_port", int(os.environ.get("GUI_PORT") or 8443))
     existing.setdefault("lan_ip", os.environ["LAN_IP"])
     (state / "config.json").write_text(json.dumps(existing, indent=2) + "\n")
 except (OSError, ValueError):
@@ -582,7 +669,7 @@ install -d -o scutarius -g scutarius -m 0750 /etc/scutarius/tls
 if [[ ! -s /etc/scutarius/tls/cert.pem || ! -s /etc/scutarius/tls/key.pem ]]; then
     openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
         -keyout /etc/scutarius/tls/key.pem -out /etc/scutarius/tls/cert.pem \
-        -subj "/CN=fw01" -addext "subjectAltName=IP:${LAN_IP},DNS:fw01" >/dev/null 2>&1
+        -subj "/CN=${SITE_HOSTNAME}" -addext "subjectAltName=IP:${LAN_IP},DNS:${SITE_HOSTNAME},DNS:${SITE_FQDN}" >/dev/null 2>&1
 fi
 chown scutarius:scutarius /etc/scutarius/tls/*.pem
 chmod 0600 /etc/scutarius/tls/key.pem
@@ -1071,5 +1158,8 @@ if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
 fi
 if [[ $SHOW_ADMIN_PASS -eq 1 || $SHOW_IPSEC_PSK -eq 1 ]]; then
     printf '  Hinweis: Generierte Geheimnisse werden nur jetzt angezeigt. Bitte sicher speichern und danach aendern.\n'
+fi
+if [[ -n "${PREINSTALL_BACKUP:-}" ]]; then
+    printf '  Backup vor Installation: %s\n' "$PREINSTALL_BACKUP"
 fi
 printf '\n'

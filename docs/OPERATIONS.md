@@ -1975,6 +1975,35 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Benutzer werden ausschließlich explizit über die GUI/Helfer angelegt.
 - **Tests**: `tests/phase31_unit.py` und `tests/phase31_live.py`.
 
+## Phase 32 - Interaktiver Konsolen-Installer und Pre-Installations-Backup
+
+- **Interaktivität**: `provision/install.sh` startet bei Terminal-Eingabe
+  (`-t 0` und `-t 1`, `SCUTARIUS_INTERACTIVE=auto`) automatisch den Assistenten
+  aus `provision/console_wizard.sh`; `--interactive`/`--non-interactive`
+  erzwingen den Modus. `--help`, `--dry-run` und `--backup-only` stehen zur
+  Verfügung. Nicht-interaktiv bleiben Umgebungsvariablen und Defaults aktiv.
+- **Abfragen**: erkannte Interfaces (Nummer/Name, Status, MAC, IPv4,
+  Default-Route), Hostname/FQDN, WAN/LAN, LAN-IP/-Netz, optional Bootstrap-
+  Netplan (WAN DHCP oder statisch mit Gateway/DNS; sichert bestehende
+  Netplan-Dateien, prüft `netplan generate/apply`, rollt Dateien bei Fehler
+  zurück; SSH-Vorgabe Nein), GUI-Port (1024–65535, nicht 443), WireGuard-Netz/
+  -Port, Admin-Benutzer, optional Admin-Passwort und IPsec-PSK (verdeckt,
+  Bestätigung, leer = zufällig). Zusammenfassung mit Bestätigung vor Start,
+  SSH-Key-Warnung vor dem Deaktivieren der Passwort-Anmeldung.
+- **Pre-Installations-Backup**: `create_preinstall_backup()` erstellt vor jeder
+  Installation (auch nicht-interaktiv) ein `0600 root:root`-Archiv unter
+  `/var/backups/scutarius/preinstall-<zeitstempel>.tar.gz` inkl. Symlink
+  `preinstall-latest.tar.gz`; Inhalt: `/etc/scutarius` (State, PKI, TLS,
+  Backups), Netplan, WireGuard, swanctl/strongSwan, ocserv/PAM, nftables,
+  dnsmasq, Suricata, FRR, chrony, keepalived/radvd/kea, fail2ban, SSH, hosts/
+  hostname/nsswitch, extrausers, systemd-Unit-Dateien und Helfer. `--backup-only`
+  erstellt nur dieses Backup.
+- **Konfigurationsübernahme**: `SCUTARIUS_HOSTNAME`/`SCUTARIUS_FQDN` (Default
+  `fw01`/`fw01.lan`) fließen in die initiale `config.json` und das
+  Initial-TLS-Zertifikat ein; `GUI_PORT` wird in `config.json` übernommen.
+  Bestehende State-Dateien werden weiterhin nicht überschrieben.
+- **Tests**: `tests/phase32_unit.py` und `tests/phase32_live.py`.
+
 ## Updates
 
 - Sicherheitsupdates automatisch (unattended-upgrades, kein Auto-Reboot)

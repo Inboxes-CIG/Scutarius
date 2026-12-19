@@ -998,6 +998,35 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   Benutzer an; lokale Benutzer entstehen nur durch explizite GUI-/Helper-Aktionen.
 - **Tests**: `tests/phase31_unit.py` und `tests/phase31_live.py`.
 
+## Interaktiver Installer und Pre-Installations-Backup (Phase 32)
+
+- **Konsolen-Assistent `provision/console_wizard.sh`**: wird von `install.sh`
+  gesourct. `wizard_run()` fragt Hostname/FQDN, erkannte Interfaces
+  (`wiz_list_ifaces`, Default-Route, Nummer/Name), LAN-IP/-Netz, optional
+  Bootstrap-Netplan (nur wenn LAN-IP nicht aktiv), GUI-Port, WireGuard, Admin
+  und optionale Secrets ab; Validierungen nutzen Bash/Python3 (`ipaddress`).
+  `wizard_apply_bootstrap_netplan()` sichert `/etc/netplan/*.yaml` nach
+  `/var/backups/scutarius/netplan-*`, schreibt `60-scutarius-bootstrap.yaml`
+  (WAN DHCP/statisch, LAN statisch), prüft `netplan generate`/`apply` und
+  stellt die alten Dateien bei Fehlern wieder her.
+- **Kommandozeile**: `usage()`/Argumente `--interactive`, `--non-interactive`,
+  `--dry-run`, `--backup-only`, `--help`; `SCUTARIUS_INTERACTIVE=auto|1|0`;
+  Auto-Erkennung über `[[ -t 0 && -t 1 ]]`. Nicht-interaktiv validiert
+  `wiz_validate_all()` Umgebung/Defaults vor jeder Änderung; interaktiv zeigt
+  `wiz_print_summary()`, prüft SSH-Keys (`wiz_check_ssh_key`) und bestätigt vor
+  Start. `--dry-run` beendet nach Validierung/Zusammenfassung ohne Backup oder
+  Installation.
+- **Pre-Installations-Backup**: `create_preinstall_backup()` erstellt vor
+  jeder Installation ein `0600 root:root`-`.tar.gz` in
+  `/var/backups/scutarius/preinstall-<ts>.tar.gz` mit State, PKI/TLS,
+  Netzwerk-/VPN-/Systemkonfiguration, extrausers und Helfern; Symlink
+  `preinstall-latest.tar.gz`. `--backup-only` ruft nur diese Funktion auf.
+- **Konfigurationsdefaults**: `SITE_HOSTNAME`/`SITE_FQDN` (aus
+  `SCUTARIUS_HOSTNAME`/`SCUTARIUS_FQDN`), `GUI_PORT` werden an das initiale
+  State-Python und das Initial-TLS-Zertifikat übergeben; bestehende
+  State-Dateien bleiben durch `write_if_missing` unangetastet.
+- **Tests**: `tests/phase32_unit.py` und `tests/phase32_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -1041,6 +1070,7 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/etc/scutarius/wireguard.json` | WireGuard-State Version 2 (Interfaces + Peers) |
 | `/etc/scutarius/backup-schedule.json` | Backup-Zeitplan/Aufbewahrung Version 1 inkl. letztem Lauf (scutarius 0600) |
 | `/etc/systemd/system/scutarius-config-backup.service`, `.timer` | generierte Backup-Apply-Unit + Intervall-Timer |
+| `/var/backups/scutarius/preinstall-*.tar.gz` | Pre-Installations-Backups der bestehenden Konfiguration (0600 root, `preinstall-latest.tar.gz` Symlink) |
 | `/etc/wireguard/<name>.conf`, `<name>.key` | generierte Interface-Konfigs/Keys (root 0600; wg0 nutzt `server.key`) |
 | `/etc/scutarius/wg-<name>.pub` | öffentliche Interface-Schlüssel (scutarius 0644) |
 | `/etc/scutarius/backups/scutarius-config-*.tar.gz` | Konfigurations-Backup-Archive (0600 root) |

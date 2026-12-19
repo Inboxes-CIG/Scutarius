@@ -71,97 +71,85 @@ Die beiden gewünschten Karten notieren, zum Beispiel:
 - WAN-Karte: `AA:BB:CC:DD:EE:01` (bekommt Internet per DHCP)
 - LAN-Karte: `AA:BB:CC:DD:EE:02` (bekommt die statische Management-/LAN-IP)
 
-### 2. Netzwerk für die Erstinstallation vorbereiten
-
-Scutarius übernimmt die bestehende Netplan-Konfiguration beim ersten Öffnen
-der **Interfaces**-Seite in die verwaltete Datei
-`/etc/netplan/60-scutarius.yaml`. Damit WebGUI und SSH während der Installation
-erreichbar sind, muss das Netzwerk vorher funktionieren.
-
-Bestehende Netplan-Dateien sichern und die Bootstrap-Datei anlegen (auf einer
-Konsole oder mit einer zweiten SSH-Sitzung arbeiten, falls die Verbindung
-durch `netplan apply` wechselt):
-
-```bash
-sudo cp -a /etc/netplan /root/netplan-backup
-sudo find /etc/netplan -maxdepth 1 -name '*.yaml' -delete
-sudo nano /etc/netplan/60-scutarius-bootstrap.yaml
-```
-
-Beispielinhalt (`wan0`/`lan0` sind die später von Scutarius erwarteten
-Standardnamen; MAC-Adressen und LAN-Adresse anpassen):
-
-```yaml
-network:
-  version: 2
-  renderer: networkd
-  ethernets:
-    wan0:
-      match:
-        macaddress: "aa:bb:cc:dd:ee:01"
-      set-name: wan0
-      dhcp4: true
-      optional: true
-    lan0:
-      match:
-        macaddress: "aa:bb:cc:dd:ee:02"
-      set-name: lan0
-      dhcp4: false
-      addresses:
-        - 192.168.10.10/24
-      optional: true
-```
-
-```bash
-sudo chmod 600 /etc/netplan/60-scutarius-bootstrap.yaml
-sudo netplan generate
-sudo netplan apply
-ip -br addr
-```
-
-`wan0` sollte nun per DHCP eine Adresse und eine Internet-Route haben, `lan0`
-die statische Adresse `192.168.10.10/24`. Der Admin-PC im LAN braucht eine
-passende Adresse aus `192.168.10.0/24` (z. B. `192.168.10.20/24`).
-
-### 3. Scutarius-Repository holen und Provisioning ausführen
+### 2. Scutarius-Repository holen und Installer starten
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates
 sudo git clone https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
 cd /opt/scutarius-src
+sudo bash provision/install.sh
+```
 
+Auf einem Terminal (Konsole oder `ssh -t`) startet automatisch der **interaktive
+Konsolen-Installer**. Er zeigt die erkannten Netzwerk-Interfaces und fragt mit
+sinnvollen Vorgaben alles ab:
+
+1. Hostname und FQDN
+2. WAN-Interface (Nummer oder Name aus der Liste)
+3. LAN-/Management-Interface
+4. LAN-IP und LAN-Netz
+5. Falls die LAN-IP noch nicht aktiv ist: optional einen Bootstrap-Netzplan
+   schreiben und anwenden (WAN per DHCP oder statisch, LAN statisch; bestehende
+   Netplan-Dateien werden vorher gesichert; auf einer SSH-Verbindung ist die
+   Vorgabe Nein, auf lokaler Konsole Ja)
+6. WebGUI-Port, WireGuard-Netz und -Port
+7. Admin-Benutzer, optional Admin-Passwort und optional IPsec-PSK
+   (Passwörter werden verdeckt eingegeben und nur bei eigener Eingabe bestätigt;
+   leer = automatisch stark zufällig erzeugen)
+
+Danach zeigt der Installer eine Zusammenfassung und fragt vor dem Start. Vor
+jeder Installation wird automatisch ein **Pre-Installations-Backup** der
+bestehenden Konfiguration erstellt:
+
+```text
+/var/backups/scutarius/preinstall-<YYYYMMDD-HHMMSS>.tar.gz
+/var/backups/scutarius/preinstall-latest.tar.gz  (Symlink auf das neueste Backup)
+```
+
+Das Archiv ist `0600 root:root` und enthält u. a. `/etc/scutarius` inkl.
+PKI/Schlüssel/TLS, `/etc/netplan`, WireGuard, strongSwan/swanctl, ocserv,
+Suricata, FRR, chrony, fail2ban, SSH-Konfiguration, systemd-Unit-Dateien,
+`/var/lib/extrausers` und die Scutarius-Helfer. Es wird auch bei
+nicht-interaktiven Aufrufen erstellt. Es enthält Geheimnisse und muss
+geschützt aufbewahrt werden.
+
+Nützliche Optionen:
+
+```bash
+sudo bash provision/install.sh --backup-only       # nur Backup erstellen, nichts installieren
+sudo bash provision/install.sh --dry-run           # Eingaben prüfen + Zusammenfassung, keine Änderungen
+sudo bash provision/install.sh --interactive       # Assistent erzwingen
+sudo bash provision/install.sh --non-interactive   # keine Abfragen (Umgebung/Defaults)
+sudo bash provision/install.sh --help              # Hilfe
+```
+
+Das Provisioning dauert etwa 5–15 Minuten, installiert alle Pakete und
+konfiguriert Dienste, Firewall, VPNs, WebGUI, SSH-Härtung, fail2ban und Updates.
+Es wird kein Standard-OpenConnect-Benutzer angelegt; IPsec wird nur für
+Site-to-Site/LAN-to-LAN eingerichtet.
+
+### 3. Nicht-interaktiver Aufruf (Automatisierung)
+
+Bei nicht-interaktivem Aufruf (Pipe/Cron oder `--non-interactive`) werden keine
+Fragen gestellt; Werte kommen aus Umgebungsvariablen bzw. Standardwerten. Die
+LAN-IP muss dann bereits auf dem LAN-Interface aktiv sein. Das Pre-Installations-
+Backup wird trotzdem automatisch erstellt.
+
+```bash
 sudo env \
   WAN_IF=wan0 \
   LAN_IF=lan0 \
   LAN_IP=192.168.10.10 \
   LAN_NET=192.168.10.0/24 \
-  bash provision/install.sh
+  bash provision/install.sh --non-interactive
 ```
 
-Das Provisioning dauert etwa 5–15 Minuten, installiert alle Pakete und
-konfiguriert Dienste, Firewall, VPNs, WebGUI, SSH-Härtung, fail2ban und
-Updates. Der Installer erkennt das Repository automatisch über seinen
-Speicherort (`SCUTARIUS_SRC` kann bei Bedarf gesetzt werden).
-
-**Geheimnisse:** Ohne weitere Angaben erzeugt der Installer für Admin-Passwort
-und IPsec-PSK jeweils einen zufälligen Wert (48 Hex-Zeichen) und zeigt sie
-**nur einmal am Ende** der Installation an. Zum sicher speichern. Es wird kein
-Standard-OpenConnect-Benutzer angelegt. Alternativ können eigene Werte vor dem
-Aufruf als Umgebungsvariablen gesetzt werden; sie müssen mindestens 8 Zeichen
-lang sein:
-
-| Variable | Bedeutung | Standard |
-|---|---|---|
-| `WAN_IF` | WAN-Interface | `wan0` |
-| `LAN_IF` | LAN-/Management-Interface | `lan0` |
-| `LAN_IP` | Statische LAN-/Management-IP (muss auf `LAN_IF` liegen) | `192.168.56.10` |
-| `LAN_NET` | LAN-Netz in CIDR-Schreibweise | `192.168.56.0/24` |
-| `ADMIN_USER` | Erster GUI-Adminbenutzer | `admin` |
-| `ADMIN_PASS` | GUI-Adminpasswort | zufällig erzeugt |
-| `IPSEC_PSK` | IPsec-Pre-Shared-Key (Fallback für S2S-PSK) | zufällig erzeugt |
-| `GUI_PORT` | HTTPS-Port der WebGUI | `8443` |
-| `WG_NET`, `WG_PORT` | WireGuard-Netz und UDP-Port | `10.10.0.0/24`, `51820` |
+Wichtige Variablen: `WAN_IF`, `LAN_IF`, `LAN_IP`, `LAN_NET`, `GUI_PORT`,
+`SCUTARIUS_HOSTNAME`, `SCUTARIUS_FQDN`, `WG_NET`, `WG_PORT`, `ADMIN_USER`,
+`ADMIN_PASS`, `IPSEC_PSK`; `SCUTARIUS_INTERACTIVE=auto|1|0` steuert den
+Assistenten. Ohne `ADMIN_PASS`/`IPSEC_PSK` werden zufällige Werte erzeugt und
+**nur einmal am Ende** der Installation angezeigt.
 
 ### 4. Erste Anmeldung
 

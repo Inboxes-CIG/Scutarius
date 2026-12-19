@@ -1122,3 +1122,18 @@ vor den Änderungen angelegt.
 - **GUI/Helfer**: kein Standardbenutzer-Hinweis/Placeholder; lokale Benutzer
   werden ausschließlich explizit in der GUI/über Helfer angelegt.
 - **Tests**: `tests/phase31_unit.py` und `tests/phase31_live.py`.
+
+## Phase 32 - Interaktiver Konsolen-Installer und Pre-Installations-Backup (umgesetzt)
+
+- **Konsolen-Assistent**: `sudo bash provision/install.sh` fragt auf einem
+  Terminal automatisch Hostname/FQDN, erkannte WAN-/LAN-Interfaces, LAN-IP/-Netz,
+  optional Bootstrap-Netzplan (WAN DHCP/statisch), GUI-Port, WireGuard, Admin
+  sowie optionale Secrets ab; Zusammenfassung, Bestätigung und SSH-Key-Warnung.
+- **Optionen**: `--interactive`, `--non-interactive`, `--dry-run`,
+  `--backup-only`, `--help`; Umgebungsvariablen bleiben für Automatisierung
+  erhalten.
+- **Backup vor Installation**: automatisches `0600 root:root`-Archiv unter
+  `/var/backups/scutarius/preinstall-<zeitstempel>.tar.gz` inkl.
+  `preinstall-latest.tar.gz`, mit State/PKI/TLS, Netzwerk-/VPN-/Systemkonfiguration
+  und Helfern.
+- **Tests**: `tests/phase32_unit.py` und `tests/phase32_live.py`.
