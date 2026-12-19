@@ -2,6 +2,9 @@
 {% block content %}
 {% for e in wg_errors %}<div class="flash err">WireGuard-State: {{ e }}</div>{% endfor %}
 {% if wg_error %}<div class="flash err">WireGuard-Status nicht verfügbar: {{ wg_error }}</div>{% endif %}
+{% if not can_manage %}
+<div class="flash"><strong>Read-only-Ansicht:</strong> Schlüssel-Felder, Client-Konfigurationen, Export und Änderungsaktionen sind ausgeblendet.</div>
+{% endif %}
 <div class="grid two">
   <section class="card">
     <div class="card-head">
@@ -27,11 +30,17 @@
             {% else %}<span class="badge bad">nicht aktiv</span>{% endif %}
           </td>
           <td class="right nowrap">
+            {% if can_manage %}
             <a class="btn tiny" href="/wireguard?edit_iface={{ i.name|urlencode }}#edit-iface">Bearbeiten</a>
             <form method="post" action="/wireguard/interface/toggle" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="name" value="{{ i.name }}">
               <button class="btn tiny" type="submit">{{ 'Deaktivieren' if i.enabled else 'Aktivieren' }}</button>
+            </form>
+            <form method="post" action="/wireguard/interface/rotate-key" class="inline" data-confirm="Neues Schlüsselpaar für Interface {{ i.name }} erzeugen? Bestehende Client-Konfigurationen werden ungültig.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="name" value="{{ i.name }}">
+              <button class="btn tiny" type="submit">Schlüssel rotieren</button>
             </form>
             {% if i.name != 'wg0' %}
             <form method="post" action="/wireguard/interface/delete" class="inline" data-confirm="WireGuard-Interface {{ i.name }} wirklich löschen?">
@@ -40,6 +49,7 @@
               <button class="btn tiny danger" type="submit">Löschen</button>
             </form>
             {% endif %}
+            {% else %}<span class="muted small">nur Ansicht</span>{% endif %}
           </td>
         </tr>
       {% endfor %}
@@ -50,7 +60,7 @@
       <p class="muted">Keine WireGuard-Interfaces konfiguriert.</p>
     {% endif %}
 
-    {% if edit_interface %}
+    {% if can_manage and edit_interface %}
     <section class="card edit-card" id="edit-iface">
       <h2>Interface {{ edit_interface.name }} bearbeiten</h2>
       <form method="post" action="/wireguard/interface/update" class="form-grid" data-confirm="WireGuard-Interface {{ edit_interface.name }} speichern und neu laden?">
@@ -88,7 +98,7 @@
     </section>
     {% endif %}
 
-    {% if suggested_interface %}
+    {% if can_manage and suggested_interface %}
     <details class="add-rule">
       <summary class="btn primary">+ Hinzufügen</summary>
       <form method="post" action="/wireguard/interface/add" class="form-grid" data-confirm="Neues WireGuard-Interface anlegen und starten?">
@@ -119,7 +129,7 @@
         <p class="muted small span2">Das VPN-Netz darf weder LAN-/IPsec-Netz noch andere WireGuard-Netze überlappen. Ports müssen eindeutig sein, da alle Interfaces auf UDP lauschen. MTU optional (576-65535; leer = automatisch). Beide Schlüssel leer = neues Schlüsselpaar automatisch; Private Key ohne Public Key leitet den Public Key ab, beide müssen zusammenpassen.</p>
       </form>
     </details>
-    {% else %}
+    {% elif can_manage %}
     <p class="muted small">Maximale Anzahl WireGuard-Interfaces erreicht.</p>
     {% endif %}
   </section>
@@ -131,6 +141,7 @@
       <dt>Listen-Port (Legacy/Default)</dt><dd><code>{{ config.wg_port }}/udp</code></dd>
       <dt>Öffentlicher Endpoint</dt><dd><code>{{ config.wg_endpoint }}</code></dd>
     </dl>
+    {% if can_manage %}
     <form method="post" action="/wireguard/settings" class="inline-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Standard-Endpoint (öffentliche IP oder DDNS-Name)
@@ -138,6 +149,9 @@
       </label>
       <button class="btn" type="submit">Speichern</button>
     </form>
+    {% else %}
+    <p class="muted small">Änderungen sind mit der Read-only-Rolle nicht möglich.</p>
+    {% endif %}
     <p class="muted small">Der Standard-Endpoint wird für neue Interfaces vorgeschlagen; bestehende Interfaces haben einen eigenen Endpoint. UDP-Ports werden in der Firewall für alle aktiven Interfaces freigegeben.</p>
   </section>
 </div>
@@ -169,13 +183,20 @@
         </td>
         <td class="muted small">↓ {{ p.rx|bytes }} · ↑ {{ p.tx|bytes }}</td>
         <td class="right nowrap">
+          {% if can_manage %}
           <a class="btn tiny" href="/wireguard/peer/{{ p.id }}">Konfiguration</a>
           <a class="btn tiny" href="/wireguard?edit_peer={{ p.id|urlencode }}#edit-peer">Bearbeiten</a>
+          <form method="post" action="/wireguard/peer/rotate-key" class="inline" data-confirm="Neues Schlüsselpaar für Peer {{ p.name }} erzeugen? Client-Konfiguration muss neu importiert werden.">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ p.id }}">
+            <button class="btn tiny" type="submit">Schlüssel rotieren</button>
+          </form>
           <form method="post" action="/wireguard/delete" class="inline" data-confirm="Peer {{ p.name }} wirklich löschen?">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="id" value="{{ p.id }}">
             <button class="btn tiny danger" type="submit">Löschen</button>
           </form>
+          {% else %}<span class="muted small">nur Ansicht</span>{% endif %}
         </td>
       </tr>
     {% endfor %}
@@ -185,6 +206,7 @@
   {% else %}
     <p class="muted">Noch keine Peers angelegt.</p>
   {% endif %}
+    {% if can_manage %}
     <details class="add-rule">
       <summary class="btn primary">+ Hinzufügen</summary>
     {% if enabled_interfaces %}
@@ -215,9 +237,37 @@
       <p class="muted">Kein aktives WireGuard-Interface vorhanden - bitte zuerst ein Interface aktivieren oder anlegen.</p>
     {% endif %}
     </details>
+    {% else %}
+    <p class="muted small">Read-only-Ansicht: Peers können nicht angelegt oder geändert werden.</p>
+    {% endif %}
 </section>
 
-{% if edit_peer %}
+{% if can_manage %}
+<section class="card" id="wg-transfer">
+  <div class="card-head">
+    <h2>Import / Export</h2>
+    <span class="muted small">JSON-Sicherung aller Interfaces und Peers</span>
+  </div>
+  <div class="grid two">
+    <div class="stack">
+      <h3>Export</h3>
+      <p class="muted small">Lädt die vollständige WireGuard-Konfiguration als JSON herunter. <strong>Achtung: enthält private Schlüssel und Preshared Keys</strong> – Datei sicher aufbewahren und nicht ungeschützt weitergeben.</p>
+      <a class="btn" href="/wireguard/export">Konfiguration exportieren (JSON)</a>
+    </div>
+    <form method="post" action="/wireguard/import" enctype="multipart/form-data" class="stack" data-confirm="WireGuard-Konfiguration aus Datei importieren? Bestehende Interfaces und Peers werden ersetzt und WireGuard neu geladen.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <h3>Import</h3>
+      <label>Exportdatei (<code>.json</code>, max. 2&nbsp;MB)
+        <input type="file" name="import_file" accept=".json,application/json" required>
+      </label>
+      <p class="muted small">Die Datei wird vollständig validiert (Format, Schlüssel, Netze, Ports, Adressen) und erst nach erfolgreicher Prüfung übernommen; bei einem Fehler bleibt die bestehende Konfiguration erhalten.</p>
+      <button class="btn" type="submit">Konfiguration importieren</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+{% if can_manage and edit_peer %}
 <section class="card edit-card" id="edit-peer">
   <h2>Peer {{ edit_peer.name }} bearbeiten</h2>
   <form method="post" action="/wireguard/peer/update" class="form-grid" data-wg-peer-form data-confirm="Peer {{ edit_peer.name }} speichern und WireGuard neu laden?">

@@ -17,6 +17,13 @@ import tarfile
 
 FORMAT_VERSION = 1
 BACKUP_PREFIX = "scutarius-config-"
+SCHEDULE_VERSION = 1
+SCHEDULE_MIN_INTERVAL_HOURS = 1
+SCHEDULE_MAX_INTERVAL_HOURS = 168
+SCHEDULE_MIN_RETENTION = 1
+SCHEDULE_MAX_RETENTION = 1000
+SCHEDULE_SERVICE_NAME = "scutarius-config-backup.service"
+SCHEDULE_TIMER_NAME = "scutarius-config-backup.timer"
 MAX_ARCHIVE_BYTES = 12_000_000
 MAX_TOTAL_BYTES = 25_000_000
 MAX_FILE_BYTES = 10_000_000
@@ -59,6 +66,7 @@ STATE_FILES = (
     "ddns.json",
     "kernel-routes.json",
     "schema.json",
+    "backup-schedule.json",
 )
 
 # State files carrying credentials/secrets; excluded unless include_secrets.
@@ -221,6 +229,123 @@ TLS_FILES: dict[str, tuple[str, int, str, str, bool]] = {
 
 class BackupError(ValueError):
     pass
+
+
+def default_schedule() -> dict:
+    return {
+        "version": SCHEDULE_VERSION,
+        "enabled": False,
+        "interval_hours": 24,
+        "retention_keep": 10,
+        "include_system": True,
+        "include_secrets": True,
+        "last_run": 0,
+        "last_backup": "",
+        "last_error": "",
+        "last_deleted": 0,
+    }
+
+
+def _schedule_bool(value: object, what: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in ("1", "true", "on", "yes", "ja"):
+        return True
+    if text in ("0", "false", "off", "no", "nein", ""):
+        return False
+    raise BackupError(f"{what} ist ungueltig")
+
+
+def _schedule_int(
+    value: object, what: str, default: int, minimum: int, maximum: int
+) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        number = default
+    else:
+        if isinstance(value, bool):
+            raise BackupError(f"{what} ist ungueltig")
+        text = str(value).strip()
+        if not re.fullmatch(r"-?\d+", text):
+            raise BackupError(f"{what} ist ungueltig")
+        number = int(text)
+    if number < minimum or number > maximum:
+        raise BackupError(f"{what} muss zwischen {minimum} und {maximum} liegen")
+    return number
+
+
+def normalize_schedule(raw: object) -> dict:
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise BackupError("Backup-Zeitplan ist korrupt")
+    interval = _schedule_int(
+        raw.get("interval_hours"),
+        "Intervall (Stunden)",
+        24,
+        SCHEDULE_MIN_INTERVAL_HOURS,
+        SCHEDULE_MAX_INTERVAL_HOURS,
+    )
+    retention = _schedule_int(
+        raw.get("retention_keep"),
+        "Aufbewahrung (Anzahl Backups)",
+        10,
+        SCHEDULE_MIN_RETENTION,
+        SCHEDULE_MAX_RETENTION,
+    )
+    last_run = _schedule_int(
+        raw.get("last_run"), "Letzter Lauf", 0, 0, 4_102_444_800
+    )
+    last_deleted = _schedule_int(
+        raw.get("last_deleted"), "Zuletzt geloeschte Backups", 0, 0, 1000
+    )
+    last_backup = str(raw.get("last_backup") or "").strip()
+    if last_backup and not is_backup_id(last_backup):
+        last_backup = ""
+    last_error = " ".join(str(raw.get("last_error") or "").split())[:300]
+    return {
+        "version": SCHEDULE_VERSION,
+        "enabled": _schedule_bool(raw.get("enabled", False), "Aktiviert"),
+        "interval_hours": interval,
+        "retention_keep": retention,
+        "include_system": _schedule_bool(raw.get("include_system", True), "Systemkonfiguration"),
+        "include_secrets": _schedule_bool(raw.get("include_secrets", True), "Geheimnisse"),
+        "last_run": last_run,
+        "last_backup": last_backup,
+        "last_error": last_error,
+        "last_deleted": last_deleted,
+    }
+
+
+def render_schedule_units(schedule: dict) -> dict[str, str]:
+    normalized = normalize_schedule(schedule)
+    hours = normalized["interval_hours"]
+    service = f'''[Unit]
+Description=scutarius scheduled configuration backup
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root config-backup-run
+TimeoutStartSec=600
+Nice=10
+'''
+    timer = f'''[Unit]
+Description=scutarius scheduled configuration backup timer
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnActiveSec={hours}h
+OnUnitActiveSec={hours}h
+AccuracySec=1min
+Unit={SCHEDULE_SERVICE_NAME}
+
+[Install]
+WantedBy=timers.target
+'''
+    return {"service": service, "timer": timer}
 
 
 def is_backup_id(value: object) -> bool:

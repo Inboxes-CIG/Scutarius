@@ -15,7 +15,9 @@ built from config.json (wg_net/wg_port/wg_endpoint).
 
 from __future__ import annotations
 
+import copy
 import ipaddress
+import json
 import re
 import uuid
 
@@ -30,6 +32,9 @@ KEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
 IFACE_RE = re.compile(r"^wg[0-9]{1,3}$")
 PEER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 ENDPOINT_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]{3,120}$")
+EXPORT_FORMAT = "scutarius-wireguard-export"
+EXPORT_VERSION = 1
+MAX_IMPORT_BYTES = 2_000_000
 
 
 class WireGuardError(ValueError):
@@ -534,6 +539,60 @@ def client_config(peer: dict, cfg: dict, interface: dict, server_pub: str) -> st
         "",
     ]
     return "\n".join(lines)
+
+
+def build_export(state: dict, exported_at: int) -> dict:
+    """Build the portable JSON export document (contains private keys)."""
+    normalized = normalize_state(copy.deepcopy(state), {})
+    return {
+        "format": EXPORT_FORMAT,
+        "export_version": EXPORT_VERSION,
+        "exported_at": int(exported_at),
+        "wireguard": normalized,
+    }
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"ungueltiger Wert {value}")
+
+
+def parse_export(data: bytes | str) -> dict:
+    """Parse an exported JSON document or a raw WireGuard state dict."""
+    if isinstance(data, bytes):
+        if len(data) > MAX_IMPORT_BYTES:
+            raise WireGuardError(
+                f"Importdatei zu gross (max. {MAX_IMPORT_BYTES // 1_000_000} MB)"
+            )
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise WireGuardError("Importdatei ist kein gueltiges UTF-8") from exc
+    else:
+        text = str(data or "")
+        if len(text.encode("utf-8")) > MAX_IMPORT_BYTES:
+            raise WireGuardError(
+                f"Importdatei zu gross (max. {MAX_IMPORT_BYTES // 1_000_000} MB)"
+            )
+    if not text.strip():
+        raise WireGuardError("Importdatei ist leer")
+    try:
+        parsed = json.loads(text, parse_constant=_reject_json_constant)
+    except (ValueError, TypeError) as exc:
+        raise WireGuardError(f"Importdatei ist kein gueltiges JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise WireGuardError("Importdatei enthaelt kein JSON-Objekt")
+    if "format" in parsed or "export_version" in parsed:
+        if parsed.get("format") != EXPORT_FORMAT:
+            raise WireGuardError("Unbekanntes Exportformat")
+        if parsed.get("export_version") != EXPORT_VERSION:
+            raise WireGuardError("Nicht unterstuetzte Exportversion")
+        state = parsed.get("wireguard")
+        if not isinstance(state, dict):
+            raise WireGuardError("Export enthaelt keinen WireGuard-State")
+        return state
+    if not any(key in parsed for key in ("interfaces", "peers")):
+        raise WireGuardError("Importdatei enthaelt keinen WireGuard-State")
+    return parsed
 
 
 def summary(state: dict) -> dict:

@@ -170,6 +170,32 @@ PSK wählen. Danach erscheint die Client-Konfiguration inkl. QR-Code.
 - Client-Adressen werden automatisch aus dem Netz des gewählten Interfaces
   vergeben (Server-Adresse reserviert).
 
+### Schlüsselrotation, Import/Export und Read-only
+
+- **Schlüssel rotieren**: In der Interface-Liste bzw. Peer-Liste erzeugt
+  **Schlüssel rotieren** ein neues WireGuard-Schlüsselpaar (Private/Public
+  passend abgeleitet), speichert es im State, schreibt Keys/Config neu und
+  wendet es per `wg-apply`/`firewall-apply` an. Beim Interface werden
+  `/etc/wireguard/<name>.key` und `/etc/scutarius/wg-<name>.pub` aktualisiert;
+  beim Peer bleibt der Preshared Key erhalten. Bestehende Client-Konfigurationen
+  müssen danach neu importiert werden. Audit `wireguard.interface.rotate_key`
+  bzw. `wireguard.peer.rotate_key`; Fehler rollen State und Dateien zurück.
+- **Import/Export**: **Konfiguration exportieren (JSON)** lädt die vollständige
+  normalisierte Konfiguration (`format: scutarius-wireguard-export`,
+  `export_version: 1`, Interfaces + Peers inkl. privater Schlüssel/PSK) als
+  Datei `wireguard-export-<zeit>.json` herunter. **Import** nimmt eine solche
+  Exportdatei oder einen rohen WireGuard-State (max. 2 MB) entgegen, prüft
+  JSON/Format/Schlüssel/Netze/Ports/Adressen vollständig und ersetzt erst nach
+  erfolgreicher Validierung den State (Apply mit Rollback). Audit
+  `wireguard.export`/`wireguard.import`.
+- **Read-only-Rolle**: Auf `/wireguard` und der Peer-Seite werden Schlüssel-
+  Felder, Client-Konfiguration, QR-Code, Export, Import und alle
+  Änderungsaktionen ausgeblendet; die Übersicht zeigt nur Interface-/Peer-
+  Metadaten und den Hinweis **Read-only-Ansicht**. `GET
+  /wireguard/peer/<id>/config` und `/wireguard/export` werden für Read-only mit
+  Fehler abgelehnt (Download mit HTTP 403), POST-Aktionen blockiert bereits die
+  Rollen-Middleware.
+
 ### Endpoint
 
 Der Endpoint wird pro Interface gesetzt (Standard-Endpoint unter
@@ -1264,7 +1290,34 @@ Manifest und SHA-256-Prüfsummen. Gespeichert wird unter
 - **Liste**: Erstellungszeit, Schema/Host, Dateianzahl, Größe, `gültig`/
   `fehlerhaft` und Kennzeichnung der enthaltenen Geheimnisse. Der Download
   validiert das Archiv vollständig erneut; Löschen und **Aufräumen**
-  (neueste N behalten, Standard 10) sind auf strikte Backup-IDs begrenzt.
+  (neueste N behalten, Standard 10 bzw. vorbelegt aus der Aufbewahrungsregel)
+  sind auf strikte Backup-IDs begrenzt.
+
+### Zeitplan & Retention (Phase 29)
+
+- **GUI**: Im Tab **System → Backup & Restore** steuert die Karte
+  **Zeitgesteuerte Backups & Aufbewahrung** (`/system/backup/schedule`) den
+  optionalen Systemd-Timer: aktiviert/deaktiviert, Intervall in Stunden
+  (`1–168`, Default 24), Aufbewahrung (neueste `N` Backups behalten,
+  `1–1000`, Default 10), Systemkonfiguration/Geheimnisse einbeziehen sowie
+  Status (Timer aktiv, letzter Lauf, letztes Backup, zuletzt entfernte Anzahl,
+  letzter Fehler). **Jetzt ausführen** (`/system/backup/schedule/run`) startet
+  einen Lauf manuell, solange der Zeitplan aktiviert ist.
+- **Ablauf**: Der Root-Helfer `config-backup-run` erstellt ein Backup mit den
+  gewählten Optionen und räumt danach nach `retention_keep` auf (die neuesten N
+  bleiben). Der Lauf wird übersprungen, solange der Zeitplan deaktiviert ist.
+  Ergebnis/Status landen in `/etc/scutarius/backup-schedule.json` (scutarius
+  0600); Audit `system.backup.schedule`/`system.backup.schedule_run`.
+- **Systemd**: `config-backup-apply` validiert die Einstellungen, schreibt
+  `/etc/systemd/system/scutarius-config-backup.service` (oneshot,
+  `ExecStart=/usr/local/sbin/scutarius-root config-backup-run`) und
+  `scutarius-config-backup.timer` (`OnActiveSec`/`OnUnitActiveSec=<N>h`,
+  dadurch kein Sofortlauf beim Aktivieren) und aktiviert/deaktiviert den Timer.
+  Ungültige Werte werden mit Rollback von State und Units abgelehnt.
+- **Backups**: `backup-schedule.json` ist Teil der State-Dateien in
+  Konfigurationsbackups. Nach einem Restore wird der Systemd-Timer nicht
+  automatisch neu angewendet; dazu den Zeitplan im Tab Backup erneut speichern
+  (entsprechende Warnung im Restore-Ergebnis).
 
 ### Prüfen
 
@@ -1297,8 +1350,8 @@ Manifest und SHA-256-Prüfsummen. Gespeichert wird unter
   Management-IP-Änderungen werden erst nach einem scutarius-Neustart wirksam.
 - **Sicherheitshinweise**: Archive mit Geheimnissen enthalten Passwort-Hashes
   und private Schlüssel – nur verschlüsselt/geschützt aufbewahren. Es gibt
-  keine automatischen Zeitplan-Backups und keinen Offsite-Versand; Logs und
-  Laufzeitdaten sind nicht Teil der Backups (nur Konfiguration).
+  keinen Offsite-Versand; Logs und Laufzeitdaten sind nicht Teil der Backups
+  (nur Konfiguration). Zeitpläne sind optional und standardmäßig deaktiviert.
 
 ### Prüfbefehle
 
@@ -1318,9 +1371,9 @@ Dateien:
   internen Apply-Backups `net-*`, `suricata-*`, `routing-*`, `scripts-*`,
   `dnsfilter-*`, `monitoring-*` dieser und früherer Phasen)
 
-Grenzen: keine Archiv-Verschlüsselung, keine Zeitplan-/Offsite-Backups,
-Netplan nur über den Interfaces-Bestätigungsfluss, GUI-TLS/Management erst
-nach Neustart wirksam.
+Grenzen: keine Archiv-Verschlüsselung, kein Offsite-Versand, Netplan nur über
+den Interfaces-Bestätigungsfluss, GUI-TLS/Management erst nach Neustart
+wirksam. Zeitgesteuerte Backups sind optional (Systemd-Timer, Default aus).
 
 ---
 
@@ -1861,6 +1914,35 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   trennt alte Sitzungen. Bei Fehlern wird die Umbenennung zurückgenommen;
   Kollisionen mit existierenden oder Systembenutzern werden abgelehnt.
 - **Tests**: `tests/phase27_unit.py` und `tests/phase27_live.py`.
+
+## Phase 28 - WireGuard-Feinschliff
+
+- **Schlüsselrotation**: Aktionen `/wireguard/interface/rotate-key` und
+  `/wireguard/peer/rotate-key` erzeugen ein neues Paar, aktualisieren State/
+  Dateien und wenden die Konfiguration an; Audit `wireguard.interface.rotate_key`
+  und `wireguard.peer.rotate_key`.
+- **Import/Export**: `/wireguard/export` liefert das JSON-Exportformat
+  (`scutarius-wireguard-export`, Version 1) mit Interfaces/Peers inkl. Keys;
+  `/wireguard/import` prüft hochgeladene Dateien (max. 2 MB) und übernimmt sie
+  mit Rollback. Audit `wireguard.export`/`wireguard.import`.
+- **Read-only**: `/wireguard`, `/wireguard/peer/<id>` blenden Schlüssel,
+  Client-Konfiguration/QR, Export/Import und Änderungen aus; Config-Download und
+  Export werden für Read-only abgelehnt.
+- **Tests**: `tests/phase28_unit.py` und `tests/phase28_live.py`.
+
+## Phase 29 - Backup-Zeitplan und Retention-Policy
+
+- **GUI/State**: Karte **Zeitgesteuerte Backups & Aufbewahrung** im Backup-Tab;
+  `/system/backup/schedule` und `/system/backup/schedule/run`; State
+  `/etc/scutarius/backup-schedule.json` (Aktiviert, Intervall 1–168 h,
+  Retention 1–1000, System/Geheimnisse, letzter Lauf/Backup/Fehler).
+- **Helfer/Systemd**: `config-backup-status`, `config-backup-apply`,
+  `config-backup-run`; generierte Units `scutarius-config-backup.service` und
+  `scutarius-config-backup.timer` (`OnActiveSec`/`OnUnitActiveSec`).
+  `config-backup-run` erstellt ein Backup und räumt auf `retention_keep` auf.
+- **Backup-Inhalt**: `backup-schedule.json` ist in der State-Allowlist enthalten;
+  Restore warnt, dass der Timer erneut angewendet werden muss.
+- **Tests**: `tests/phase29_unit.py` und `tests/phase29_live.py`.
 
 ## Updates
 

@@ -234,6 +234,9 @@ INTERFACES_FILE = STATE / "interfaces.json"
 APPLIED_FILE = STATE / "interfaces.applied.json"
 PENDING_FILE = STATE / "pending.json"
 BACKUP_ROOT = STATE / "backups"
+SCHEDULE_FILE = STATE / "backup-schedule.json"
+BACKUP_SERVICE_UNIT = Path("/etc/systemd/system") / cfgmod.SCHEDULE_SERVICE_NAME
+BACKUP_TIMER_UNIT = Path("/etc/systemd/system") / cfgmod.SCHEDULE_TIMER_NAME
 FILTER_RULES_FILE = STATE / "filter-rules.json"
 FILTER_CHAINS_FILE = STATE / "filter-chains.json"
 NAT_RULES_FILE = STATE / "nat-rules.json"
@@ -5718,6 +5721,175 @@ def config_backup_create(payload: str) -> dict:
     }
 
 
+def _load_backup_schedule() -> dict:
+    raw = read_json(SCHEDULE_FILE, None)
+    try:
+        return cfgmod.normalize_schedule(raw if raw is not None else {})
+    except cfgmod.BackupError as exc:
+        raise HelperError(f"backup-schedule.json ungueltig: {exc}") from exc
+
+
+def _save_backup_schedule(schedule: dict) -> None:
+    SCHEDULE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_file(
+        SCHEDULE_FILE,
+        json.dumps(schedule, indent=2, ensure_ascii=False) + "\n",
+        0o600,
+    )
+    try:
+        shutil.chown(SCHEDULE_FILE, "scutarius", "scutarius")
+    except (OSError, LookupError):
+        pass
+
+
+def _backup_timer_status() -> dict:
+    timer = cfgmod.SCHEDULE_TIMER_NAME
+    active_proc = run(["systemctl", "is-active", timer], timeout=15)
+    enabled_proc = run(["systemctl", "is-enabled", timer], timeout=15)
+    return {
+        "timer": timer,
+        "active": active_proc.stdout.strip() == "active",
+        "enabled_state": enabled_proc.stdout.strip() or "unknown",
+        "service_installed": BACKUP_SERVICE_UNIT.is_file(),
+        "timer_installed": BACKUP_TIMER_UNIT.is_file(),
+    }
+
+
+def config_backup_status() -> dict:
+    schedule_error = ""
+    try:
+        schedule = _load_backup_schedule()
+    except HelperError as exc:
+        schedule = cfgmod.default_schedule()
+        schedule_error = str(exc)
+    return {
+        "ok": True,
+        "schedule": schedule,
+        "schedule_error": schedule_error,
+        "backup_count": len(_bak_list_items()),
+        **_backup_timer_status(),
+    }
+
+
+def config_backup_apply(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        raw_current = read_json(SCHEDULE_FILE, None)
+        try:
+            current = cfgmod.normalize_schedule(
+                raw_current if isinstance(raw_current, dict) else {}
+            )
+        except cfgmod.BackupError:
+            current = cfgmod.default_schedule()
+        merged = dict(current)
+        for key in (
+            "enabled",
+            "interval_hours",
+            "retention_keep",
+            "include_system",
+            "include_secrets",
+        ):
+            if key in params:
+                merged[key] = params[key]
+        schedule = cfgmod.normalize_schedule(merged)
+        units = cfgmod.render_schedule_units(schedule)
+    except (HelperError, cfgmod.BackupError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    snap = _snapshot_paths([SCHEDULE_FILE, BACKUP_SERVICE_UNIT, BACKUP_TIMER_UNIT])
+    timer = cfgmod.SCHEDULE_TIMER_NAME
+    try:
+        BACKUP_SERVICE_UNIT.parent.mkdir(parents=True, exist_ok=True)
+        _write_root_bytes(BACKUP_SERVICE_UNIT, units["service"].encode("utf-8"), 0o644)
+        _write_root_bytes(BACKUP_TIMER_UNIT, units["timer"].encode("utf-8"), 0o644)
+        _save_backup_schedule(schedule)
+        run(["systemctl", "daemon-reload"], timeout=30, check=True)
+        if schedule["enabled"]:
+            run(["systemctl", "enable", timer], timeout=30, check=True)
+            run(["systemctl", "restart", timer], timeout=30, check=True)
+        else:
+            run(["systemctl", "disable", "--now", timer], timeout=30, check=True)
+    except (OSError, HelperError) as exc:
+        _restore_paths(snap)
+        try:
+            if SCHEDULE_FILE.exists():
+                shutil.chown(SCHEDULE_FILE, "scutarius", "scutarius")
+        except (OSError, LookupError):
+            pass
+        run(["systemctl", "daemon-reload"], timeout=30)
+        if current.get("enabled") and BACKUP_TIMER_UNIT.exists():
+            run(["systemctl", "enable", timer], timeout=30)
+            run(["systemctl", "restart", timer], timeout=30)
+        else:
+            run(["systemctl", "disable", "--now", timer], timeout=30)
+        return {"ok": False, "error": f"Backup-Zeitplan anwenden fehlgeschlagen: {exc}"}
+    return {
+        "ok": True,
+        "schedule": schedule,
+        **_backup_timer_status(),
+    }
+
+
+def config_backup_run() -> dict:
+    try:
+        schedule = _load_backup_schedule()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not schedule.get("enabled"):
+        return {"ok": True, "skipped": True, "reason": "deaktiviert", "schedule": schedule}
+    created = config_backup_create(
+        json.dumps(
+            {
+                "include_system": schedule["include_system"],
+                "include_secrets": schedule["include_secrets"],
+            }
+        )
+    )
+    now = int(time.time())
+    if not created.get("ok"):
+        detail = str(created.get("error") or "unbekannter Fehler")[:280]
+        schedule["last_run"] = now
+        schedule["last_error"] = f"Backup fehlgeschlagen: {detail}"
+        try:
+            _save_backup_schedule(schedule)
+        except OSError as exc:
+            return {
+                "ok": False,
+                "error": f"Backup fehlgeschlagen: {detail}; Status nicht speicherbar: {exc}",
+            }
+        return {"ok": False, "error": schedule["last_error"], "schedule": schedule}
+
+    backup_id = str(created.get("id") or "")
+    deleted: list[str] = []
+    prune_error = ""
+    try:
+        victims = cfgmod.select_prune(_bak_list_items(), int(schedule["retention_keep"]))
+        for filename in victims:
+            _bak_path(filename).unlink(missing_ok=True)
+            deleted.append(filename)
+    except (HelperError, OSError) as exc:
+        prune_error = str(exc)[:240]
+    schedule["last_run"] = now
+    schedule["last_backup"] = backup_id
+    schedule["last_deleted"] = len(deleted)
+    schedule["last_error"] = f"Aufraeumen fehlgeschlagen: {prune_error}" if prune_error else ""
+    try:
+        _save_backup_schedule(schedule)
+    except OSError as exc:
+        return {"ok": False, "error": f"Backup erstellt, aber Status nicht speicherbar: {exc}"}
+    return {
+        "ok": True,
+        "id": backup_id,
+        "filename": created.get("filename", backup_id),
+        "size": created.get("size", 0),
+        "summary": created.get("summary") or {},
+        "deleted": deleted,
+        "count": len(deleted),
+        "prune_error": prune_error,
+        "schedule": schedule,
+    }
+
+
 def _bak_manifest_summary(path: Path) -> tuple[dict | None, str]:
     try:
         with tarfile.open(path, mode="r:gz") as tar:
@@ -5745,6 +5917,7 @@ def _bak_list_items() -> list[dict]:
     items: list[dict] = []
     if not BACKUP_ROOT.is_dir():
         return items
+    sort_keys: dict[str, tuple[int, str]] = {}
     for path in BACKUP_ROOT.glob(f"{cfgmod.BACKUP_PREFIX}*.tar.gz"):
         if not cfgmod.is_backup_id(path.name) or not path.is_file():
             continue
@@ -5767,8 +5940,9 @@ def _bak_list_items() -> list[dict]:
             item["schema_version"] = summary.get("schema_version")
             item["hostname"] = summary.get("hostname")
             item["sensitive_files"] = summary.get("sensitive_files")
+        sort_keys[path.name] = (int(stat.st_mtime_ns), path.name)
         items.append(item)
-    items.sort(key=lambda entry: int(entry.get("mtime") or 0), reverse=True)
+    items.sort(key=lambda entry: sort_keys.get(str(entry.get("id")), (0, "")), reverse=True)
     return items
 
 
@@ -6131,6 +6305,10 @@ def config_backup_restore(payload: str) -> dict:
         str(item["archive"]) == "state/config.json" for item in to_write
     ):
         warnings.append("TLS/Management-Einstellungen werden erst nach scutarius-Neustart voll wirksam")
+    if "state/backup-schedule.json" in files:
+        warnings.append(
+            "Backup-Zeitplan wurde wiederhergestellt; Systemd-Timer im System-Tab Backup erneut anwenden"
+        )
     return {
         "ok": True,
         "pre_backup": pre_backup.name,
@@ -7731,6 +7909,12 @@ def main(argv: list[str]) -> int:
             result = config_backup_create(sys.stdin.read())
         elif action == "config-backup-list":
             result = config_backup_list()
+        elif action == "config-backup-status":
+            result = config_backup_status()
+        elif action == "config-backup-apply":
+            result = config_backup_apply(sys.stdin.read())
+        elif action == "config-backup-run":
+            result = config_backup_run()
         elif action == "config-backup-read":
             result = config_backup_read(args[0] if args else "")
         elif action == "config-backup-delete":

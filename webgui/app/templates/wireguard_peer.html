@@ -1,9 +1,12 @@
 {% extends "base.html" %}
 {% block actions %}
+{% if can_manage %}
 <a class="btn primary" href="/wireguard?edit_peer={{ peer.id|urlencode }}#edit-peer">Peer bearbeiten</a>
+{% endif %}
 <a class="btn" href="/wireguard">Zurück</a>
 {% endblock %}
 {% block content %}
+{% if can_manage %}
 <div class="grid two">
   <section class="card">
     <h2>Client-Konfiguration</h2>
@@ -35,4 +38,21 @@
     </form>
   </section>
 </div>
+{% else %}
+<div class="grid two">
+  <section class="card">
+    <h2>Peer-Details (Read-only)</h2>
+    <p class="muted small">Read-only-Ansicht: Client-Konfiguration, privater Schlüssel, Preshared Key und QR-Code sind ausgeblendet.</p>
+    <dl class="kv">
+      <dt>Name</dt><dd>{{ peer.name }}</dd>
+      <dt>Interface</dt><dd><code>{{ peer_interface.name }}</code> · <code>{{ peer_interface.endpoint }}:{{ peer_interface.port }}</code></dd>
+      <dt>Adresse</dt><dd><code>{{ peer.address }}</code></dd>
+      <dt>Modus</dt><dd>{{ 'Full Tunnel' if peer.full_tunnel else 'Split Tunnel' }}</dd>
+      <dt>AllowedIPs</dt><dd>{% for net in peer_allowed %}<code>{{ net }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+      <dt>DNS</dt><dd>{% for server in peer_dns %}<code>{{ server }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+    </dl>
+    <a class="btn" href="/wireguard">Zurück zur Übersicht</a>
+  </section>
+</div>
+{% endif %}
 {% endblock %}

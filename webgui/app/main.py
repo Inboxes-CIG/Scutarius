@@ -2744,6 +2744,8 @@ async def _wg_apply_commit(before: dict, normalized: dict) -> tuple[dict | None,
 @app.get("/wireguard", response_class=HTMLResponse)
 def wireguard(request: Request):
     cfg = load_config()
+    session = getattr(request.state, "session", None) or {}
+    can_manage = str(session.get("role", "")) != "readonly"
     wg_state, wg_errors = _wg_load_state(cfg)
     live_errors: list[str] = []
     live_by_iface: dict[str, dict] = {}
@@ -2758,9 +2760,14 @@ def wireguard(request: Request):
             except HelperError as exc:
                 live_errors.append(f"{iface['name']}: {exc}")
         live_by_iface[iface["name"]] = live
+        view_iface = (
+            iface
+            if can_manage
+            else {k: v for k, v in iface.items() if k not in ("private_key", "public_key")}
+        )
         intervals.append(
             {
-                **iface,
+                **view_iface,
                 "running": running,
                 "peer_count": sum(1 for p in wg_state["peers"] if p.get("interface") == iface["name"]),
             }
@@ -2768,9 +2775,14 @@ def wireguard(request: Request):
     enriched = []
     for peer in wg_state["peers"]:
         info = live_by_iface.get(peer.get("interface", "wg0"), {}).get(peer.get("pubkey", ""), {})
+        view_peer = (
+            peer
+            if can_manage
+            else {k: v for k, v in peer.items() if k not in ("private", "preshared", "pubkey")}
+        )
         enriched.append(
             {
-                **peer,
+                **view_peer,
                 "handshake": info.get("handshake", 0),
                 "rx": info.get("rx", 0),
                 "tx": info.get("tx", 0),
@@ -2779,7 +2791,11 @@ def wireguard(request: Request):
         )
     wg_error = "; ".join(wg_errors + live_errors)
     edit_iface_name = request.query_params.get("edit_iface", "").strip().lower()
-    edit_interface = next((i for i in intervals if i["name"] == edit_iface_name), None)
+    edit_interface = (
+        next((i for i in intervals if i["name"] == edit_iface_name), None)
+        if can_manage
+        else None
+    )
     if edit_interface is not None and not (
         edit_interface.get("private_key") and edit_interface.get("public_key")
     ):
@@ -2792,9 +2808,9 @@ def wireguard(request: Request):
             edit_interface["private_key"] = ""
             edit_interface["public_key"] = ""
     edit_peer_id = request.query_params.get("edit_peer", "").strip()
-    edit_peer = wgmod.find_peer(wg_state, edit_peer_id)
+    edit_peer = wgmod.find_peer(wg_state, edit_peer_id) if can_manage else None
     suggested = None
-    if len(wg_state["interfaces"]) < wgmod.MAX_INTERFACES:
+    if can_manage and len(wg_state["interfaces"]) < wgmod.MAX_INTERFACES:
         try:
             suggested = wgmod.suggest_interface(wg_state, cfg)
         except wgmod.WireGuardError:
@@ -2810,12 +2826,12 @@ def wireguard(request: Request):
         edit_interface=edit_interface,
         edit_peer=edit_peer,
         suggested_interface=suggested,
-        wg_state=wg_state,
+        wg_state=wg_state if can_manage else {},
         wg_errors=wg_errors,
         wg_error=wg_error,
+        can_manage=can_manage,
         config=cfg,
     )
-
 
 @app.post("/wireguard/settings")
 async def wireguard_settings(request: Request):
@@ -2964,6 +2980,104 @@ async def wireguard_interface_toggle(request: Request):
     return back("/wireguard", ok=f"WireGuard-Interface {name} {'aktiviert' if new_enabled else 'deaktiviert'}")
 
 
+@app.post("/wireguard/interface/rotate-key")
+async def wireguard_interface_rotate_key(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    name = str(form.get("name", "")).strip().lower()
+    error_url = f"/wireguard?edit_iface={urllib.parse.quote(name)}#edit-iface"
+    existing = wgmod.find_interface(before, name)
+    if existing is None:
+        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+    try:
+        private, public = wg_keypair()
+    except HelperError as exc:
+        return back(error_url, err=f"Schluessel erzeugen: {exc}")
+    candidate = copy.deepcopy(before)
+    for iface in candidate["interfaces"]:
+        if iface.get("name") == name:
+            iface["private_key"] = private
+            iface["public_key"] = public
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back(error_url, err=f"WireGuard-Interface: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back(error_url, err=f"Schluesselrotation fehlgeschlagen: {error}")
+    _audit_action(request, "wireguard.interface.rotate_key", f"name={name}")
+    return back(
+        "/wireguard",
+        ok=f"Schluesselpaar fuer {name} rotiert - bestehende Client-Konfigurationen muessen neu importiert werden",
+    )
+
+
+@app.get("/wireguard/export")
+def wireguard_export(request: Request):
+    session = getattr(request.state, "session", None) or {}
+    if str(session.get("role", "")) == "readonly":
+        return back("/wireguard", err="Read-only-Rolle: Export ist nicht erlaubt")
+    cfg = load_config()
+    state, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    payload = wgmod.build_export(state, int(time.time()))
+    data = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    filename = f"wireguard-export-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    _audit_action(
+        request,
+        "wireguard.export",
+        f"interfaces={len(state.get('interfaces') or [])} peers={len(state.get('peers') or [])}",
+    )
+    return Response(
+        content=data,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(data)),
+        },
+    )
+
+
+@app.post("/wireguard/import")
+async def wireguard_import(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    upload = form.get("import_file")
+    if not (hasattr(upload, "read") and hasattr(upload, "filename")):
+        return back("/wireguard", err="Keine Importdatei ausgewaehlt")
+    data = await upload.read()
+    if not data:
+        return back("/wireguard", err="Importdatei ist leer")
+    try:
+        raw = wgmod.parse_export(data)
+        normalized = wgmod.normalize_state(raw, cfg)
+    except wgmod.WireGuardError as exc:
+        return back("/wireguard", err=f"Import: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back("/wireguard", err=f"Import-Uebernahme fehlgeschlagen: {error}")
+    _audit_action(
+        request,
+        "wireguard.import",
+        f"interfaces={len(normalized['interfaces'])} peers={len(normalized['peers'])}",
+    )
+    return back(
+        "/wireguard",
+        ok=f"WireGuard-Konfiguration importiert ({len(normalized['interfaces'])} Interfaces, {len(normalized['peers'])} Peers)",
+    )
+
+
 @app.post("/wireguard/add")
 async def wireguard_add(request: Request):
     form = await request.form()
@@ -3100,6 +3214,47 @@ async def wireguard_peer_update(request: Request):
     return back("/wireguard", ok=f"Peer {name} gespeichert")
 
 
+@app.post("/wireguard/peer/rotate-key")
+async def wireguard_peer_rotate_key(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/wireguard", err="CSRF-Token ungueltig")
+    cfg = load_config()
+    before, errors = _wg_load_state(cfg)
+    if errors:
+        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+    peer_id = str(form.get("id", "")).strip()
+    existing = wgmod.find_peer(before, peer_id)
+    if existing is None:
+        return back("/wireguard", err="Peer nicht gefunden")
+    error_url = f"/wireguard?edit_peer={urllib.parse.quote(peer_id)}#edit-peer"
+    try:
+        private, public = wg_keypair()
+    except HelperError as exc:
+        return back(error_url, err=f"Schluessel erzeugen: {exc}")
+    candidate = copy.deepcopy(before)
+    for peer in candidate["peers"]:
+        if peer.get("id") == peer_id:
+            peer["private"] = private
+            peer["pubkey"] = public
+    try:
+        normalized = wgmod.normalize_state(candidate, cfg)
+    except wgmod.WireGuardError as exc:
+        return back(error_url, err=f"WireGuard-Peer: {exc}")
+    _result, error = await _wg_apply_commit(before, normalized)
+    if error:
+        return back(error_url, err=f"Schluesselrotation fehlgeschlagen: {error}")
+    _audit_action(
+        request,
+        "wireguard.peer.rotate_key",
+        f"id={peer_id} name={str(existing.get('name', ''))[:40]} iface={existing.get('interface', 'wg0')}",
+    )
+    return back(
+        f"/wireguard/peer/{peer_id}",
+        ok="Schluesselpaar rotiert - Client-Konfiguration/QR-Code neu exportieren",
+    )
+
+
 @app.post("/wireguard/delete")
 async def wireguard_delete(request: Request):
     form = await request.form()
@@ -3130,28 +3285,44 @@ async def wireguard_delete(request: Request):
 @app.get("/wireguard/peer/{peer_id}", response_class=HTMLResponse)
 def wireguard_peer(request: Request, peer_id: str):
     cfg = load_config()
+    session = getattr(request.state, "session", None) or {}
+    can_manage = str(session.get("role", "")) != "readonly"
     state, errors = _wg_load_state(cfg)
     peer = wgmod.find_peer(state, peer_id)
     if peer is None:
         return back("/wireguard", err="Peer nicht gefunden")
     interface = wgmod.find_interface(state, peer.get("interface", "wg0")) or wgmod.default_interface(cfg)
-    config = wgmod.client_config(peer, cfg, interface, _wg_server_pub(interface["name"]))
+    config = ""
+    qr = ""
+    if can_manage:
+        config = wgmod.client_config(peer, cfg, interface, _wg_server_pub(interface["name"]))
+        qr = wg_qr_data_uri(config)
+        view_peer = peer
+    else:
+        view_peer = {k: v for k, v in peer.items() if k not in ("private", "preshared", "pubkey")}
     return page(
         request,
         "wireguard_peer.html",
         f"Peer {peer.get('name', '')}",
         "wireguard",
-        peer=peer,
+        peer=view_peer,
         peer_interface=interface,
         peer_allowed=wgmod.effective_allowed(peer, cfg, interface),
         peer_dns=wgmod.effective_dns(peer),
         peer_config=config,
-        qr=wg_qr_data_uri(config),
+        qr=qr,
+        can_manage=can_manage,
     )
 
 
 @app.get("/wireguard/peer/{peer_id}/config")
 def wireguard_peer_config(request: Request, peer_id: str):
+    session = getattr(request.state, "session", None) or {}
+    if str(session.get("role", "")) == "readonly":
+        return PlainTextResponse(
+            "Read-only-Rolle: Client-Konfiguration mit privatem Schluessel ist nicht erlaubt",
+            status_code=403,
+        )
     cfg = load_config()
     state, errors = _wg_load_state(cfg)
     peer = wgmod.find_peer(state, peer_id)
@@ -5215,6 +5386,7 @@ def system_page(request: Request):
     except HelperError as exc:
         backups = []
         backup_error = str(exc)
+    backup_schedule, backup_timer, backup_schedule_error = _backup_schedule_context()
     try:
         pki_status = json_call("pki-status", timeout=20)
         pki_error = ""
@@ -5246,6 +5418,9 @@ def system_page(request: Request):
         webhook_events=monmod.WEBHOOK_EVENTS,
         backups=backups,
         backup_error=backup_error,
+        backup_schedule=backup_schedule,
+        backup_timer=backup_timer,
+        backup_schedule_error=backup_schedule_error,
         pki_status=pki_status,
         pki_error=pki_error,
         acme_status=acme_status,
@@ -7027,10 +7202,56 @@ async def system_monitoring_webhook_test(request: Request):
 # --------------------------------------------------------------------------
 # Phase 10: Konfigurations-Backups (Erstellen, Download, Restore)
 # --------------------------------------------------------------------------
+def _backup_schedule_context() -> tuple[dict, dict, str]:
+    fallback_timer = {
+        "timer": cfgmod.SCHEDULE_TIMER_NAME,
+        "active": False,
+        "enabled_state": "unknown",
+        "service_installed": False,
+        "timer_installed": False,
+    }
+    try:
+        result = json_call("config-backup-status", timeout=30)
+        schedule = cfgmod.normalize_schedule(result.get("schedule") or {})
+        timer = {
+            "timer": str(result.get("timer") or cfgmod.SCHEDULE_TIMER_NAME),
+            "active": bool(result.get("active")),
+            "enabled_state": str(result.get("enabled_state") or "unknown"),
+            "service_installed": bool(result.get("service_installed")),
+            "timer_installed": bool(result.get("timer_installed")),
+        }
+        return schedule, timer, str(result.get("schedule_error") or "")
+    except (HelperError, cfgmod.BackupError) as exc:
+        return cfgmod.default_schedule(), fallback_timer, str(exc)
+
+
 def _render_system_backup(request: Request, **extra):
     tab = request.query_params.get("tab", "backup")
     if tab != "backup":
         tab = "backup"
+    backup_schedule, backup_timer, backup_schedule_error = _backup_schedule_context()
+    try:
+        pki_status = json_call("pki-status", timeout=20)
+        pki_error = ""
+    except HelperError as exc:
+        pki_status = {
+            "ca_exists": False,
+            "ca": None,
+            "ca_info": {},
+            "certificates": [],
+            "summary": {},
+        }
+        pki_error = str(exc)
+    try:
+        acme_status = json_call("acme-status", timeout=20)
+        acme_error = ""
+    except HelperError as exc:
+        acme_status = {
+            "summary": acmemod.summary(acmemod.default_state()),
+            "cert_info": {},
+            "timer": "",
+        }
+        acme_error = str(exc)
     return page(
         request,
         "system.html",
@@ -7050,6 +7271,16 @@ def _render_system_backup(request: Request, **extra):
         webhook_events=monmod.WEBHOOK_EVENTS,
         backups=(extra.pop("backups", None) or _system_backups()),
         backup_error=extra.pop("backup_error", ""),
+        backup_schedule=extra.pop("backup_schedule", backup_schedule),
+        backup_timer=extra.pop("backup_timer", backup_timer),
+        backup_schedule_error=extra.pop("backup_schedule_error", backup_schedule_error),
+        pki_status=pki_status,
+        pki_error=pki_error,
+        acme_status=acme_status,
+        acme_error=acme_error,
+        acme_servers=acmemod.SERVERS,
+        acme_key_types=acmemod.KEY_TYPES,
+        pki_cert_types=pkimod.CERT_TYPES,
         certificates=[],
         cert_error="",
         audit=security.read_audit(80),
@@ -7159,6 +7390,81 @@ async def system_backup_prune(request: Request):
     return back(
         "/system?tab=backup",
         ok=f"Aufräumen abgeschlossen: {result.get('count', 0)} alte(s) Backup(s) gelöscht, {keep} behalten",
+    )
+
+
+@app.post("/system/backup/schedule")
+async def system_backup_schedule(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    payload = {
+        "enabled": form.get("enabled") == "on",
+        "interval_hours": str(form.get("interval_hours", "24")).strip(),
+        "retention_keep": str(form.get("retention_keep", "10")).strip(),
+        "include_system": form.get("include_system") == "on",
+        "include_secrets": form.get("include_secrets") == "on",
+    }
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "config-backup-apply",
+            timeout=90,
+            input_text=json.dumps(payload),
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.backup.schedule", f"error={str(exc)[:160]}")
+        return back("/system?tab=backup", err=f"Backup-Zeitplan: {exc}")
+    schedule = result.get("schedule") or {}
+    _audit_action(
+        request,
+        "system.backup.schedule",
+        f"enabled={int(bool(schedule.get('enabled')))} "
+        f"interval_hours={schedule.get('interval_hours', '')} "
+        f"retention_keep={schedule.get('retention_keep', '')} "
+        f"include_system={int(bool(schedule.get('include_system')))} "
+        f"include_secrets={int(bool(schedule.get('include_secrets')))}",
+    )
+    if schedule.get("enabled"):
+        message = (
+            f"Zeitgesteuerte Backups aktiviert: alle {schedule.get('interval_hours')} Stunden, "
+            f"die neuesten {schedule.get('retention_keep')} Backups werden behalten"
+        )
+    else:
+        message = (
+            f"Zeitgesteuerte Backups deaktiviert (Aufbewahrung: neueste "
+            f"{schedule.get('retention_keep')} Backups)"
+        )
+    return back("/system?tab=backup", ok=message)
+
+
+@app.post("/system/backup/schedule/run")
+async def system_backup_schedule_run(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=backup", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "config-backup-run", timeout=300)
+    except HelperError as exc:
+        _audit_action(request, "system.backup.schedule_run", f"error={str(exc)[:160]}")
+        return back("/system?tab=backup", err=f"Geplantes Backup: {exc}")
+    if result.get("skipped"):
+        _audit_action(request, "system.backup.schedule_run", "skipped=disabled")
+        return back(
+            "/system?tab=backup",
+            ok="Zeitgesteuerte Backups sind deaktiviert - kein Lauf ausgefuehrt",
+        )
+    _audit_action(
+        request,
+        "system.backup.schedule_run",
+        f"id={result.get('id', '')} deleted={len(result.get('deleted') or [])}",
+    )
+    summary = result.get("summary") or {}
+    deleted_count = len(result.get("deleted") or [])
+    return back(
+        "/system?tab=backup",
+        ok=f"Geplantes Backup erstellt: {result.get('filename', '')} "
+        f"({summary.get('files', 0)} Dateien), {deleted_count} alte(s) entfernt",
     )
 
 

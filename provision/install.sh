@@ -389,7 +389,9 @@ import ipsecprofiles as _ipsecprofiles
 import ddns as _ddns
 import kernelroutes as _kernelroutes
 import wireguard as _wireguard
+import configbackup as _configbackup
 write_if_missing("wireguard.json", json.dumps(_wireguard.default_state(cfg), indent=2) + "\n")
+write_if_missing("backup-schedule.json", json.dumps(_configbackup.default_schedule(), indent=2) + "\n")
 write_if_missing("routing.json", json.dumps(_routing.default_routing(), indent=2) + "\n")
 write_if_missing("qos.json", json.dumps(_qos.default_qos(), indent=2) + "\n")
 write_if_missing("openconnect-radius.json", json.dumps(_openconnect.default_radius_settings(), indent=2) + "\n")
@@ -611,6 +613,16 @@ EOF
 chmod 0440 /etc/sudoers.d/80-scutarius
 visudo -cf /etc/sudoers.d/80-scutarius >/dev/null
 ok "Root-Helper installiert"
+
+if ! /usr/local/sbin/scutarius-root config-backup-apply < /etc/scutarius/backup-schedule.json > /tmp/backup-schedule-apply.json 2>/tmp/backup-schedule-apply.err; then
+    cat /tmp/backup-schedule-apply.json /tmp/backup-schedule-apply.err 2>/dev/null || true
+    die "Backup-Zeitplan konnte nicht angewendet werden"
+fi
+if ! jq -e '.ok == true' /tmp/backup-schedule-apply.json >/dev/null; then
+    cat /tmp/backup-schedule-apply.json
+    die "Backup-Zeitplan ungueltig"
+fi
+ok "Backup-Zeitplan bereit (Aktiviert=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), Timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))"
 
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     if ! /usr/local/sbin/scutarius-root interfaces-l2-regenerate | tee /tmp/scutarius-l2-regenerate.json | jq -e '.ok == true' >/dev/null; then
@@ -1012,6 +1024,9 @@ check "Dynamic-DNS-Timer aktiv"   systemctl is-active --quiet scutarius-ddns.tim
 check "Kernel-Routen-State"       jq -e '.version == 1 and (.routes | type == "array")' /etc/scutarius/kernel-routes.json
 check "Kernel-Routen-Dienst"      systemctl is-enabled --quiet scutarius-kernel-routes.service
 check "WireGuard-State"           jq -e '.version == 2 and (.interfaces | type == "array") and (.peers | type == "array")' /etc/scutarius/wireguard.json
+check "Backup-Zeitplan-State"      jq -e '.version == 1 and (.enabled | type == "boolean") and (.interval_hours >= 1 and .interval_hours <= 168) and (.retention_keep >= 1 and .retention_keep <= 1000)' /etc/scutarius/backup-schedule.json
+check "Backup-Zeitplan-Status"     bash -c "/usr/local/sbin/scutarius-root config-backup-status | jq -e '.ok == true and (.schedule | type == \"object\")' >/dev/null"
+check "Backup-Timer-Units"         bash -c "test -f /etc/systemd/system/scutarius-config-backup.service && test -f /etc/systemd/system/scutarius-config-backup.timer"
 check "ACME-State"               jq -e '.version == 1 and (.domains | type == "array") and (.targets | type == "object")' /etc/scutarius/acme.json
 check "ACME-Status"              bash -c "/usr/local/sbin/scutarius-root acme-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
 check "certbot vorhanden"        command -v certbot

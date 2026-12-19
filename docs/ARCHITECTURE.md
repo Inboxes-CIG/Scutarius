@@ -911,6 +911,51 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   einem anschließenden Fehler von `ocserv-user-set` zurück.
 - **Tests**: `tests/phase27_unit.py` und `tests/phase27_live.py`.
 
+## WireGuard-Feinschliff (Phase 28)
+
+- **Schlüsselrotation**: `wireguard_interface_rotate_key` und
+  `wireguard_peer_rotate_key` erzeugen per `wg_keypair()` ein neues Paar,
+  aktualisieren den normalisierten State und rufen `_wg_apply_commit()` auf
+  (State-Save, `wg-apply`, `firewall-apply`, Rollback bei Fehler). Die
+  Root-Helfer-Logik `apply_wireguard()` schreibt konfigurierte Keys in
+  `/etc/wireguard/*.key` und synct die Fast-Config per `wg syncconf`.
+- **Import/Export**: `wireguard.build_export()`/`parse_export()` (Format
+  `scutarius-wireguard-export` Version 1, max. 2 MB) in `wireguard.py`;
+  `/wireguard/export` liefert JSON als Attachment, `/wireguard/import` validiert
+  per `parse_export()` + `normalize_state()` und übernimmt mit Rollback. Audit
+  `wireguard.export`/`wireguard.import`.
+- **Read-only-Rollen**: `wireguard()`/`wireguard_peer()` setzen `can_manage`
+  (Rolle != `readonly`), liefern für Read-only keine Key-Felder im Kontext und
+  rendern keine Edit-/Rotate-/Import-/Export- oder Konfigurationsbereiche;
+  `wireguard_peer_config` und `wireguard_export` lehnen Read-only ab (403 bzw.
+  Redirect mit Fehler).
+- **Tests**: `tests/phase28_unit.py` und `tests/phase28_live.py`.
+
+## Backup-Zeitplan und Retention-Policy (Phase 29)
+
+- **Modul**: `configbackup.normalize_schedule()` validiert
+  `backup-schedule.json` (Version 1, `enabled`, `interval_hours` 1–168,
+  `retention_keep` 1–1000, `include_system`, `include_secrets`, Statusfelder);
+  `render_schedule_units()` erzeugt die Systemd-Unit-Texte mit
+  `OnActiveSec`/`OnUnitActiveSec=<N>h`. `backup-schedule.json` ist in
+  `STATE_FILES` aufgenommen.
+- **Root-Helfer**: `config-backup-status`, `config-backup-apply` (merged
+  Änderungen, schreibt State + Units nach `/etc/systemd/system`, `daemon-reload`,
+  Timer enable/restart bzw. disable/--now, Snapshot-Rollback) und
+  `config-backup-run` (prüft `enabled`, erstellt Backup via
+  `config_backup_create`, räumt mit `select_prune()` auf `retention_keep` auf,
+  schreibt Status). `_bak_list_items()` sortiert nach `st_mtime_ns` für
+  deterministische Retention.
+- **WebGUI**: `_backup_schedule_context()` lädt den Status über den Helfer;
+  `/system/backup/schedule` und `/system/backup/schedule/run` nutzen
+  `json_call`; `system.html` zeigt Karte `#backup-schedule` mit Formular,
+  Timer-Status und Retention-Vorbelegung fürs manuelle Aufräumen. Der
+  Restore-Warnhinweis für wiederhergestellte Zeitpläne kommt aus
+  `config_backup_restore()`.
+- **Provisionierung**: `install.sh` legt `backup-schedule.json` an (nur wenn
+  fehlend) und ruft nach der Helfer-Installation `config-backup-apply` auf.
+- **Tests**: `tests/phase29_unit.py` und `tests/phase29_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -952,6 +997,8 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/run/scutarius-kernel-routes-state.json` | Kernel-Routen-Runtime (angewendete Routen, 0600 root) |
 | `/etc/systemd/system/scutarius-kernel-routes.service` | Boot-Apply der Kernel-Routen |
 | `/etc/scutarius/wireguard.json` | WireGuard-State Version 2 (Interfaces + Peers) |
+| `/etc/scutarius/backup-schedule.json` | Backup-Zeitplan/Aufbewahrung Version 1 inkl. letztem Lauf (scutarius 0600) |
+| `/etc/systemd/system/scutarius-config-backup.service`, `.timer` | generierte Backup-Apply-Unit + Intervall-Timer |
 | `/etc/wireguard/<name>.conf`, `<name>.key` | generierte Interface-Konfigs/Keys (root 0600; wg0 nutzt `server.key`) |
 | `/etc/scutarius/wg-<name>.pub` | öffentliche Interface-Schlüssel (scutarius 0644) |
 | `/etc/scutarius/backups/scutarius-config-*.tar.gz` | Konfigurations-Backup-Archive (0600 root) |

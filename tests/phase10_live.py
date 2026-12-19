@@ -268,7 +268,8 @@ def main() -> int:
             and "Gespeicherte Backups" in html
             and "Archiv nur prüfen" in html
             and "Wiederherstellen" in html
-            and "Phase 10" in html
+            and "Backup &amp; Restore" in html
+            and "Zeitgesteuerte Backups &amp; Aufbewahrung" in html
             and "Noch keine Konfigurations-Backups gespeichert" in html,
         )
 
@@ -285,7 +286,7 @@ def main() -> int:
         check(
             "Backup A: Manifest-Summary (Dateien/Kategorien/Schema)",
             summary_a.get("files", 0) >= 20
-            and summary_a.get("schema_version") == 11
+            and summary_a.get("schema_version", 0) >= 11
             and summary_a.get("categories", {}).get("state", 0) >= 20
             and summary_a.get("sensitive_files", 0) >= 5
             and summary_a.get("restore_files", 0) >= 20,

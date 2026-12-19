@@ -1075,3 +1075,25 @@ vor den Änderungen angelegt.
   `ocserv-user-rename` führt `ocpasswd`, `extrausers` und TOTP-Eintrag mit,
   wendet die Konfiguration an und rollt bei Fehlern zurück.
 - **Tests**: `tests/phase27_unit.py` und `tests/phase27_live.py`.
+
+## Phase 28 - WireGuard-Feinschliff (umgesetzt)
+
+- **Schlüsselrotation**: Buttons in Interface- und Peer-Liste erzeugen ein neues
+  Schlüsselpaar, wenden es an (Dateien/runtime) und protokollieren
+  `wireguard.interface.rotate_key`/`wireguard.peer.rotate_key`; Preshared Key
+  bleibt beim Peer erhalten.
+- **Import/Export**: JSON-Export der vollständigen Konfiguration inkl. Keys,
+  Import mit vollständiger Validierung (max. 2 MB) und Rollback.
+- **Read-only**: blendet Schlüssel-Felder, Client-Konfiguration/QR, Export/
+  Import und Änderungsaktionen aus; Config-Download/Export werden abgelehnt.
+- **Tests**: `tests/phase28_unit.py` und `tests/phase28_live.py`.
+
+## Phase 29 - Backup-Zeitplan und Retention-Policy (umgesetzt)
+
+- **Zeitplan**: optionaler Systemd-Timer (`scutarius-config-backup.timer`,
+  Intervall 1–168 h) mit Service `scutarius-config-backup.service`, gesteuert
+  über `/system/backup/schedule`; **Jetzt ausführen** über
+  `/system/backup/schedule/run`; Status in `backup-schedule.json`.
+- **Retention**: geplante Läufe behalten die neuesten `retention_keep` Backups
+  (1–1000); manuelles Aufräumen ist mit diesem Wert vorbelegt.
+- **Tests**: `tests/phase29_unit.py` und `tests/phase29_live.py`.

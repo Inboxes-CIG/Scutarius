@@ -324,13 +324,57 @@
     </form>
   </section>
 
+  <section class="card" id="backup-schedule">
+    <div class="card-head">
+      <h2>Zeitgesteuerte Backups &amp; Aufbewahrung</h2>
+      <span class="muted small">Systemd-Timer <code>{{ backup_timer.timer }}</code></span>
+    </div>
+    {% if backup_schedule_error %}<div class="flash err">Zeitplan-Status: {{ backup_schedule_error }}</div>{% endif %}
+    <p class="muted small">Optional erstellt ein Systemd-Timer regelmäßig ein Konfigurations-Backup und räumt ältere Backups gemäß Aufbewahrungsregel auf. Die Einstellungen werden in <code>/etc/scutarius/backup-schedule.json</code> gespeichert.</p>
+    <dl class="kv">
+      <dt>Timer-Status</dt>
+      <dd>
+        {% if backup_timer.active %}<span class="badge ok">aktiv</span>{% else %}<span class="badge warn">nicht aktiv</span>{% endif %}
+        <span class="muted small">({{ backup_timer.enabled_state }})</span>
+      </dd>
+      <dt>Zeitplan</dt>
+      <dd>{% if backup_schedule.enabled %}alle {{ backup_schedule.interval_hours }} Stunde(n){% else %}deaktiviert{% endif %} · neueste {{ backup_schedule.retention_keep }} Backups behalten</dd>
+      <dt>Letzter Lauf</dt>
+      <dd>{% if backup_schedule.last_run %}{{ backup_schedule.last_run|ts }}{% else %}-{% endif %}</dd>
+      <dt>Letztes Backup</dt>
+      <dd>{% if backup_schedule.last_backup %}<code class="small">{{ backup_schedule.last_backup }}</code>{% else %}-{% endif %}{% if backup_schedule.last_deleted %} <span class="muted small">({{ backup_schedule.last_deleted }} alte(s) entfernt)</span>{% endif %}</dd>
+    </dl>
+    {% if backup_schedule.last_error %}<div class="flash err">Letzter Lauf: {{ backup_schedule.last_error }}</div>{% endif %}
+    <form method="post" action="/system/backup/schedule" class="form-grid" data-confirm="Zeitplan für Backups speichern und Systemd-Timer anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check span2"><input type="checkbox" name="enabled" {% if backup_schedule.enabled %}checked{% endif %}> Zeitgesteuerte Backups aktivieren</label>
+      <label>Intervall (Stunden, 1-168)
+        <input name="interval_hours" type="number" min="1" max="168" value="{{ backup_schedule.interval_hours }}" required>
+      </label>
+      <label>Aufbewahrung (neueste N Backups behalten, 1-1000)
+        <input name="retention_keep" type="number" min="1" max="1000" value="{{ backup_schedule.retention_keep }}" required>
+      </label>
+      <label class="check"><input type="checkbox" name="include_system" {% if backup_schedule.include_system %}checked{% endif %}> Systemkonfiguration einbeziehen</label>
+      <label class="check"><input type="checkbox" name="include_secrets" {% if backup_schedule.include_secrets %}checked{% endif %}> Geheimnisse einbeziehen</label>
+      <div class="span2 right">
+        <button class="btn primary" type="submit">Zeitplan speichern</button>
+      </div>
+    </form>
+    {% if backup_schedule.enabled %}
+    <form method="post" action="/system/backup/schedule/run" class="inline" data-confirm="Geplantes Backup jetzt ausführen und Aufbewahrungsregel anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Jetzt ausführen</button>
+    </form>
+    {% endif %}
+  </section>
+
   <section class="card">
     <div class="card-head">
       <h2>Gespeicherte Backups</h2>
       <form method="post" action="/system/backup/prune" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label class="small">Neueste
-          <input name="keep" type="number" min="0" max="1000" value="10" style="width: 70px;">
+          <input name="keep" type="number" min="0" max="1000" value="{{ backup_schedule.retention_keep }}" style="width: 70px;">
         </label>
         <button class="btn tiny" type="submit" data-confirm="Alle bis auf die neuesten Backups wirklich löschen?">Aufräumen</button>
       </form>
