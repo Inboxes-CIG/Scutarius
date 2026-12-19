@@ -30,10 +30,32 @@ printf '  IP-Forwarding: %s\n' "$(cat /proc/sys/net/ipv4/ip_forward)"
 [[ "$(cat /proc/sys/net/ipv4/ip_forward)" = "1" ]] && pass "IP-Forwarding aktiv" || fail "IP-Forwarding aus"
 
 section "Dienste"
-for unit in nftables suricata strongswan wg-quick@wg0 scutarius ssh fail2ban; do
+for unit in nftables suricata scutarius ssh fail2ban; do
     state=$(systemctl is-active "$unit" 2>/dev/null || true)
     if [[ $state = active ]]; then pass "$unit aktiv"; else fail "$unit: $state"; fi
 done
+WG_ENABLED_VERIFY=$(jq -r '[.interfaces[]? | select(.enabled == true)] | length' /etc/scutarius/wireguard.json 2>/dev/null || echo 0)
+if [[ "${WG_ENABLED_VERIFY:-0}" -gt 0 ]]; then
+    state=$(systemctl is-active wg-quick@wg0 2>/dev/null || true)
+    if [[ $state = active ]]; then pass "wg-quick@wg0 aktiv"; else fail "wg-quick@wg0: $state"; fi
+else
+    if systemctl is-active --quiet wg-quick@wg0; then
+        fail "WireGuard ist deaktiviert, wg-quick@wg0 laeuft aber"
+    else
+        pass "WireGuard deaktiviert (Standard; Aktivierung in der WebGUI)"
+    fi
+fi
+IPSEC_CONFIGURED_VERIFY=$(jq -r 'if ((.psk // "") | length) > 0 or ((.connections // []) | length) > 0 then "true" else "false" end' /etc/scutarius/ipsec.json 2>/dev/null || echo false)
+if [[ "$IPSEC_CONFIGURED_VERIFY" = "true" ]]; then
+    state=$(systemctl is-active strongswan 2>/dev/null || true)
+    if [[ $state = active ]]; then pass "strongswan aktiv"; else fail "strongswan: $state"; fi
+else
+    if systemctl is-active --quiet strongswan; then
+        fail "IPsec ist deaktiviert, strongswan laeuft aber"
+    else
+        pass "IPsec deaktiviert (Standard; Konfiguration in der WebGUI)"
+    fi
+fi
 
 section "Firewall"
 # Capture once: "nft ... | grep -q" would close the pipe early and, with
@@ -231,36 +253,44 @@ then
 else
     fail "WireGuard-State wireguard.json fehlt/ungueltig"
 fi
-if wg show wg0 >/dev/null 2>&1; then
-    pass "wg0 aktiv, Port $(wg show wg0 listen-port)"
-    WG_ACTIVE=$(wg show interfaces 2>/dev/null || true)
-    pass "WireGuard-Interfaces aktiv: ${WG_ACTIVE:-keine}"
-    peers=$(wg show wg0 peers | wc -l)
-    printf '  Peers (wg0): %s\n' "$peers"
+if [[ "${WG_ENABLED_VERIFY:-0}" -gt 0 ]]; then
+    if wg show wg0 >/dev/null 2>&1; then
+        pass "wg0 aktiv, Port $(wg show wg0 listen-port)"
+        WG_ACTIVE=$(wg show interfaces 2>/dev/null || true)
+        pass "WireGuard-Interfaces aktiv: ${WG_ACTIVE:-keine}"
+        peers=$(wg show wg0 peers | wc -l)
+        printf '  Peers (wg0): %s\n' "$peers"
+    else
+        fail "wg0 nicht aktiv"
+    fi
 else
-    fail "wg0 nicht aktiv"
+    pass "WireGuard deaktiviert (Standard; Aktivierung in der WebGUI)"
 fi
 
 section "IPsec (strongSwan)"
-if swanctl --list-conns >/tmp/swanctl-conns.txt 2>/dev/null; then
-    pass "swanctl erreichbar"
-    if grep -qE 'rw-ikev|rw-pool' /tmp/swanctl-conns.txt; then
-        fail "Roadwarrior-Konfiguration geladen (nicht erlaubt)"
+if [[ -f /etc/strongswan.d/scutarius.conf ]] && grep -q 'install_routes = no' /etc/strongswan.d/scutarius.conf; then
+    pass "strongSwan-Defaults fuer VTI (install_routes = no) gesetzt"
+else
+    warn "strongSwan-Drop-in /etc/strongswan.d/scutarius.conf fehlt"
+fi
+if [[ -f /etc/swanctl/conf.d/20-connections.conf ]]; then
+    fail "vorgefertigte Verbindungsvorlage 20-connections.conf vorhanden"
+else
+    pass "keine vorgefertigte Verbindungsvorlage"
+fi
+if [[ "$IPSEC_CONFIGURED_VERIFY" = "true" ]]; then
+    if swanctl --list-conns >/tmp/swanctl-conns.txt 2>/dev/null; then
+        pass "swanctl erreichbar"
+        if grep -qE 'rw-ikev|rw-pool' /tmp/swanctl-conns.txt; then
+            fail "Roadwarrior-Konfiguration geladen (nicht erlaubt)"
+        else
+            pass "keine Roadwarrior-Verbindungen geladen"
+        fi
     else
-        pass "keine Roadwarrior-Verbindungen geladen"
-    fi
-    if [[ -f /etc/swanctl/conf.d/20-connections.conf ]]; then
-        fail "vorgefertigte Verbindungsvorlage 20-connections.conf vorhanden"
-    else
-        pass "keine vorgefertigte Verbindungsvorlage"
-    fi
-    if [[ -f /etc/strongswan.d/scutarius.conf ]] && grep -q 'install_routes = no' /etc/strongswan.d/scutarius.conf; then
-        pass "strongSwan-Defaults fuer VTI (install_routes = no) gesetzt"
-    else
-        warn "strongSwan-Drop-in /etc/strongswan.d/scutarius.conf fehlt"
+        fail "swanctl nicht erreichbar"
     fi
 else
-    fail "swanctl nicht erreichbar"
+    pass "IPsec deaktiviert (Standard; Konfiguration in der WebGUI)"
 fi
 
 section "OpenConnect (ocserv)"

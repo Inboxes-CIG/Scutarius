@@ -60,7 +60,7 @@ check(
     and 'DNS:${SITE_HOSTNAME},DNS:${SITE_FQDN}' in install_text,
 )
 check(
-    "wizard asks hostname/FQDN, WAN/LAN interfaces, LAN IP/net, GUI port, WG, admin, IPsec PSK",
+    "wizard asks hostname/FQDN, WAN/LAN interfaces, LAN IP/net, GUI port, admin (no WG/IPsec prompts)",
     all(
         token in wizard_text
         for token in (
@@ -69,16 +69,17 @@ check(
             "LAN-/Management-IPv4",
             "LAN-Netz (CIDR)",
             "HTTPS-Port der WebGUI",
-            "WireGuard-Netz (privates IPv4-CIDR)",
-            "WireGuard-UDP-Port",
             "Admin-Benutzername",
             "Admin-Passwort fuer",
-            "Globaler IPsec-PSK",
             "wiz_print_summary",
             "wiz_check_ssh_key",
             "Installation jetzt starten?",
         )
-    ),
+    )
+    and "WireGuard-Netz (privates IPv4-CIDR)" not in wizard_text
+    and "WireGuard-UDP-Port" not in wizard_text
+    and "Globaler IPsec-PSK" not in wizard_text
+    and 'name="WireGuard"' not in wizard_text,
 )
 check(
     "wizard detects existing interfaces and offers numbered/name selection",
@@ -109,13 +110,15 @@ check(
     and "SSH_CONNECTION" in wizard_text,
 )
 check(
-    "secrets are read hidden, confirmed and never defaulted",
+    "secrets are read hidden, confirmed and never defaulted; summary shows default-off VPNs",
     "read -r -s first" in wizard_text
     and "read -r -s second" in wizard_text
     and "leer = automatisch erzeugen" in wizard_text
     and "Passwort wird zufaellig erzeugt" in wizard_text
-    and "wird zufaellig erzeugt" in wizard_text
-    and "kein Standardbenutzer" in wizard_text,
+    and "kein Standardbenutzer" in wizard_text
+    and "WireGuard             : Standard deaktiviert" in wizard_text
+    and "IPsec                 : Standard deaktiviert" in wizard_text
+    and "WireGuard und IPsec sind standardmaessig deaktiviert" in wizard_text,
 )
 check(
     "pre-install backup collects state, PKI, VPN, network and system configs",

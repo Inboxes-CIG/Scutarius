@@ -229,9 +229,9 @@ def main() -> int:
             custom.returncode == 0
             and "p32fw / p32fw.example.lan" in custom.stdout
             and "https://192.168.56.10:9443" in custom.stdout
-            and "10.77.0.0/24, UDP 51821" in custom.stdout
+            and "WireGuard             : Standard deaktiviert" in custom.stdout
+            and "IPsec                 : konfiguriert (IPSEC_PSK aus Umgebung" in custom.stdout
             and "p32admin (Passwort manuell gesetzt)" in custom.stdout
-            and "IPsec-PSK             : manuell gesetzt" in custom.stdout
             and "kein Standardbenutzer" in custom.stdout,
             custom.stdout[-800:],
         )
@@ -268,17 +268,10 @@ def main() -> int:
                 "192.168.56.0/24",   # LAN net
                 "443",               # GUI port invalid -> retry
                 "9443",              # GUI port
-                "192.168.56.0/24",   # WG net overlaps LAN -> retry
-                "10.77.0.0/24",      # WG net
-                "notaport",          # WG port invalid -> retry
-                "51821",             # WG port
                 "p32admin",          # admin user
                 "short",             # admin pass too short -> retry
                 "P32Admin!Pass",     # admin pass
                 "P32Admin!Pass",     # confirm
-                "short",             # IPsec PSK too short -> retry
-                "P32PSK!Secret",     # IPsec PSK
-                "P32PSK!Secret",     # confirm
             ]
         ) + "\n"
         interactive = run(
@@ -292,23 +285,23 @@ def main() -> int:
             interactive.returncode == 0
             and "Ungueltiger Hostname" in out
             and "Port muss zwischen 1024 und 65535" in out
-            and "Privates IPv4-Netz" in out
-            and "Port muss zwischen 1 und 65535" in out
-            and out.count("Mindestens 8 Zeichen erforderlich") >= 2
-            and "Eingaben stimmen nicht ueberein" not in out,
+            and out.count("Mindestens 8 Zeichen erforderlich") >= 1
+            and "Eingaben stimmen nicht ueberein" not in out
+            and "WireGuard-Netz" not in out
+            and "Globaler IPsec-PSK" not in out,
             out[-1200:],
         )
         check(
-            "interactive summary reflects all custom choices",
+            "interactive summary reflects all custom choices and default-off VPNs",
             interactive.returncode == 0
             and "p32fw / p32fw.example.lan" in out
             and "WAN-Interface         : wan0" in out
             and "LAN-Interface         : lan0" in out
             and "LAN-IP / Netz         : 192.168.56.10 / 192.168.56.0/24" in out
             and "https://192.168.56.10:9443" in out
-            and "10.77.0.0/24, UDP 51821" in out
+            and "WireGuard             : Standard deaktiviert" in out
+            and "IPsec                 : Standard deaktiviert" in out
             and "p32admin (Passwort manuell gesetzt)" in out
-            and "IPsec-PSK             : manuell gesetzt" in out
             and "kein Standardbenutzer" in out
             and "Dry-Run: keine Pakete installiert und keine Dateien geaendert" in out,
             out[-1000:],
@@ -330,7 +323,7 @@ def main() -> int:
             close_fds=True,
         )
         os.close(slave)
-        os.write(master, ("\n" * 12).encode())
+        os.write(master, ("\n" * 9).encode())
         chunks: list[bytes] = []
         deadline = time.time() + 45
         try:

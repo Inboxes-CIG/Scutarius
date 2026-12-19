@@ -265,10 +265,13 @@ wiz_print_summary() {
     printf '  LAN-Interface         : %s\n' "$LAN_IF"
     printf '  LAN-IP / Netz         : %s / %s\n' "$LAN_IP" "$LAN_NET"
     printf '  WebGUI                : https://%s:%s\n' "$LAN_IP" "$GUI_PORT"
-    printf '  WireGuard             : %s, UDP %s\n' "$WG_NET" "$WG_PORT"
+    printf '  WireGuard             : Standard deaktiviert (bestehende Konfiguration bleibt erhalten)\n'
     printf '  Admin-Benutzer        : %s (%s)\n' "$ADMIN_USER" "$([[ -n "$ADMIN_PASS" ]] && echo 'Passwort manuell gesetzt' || echo 'Passwort wird zufaellig erzeugt')"
-    printf '  IPsec-PSK             : %s\n' "$([[ -n "$IPSEC_PSK" ]] && echo 'manuell gesetzt' || echo 'wird zufaellig erzeugt')"
-    printf '  IPsec                 : nur Site-to-Site/LAN-to-LAN (VTI oder Policy pro Verbindung)\n'
+    if [[ -n "$IPSEC_PSK" ]]; then
+        printf '  IPsec                 : konfiguriert (IPSEC_PSK aus Umgebung; nur Site-to-Site/LAN-to-LAN)\n'
+    else
+        printf '  IPsec                 : Standard deaktiviert bis Konfiguration in der WebGUI (nur Site-to-Site/LAN-to-LAN)\n'
+    fi
     printf '  OpenConnect           : kein Standardbenutzer (Konten in der WebGUI anlegen)\n'
     printf '  Pre-Installations-Backup: %s\n' "$backup_note"
     if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
@@ -318,7 +321,7 @@ wizard_run() {
     printf 'Willkommen beim Scutarius-Installer. Die Abfragen koennen mit Enter uebernommen werden.\n'
 
     # 1) Hostname / FQDN
-    step "1/7 Hostname und FQDN"
+    step "1/5 Hostname und FQDN"
     while true; do
         wiz_ask_plain "Hostname (kurz)" "$SITE_HOSTNAME"
         if wiz_valid_hostname "$WIZ_RESULT"; then SITE_HOSTNAME="$WIZ_RESULT"; break; fi
@@ -334,14 +337,14 @@ wizard_run() {
     done
 
     # 2) Interfaces
-    step "2/7 Netzwerk-Interfaces"
+    step "2/5 Netzwerk-Interfaces"
     wiz_pick_interface "WAN-Interface" "$default_wan"
     WAN_IF="$WIZ_RESULT"
     wiz_pick_interface "LAN-/Management-Interface" "$default_lan" "$WAN_IF"
     LAN_IF="$WIZ_RESULT"
 
     # 3) LAN address
-    step "3/7 LAN-Adresse und Netz"
+    step "3/5 LAN-Adresse und Netz"
     while true; do
         wiz_ask_plain "LAN-/Management-IPv4" "$LAN_IP"
         if wiz_valid_ipv4 "$WIZ_RESULT"; then LAN_IP="$WIZ_RESULT"; break; fi
@@ -409,7 +412,7 @@ PY
     fi
 
     # 4) GUI port
-    step "4/7 WebGUI-Port"
+    step "4/5 WebGUI-Port"
     while true; do
         wiz_ask_plain "HTTPS-Port der WebGUI" "$GUI_PORT"
         if [[ "$WIZ_RESULT" =~ ^[0-9]+$ ]] && (( WIZ_RESULT >= 1024 && WIZ_RESULT <= 65535 && WIZ_RESULT != 443 )); then
@@ -418,26 +421,8 @@ PY
         echo "    Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein."
     done
 
-    # 5) WireGuard
-    step "5/7 WireGuard"
-    while true; do
-        wiz_ask_plain "WireGuard-Netz (privates IPv4-CIDR)" "$WG_NET"
-        if wiz_valid_wg_net "$WIZ_RESULT" "$LAN_NET"; then
-            WG_NET="$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1], strict=False))' "$WIZ_RESULT")"
-            break
-        fi
-        echo "    Privates IPv4-Netz /8 bis /30, darf LAN-Netz nicht ueberlappen."
-    done
-    while true; do
-        wiz_ask_plain "WireGuard-UDP-Port" "$WG_PORT"
-        if [[ "$WIZ_RESULT" =~ ^[0-9]+$ ]] && (( WIZ_RESULT >= 1 && WIZ_RESULT <= 65535 )); then
-            WG_PORT="$WIZ_RESULT"; break
-        fi
-        echo "    Port muss zwischen 1 und 65535 liegen."
-    done
-
-    # 6) Admin account
-    step "6/7 Admin-Benutzer"
+    # 5) Admin account
+    step "5/5 Admin-Benutzer"
     while true; do
         wiz_ask_plain "Admin-Benutzername" "$ADMIN_USER"
         if [[ "$WIZ_RESULT" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$ ]]; then
@@ -447,14 +432,11 @@ PY
     done
     wiz_ask_secret "Admin-Passwort fuer ${ADMIN_USER} (leer = automatisch erzeugen): "
     ADMIN_PASS="$WIZ_RESULT"
-
-    # 7) IPsec
-    step "7/7 IPsec"
-    wiz_ask_secret "Globaler IPsec-PSK (leer = automatisch erzeugen): "
-    IPSEC_PSK="$WIZ_RESULT"
-    echo "    IPsec wird nur fuer Site-to-Site/LAN-to-LAN konfiguriert (kein Roadwarrior)."
-    echo "    OpenConnect wird ohne Standardbenutzer eingerichtet."
-
+    echo "    WireGuard und IPsec sind standardmaessig deaktiviert und werden erst in der WebGUI konfiguriert."
+    echo "    IPsec ist ausschliesslich fuer Site-to-Site/LAN-to-LAN (VTI oder Policy pro Verbindung); OpenConnect ohne Standardbenutzer."
+    if ! wiz_validate_all; then
+        die "Konfiguration ungueltig (Details oben)."
+    fi
     wiz_print_summary
     if [[ "${DRY_RUN:-0}" -eq 1 ]]; then
         return 0

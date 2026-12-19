@@ -3454,10 +3454,16 @@ async def ipsec_psk(request: Request):
     store.save("ipsec.json", saved)
     try:
         json_call("ipsec-psk-apply", timeout=30)
+        json_call("ipsec-s2s-apply", timeout=120)
     except HelperError as exc:
         store.save("ipsec.json", before)
+        try:
+            json_call("ipsec-psk-apply", timeout=30)
+            json_call("ipsec-s2s-apply", timeout=120)
+        except HelperError:
+            pass
         return back("/ipsec", err=str(exc))
-    return back("/ipsec", ok="PSK gespeichert und geladen")
+    return back("/ipsec", ok="PSK gespeichert, IPsec aktiviert und geladen")
 
 
 @app.post("/ipsec/reload")
@@ -3467,9 +3473,14 @@ async def ipsec_reload(request: Request):
     if not check_csrf(session, form):
         return back("/ipsec", err="CSRF-Token ungueltig")
     try:
-        json_call("ipsec-reload", timeout=30)
+        result = json_call("ipsec-reload", timeout=30)
     except HelperError as exc:
         return back("/ipsec", err=str(exc))
+    if result.get("enabled") is False:
+        return back(
+            "/ipsec",
+            ok="IPsec ist deaktiviert (Standard) - in der GUI eine Verbindung oder einen PSK konfigurieren",
+        )
     return back("/ipsec", ok="strongSwan-Konfiguration neu geladen")
 
 

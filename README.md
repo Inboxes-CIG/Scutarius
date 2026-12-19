@@ -83,20 +83,27 @@ sudo bash provision/install.sh
 
 Auf einem Terminal (Konsole oder `ssh -t`) startet automatisch der **interaktive
 Konsolen-Installer**. Er zeigt die erkannten Netzwerk-Interfaces und fragt mit
-sinnvollen Vorgaben alles ab:
+sinnvollen Vorgaben ab:
 
 1. Hostname und FQDN
-2. WAN-Interface (Nummer oder Name aus der Liste)
-3. LAN-/Management-Interface
-4. LAN-IP und LAN-Netz
-5. Falls die LAN-IP noch nicht aktiv ist: optional einen Bootstrap-Netzplan
-   schreiben und anwenden (WAN per DHCP oder statisch, LAN statisch; bestehende
-   Netplan-Dateien werden vorher gesichert; auf einer SSH-Verbindung ist die
-   Vorgabe Nein, auf lokaler Konsole Ja)
-6. WebGUI-Port, WireGuard-Netz und -Port
-7. Admin-Benutzer, optional Admin-Passwort und optional IPsec-PSK
-   (Passwörter werden verdeckt eingegeben und nur bei eigener Eingabe bestätigt;
-   leer = automatisch stark zufällig erzeugen)
+2. WAN- und LAN-/Management-Interface (Nummer oder Name aus der Liste)
+3. LAN-IP und LAN-Netz; falls die LAN-IP noch nicht aktiv ist, optional einen
+   Bootstrap-Netzplan schreiben und anwenden (WAN per DHCP oder statisch, LAN
+   statisch; bestehende Netplan-Dateien werden vorher gesichert; auf einer
+   SSH-Verbindung ist die Vorgabe Nein, auf lokaler Konsole Ja)
+4. WebGUI-Port
+5. Admin-Benutzer und optionales Admin-Passwort (verdeckt eingegeben und nur
+   bei eigener Eingabe bestätigt; leer = automatisch stark zufällig erzeugen)
+
+**WireGuard und IPsec werden im Installer nicht abgefragt** und sind nach einer
+Neuinstallation standardmäßig **deaktiviert**, bis sie in der WebGUI
+konfiguriert werden. WireGuard nutzt vorbereitete Standardwerte
+(`10.10.0.0/24`, UDP `51820`), wird aber erst beim Aktivieren/Konfigurieren in
+der GUI gestartet. IPsec bleibt deaktiviert (kein strongSwan-Dienst, keine
+Firewall-Freigabe für 500/4500/ESP/AH), bis in der GUI ein globaler PSK oder
+eine Site-to-Site-Verbindung konfiguriert wird; ein IPsec-PSK wird nicht mehr
+automatisch erzeugt. Bestehende Konfigurationen bleiben beim Re-Provisioning
+erhalten.
 
 Danach zeigt der Installer eine Zusammenfassung und fragt vor dem Start. Vor
 jeder Installation wird automatisch ein **Pre-Installations-Backup** der
@@ -126,8 +133,9 @@ sudo bash provision/install.sh --help              # Hilfe
 
 Das Provisioning dauert etwa 5–15 Minuten, installiert alle Pakete und
 konfiguriert Dienste, Firewall, VPNs, WebGUI, SSH-Härtung, fail2ban und Updates.
-Es wird kein Standard-OpenConnect-Benutzer angelegt; IPsec wird nur für
-Site-to-Site/LAN-to-LAN eingerichtet.
+Es wird kein Standard-OpenConnect-Benutzer angelegt; WireGuard und IPsec sind
+standardmäßig deaktiviert und werden erst in der WebGUI konfiguriert; IPsec
+wird ausschließlich für Site-to-Site/LAN-to-LAN eingerichtet.
 
 ### 3. Nicht-interaktiver Aufruf (Automatisierung)
 
@@ -147,9 +155,11 @@ sudo env \
 
 Wichtige Variablen: `WAN_IF`, `LAN_IF`, `LAN_IP`, `LAN_NET`, `GUI_PORT`,
 `SCUTARIUS_HOSTNAME`, `SCUTARIUS_FQDN`, `WG_NET`, `WG_PORT`, `ADMIN_USER`,
-`ADMIN_PASS`, `IPSEC_PSK`; `SCUTARIUS_INTERACTIVE=auto|1|0` steuert den
-Assistenten. Ohne `ADMIN_PASS`/`IPSEC_PSK` werden zufällige Werte erzeugt und
-**nur einmal am Ende** der Installation angezeigt.
+`ADMIN_PASS`, `IPSEC_PSK` (optional; ohne Angabe bleibt IPsec deaktiviert);
+`SCUTARIUS_INTERACTIVE=auto|1|0` steuert den Assistenten. Ohne `ADMIN_PASS`
+wird ein zufälliges Admin-Passwort erzeugt und **nur einmal am Ende** der
+Installation angezeigt. `WG_NET`/`WG_PORT` ändern die vorbereiteten
+WireGuard-Standardwerte; aktiviert wird WireGuard erst in der WebGUI.
 
 ### 4. Erste Anmeldung
 

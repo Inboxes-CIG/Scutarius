@@ -1127,8 +1127,9 @@ vor den Änderungen angelegt.
 
 - **Konsolen-Assistent**: `sudo bash provision/install.sh` fragt auf einem
   Terminal automatisch Hostname/FQDN, erkannte WAN-/LAN-Interfaces, LAN-IP/-Netz,
-  optional Bootstrap-Netzplan (WAN DHCP/statisch), GUI-Port, WireGuard, Admin
-  sowie optionale Secrets ab; Zusammenfassung, Bestätigung und SSH-Key-Warnung.
+  optional Bootstrap-Netzplan (WAN DHCP/statisch), GUI-Port und Admin
+  (optionales Passwort) ab; keine Abfragen für WireGuard/IPsec (Standard aus);
+  Zusammenfassung, Bestätigung und SSH-Key-Warnung.
 - **Optionen**: `--interactive`, `--non-interactive`, `--dry-run`,
   `--backup-only`, `--help`; Umgebungsvariablen bleiben für Automatisierung
   erhalten.
@@ -1137,3 +1138,15 @@ vor den Änderungen angelegt.
   `preinstall-latest.tar.gz`, mit State/PKI/TLS, Netzwerk-/VPN-/Systemkonfiguration
   und Helfern.
 - **Tests**: `tests/phase32_unit.py` und `tests/phase32_live.py`.
+
+## Phase 33 - WireGuard und IPsec standardmäßig deaktiviert (umgesetzt)
+
+- **WireGuard**: Neuinstallation legt `wg0` deaktiviert an; kein Start von
+  `wg-quick@wg0`, keine Firewall-Freigabe/WG-Regeln, keine Schlüssel vor
+  Aktivierung in der WebGUI; bestehende Konfigurationen bleiben beim
+  Re-Provisioning unverändert.
+- **IPsec**: kein automatisch erzeugter PSK; ohne PSK/Verbindungen bleibt
+  strongSwan gestoppt/deaktiviert, Firewall-Ports 500/4500/ESP/AH und
+  VTI/Policy-Regeln bleiben zu; erste Konfiguration in der WebGUI aktiviert
+  Dienst und Firewall. Bestehende IPsec-Konfigurationen bleiben erhalten.
+- **Tests**: `tests/phase33_unit.py`, aktualisierte `tests/phase32_*`.

@@ -1003,8 +1003,10 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Konsolen-Assistent `provision/console_wizard.sh`**: wird von `install.sh`
   gesourct. `wizard_run()` fragt Hostname/FQDN, erkannte Interfaces
   (`wiz_list_ifaces`, Default-Route, Nummer/Name), LAN-IP/-Netz, optional
-  Bootstrap-Netplan (nur wenn LAN-IP nicht aktiv), GUI-Port, WireGuard, Admin
-  und optionale Secrets ab; Validierungen nutzen Bash/Python3 (`ipaddress`).
+  Bootstrap-Netplan (nur wenn LAN-IP nicht aktiv), GUI-Port und Admin
+  (optionales Passwort) ab; **WireGuard und IPsec werden nicht abgefragt**
+  (Standard deaktiviert, Konfiguration in der GUI); Validierungen nutzen
+  Bash/Python3 (`ipaddress`).
   `wizard_apply_bootstrap_netplan()` sichert `/etc/netplan/*.yaml` nach
   `/var/backups/scutarius/netplan-*`, schreibt `60-scutarius-bootstrap.yaml`
   (WAN DHCP/statisch, LAN statisch), prüft `netplan generate`/`apply` und
@@ -1026,6 +1028,25 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   State-Python und das Initial-TLS-Zertifikat übergeben; bestehende
   State-Dateien bleiben durch `write_if_missing` unangetastet.
 - **Tests**: `tests/phase32_unit.py` und `tests/phase32_live.py`.
+
+## Standardmäßig deaktivierte VPNs (Phase 33)
+
+- **WireGuard**: `install.sh` schreibt bei fehlender `wireguard.json` den
+  Default-State mit `wg0.enabled = false`; `apply_wireguard()` startet/deaktiviert
+  den Dienst entsprechend und erzeugt Schlüssel erst bei Aktivierung.
+  `roothelper.config()` liefert `enabled` pro Interface; `rules.wg_interfaces()`
+  filtert deaktivierte Interfaces aus Port-/Forward-/Management-Regeln.
+- **IPsec**: kein automatisch erzeugter PSK; `roothelper.config()` liefert
+  `ipsec_configured` (nichtleerer PSK oder vorhandene Verbindungen).
+  `apply_psk()`/`ipsec_reload()`/`ipsec_s2s_apply()` stoppen strongSwan und
+  entfernen `10-psk.conf`/VTI-Objekte im inaktiven Zustand; bei Konfiguration
+  starten sie den Dienst und laden `swanctl`. `rules.render_firewall()` öffnet
+  IPsec-Ports und VTI/Policy-Regeln nur bei `ipsec_configured`; Multi-WAN-
+  NAT-Ausnahmen werden weiter aus dem State abgeleitet. `POST /ipsec/psk` ruft
+  nach `ipsec-psk-apply` zusätzlich `ipsec-s2s-apply` auf (Rollback inklusive).
+- **Provisioning/Verify**: keine WG/IPsec-Abfragen im Wizard; `install.sh`
+  erzeugt keinen IPsec-PSK mehr, prüft aktive bzw. deaktivierte Dienste je
+  State; `verify.sh` akzeptiert deaktivierte VPNs.
 
 ## Dateien
 

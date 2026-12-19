@@ -6,10 +6,12 @@
 - SSH: mit dem bei der Ubuntu-Installation angelegten Linux-Benutzer und
   SSH-Schlüssel (`PasswordAuthentication no` nach dem Provisioning)
 - Alle Admin-Aktionen brauchen `sudo` (Linux-Passwort des jeweiligen Benutzers)
-- **Keine Standard-Passwörter oder Standard-VPN-Benutzer**: Admin-Passwort und
-  IPsec-PSK werden beim ersten Provisioning zufällig erzeugt und einmal am Ende
-  angezeigt, sofern sie nicht per Umgebungsvariable (`ADMIN_PASS`, `IPSEC_PSK`)
-  vorgegeben wurden. Für OpenConnect wird kein Benutzer automatisch angelegt.
+- **Keine Standard-Passwörter oder Standard-VPN-Benutzer**: Das Admin-Passwort
+  wird beim ersten Provisioning zufällig erzeugt und einmal am Ende angezeigt,
+  sofern es nicht per `ADMIN_PASS` vorgegeben wurde. Für OpenConnect wird kein
+  Benutzer automatisch angelegt. **WireGuard und IPsec sind standardmäßig
+  deaktiviert** und werden erst in der WebGUI konfiguriert; ein IPsec-PSK wird
+  nicht mehr automatisch erzeugt (optional `IPSEC_PSK` für Automatisierung).
 - **Farbschema**: Button **Hellmodus/Dunkelmodus** oben rechts (auch auf der
   Login-Seite). Ohne manuelle Auswahl folgt die GUI der Systemeinstellung
   (`prefers-color-scheme`); die Auswahl wird im Browser (`localStorage`)
@@ -140,6 +142,15 @@ und protokolliert sie. Vorher VM-Snapshot/Backup prüfen.
 
 ## WireGuard
 
+**Standard nach Neuinstallation: deaktiviert.** Der Installer legt die
+WireGuard-Standardwerte (`10.10.0.0/24`, UDP `51820`) nur als deaktivierte
+Basiskonfiguration an, startet `wg-quick@wg0` nicht und öffnet keinen
+WireGuard-Port in der Firewall. Aktiviert und konfiguriert wird WireGuard in
+der WebGUI (Interface aktivieren oder neues Interface/Peer anlegen); erst dann
+werden Schlüssel erzeugt, `wg-quick@<name>` gestartet und die Firewall-Regeln
+angewendet. Bestehende WireGuard-Konfigurationen bleiben beim Re-Provisioning
+unverändert aktiv.
+
 ### Interfaces (mehrere)
 
 GUI → **WireGuard → WireGuard-Interfaces**: `+ WireGuard-Interface anlegen`
@@ -217,6 +228,14 @@ sudo systemctl restart wg-quick@wg1
 ---
 
 ## IPsec (strongSwan) - nur Site-to-Site/LAN-to-LAN
+
+**Standard nach Neuinstallation: deaktiviert.** Solange in der WebGUI keine
+IPsec-Konfiguration existiert (weder globaler PSK noch Site-to-Site-Verbindung),
+bleibt strongSwan gestoppt/disabled, es gibt keine `10-psk.conf`, keine
+VTI-Interfaces und die Firewall öffnet weder UDP 500/4500 noch ESP/AH. Sobald
+in der GUI ein globaler PSK gespeichert oder eine Site-to-Site-Verbindung
+angelegt wird, aktiviert `ipsec-s2s-apply`/`ipsec-psk-apply` den Dienst und die
+Firewall-Regeln; bestehende Konfigurationen bleiben beim Re-Provisioning aktiv.
 
 Es gibt **keine Roadwarrior-Konfiguration und keine vorgefertigten Verbindungen**
 mehr. Die frühere Vorlage `/etc/swanctl/conf.d/20-connections.conf` wird beim
@@ -1986,10 +2005,12 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Default-Route), Hostname/FQDN, WAN/LAN, LAN-IP/-Netz, optional Bootstrap-
   Netplan (WAN DHCP oder statisch mit Gateway/DNS; sichert bestehende
   Netplan-Dateien, prüft `netplan generate/apply`, rollt Dateien bei Fehler
-  zurück; SSH-Vorgabe Nein), GUI-Port (1024–65535, nicht 443), WireGuard-Netz/
-  -Port, Admin-Benutzer, optional Admin-Passwort und IPsec-PSK (verdeckt,
-  Bestätigung, leer = zufällig). Zusammenfassung mit Bestätigung vor Start,
-  SSH-Key-Warnung vor dem Deaktivieren der Passwort-Anmeldung.
+  zurück; SSH-Vorgabe Nein), GUI-Port (1024–65535, nicht 443), Admin-Benutzer
+  und optionales Admin-Passwort (verdeckt, Bestätigung, leer = zufällig).
+  **WireGuard und IPsec werden nicht abgefragt**; beide sind standardmäßig
+  deaktiviert und werden erst in der WebGUI konfiguriert. Zusammenfassung mit
+  Bestätigung vor Start, SSH-Key-Warnung vor dem Deaktivieren der
+  Passwort-Anmeldung.
 - **Pre-Installations-Backup**: `create_preinstall_backup()` erstellt vor jeder
   Installation (auch nicht-interaktiv) ein `0600 root:root`-Archiv unter
   `/var/backups/scutarius/preinstall-<zeitstempel>.tar.gz` inkl. Symlink
@@ -2003,6 +2024,28 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Initial-TLS-Zertifikat ein; `GUI_PORT` wird in `config.json` übernommen.
   Bestehende State-Dateien werden weiterhin nicht überschrieben.
 - **Tests**: `tests/phase32_unit.py` und `tests/phase32_live.py`.
+
+## Phase 33 - WireGuard und IPsec standardmäßig deaktiviert
+
+- **WireGuard (Neuinstallation)**: `install.sh` legt `wireguard.json` mit
+  deaktiviertem `wg0` an (`enabled: false`) und erzeugt/startet erst bei
+  Aktivierung Schlüssel und `wg-quick@wg0`; bestehende Zustände bleiben
+  unverändert. `config()` liefert `enabled` je WireGuard-Interface, `rules.py`
+  öffnet Ports/Forward-/Management-Regeln nur für aktivierte Interfaces.
+- **IPsec (Neuinstallation)**: kein automatisch erzeugter IPsec-PSK und kein
+  automatischer strongSwan-Start mehr; `ipsec.json` startet mit leerem PSK und
+  ohne Verbindungen. `config()` setzt `ipsec_configured` (PSK gesetzt oder
+  Verbindungen vorhanden); `rules.py` öffnet UDP 500/4500/ESP/AH sowie
+  VTI/Policy-Regeln nur bei konfiguriertem IPsec. `apply_psk`, `ipsec_reload`,
+  `ipsec_s2s_apply` und `ipsec_status` berücksichtigen den deaktivierten Zustand
+  (strongSwan gestoppt, keine VTI-Objekte); das Speichern eines PSK oder einer
+  ersten Verbindung in der GUI aktiviert Dienst und Firewall automatisch.
+  Bestehende IPsec-Konfigurationen bleiben beim Re-Provisioning aktiv.
+- **Installer**: keine Abfragen für WireGuard/IPsec mehr; Zusammenfassung und
+  Abschlussausgabe zeigen den Standardzustand „deaktiviert“ (bzw. Aktivierung,
+  wenn bestehende Konfiguration/environment vorhanden ist). `install.sh`- und
+  `verify.sh`-Prüfungen berücksichtigen aktive/inaktive VPNs.
+- **Tests**: `tests/phase33_unit.py` und `tests/phase32_unit.py`.
 
 ## Updates
 

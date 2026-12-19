@@ -5,9 +5,11 @@
 # OpenConnect (ocserv), the Scutarius WebGUI, SSH hardening, fail2ban,
 # logging and updates.
 #
-# There are NO built-in default passwords or default VPN users. ADMIN_PASS and
-# IPSEC_PSK may be supplied via environment; otherwise strong random values are
-# generated for a first installation and printed once at the end.
+# There are NO built-in default passwords or default VPN users. ADMIN_PASS may
+# be supplied via environment; otherwise a strong random value is generated for
+# a first installation and printed once at the end. WireGuard and IPsec are
+# disabled by default until configured in the WebGUI (IPSEC_PSK optionally
+# supplied via environment for automation).
 # ============================================================================
 set -Eeuo pipefail
 
@@ -152,8 +154,6 @@ fi
 
 USERS_EXISTED=0
 if [[ -s /etc/scutarius/users.json ]]; then USERS_EXISTED=1; fi
-IPSEC_STATE_EXISTED=0
-if [[ -s /etc/scutarius/ipsec.json ]]; then IPSEC_STATE_EXISTED=1; fi
 
 # After a host suspend the VM clock may lag behind and chrony only slews by
 # default. Step it once before apt-get update so repository dates validate.
@@ -197,24 +197,18 @@ else
 fi
 systemctl disable --now ufw 2>/dev/null || true
 
-# Secrets are never hardcoded. Generate strong per-installation values when
-# the operator did not provide them through the environment.
-if [[ -z "$IPSEC_PSK" ]]; then
-    IPSEC_PSK="$(random_secret)"
-    IPSEC_PSK_GENERATED=1
-else
-    IPSEC_PSK_GENERATED=0
-fi
+# Secrets are never hardcoded. Generate a strong admin password when not
+# provided; IPsec PSK is optional and IPsec stays disabled without config.
 if [[ -z "$ADMIN_PASS" ]]; then
     ADMIN_PASS="$(random_secret)"
     ADMIN_PASS_GENERATED=1
 else
     ADMIN_PASS_GENERATED=0
 fi
-validate_secret IPSEC_PSK "$IPSEC_PSK"
+if [[ -n "$IPSEC_PSK" ]]; then
+    validate_secret IPSEC_PSK "$IPSEC_PSK"
+fi
 validate_secret ADMIN_PASS "$ADMIN_PASS"
-SHOW_IPSEC_PSK=0
-if [[ $IPSEC_PSK_GENERATED -eq 1 && $IPSEC_STATE_EXISTED -eq 0 ]]; then SHOW_IPSEC_PSK=1; fi
 SHOW_ADMIN_PASS=0
 if [[ $ADMIN_PASS_GENERATED -eq 1 && $USERS_EXISTED -eq 0 ]]; then SHOW_ADMIN_PASS=1; fi
 
@@ -463,7 +457,10 @@ import ddns as _ddns
 import kernelroutes as _kernelroutes
 import wireguard as _wireguard
 import configbackup as _configbackup
-write_if_missing("wireguard.json", json.dumps(_wireguard.default_state(cfg), indent=2) + "\n")
+_wg_default = _wireguard.default_state(cfg)
+for _iface in _wg_default.get("interfaces", []):
+    _iface["enabled"] = False
+write_if_missing("wireguard.json", json.dumps(_wg_default, indent=2) + "\n")
 write_if_missing("backup-schedule.json", json.dumps(_configbackup.default_schedule(), indent=2) + "\n")
 write_if_missing("routing.json", json.dumps(_routing.default_routing(), indent=2) + "\n")
 write_if_missing("qos.json", json.dumps(_qos.default_qos(), indent=2) + "\n")
@@ -843,21 +840,27 @@ ok "Suricata-Modus/Custom-Regeln angewendet (mode=$(jq -r '.mode' /tmp/suricata-
 
 # ---------------------------------------------------------------------------
 step "WireGuard einrichten"
-if [[ ! -s /etc/wireguard/server.key ]]; then
-    umask 077
-    wg genkey >/etc/wireguard/server.key
+WG_ENABLED_COUNT=$(jq -r '[.interfaces[]? | select(.enabled == true)] | length' /etc/scutarius/wireguard.json 2>/dev/null || echo 0)
+if [[ "${WG_ENABLED_COUNT:-0}" -gt 0 ]]; then
+    if [[ ! -s /etc/wireguard/server.key ]]; then
+        umask 077
+        wg genkey >/etc/wireguard/server.key
+    fi
+    chmod 0600 /etc/wireguard/server.key
+    wg pubkey </etc/wireguard/server.key >/etc/scutarius/wg-server.pub
+    chown scutarius:scutarius /etc/scutarius/wg-server.pub
+    chmod 0644 /etc/scutarius/wg-server.pub
 fi
-chmod 0600 /etc/wireguard/server.key
-wg pubkey </etc/wireguard/server.key >/etc/scutarius/wg-server.pub
-chown scutarius:scutarius /etc/scutarius/wg-server.pub
-chmod 0644 /etc/scutarius/wg-server.pub
 
-/usr/local/sbin/scutarius-root wg-apply | jq -e '.ok == true' >/dev/null \
-    || die "WireGuard-Konfiguration konnte nicht angewendet werden"
-systemctl enable wg-quick@wg0 >/dev/null 2>&1
-systemctl restart wg-quick@wg0
-wait_active wg-quick@wg0 30 || die "wg0 startet nicht"
-ok "wg0 aktiv ($(wg show wg0 listen-port) /udp, $(wg show wg0 peers | wc -l) Peers)"
+if ! /usr/local/sbin/scutarius-root wg-apply | tee /tmp/wg-apply.json | jq -e '.ok == true' >/dev/null; then
+    cat /tmp/wg-apply.json
+    die "WireGuard-Konfiguration konnte nicht angewendet werden"
+fi
+if [[ "$(jq -r '.active | length' /tmp/wg-apply.json)" -gt 0 ]]; then
+    ok "WireGuard aktiv ($(jq -r '.active | map(.name + ":" + (.port | tostring)) | join(", ")' /tmp/wg-apply.json))"
+else
+    ok "WireGuard deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)"
+fi
 
 # ---------------------------------------------------------------------------
 step "strongSwan (Site-to-Site VTI, route-based) einrichten"
@@ -871,16 +874,19 @@ if ! grep -qE '^[[:space:]]*include[[:space:]]+conf\.d/\*\.conf' /etc/swanctl/sw
     printf '\ninclude conf.d/*.conf\n' >>/etc/swanctl/swanctl.conf
 fi
 systemctl disable --now strongswan-starter >/dev/null 2>&1 || true
-systemctl enable strongswan >/dev/null 2>&1
-systemctl restart strongswan
-wait_active strongswan 40 || die "strongSwan startet nicht"
-/usr/local/sbin/scutarius-root ipsec-psk-apply | jq -e '.ok == true' >/dev/null || die "PSK konnte nicht geladen werden"
-/usr/local/sbin/scutarius-root ipsec-reload | jq -e '.ok == true' >/dev/null || die "strongSwan-Konfiguration konnte nicht geladen werden"
+if ! /usr/local/sbin/scutarius-root ipsec-psk-apply | tee /tmp/ipsec-psk-apply.json | jq -e '.ok == true' >/dev/null; then
+    cat /tmp/ipsec-psk-apply.json
+    die "IPsec-PSK/Status konnte nicht angewendet werden"
+fi
 if ! /usr/local/sbin/scutarius-root ipsec-s2s-apply | tee /tmp/ipsec-s2s-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ipsec-s2s-apply.json
     die "Site-to-Site-Konfiguration konnte nicht angewendet werden"
 fi
-ok "strongSwan aktiv (nur Site-to-Site, VTI route-based: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) Verbindung(en), VTI $(jq -r '(.vti // []) | join(",")' /tmp/ipsec-s2s-apply.json))"
+if [[ "$(jq -r '.enabled // false' /tmp/ipsec-psk-apply.json)" = "true" ]]; then
+    ok "strongSwan aktiv (nur Site-to-Site: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) Verbindung(en), VTI $(jq -r '(.vti // []) | join(",")' /tmp/ipsec-s2s-apply.json))"
+else
+    ok "IPsec deaktiviert (Standard; Konfiguration in der WebGUI)"
+fi
 
 # ---------------------------------------------------------------------------
 step "OpenConnect (ocserv) einrichten"
@@ -1064,10 +1070,20 @@ check() {
     local label="$1"; shift
     if "$@" >/dev/null 2>&1; then ok "$label"; else warn "FEHLGESCHLAGEN: $label"; FAILED=1; fi
 }
+WG_ACTIVE_COUNT=$(jq -r '[.interfaces[]? | select(.enabled == true)] | length' /etc/scutarius/wireguard.json 2>/dev/null || echo 0)
+IPSEC_ACTIVE_SHOW=$(jq -r 'if ((.psk // "") | length) > 0 or ((.connections // []) | length) > 0 then "true" else "false" end' /etc/scutarius/ipsec.json 2>/dev/null || echo false)
 check "nftables aktiv"        systemctl is-active --quiet nftables
 check "Suricata aktiv"        systemctl is-active --quiet suricata
-check "WireGuard wg0 aktiv"   systemctl is-active --quiet wg-quick@wg0
-check "strongSwan aktiv"      systemctl is-active --quiet strongswan
+if [[ "${WG_ACTIVE_COUNT:-0}" -gt 0 ]]; then
+    check "WireGuard aktiv"   systemctl is-active --quiet wg-quick@wg0
+else
+    check "WireGuard deaktiviert (Standard)" bash -c '! systemctl is-active --quiet wg-quick@wg0'
+fi
+if [[ "${IPSEC_ACTIVE_SHOW:-false}" = "true" ]]; then
+    check "strongSwan aktiv"  systemctl is-active --quiet strongswan
+else
+    check "IPsec deaktiviert (Standard)" bash -c '! systemctl is-active --quiet strongswan'
+fi
 check "WebGUI aktiv"          systemctl is-active --quiet scutarius
 check "IP-Forwarding"         test "$(cat /proc/sys/net/ipv4/ip_forward)" = "1"
 check "GUI HTTPS antwortet"   curl -ksf --max-time 10 "https://${LAN_IP}:${GUI_PORT}/healthz"
@@ -1133,7 +1149,7 @@ cat >/etc/motd <<EOF
   SSH    : fwadmin
   LAN    : ${LAN_IF} ${LAN_IP} (${LAN_NET})
   WAN    : ${WAN_IF}
-  VPN    : WireGuard UDP ${WG_PORT} | IPsec UDP 500/4500 + ESP/AH | OpenConnect TCP/UDP ${OC_PORT_SHOW}
+  VPN    : WireGuard/IPsec (Standard aus, Konfiguration in der WebGUI) | OpenConnect TCP/UDP ${OC_PORT_SHOW}
   IDS/IPS: Suricata inline (NFQUEUE 0)
 
 EOF
@@ -1149,14 +1165,20 @@ if [[ $SHOW_ADMIN_PASS -eq 1 ]]; then
     printf ' / generiertes Passwort: %s' "$ADMIN_PASS"
 fi
 printf ')\n'
-printf '  WireGuard-Endpoint: %s:%s\n' "$LAN_IP" "$WG_PORT"
-if [[ $SHOW_IPSEC_PSK -eq 1 ]]; then
-    printf '  IPsec-PSK         : %s  (einmalig angezeigt, in der GUI aenderbar)\n' "$IPSEC_PSK"
+if [[ "${WG_ACTIVE_COUNT:-0}" -gt 0 ]]; then
+    printf '  WireGuard         : aktiv (Endpoint %s:%s)\n' "$LAN_IP" "$WG_PORT"
+else
+    printf '  WireGuard         : deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)\n'
+fi
+if [[ "${IPSEC_ACTIVE_SHOW:-false}" = "true" ]]; then
+    printf '  IPsec             : aktiv (Site-to-Site, VTI/Policy pro Verbindung)\n'
+else
+    printf '  IPsec             : deaktiviert (Standard; Konfiguration in der WebGUI)\n'
 fi
 if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
     printf '  OpenConnect       : https://<WAN-IP>:%s  (keine Standard-Benutzer; Konten in der WebGUI anlegen)\n' "$OC_PORT_SHOW"
 fi
-if [[ $SHOW_ADMIN_PASS -eq 1 || $SHOW_IPSEC_PSK -eq 1 ]]; then
+if [[ $SHOW_ADMIN_PASS -eq 1 ]]; then
     printf '  Hinweis: Generierte Geheimnisse werden nur jetzt angezeigt. Bitte sicher speichern und danach aendern.\n'
 fi
 if [[ -n "${PREINSTALL_BACKUP:-}" ]]; then

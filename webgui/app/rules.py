@@ -635,6 +635,8 @@ def wg_interfaces(cfg: dict) -> list[dict]:
             name = str(item.get("name") or "").strip().lower()
             if not re.fullmatch(r"wg[0-9]{1,3}", name):
                 continue
+            if item.get("enabled") is False:
+                continue
             if any(existing["name"] == name for existing in result):
                 continue
             try:
@@ -645,7 +647,7 @@ def wg_interfaces(cfg: dict) -> list[dict]:
             if not 1 <= port <= 65535:
                 continue
             result.append({"name": name, "network": network, "port": port})
-    if not result:
+    if not isinstance(raw, list):
         result.append(
             {
                 "name": "wg0",
@@ -1050,6 +1052,7 @@ def _render_legacy(
     wg_names = [item["name"] for item in wg_ifaces]
     wg_ports = [item["port"] for item in wg_ifaces]
     ipsec_net = cfg.get("ipsec_pool", "10.20.0.0/24")
+    ipsec_active = bool(cfg.get("ipsec_configured", True))
     gui_port = int(cfg.get("gui_port", GUI_PORT))
     oc = _ocserv_params(ocserv)
 
@@ -1069,11 +1072,13 @@ def _render_legacy(
     ]
     vpn_lines = [
         f'        iifname "{wan}" udp dport {port} accept' for port in wg_ports
-    ] + [
-        f'        iifname "{wan}" udp dport {{ 500, 4500 }} accept',
-        f'        iifname "{wan}" meta l4proto esp accept',
-        f'        iifname "{wan}" meta l4proto ah accept',
     ]
+    if ipsec_active:
+        vpn_lines += [
+            f'        iifname "{wan}" udp dport {{ 500, 4500 }} accept',
+            f'        iifname "{wan}" meta l4proto esp accept',
+            f'        iifname "{wan}" meta l4proto ah accept',
+        ]
     if oc["enabled"]:
         vpn_lines += [
             f'        iifname "{wan}" tcp dport {oc["port"]} accept comment "openconnect tls"',
@@ -1102,12 +1107,16 @@ def _render_legacy(
         if oc["enabled"]
         else ["        # OpenConnect VPN disabled"]
     )
-    ipsec_lines = [
-        f'        iifname "vti-*" oifname "{lan}" accept',
-        f'        iifname "{lan}" oifname "vti-*" accept',
-    ]
-    for net in ipsec_policy_nets or []:
-        ipsec_lines.append(f'        iifname "{wan}" ip saddr {net} accept')
+    ipsec_lines = []
+    if ipsec_active:
+        ipsec_lines += [
+            f'        iifname "vti-*" oifname "{lan}" accept',
+            f'        iifname "{lan}" oifname "vti-*" accept',
+        ]
+        for net in ipsec_policy_nets or []:
+            ipsec_lines.append(f'        iifname "{wan}" ip saddr {net} accept')
+    if not ipsec_lines:
+        ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
     nat_sources = _wg_nat_sources(cfg)
     if oc["enabled"]:
         nat_sources += f", {oc['network']}"
@@ -1251,17 +1260,17 @@ def _render_zones(
         services.append("        # no DHCP/DNS server enabled")
 
     wan_ifaces = [i["name"] for i in l3_ifaces if i.get("zone") == "wan"] or [wan]
-
-    wan_ifaces = [i["name"] for i in l3_ifaces if i.get("zone") == "wan"] or [wan]
+    ipsec_active = bool(cfg.get("ipsec_configured", True))
     vpn = []
     for _wan in wan_ifaces:
         for port in wg_ports:
             vpn.append(f'        iifname "{_wan}" udp dport {port} accept')
-        vpn += [
-            f'        iifname "{_wan}" udp dport {{ 500, 4500 }} accept',
-            f'        iifname "{_wan}" meta l4proto esp accept',
-            f'        iifname "{_wan}" meta l4proto ah accept',
-        ]
+        if ipsec_active:
+            vpn += [
+                f'        iifname "{_wan}" udp dport {{ 500, 4500 }} accept',
+                f'        iifname "{_wan}" meta l4proto esp accept',
+                f'        iifname "{_wan}" meta l4proto ah accept',
+            ]
         if oc["enabled"]:
             vpn += [
                 f'        iifname "{_wan}" tcp dport {oc["port"]} accept comment "openconnect tls"',
@@ -1300,14 +1309,15 @@ def _render_zones(
         else ["        # OpenConnect VPN disabled"]
     )
     ipsec_lines = []
-    for name in lan_ifs:
-        ipsec_lines.append(f'        iifname "vti-*" oifname "{name}" accept')
-        ipsec_lines.append(f'        iifname "{name}" oifname "vti-*" accept')
-    for net in ipsec_policy_nets or []:
-        for _wan in wan_ifaces:
-            ipsec_lines.append(f'        iifname "{_wan}" ip saddr {net} accept')
+    if ipsec_active:
+        for name in lan_ifs:
+            ipsec_lines.append(f'        iifname "vti-*" oifname "{name}" accept')
+            ipsec_lines.append(f'        iifname "{name}" oifname "vti-*" accept')
+        for net in ipsec_policy_nets or []:
+            for _wan in wan_ifaces:
+                ipsec_lines.append(f'        iifname "{_wan}" ip saddr {net} accept')
     if not ipsec_lines:
-        ipsec_lines.append("        # no LAN interface for VTI site-to-site")
+        ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
 
     exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
     nat_line = "\n".join(
