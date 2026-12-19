@@ -1,6 +1,6 @@
 # Scutarius by Inboxes
 
-**English** | [Deutsch](README.md) · [Wiki (EN)](wiki/Home.md#english) · [Wiki (DE)](wiki/Home.md)
+**English** | [Deutsch](README.md) · [Wiki (EN)](https://github.com/Inboxes-CIG/Scutarius/wiki/Installation-EN) · [Wiki (DE)](https://github.com/Inboxes-CIG/Scutarius/wiki/Installation-DE)
 
 **Scutarius** is a Linux firewall, router, and VPN appliance with its own
 HTTPS web GUI. It builds on **Ubuntu 26.04 LTS** and provisions nftables,
@@ -49,9 +49,9 @@ The full feature reference is available in
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) (German), internal relationships in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (German), operational details in
 [docs/OPERATIONS.md](docs/OPERATIONS.md) (German), and the version history in
-[CHANGELOG.md](CHANGELOG.md) (German). The [English wiki](wiki/Home.md#english) in the repository provides
-installation and operating guides (the same content is also prepared for the
-GitHub Wiki).
+[CHANGELOG.md](CHANGELOG.md) (German). The [English wiki](https://github.com/Inboxes-CIG/Scutarius/wiki/Home)
+provides installation and operating guides in German and English (the same
+content is versioned in the repository under `wiki/`).
 
 ---
 

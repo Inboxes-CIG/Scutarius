@@ -1,6 +1,6 @@
 # Scutarius by Inboxes
 
-**Deutsch** | [English](README.en.md) · [Wiki (DE)](wiki/Home.md) · [Wiki (EN)](wiki/Home.md#english)
+**Deutsch** | [English](README.en.md) · [Wiki (DE)](https://github.com/Inboxes-CIG/Scutarius/wiki/Installation-DE) · [Wiki (EN)](https://github.com/Inboxes-CIG/Scutarius/wiki/Installation-EN)
 
 **Scutarius** ist eine Linux-Firewall-, Router- und VPN-Appliance mit eigener
 HTTPS-WebGUI. Sie baut auf **Ubuntu 26.04 LTS** auf und richtet nftables,
