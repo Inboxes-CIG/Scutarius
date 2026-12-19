@@ -1,0 +1,254 @@
+# Scutarius by Inboxes
+
+**English** | [Deutsch](README.md) · [Wiki (EN)](wiki/Home.md#english) · [Wiki (DE)](wiki/Home.md)
+
+**Scutarius** is a Linux firewall, router, and VPN appliance with its own
+HTTPS web GUI. It builds on **Ubuntu 26.04 LTS** and provisions nftables,
+Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
+chrony, fail2ban, and the web interface as a centrally managed appliance.
+
+- **Product:** Scutarius by Inboxes
+- **Version:** `0.1.0` (release)
+- **Target system:** Ubuntu 26.04 LTS Server (amd64)
+- **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
+
+> **No default passwords or default users:** The admin password is **not**
+> hardcoded in the installer; on first provisioning a strong random value is
+> generated and printed once at the end, unless `ADMIN_PASS` was supplied. No
+> OpenConnect user is created automatically. WireGuard and IPsec are disabled
+> by default and are configured in the web GUI first; an IPsec PSK is not
+> generated automatically. On later provisioning runs, existing users,
+> configurations, and secrets are preserved.
+
+![Scutarius dashboard](wiki/assets/dashboard.png)
+
+---
+
+## Features
+
+| Area | Scope |
+|---|---|
+| **Firewall / NAT** | nftables with zones (`wan`, `lan`, `dmz`, `mgmt`, and custom zones), filter chains and rules (interface, source/destination network, protocol, port, connection state, logging, address lists), custom chains with jump targets, address lists (IPv4/IPv6), source NAT/masquerade and destination NAT/port forwards, IPv4 and IPv6, default DROP on WAN |
+| **Interfaces / L2** | Physical interfaces, VLANs, bridges (STP/RSTP, priority, VLAN filtering, PVID/Ethertype), bonds (LACP, monitoring, hash policy), VXLAN, VRRP (keepalived), speed/duplex/autonegotiation, pause, MTU, MAC override, ARP modes, loop protection |
+| **IP addresses / services** | Static IPv4/IPv6 addresses, DHCPv4 client, DHCPv6, SLAAC, gateways and DNS per interface, DHCP server and DNS forwarding (dnsmasq), static DHCP leases and DNS records (A/AAAA/CNAME), router advertisements (radvd), and DHCPv6 server (Kea) |
+| **Routing** | FRR with BGP (IPv4/IPv6, neighbors, networks, redistribution), OSPFv2, OSPFv3, static routes, prefix and community lists, route maps, policy-based routing (rules by interface/source/destination/port to provider or gateway tables), kernel routes in the `main` table including default routes |
+| **Multi-WAN / QoS** | Up to eight WAN providers with priority/weight, failover and load balancing, health checks (ping/TCP/link), provider tables and connmark policy routing, NAT per egress; QoS with HTB egress shaping, classes/priorities/ceilings, flower filters, and ingress rate limits |
+| **WireGuard** | Multiple WireGuard interfaces (`wg0` to `wg999`, network, port, endpoint, DNS, optional MTU 576-65535), public/private key management per interface, key rotation by button (interface and peer), JSON import/export of the full configuration, read-only view without keys/configurations, peers with allowed IPs, full or split tunnel, custom DNS servers, preshared key, optional peer key pair, client configuration, and QR code. **Disabled by default** until enabled/configured in the web GUI. |
+| **IPsec (strongSwan)** | Site-to-site/LAN-to-LAN tunnels only (no roadwarrior, no prefabricated connections); per connection choose **VTI (route-based)** with its own VTI interface, mark, and automatic routes, or **Policy-based** via traffic selectors; PSK or certificates from the PKI, IKEv1/IKEv2, reusable IKE/ESP proposals and connection profiles, live status including VTI. **Disabled by default** until configured in the web GUI. |
+| **OpenConnect (ocserv)** | AnyConnect-compatible TLS/DTLS VPN server, local users with groups (including renaming; no prefabricated default users), RADIUS client with Filter-Id/Class and group mapping, LDAP/Active Directory, editable LDAP/AD and RADIUS mappings and TOTP entries, TOTP as a second factor per group (QR/otpauth), split-tunnel/DNS/filter policies per VPN group, active sessions, and server status |
+| **IDS / IPS** | Suricata inline via NFQUEUE 0 (IPS, drop rules) or AF_PACKET/alert-only (IDS), switchable in the GUI, custom rules with syntax and collision checks, rule updates, disabling base SIDs including search/notes |
+| **DNS / Dynamic DNS** | Shared **DNS** menu with DNS server (global upstreams, static records), DNS filter (blocklists with null-IP/NXDOMAIN, sources, allowlist overrides), and Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, custom URL with auth) |
+| **Diagnostics / automation** | Allowlist-based diagnostic terminal (ping, MTR, DNS, routes, interfaces, nftables, WireGuard, conntrack, journalctl), nmap scans, packet capture, Torch/conntrack flows, managed scripts, cron jobs, and Netwatch monitors with up/down triggers |
+| **Monitoring** | Read-only SNMP agent (v2c, allowed networks, automatic firewall allowance), remote syslog (UDP/TCP), webhook alerts with optional secret header on Netwatch and script events |
+| **Certificates / PKI** | Certificate store, internal CA for issuing/revoking certificates (including CSR and CRL), assignment to WebGUI/OpenConnect, ACME/Let's Encrypt via certbot (HTTP-01, staging/production, automatic renewal) |
+| **System / administration** | First-run wizard for hostname/FQDN, WAN/management/LAN topology (optional dedicated MGMT, optional bridge with link detection) and IPv4/IPv6; web GUI with roles (`admin`, `operator`, `readonly`), audit log, account/password changes, NTP client/server (chrony), reboot/shutdown, configuration backups as validated `.tar.gz` archives with manifest/SHA-256 including restore and automatic pre-restore backup, optional scheduled backups via a systemd timer with retention policy, hostname/version in the header |
+| **Security / operation** | SSH hardening (key-only, no root login), fail2ban for SSH and the web GUI, unattended upgrades, log rotation, hardened system services, root helper with a fixed allowlist and sudoers restriction |
+
+Open items and planned extensions are listed in [AGENDA.md](AGENDA.md) (German).
+The full feature reference is available in
+[docs/CAPABILITIES.md](docs/CAPABILITIES.md) (German), internal relationships in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (German), operational details in
+[docs/OPERATIONS.md](docs/OPERATIONS.md) (German), and the version history in
+[CHANGELOG.md](CHANGELOG.md) (German). The [English wiki](wiki/Home.md#english) in the repository provides
+installation and operating guides (the same content is also prepared for the
+GitHub Wiki).
+
+---
+
+## Installation on a fresh Ubuntu 26.04 LTS
+
+Requirements:
+
+- Freshly installed **Ubuntu Server 26.04 LTS** (amd64) with a `sudo` user
+- At least **two network cards**: WAN (internet) and LAN/management
+- Internet access during installation (package repositories)
+- An **SSH public key** must be present for the Linux user, because the
+  installer disables SSH password login at the end
+- Adapt the example values below (`wan0`/`lan0`, `192.168.10.10/24`) to your
+  own environment
+
+### 1. Determine network cards and MAC addresses
+
+```bash
+ip -br link
+ip -br addr
+```
+
+Note the two desired cards, for example:
+
+- WAN card: `AA:BB:CC:DD:EE:01` (receives internet via DHCP)
+- LAN card: `AA:BB:CC:DD:EE:02` (receives the static management/LAN IP)
+
+### 2. Get the Scutarius repository and start the installer
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git ca-certificates
+sudo git clone https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
+cd /opt/scutarius-src
+sudo bash provision/install.sh
+```
+
+On a terminal (console or `ssh -t`) the **interactive console installer**
+starts automatically. It shows the detected network interfaces and asks, with
+sensible defaults:
+
+1. Hostname and FQDN
+2. WAN and LAN/management interface (number or name from the list)
+3. LAN IP and LAN network; if the LAN IP is not active yet, optionally write
+   and apply a bootstrap netplan (WAN via DHCP or static, LAN static; existing
+   netplan files are backed up first; default is No over SSH, Yes on the local
+   console)
+4. WebGUI port
+5. Admin user and optional admin password (entered hidden and confirmed only
+   when entered manually; empty = generate a strong random password)
+
+**WireGuard and IPsec are not asked about in the installer** and are
+**disabled by default** after a fresh installation until configured in the
+web GUI. WireGuard uses prepared default values (`10.10.0.0/24`, UDP `51820`),
+but is only started when enabled/configured in the GUI. IPsec stays disabled
+(no strongSwan service, no firewall allowance for 500/4500/ESP/AH) until a
+global PSK or a site-to-site connection is configured in the GUI; an IPsec PSK
+is no longer generated automatically. Existing configurations are preserved on
+re-provisioning.
+
+The installer then shows a summary and asks before starting. Before every
+installation it automatically creates a **pre-installation backup** of the
+existing configuration:
+
+```text
+/var/backups/scutarius/preinstall-<YYYYMMDD-HHMMSS>.tar.gz
+/var/backups/scutarius/preinstall-latest.tar.gz  (symlink to the newest backup)
+```
+
+The archive is `0600 root:root` and includes, among other things,
+`/etc/scutarius` including PKI/keys/TLS, `/etc/netplan`, WireGuard,
+strongSwan/swanctl, ocserv, Suricata, FRR, chrony, fail2ban, SSH configuration,
+systemd unit files, `/var/lib/extrausers`, and the Scutarius helpers. It is
+also created on non-interactive runs. It contains secrets and must be stored
+safely.
+
+Useful options:
+
+```bash
+sudo bash provision/install.sh --backup-only       # create backup only, install nothing
+sudo bash provision/install.sh --dry-run           # validate input + summary, change nothing
+sudo bash provision/install.sh --interactive       # force the wizard
+sudo bash provision/install.sh --non-interactive   # no prompts (environment/defaults)
+sudo bash provision/install.sh --help              # help
+```
+
+Provisioning takes about 5–15 minutes, installs all packages, and configures
+services, firewall, VPNs, the web GUI, SSH hardening, fail2ban, and updates. No
+default OpenConnect user is created; WireGuard and IPsec are disabled by
+default and configured in the web GUI first; IPsec is set up exclusively for
+site-to-site/LAN-to-LAN.
+
+### 3. Non-interactive invocation (automation)
+
+With non-interactive invocation (pipe/cron or `--non-interactive`) no questions
+are asked; values come from environment variables or defaults. The LAN IP must
+already be active on the LAN interface. The pre-installation backup is still
+created automatically.
+
+```bash
+sudo env \
+  WAN_IF=wan0 \
+  LAN_IF=lan0 \
+  LAN_IP=192.168.10.10 \
+  LAN_NET=192.168.10.0/24 \
+  bash provision/install.sh --non-interactive
+```
+
+Important variables: `WAN_IF`, `LAN_IF`, `LAN_IP`, `LAN_NET`, `GUI_PORT`,
+`SCUTARIUS_HOSTNAME`, `SCUTARIUS_FQDN`, `WG_NET`, `WG_PORT`, `ADMIN_USER`,
+`ADMIN_PASS`, `IPSEC_PSK` (optional; without it IPsec stays disabled);
+`SCUTARIUS_INTERACTIVE=auto|1|0` controls the wizard. Without `ADMIN_PASS`, a
+random admin password is generated and shown **once at the end** of the
+installation. `WG_NET`/`WG_PORT` change the prepared WireGuard default values;
+WireGuard is only activated in the web GUI.
+
+### 4. First sign-in
+
+1. Open `https://192.168.10.10:8443` in the browser (replace the example IP with
+   your own `LAN_IP`).
+2. Accept the initial certificate warning; the self-signed TLS certificate can
+   later be replaced via the GUI with your own/ACME certificate.
+3. Sign in with `ADMIN_USER` (default `admin`) and the generated or supplied
+   password.
+4. Change the password immediately under **Account / Password**.
+5. After sign-in the **first-run wizard** (`/installer`) opens automatically.
+   There you set hostname and FQDN, the WAN interface (DHCPv4 or static), an
+   optional dedicated management interface, an optional bridge for multiple
+   LAN interfaces (members by selection or active link detection, interfaces
+   can be added dynamically), and the LAN interface/bridge with IPv4/IPv6
+   addresses for management and LAN. A preview validates netplan, dnsmasq, and
+   firewall before adoption is confirmed. The change must be confirmed within
+   **120 seconds**, otherwise it is rolled back automatically.
+6. All further settings (zones, VLANs/bridges/bonds, DHCP/DNS, firewall/NAT,
+   routing, VPNs, IPS, monitoring, PKI) are then made in the web GUI.
+
+### 5. First VPN access
+
+- **OpenConnect:** `https://<WAN-IP-or-DDNS>:443`. There is no default user;
+  create the first local user in the GUI under **OpenConnect → Server**
+  (group `default`). Manage additional users and groups there as well.
+- **IPsec:** site-to-site/LAN-to-LAN only (no roadwarrior, no prefabricated
+  connections), disabled by default. In the GUI under **IPsec**, create a
+  connection and choose per connection **VTI (route-based)** or
+  **Policy-based**; use a per-connection or global PSK (set in the GUI, or
+  supplied via `IPSEC_PSK` for automation) or certificates from the PKI.
+- **WireGuard:** disabled by default. In the GUI under **WireGuard**, enable
+  an interface (or create one) and create peers; client configurations and QR
+  codes are generated there.
+
+---
+
+## Operation
+
+Important paths and services:
+
+| Path / service | Purpose |
+|---|---|
+| `/opt/scutarius/app`, `/opt/scutarius/venv` | Web GUI and Python environment |
+| `/etc/scutarius/` | State, configuration, keys, backups, PKI (root/scutarius, 0600/0750) |
+| `/var/backups/scutarius/` | Pre-installation backups (`0600 root:root`) |
+| `/etc/netplan/60-scutarius.yaml` | Netplan configuration managed by Scutarius |
+| `/var/log/scutarius/` | Audit and auth logs |
+| `scutarius` | Web GUI (systemd, listens only on the management/LAN address) |
+| `nftables`, `suricata`, `ocserv`, `dnsmasq`, `frr`, `scutarius-*` | Network and security services |
+| `strongswan`, `wg-quick@wg0` (and further `wg-quick@wgN`) | IPsec/WireGuard — **disabled by default**, active only after configuration in the web GUI |
+
+```bash
+sudo systemctl status scutarius
+sudo journalctl -u scutarius -f
+sudo tail -f /var/log/scutarius/audit.log
+```
+
+**Security:**
+
+- There are no hardcoded default passwords; generated secrets are printed only
+  on first generation and should be stored safely and changed in the GUI.
+- SSH password login is disabled after provisioning (`PasswordAuthentication no`,
+  `PermitRootLogin no`).
+- The web GUI binds exclusively to the management/LAN address, never to the
+  WAN interface.
+- Before productive use: replace the TLS certificate, change the admin
+  password, check VPN access, and create a configuration backup in the GUI.
+
+---
+
+## Project structure
+
+```
+provision/          Installation script, root helper, systemd units, package assets
+webgui/             FastAPI application, templates, and static files
+docs/               Architecture, operations, and feature reference (German)
+AGENDA.md           Open items and next steps (German)
+CHANGELOG.md        Version history (German)
+scripts/            Development/test aids (not for production)
+tests/              Unit and live tests of the development environment
+vm/                 Autoinstall template of the development environment
+```
+
+See [LICENSE](LICENSE) for license and terms of use.

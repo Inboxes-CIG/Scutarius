@@ -1,5 +1,7 @@
 # Scutarius by Inboxes
 
+**Deutsch** | [English](README.en.md) · [Wiki (DE)](wiki/Home.md) · [Wiki (EN)](wiki/Home.md#english)
+
 **Scutarius** ist eine Linux-Firewall-, Router- und VPN-Appliance mit eigener
 HTTPS-WebGUI. Sie baut auf **Ubuntu 26.04 LTS** auf und richtet nftables,
 Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
@@ -18,6 +20,8 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 > in der WebGUI konfiguriert; ein IPsec-PSK wird nicht automatisch erzeugt.
 > Bei späteren Provisioning-Läufen bleiben bestehende Benutzer, Konfigurationen
 > und Geheimnisse erhalten.
+
+![Scutarius Dashboard](wiki/assets/dashboard.png)
 
 ---
 
@@ -194,11 +198,12 @@ WireGuard-Standardwerte; aktiviert wird WireGuard erst in der WebGUI.
   **OpenConnect → Server** anlegen (Gruppe `default`). Weitere Benutzer und
   Gruppen ebenfalls dort verwalten.
 - **IPsec:** nur Site-to-Site/LAN-to-LAN (kein Roadwarrior, keine vorgefertigten
-  Verbindungen). In der GUI unter **IPsec** eine Verbindung anlegen und pro
-  Verbindung **VTI (route-based)** oder **Policy-based** wählen; PSK aus der
-  Installationsausgabe/`IPSEC_PSK` (pro Verbindung überschreibbar) oder
-  Zertifikate aus der PKI.
-- **WireGuard:** Peers in der GUI unter **WireGuard** anlegen; Client-Konfiguration
+  Verbindungen), standardmäßig deaktiviert. In der GUI unter **IPsec** eine
+  Verbindung anlegen und pro Verbindung **VTI (route-based)** oder
+  **Policy-based** wählen; PSK pro Verbindung oder global (in der GUI zu setzen,
+  für Automatisierung optional `IPSEC_PSK`) oder Zertifikate aus der PKI.
+- **WireGuard:** standardmäßig deaktiviert. In der GUI unter **WireGuard** ein
+  Interface aktivieren (oder neu anlegen) und Peers erzeugen; Client-Konfiguration
   und QR-Code werden dort erzeugt.
 
 ---
@@ -214,7 +219,8 @@ Wichtige Pfade und Dienste:
 | `/etc/netplan/60-scutarius.yaml` | von Scutarius verwaltete Netplan-Konfiguration |
 | `/var/log/scutarius/` | Audit- und Auth-Log |
 | `scutarius` | WebGUI (systemd, lauscht nur auf Management-/LAN-IP) |
-| `nftables`, `suricata`, `strongswan`, `wg-quick@wg0`, `ocserv`, `dnsmasq`, `frr`, `scutarius-*` | Netzwerk- und Sicherheitsdienste |
+| `nftables`, `suricata`, `ocserv`, `dnsmasq`, `frr`, `scutarius-*` | Netzwerk- und Sicherheitsdienste |
+| `strongswan`, `wg-quick@wg0` (und weitere `wg-quick@wgN`) | IPsec/WireGuard — **standardmäßig deaktiviert**, erst nach Konfiguration in der WebGUI aktiv |
 
 ```bash
 sudo systemctl status scutarius

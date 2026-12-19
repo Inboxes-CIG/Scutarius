@@ -1,0 +1,92 @@
+# Betrieb und Fehlerbehebung (Deutsch)
+
+[English](Operations-EN.md) · [Installation](Installation-DE.md) · [Zum Wiki-Start](Home.md)
+
+![Interfaces-Seite](assets/interfaces.png)
+
+## Wichtige Pfade und Dienste
+
+| Pfad / Dienst | Zweck |
+|---|---|
+| `/opt/scutarius/app`, `/opt/scutarius/venv` | WebGUI und Python-Umgebung |
+| `/etc/scutarius/` | Zustand, Konfiguration, Schlüssel, PKI, Backups |
+| `/var/backups/scutarius/` | Pre-Installations-Backups (`0600 root:root`) |
+| `/etc/scutarius/backups/` | Konfigurations-Backups (0600 root) |
+| `/etc/netplan/60-scutarius.yaml` | von Scutarius verwaltete Netplan-Konfiguration |
+| `/var/log/scutarius/` | Audit- und Auth-Log |
+| `scutarius` | WebGUI (nur Management-/LAN-Adresse) |
+| `nftables`, `suricata`, `ocserv`, `dnsmasq`, `frr` | Netzwerk- und Sicherheitsdienste |
+| `strongswan`, `wg-quick@wg0` | IPsec/WireGuard — **standardmäßig deaktiviert**, erst nach Konfiguration in der WebGUI aktiv |
+
+## Grundprüfungen
+
+```bash
+sudo systemctl status scutarius
+sudo journalctl -u scutarius -f
+sudo tail -f /var/log/scutarius/audit.log
+sudo systemctl is-active nftables suricata ocserv
+sudo nft list ruleset | head -100
+```
+
+Der Screenshot oben stammt von der Entwicklungs-VM; auf einer Neuinstallation
+sind WireGuard/IPsec im Dashboard zunächst als deaktiviert erkennbar und die
+VPN-Portregeln fehlen entsprechend.
+
+## Häufige Probleme
+
+### WebGUI nicht erreichbar
+
+- Läuft `scutarius`? `systemctl status scutarius`
+- Hört sie nur auf der Management-/LAN-IP? `ss -tlnp | grep 8443`
+- Ist die LAN-IP im Installer/Ersteinrichtungs-Assistenten die erreichbare
+  Management-IP? Der X/Wizard speichert `config.json`
+  (`management_ip`, `gui_port`); Neustart des Dienstes übernimmt sie.
+- Firewall im LAN prüfen (Management-Zonen erlauben SSH/GUI).
+
+### WireGuard ist inaktiv
+
+Normal nach Neuinstallation. Interface in der GUI aktivieren; dann prüft man:
+
+```bash
+sudo wg show
+sudo systemctl status wg-quick@wg0
+sudo journalctl -u wg-quick@wg0 -n 50 --no-pager
+```
+
+### strongSwan ist inaktiv
+
+Normal nach Neuinstallation. In der GUI einen globalen PSK speichern oder
+eine Site-to-Site-Verbindung anlegen; danach prüft man:
+
+```bash
+sudo swanctl --list-conns
+sudo swanctl --list-sas
+sudo ip -d link show type vti
+sudo /usr/local/sbin/scutarius-root ipsec-status
+systemctl status strongswan
+```
+
+### OpenConnect-Login schlägt fehl
+
+- Existiert der Benutzer in `/etc/ocserv/ocpasswd` und in der passenden
+  Gruppe?
+- PAM/extrausers synchron? `ocserv-apply` über die GUI ausführen.
+- TOTP-Pflicht der Gruppe und Secret zum Benutzer prüfen.
+- Logs: `journalctl -u ocserv -f`, `journalctl -t scutarius-vpn-auth`.
+
+### Nach dem Installer kam kein Hinweis auf generierte Passwörter
+
+Generierte Werte werden nur einmal am Ende angezeigt. Admin-Benutzer können
+in der GUI zurückgesetzt werden (System → Benutzer); IPsec-PSK wird in der
+GUI unter **IPsec** gesetzt.
+
+## Sicherheitshinweise
+
+- Keine Standardpasswörter; generierte Geheimnisse sicher verwahren und in
+  der GUI ändern.
+- SSH ist nach Provisioning nur per Schlüssel erreichbar
+  (`PasswordAuthentication no`, `PermitRootLogin no`).
+- Die WebGUI bindet nie ans WAN.
+- Vor produktivem Einsatz TLS ersetzen, Admin-Passwort ändern, VPN-Zugänge
+  prüfen und ein Konfigurationsbackup erstellen (siehe
+  [Backup und Wiederherstellung](Backup-und-Restore-DE.md)).

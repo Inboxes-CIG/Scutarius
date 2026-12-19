@@ -1,0 +1,41 @@
+# Funktionen (Deutsch)
+
+[English](Features-EN.md) · [Installation](Installation-DE.md) · [Zum Wiki-Start](Home.md)
+
+Scutarius ist eine Linux-Firewall-, Router- und VPN-Appliance mit eigener
+HTTPS-WebGUI für Ubuntu 26.04 LTS. Die WebGUI ist nur im LAN/Management
+erreichbar, nie direkt am WAN.
+
+![Scutarius Dashboard](assets/dashboard.png)
+
+## Bereiche
+
+| Bereich | Kurzüberblick |
+|---|---|
+| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, Source-/Destination-NAT, IPv4/IPv6 |
+| Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override |
+| IP-Adressen / Dienste | Statische Adressen, DHCPv4/v6, SLAAC, dnsmasq, Kea, radvd |
+| Routing | FRR mit BGP/OSPF, statische Routen, Policy-Routing, Kernel-Routen |
+| Multi-WAN / QoS | Bis zu acht Provider, Failover/Balance, Health-Checks, HTB-QoS |
+| WireGuard | Mehrere Interfaces, Peers, Schlüsselrotation, Import/Export — **standardmäßig deaktiviert** |
+| IPsec | Nur Site-to-Site/LAN-to-LAN, pro Verbindung **VTI** oder **Policy-based** — **standardmäßig deaktiviert** |
+| OpenConnect | TLS/DTLS-VPN, Gruppen, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
+| IDS/IPS & PKI | Suricata, interne CA, Zertifikate, ACME/Let's Encrypt |
+| System | Rollen (`admin`/`operator`/`readonly`), Audit-Log, NTP, Backups mit Timer/Retention |
+
+## Wichtige Standards bei Neuinstallation
+
+- **Keine Standardpasswörter und keine Standard-VPN-Benutzer.**
+- **WireGuard und IPsec sind deaktiviert**, bis sie in der WebGUI
+  konfiguriert werden. Der Installer fragt dafür keine Einstellungen ab.
+- Vor jeder Installation wird ein **Pre-Installations-Backup** unter
+  `/var/backups/scutarius/` erstellt.
+- Siehe [Installation](Installation-DE.md) für den Ablauf.
+
+## Weiterführende Seiten
+
+- [WireGuard](WireGuard-DE.md)
+- [IPsec](IPsec-DE.md)
+- [OpenConnect](OpenConnect-DE.md)
+- [Backup und Wiederherstellung](Backup-und-Restore-DE.md)
+- [Betrieb und Fehlerbehebung](Betrieb-DE.md)
