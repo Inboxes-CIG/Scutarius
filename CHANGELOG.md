@@ -1,0 +1,64 @@
+# Changelog
+
+## 0.1.0 - 2026-12-19
+
+Erstes Release von **Scutarius by Inboxes** (Firewall-, Router- und
+VPN-Appliance auf Ubuntu 26.04 LTS).
+
+### Installer und Betrieb
+
+- **Interaktiver Konsolen-Installer** (`sudo bash provision/install.sh`) mit
+  erkannten Netzwerk-Interfaces, Abfragen für Hostname/FQDN, WAN-/LAN-Interface,
+  LAN-IP/-Netz, optionalem Bootstrap-Netzplan (WAN DHCP oder statisch),
+  WebGUI-Port sowie Admin-Benutzer und optionalem Admin-Passwort.
+- **Automatisches Pre-Installations-Backup** vor jeder Installation unter
+  `/var/backups/scutarius/preinstall-<zeitstempel>.tar.gz`
+  (`0600 root:root`, Symlink `preinstall-latest.tar.gz`) inklusive State, PKI/TLS,
+  Netzwerk-/VPN-/Systemkonfiguration und Helfern.
+- **Optionen**: `--interactive`, `--non-interactive`, `--dry-run`,
+  `--backup-only`, `--help`; nicht-interaktiver Betrieb über
+  Umgebungsvariablen bleibt möglich.
+- **Keine Abfragen für WireGuard/IPsec** im Installer.
+- **WireGuard und IPsec standardmäßig deaktiviert**: Auf Neuinstallationen
+  startet weder `wg-quick@wg0` noch strongSwan; Ports/Forward-Regeln bleiben zu,
+  bis WireGuard oder IPsec in der WebGUI konfiguriert werden. Bestehende
+  Konfigurationen bleiben beim Re-Provisioning erhalten.
+- **Kein Standard-OpenConnect-Benutzer** und keine Standardpasswörter; das
+  Admin-Passwort wird zufällig erzeugt und einmal am Ende angezeigt, sofern
+  nicht vorgegeben.
+
+### Funktionen
+
+- **Firewall/NAT**: nftables-Zonen, Filter-Chains/Regeln, Adresslisten,
+  Source-/Destination-NAT, IPv4/IPv6, Default-DROP am WAN.
+- **Interfaces/L2**: VLANs, Bridges inkl. RSTP, Bonds/LACP, VXLAN, VRRP,
+  Geschwindigkeit/Duplex, MTU, MAC-Override, ARP-Modi.
+- **Routing/Multi-WAN/QoS**: FRR (BGP, OSPFv2/v3, statische Routen, Route-Maps),
+  Policy-Routing, Kernel-Routen, bis zu acht WAN-Provider mit Failover/Balance
+  und Health-Checks, QoS mit HTB/Flower/Ingress-Limits.
+- **VPNs**: WireGuard mit mehreren Interfaces, Peers, Split-/Full-Tunnel,
+  optionaler MTU, Schlüsselrotation, JSON-Import/Export und Read-only-Schutz;
+  IPsec ausschließlich Site-to-Site/LAN-to-LAN mit pro Verbindung wählbarem
+  **VTI (route-based)** oder **Policy-based**; OpenConnect (ocserv) mit Gruppen,
+  LDAP/AD, RADIUS, TOTP und Benutzer-/Zuordnungsbearbeitung.
+- **Sicherheit/Monitoring**: Suricata IDS/IPS, interne PKI/ACME, DNS-Filter,
+  Dynamic DNS, SNMP/Syslog/Webhook, Netwatch, verwaltete Skripte/Cron,
+  Diagnose-Tools, fail2ban, SSH-Härtung und rollenbasierte WebGUI
+  (`admin`, `operator`, `readonly`).
+- **Backup & Restore**: validierte Konfigurationsarchive mit Manifest/SHA-256,
+  Restore mit Pre-Restore-Backup/Rollback sowie optional zeitgesteuerte Backups
+  per Systemd-Timer mit Aufbewahrungsregel.
+
+### Installation (Kurzfassung)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git ca-certificates
+sudo git clone --branch v0.1.0 https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
+cd /opt/scutarius-src
+sudo bash provision/install.sh
+```
+
+Auf Konsole oder per `ssh -t` startet der interaktive Installer. Details,
+Voraussetzungen und Automatisierung stehen in [README.md](README.md) und
+[docs/OPERATIONS.md](docs/OPERATIONS.md).

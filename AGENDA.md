@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 33 (Scutarius 0.0.1_dev)
+Stand: Release 0.1.0 (nach Phase 33)
 
 ## Offen
 

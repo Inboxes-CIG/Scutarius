@@ -6,16 +6,18 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.0.1_dev` (Entwicklungsstand)
+- **Version:** `0.1.0` (Release)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
-> **Keine Standard-Passwörter:** Admin-Passwort, OpenConnect-Passwort und
-> IPsec-PSK sind **nicht** fest im Installer hinterlegt. Beim ersten
-> Provisioning werden starke Zufallswerte erzeugt und einmal am Ende
-> ausgegeben, sofern keine eigenen Werte per Umgebungsvariable übergeben
-> wurden. Bei späteren Provisioning-Läufen bleiben bestehende Benutzer und
-> Geheimnisse erhalten.
+> **Keine Standard-Passwörter oder Standard-Benutzer:** Das Admin-Passwort ist
+> **nicht** fest im Installer hinterlegt; beim ersten Provisioning wird ein
+> starker Zufallswert erzeugt und einmal am Ende ausgegeben, sofern kein
+> `ADMIN_PASS` vorgegeben wurde. Für OpenConnect wird kein Benutzer automatisch
+> angelegt. WireGuard und IPsec sind standardmäßig deaktiviert und werden erst
+> in der WebGUI konfiguriert; ein IPsec-PSK wird nicht automatisch erzeugt.
+> Bei späteren Provisioning-Läufen bleiben bestehende Benutzer, Konfigurationen
+> und Geheimnisse erhalten.
 
 ---
 
@@ -42,8 +44,9 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 Offene Punkte und geplante Erweiterungen stehen in [AGENDA.md](AGENDA.md).
 Die vollständige Funktionsreferenz findet sich in
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md), interne Zusammenhänge in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und Betriebsdetails in
-[docs/OPERATIONS.md](docs/OPERATIONS.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), Betriebsdetails in
+[docs/OPERATIONS.md](docs/OPERATIONS.md) und die Versionshistorie in
+[CHANGELOG.md](CHANGELOG.md).
 
 ---
 
