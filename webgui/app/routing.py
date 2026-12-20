@@ -53,12 +53,14 @@ def default_routing() -> dict:
             "networks": [],
             "passive_interfaces": [],
             "redistribute": [],
+            "area_filters": [],
         },
         "ospf6": {
             "enabled": False,
             "router_id": "",
             "interfaces": [],
             "redistribute": [],
+            "area_filters": [],
         },
     }
 
@@ -435,6 +437,61 @@ def _normalize_route_maps(
     return result
 
 
+def _normalize_area_filters(
+    raw: object,
+    prefix_lists: dict[str, dict],
+    family: str,
+    what: str,
+) -> list[dict]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise RoutingError(f"{what}: area_filters muss eine Liste sein")
+    result: list[dict] = []
+    ids: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise RoutingError(f"{what}-Area-Filter ist ungueltig")
+        ident = _ident(item.get("id"))
+        if ident in ids:
+            raise RoutingError(f"Doppelte ID bei {what}-Area-Filter: {ident}")
+        ids.add(ident)
+        area = _area(item.get("area"), f"{what}-Area-Filter Area")
+        direction = str(item.get("direction") or "out").strip().lower()
+        if direction not in ("in", "out"):
+            raise RoutingError(f"{what}-Area-Filter: Richtung muss in oder out sein")
+        pl_name = str(item.get("prefix_list") or "").strip()
+        if not pl_name:
+            raise RoutingError(f"{what}-Area-Filter: Prefix-Liste fehlt")
+        pl = prefix_lists.get(pl_name)
+        if pl is None:
+            raise RoutingError(
+                f"{what}-Area-Filter: Prefix-Liste {pl_name!r} existiert nicht"
+            )
+        if pl["family"] != family:
+            raise RoutingError(
+                f"{what}-Area-Filter: Prefix-Liste {pl_name!r} muss Familie {family} haben"
+            )
+        key = (area, direction)
+        if key in seen:
+            raise RoutingError(
+                f"{what}-Area-Filter: fuer Area {area} Richtung {direction} existiert bereits ein Filter"
+            )
+        seen.add(key)
+        result.append(
+            {
+                "id": ident,
+                "area": area,
+                "direction": direction,
+                "prefix_list": pl_name,
+                "desc": _desc(item.get("desc")),
+                "enabled": _bool(item.get("enabled"), True),
+            }
+        )
+    return result
+
+
 def normalize_routing(data: object, interface_names: list[str] | None = None) -> dict:
     if not isinstance(data, dict):
         raise RoutingError("Routing-Zustand ist ungueltig")
@@ -464,6 +521,19 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
             raise RoutingError(f"{what}: Route-Map {name!r} existiert nicht")
         if require_entries and not route_map["entries"]:
             raise RoutingError(f"{what}: Route-Map {name!r} hat noch keine Sequenzen")
+        return name
+
+    def _prefix_list_ref(value: object, what: str, family: str) -> str:
+        name = str(value or "").strip()
+        if not name:
+            return ""
+        prefix_list = prefix_by_name.get(name)
+        if prefix_list is None:
+            raise RoutingError(f"{what}: Prefix-Liste {name!r} existiert nicht")
+        if prefix_list["family"] != family:
+            raise RoutingError(
+                f"{what}: Prefix-Liste {name!r} muss Familie {family} haben"
+            )
         return name
 
     def _router_id(value: object, what: str) -> str:
@@ -498,6 +568,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         if address in neighbor_addrs:
             raise RoutingError(f"BGP-Neighbor {address} ist doppelt")
         neighbor_addrs.add(address)
+        family = "ipv4" if ":" not in address else "ipv6"
         remote_as = _int(raw.get("remote_as"), f"Remote-AS fuer {address}", minimum=1, maximum=4294967295)
         update_source = str(raw.get("update_source") or "").strip()
         if update_source:
@@ -515,11 +586,21 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         route_map_out = _route_map_ref(
             raw.get("route_map_out"), f"BGP-Neighbor {address} route-map out"
         )
+        prefix_list_in = _prefix_list_ref(
+            raw.get("prefix_list_in"),
+            f"BGP-Neighbor {address} Prefix-Liste in",
+            family,
+        )
+        prefix_list_out = _prefix_list_ref(
+            raw.get("prefix_list_out"),
+            f"BGP-Neighbor {address} Prefix-Liste out",
+            family,
+        )
         bgp["neighbors"].append(
             {
                 "id": ident,
                 "address": address,
-                "family": "ipv4" if ":" not in address else "ipv6",
+                "family": family,
                 "remote_as": remote_as,
                 "description": _desc(raw.get("description")),
                 "update_source": update_source,
@@ -527,6 +608,8 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
                 "ebgp_multihop": ebgp_multihop,
                 "route_map_in": route_map_in,
                 "route_map_out": route_map_out,
+                "prefix_list_in": prefix_list_in,
+                "prefix_list_out": prefix_list_out,
                 "enabled": _bool(raw.get("enabled"), True),
             }
         )
@@ -596,6 +679,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         "networks": [],
         "passive_interfaces": [],
         "redistribute": [],
+        "area_filters": [],
     }
     ospf_net_ids: set[str] = set()
     ospf_net_keys: set[tuple[str, str]] = set()
@@ -650,6 +734,9 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
                 "enabled": _bool(raw.get("enabled"), True),
             }
         )
+    ospf["area_filters"] = _normalize_area_filters(
+        ospf_raw.get("area_filters"), prefix_by_name, "ipv4", "OSPF"
+    )
 
     # OSPFv3
     ospf6_raw = data.get("ospf6") if isinstance(data.get("ospf6"), dict) else {}
@@ -658,6 +745,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         "router_id": _router_id(ospf6_raw.get("router_id"), "OSPFv3-Router-ID"),
         "interfaces": [],
         "redistribute": [],
+        "area_filters": [],
     }
     ospf6_ids: set[str] = set()
     ospf6_names: set[str] = set()
@@ -708,6 +796,9 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
                 "enabled": _bool(raw.get("enabled"), True),
             }
         )
+    ospf6["area_filters"] = _normalize_area_filters(
+        ospf6_raw.get("area_filters"), prefix_by_name, "ipv6", "OSPFv3"
+    )
 
     return {
         "version": 1,
@@ -843,6 +934,14 @@ def render_frr(state: dict) -> str:
             for neighbor in family_neighbors:
                 addr = neighbor["address"]
                 lines.append(f"  neighbor {addr} activate")
+                if neighbor.get("prefix_list_in"):
+                    lines.append(
+                        f"  neighbor {addr} prefix-list {neighbor['prefix_list_in']} in"
+                    )
+                if neighbor.get("prefix_list_out"):
+                    lines.append(
+                        f"  neighbor {addr} prefix-list {neighbor['prefix_list_out']} out"
+                    )
                 if neighbor.get("route_map_in"):
                     lines.append(f"  neighbor {addr} route-map {neighbor['route_map_in']} in")
                 if neighbor.get("route_map_out"):
@@ -861,6 +960,13 @@ def render_frr(state: dict) -> str:
             lines.append(f" network {network['prefix']} area {network['area']}")
         for name in ospf.get("passive_interfaces") or []:
             lines.append(f" passive-interface {name}")
+        for area_filter in ospf.get("area_filters") or []:
+            if not area_filter.get("enabled", True):
+                continue
+            lines.append(
+                f" area {area_filter['area']} filter-list prefix "
+                f"{area_filter['prefix_list']} {area_filter['direction']}"
+            )
         for redist in ospf.get("redistribute") or []:
             if not redist.get("enabled", True):
                 continue
@@ -873,6 +979,13 @@ def render_frr(state: dict) -> str:
         lines.append("router ospf6")
         if ospf6.get("router_id"):
             lines.append(f" ospf6 router-id {ospf6['router_id']}")
+        for area_filter in ospf6.get("area_filters") or []:
+            if not area_filter.get("enabled", True):
+                continue
+            lines.append(
+                f" area {area_filter['area']} filter-list prefix "
+                f"{area_filter['prefix_list']} {area_filter['direction']}"
+            )
         for redist in ospf6.get("redistribute") or []:
             if not redist.get("enabled", True):
                 continue

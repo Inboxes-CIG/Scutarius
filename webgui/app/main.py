@@ -2122,6 +2122,8 @@ async def routing_bgp_neighbor_add(request: Request):
             "ebgp_multihop": str(form.get("ebgp_multihop", "0") or "0"),
             "route_map_in": str(form.get("route_map_in", "")),
             "route_map_out": str(form.get("route_map_out", "")),
+            "prefix_list_in": str(form.get("prefix_list_in", "")),
+            "prefix_list_out": str(form.get("prefix_list_out", "")),
             "enabled": form.get("enabled") == "on",
         }
     )
@@ -2153,6 +2155,8 @@ async def routing_bgp_neighbor_update(request: Request):
             "ebgp_multihop": str(form.get("ebgp_multihop", "0") or "0"),
             "route_map_in": str(form.get("route_map_in", "")),
             "route_map_out": str(form.get("route_map_out", "")),
+            "prefix_list_in": str(form.get("prefix_list_in", "")),
+            "prefix_list_out": str(form.get("prefix_list_out", "")),
             "enabled": form.get("enabled") == "on",
         }
     )
@@ -2295,6 +2299,38 @@ async def routing_ospf_redist_delete(request: Request):
     return _routing_finish(before, state, names, "ospf", "OSPF-Redistribution entfernt")
 
 
+@app.post("/routing/ospf/area-filter/add")
+async def routing_ospf_area_filter_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf"]["area_filters"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "area": str(form.get("area", "0.0.0.0")),
+            "direction": str(form.get("direction", "out")),
+            "prefix_list": str(form.get("prefix_list", "")),
+            "desc": str(form.get("desc", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "ospf", "OSPF-Area-Filter gespeichert")
+
+
+@app.post("/routing/ospf/area-filter/delete")
+async def routing_ospf_area_filter_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["ospf"]["area_filters"] = [
+        f for f in state["ospf"].get("area_filters", []) if f.get("id") != ident
+    ]
+    return _routing_finish(before, state, names, "ospf", "OSPF-Area-Filter entfernt")
+
+
 @app.post("/routing/ospf6/settings")
 async def routing_ospf6_settings(request: Request):
     form, state, extra, redirect = await _routing_prepare(request, "ospf")
@@ -2362,6 +2398,38 @@ async def routing_ospf6_redist_delete(request: Request):
     ident = str(form.get("id", ""))
     state["ospf6"]["redistribute"] = [r for r in state["ospf6"]["redistribute"] if r.get("id") != ident]
     return _routing_finish(before, state, names, "ospf", "OSPFv3-Redistribution entfernt")
+
+
+@app.post("/routing/ospf6/area-filter/add")
+async def routing_ospf6_area_filter_add(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    state["ospf6"]["area_filters"].append(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "area": str(form.get("area", "0.0.0.0")),
+            "direction": str(form.get("direction", "out")),
+            "prefix_list": str(form.get("prefix_list", "")),
+            "desc": str(form.get("desc", "")),
+            "enabled": form.get("enabled") == "on",
+        }
+    )
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Area-Filter gespeichert")
+
+
+@app.post("/routing/ospf6/area-filter/delete")
+async def routing_ospf6_area_filter_delete(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    if form is None:
+        return redirect
+    before, names = extra
+    ident = str(form.get("id", ""))
+    state["ospf6"]["area_filters"] = [
+        f for f in state["ospf6"].get("area_filters", []) if f.get("id") != ident
+    ]
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Area-Filter entfernt")
 
 
 # --------------------------------------------------------------------------

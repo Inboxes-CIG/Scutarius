@@ -745,6 +745,9 @@ Routen**, **Listen & Route-Maps**; unten zeigt sie den FRR-Status
   FRR/staticd gerendert und im Kernel installiert.
 - **Prefix-Listen**: Name, Familie `ipv4`/`ipv6`, Einträge zeilenweise
   `seq action prefix [ge N] [le N]` (z. B. `10 permit 10.0.0.0/8 le 24`).
+  Angewendet werden Prefix-Listen an drei Stellen: direkt pro BGP-Neighbor
+  (`prefix_list_in`/`prefix_list_out`), in Route-Maps (`match_prefix_list`,
+  optional mit Set-Attributen) sowie in OSPF-/OSPFv3-Area-Filtern (`in`/`out`).
 - **Community-Listen**: `standard` (z. B. `65001:100`, `no-export`) oder
   `expanded` (Regex, z. B. `^65002:.*$`).
 - **Route-Maps**: leer anlegen, dann Sequenzen hinzufügen (permit/deny,
@@ -753,12 +756,74 @@ Routen**, **Listen & Route-Maps**; unten zeigt sie den FRR-Status
   wird nicht gerendert und kann nicht referenziert werden; verwendete
   Prefix-/Community-Listen und Route-Maps lassen sich nicht löschen.
 - **BGP**: Einstellungen (ASN, Router-ID, aktiv), Neighbors (Adresse, Remote-AS,
-  Update-Source, optionales Passwort, eBGP-Multihop, Route-Map in/out, aktiv),
-  Networks und Redistribution je Adressfamilie (`connected`, `static`,
-  `ospf`/`ospf6`). Beim Bearbeiten bleibt ein leeres Passwortfeld unverändert;
+  Update-Source, optionales Passwort, eBGP-Multihop, **Prefix-Liste in/out**,
+  Route-Map in/out, aktiv), Networks und Redistribution je Adressfamilie
+  (`connected`, `static`, `ospf`/`ospf6`). Die Prefix-Listen werden in der
+  jeweiligen Adressfamilie als `neighbor <peer> prefix-list <name> in|out`
+  gerendert; die Familie der Prefix-Liste muss zur Neighbor-Adresse passen
+  (IPv4/IPv6). Eingehend filtert empfangene Routen, ausgehend filtert die an
+  den Peer annoncierten Routen. Route-Maps können zusätzlich oder alternativ
+  Attribute setzen. Beim Bearbeiten bleibt ein leeres Passwortfeld unverändert;
   `Passwort entfernen` löscht es. Das Passwort wird nie im Formular angezeigt.
 - **OSPFv2/OSPFv3**: Router-ID, Networks/Area + Passive-Interfaces +
-  Redistribution; OSPFv3 zusätzlich pro Interface Area/Cost/passiv.
+  Redistribution + **Area-Filter (Prefix-Liste)** je Area und Richtung; OSPFv3
+  zusätzlich pro Interface Area/Cost/passiv. Area-Filter werden als
+  `area <area> filter-list prefix <name> in|out` gerendert (OSPFv2 nur
+  IPv4-Prefix-Listen, OSPFv3 nur IPv6-Prefix-Listen); pro Area und Richtung ist
+  genau ein Filter erlaubt.
+
+#### Prefix-Listen anwenden (BGP und OSPF)
+
+**BGP (eingehend/ausgehend):**
+
+1. Prefix-Liste unter **Routing → Listen & Route-Maps** anlegen, z. B.
+   `pl_bgp_out_v4` (Familie `ipv4`):
+   ```text
+   10 permit 212.82.32.0/21 le 21
+   20 deny 0.0.0.0/0 le 32
+   ```
+   (oder `permit`-Zeilen für erlaubte Netze und am Ende `deny 0.0.0.0/0 le 32`;
+   nicht passende Prefixe werden verworfen).
+2. **Routing → BGP → BGP-Neighbors → Bearbeiten** (oder `+ Hinzufügen`):
+   **Prefix-Liste ausgehend** = `pl_bgp_out_v4` setzen. Damit werden nur die
+   erlaubten Netze an diesen Peer annonciert. **Prefix-Liste eingehend** filtert
+   entsprechend die vom Peer empfangenen Routen (z. B. private Netze ablehnen).
+3. Optional zusätzlich eine **Route-Map** mit Match auf eine Prefix-Liste
+   wählen, wenn Attribute (local-preference, MED/Metric, Community, Next-Hop)
+   gesetzt oder Redistributionen gefiltert werden sollen.
+
+**OSPFv2/OSPFv3 (Area-Filter):**
+
+Area-Filter wirken auf einem **ABR** (Router mit mehreren OSPF-Areas) auf die
+Type-3-Summary-LSAs. Um z. B. private IPv4-Netze aus Area 0 nicht in andere
+Areas weiterzugeben:
+
+1. IPv4-Prefix-Liste `pl_area0_out` anlegen:
+   ```text
+   10 deny 10.0.0.0/8 le 32
+   20 deny 172.16.0.0/12 le 32
+   30 deny 192.168.0.0/16 le 32
+   40 permit 0.0.0.0/0 le 32
+   ```
+2. **Routing → OSPF/OSPFv3 → OSPFv2 Area-Filter → + Hinzufügen**: Area
+   `0.0.0.0`, Richtung `out – aus dieser Area in andere Areas`, Prefix-Liste
+   `pl_area0_out`, aktiv. FRR rendert
+   `area 0.0.0.0 filter-list prefix pl_area0_out out`.
+   - `out` filtert Netze, die **aus dieser Area** in andere Areas annonciert
+     werden (Beispiel oben).
+   - `in` filtert Netze, die **von anderen Areas in diese Area** annonciert
+     werden.
+3. OSPFv3 verwendet dieselbe Logik mit einer **IPv6**-Prefix-Liste (z. B.
+   `fc00::/7 le 128` ablehnen, `2000::/3 le 128` erlauben) im Bereich
+   **OSPFv3 Area-Filter**.
+4. Für extern in OSPF redistribuierte Routen (`connected`/`static`/`bgp`) gilt
+   der Area-Filter nicht: dort eine Route-Map mit Match-Prefix-Liste anlegen
+   und bei **OSPFv2-/OSPFv3-Redistribution** auswählen; die Route-Map bestimmt,
+   welche externen Routen überhaupt in OSPF aufgenommen werden.
+
+Hinweis: Area-Filter ersetzen keine Firewall-Regeln und filtern keine LSAs
+innerhalb derselben Area; sie steuern die Announcement zwischen Areas auf dem
+ABR. Nicht passende Prefixe werden verworfen.
 
 Jede Änderung wird validiert, in `/etc/scutarius/routing.json` gespeichert und
 sofort über `scutarius-root routing-apply` angewendet. Der Ablauf:
@@ -775,6 +840,7 @@ sofort über `scutarius-root routing-apply` angewendet. Der Ablauf:
 ```bash
 sudo systemctl status frr
 sudo vtysh -c 'show running-config'
+sudo vtysh -c 'show running-config' | grep -E 'prefix-list|filter-list'
 sudo vtysh -c 'show ip bgp summary'
 sudo vtysh -c 'show ipv6 route'
 sudo vtysh -C -f /etc/frr/frr.conf      # Syntaxprüfung
@@ -2102,6 +2168,29 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Pools. Installer-Defaults setzen `ipv6_network: ""`.
 - **Tests**: `tests/phase34_unit.py` und `tests/phase34_live.py` (u. a. echter
   OpenConnect-Client erhält IPv6-Adresse, Split-Route, No-Route und IPv6-DNS).
+
+## Phase 35 - Prefix-Listen fuer BGP und OSPF anwenden
+
+- **BGP**: Neighbor-State/Formular um `prefix_list_in` und `prefix_list_out`
+  erweitert; Validierung gegen existierende Prefix-Listen inkl. Familien-
+  passung (IPv4-Neighbor = IPv4-Liste, IPv6-Neighbor = IPv6-Liste). Renderer
+  schreibt `neighbor <peer> prefix-list <name> in|out` in der jeweiligen
+  Address-Family; Route-Maps bleiben kombinierbar. Neighbor-Tabelle zeigt
+  Prefix-List- und Route-Map-Filter als Badges.
+- **OSPFv2/OSPFv3**: neue Area-Filter-Listen `ospf.area_filters` bzw.
+  `ospf6.area_filters` mit Area, Richtung `in`/`out`, Prefix-Liste,
+  Beschreibung und aktiv; Validierung auf existierende Liste, Familien-
+  passung (IPv4 fuer OSPFv2, IPv6 fuer OSPFv3) und Eindeutigkeit pro Area und
+  Richtung. Renderer schreibt `area <area> filter-list prefix <name> in|out`.
+  GUI-Karten **OSPFv2 Area-Filter** und **OSPFv3 Area-Filter** mit Erklaerung
+  der Richtungen und Anlegen/Loeschen; Hinweise bei Redistribution/Route-Maps.
+- **Referenzschutz**: Prefix-Listen, die von BGP-Neighbors oder Area-Filtern
+  verwendet werden, lassen sich nicht mehr loeschen (Normalisierung lehnt ab).
+- **Doku/Wiki**: Anwendungsbeispiele fuer BGP-Filter und OSPF-Area-0-Sperre
+  privater Netze in OPERATIONS, README und Wiki (DE/EN).
+- **Tests**: `tests/phase35_unit.py` und `tests/phase35_live.py` (WebGUI,
+  Referenz-/Familienpruefung, FRR-Apply und laufende FRR-Konfiguration,
+  Cleanup mit exakter Wiederherstellung von `routing.json` und `frr.conf`).
 
 ## Updates
 

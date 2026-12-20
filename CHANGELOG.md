@@ -16,6 +16,17 @@
   WAN.
 - WebGUI-Formulare, Validierung und Doku/Wiki (DE/EN) aktualisiert.
 
+### BGP- und OSPF-Prefixlisten-Filter
+
+- BGP-Neighbors können Prefix-Listen direkt eingehend (`in`) und ausgehend
+  (`out`) anwenden; Familienprüfung (IPv4/IPv6) und Kombination mit
+  Route-Maps bleiben möglich.
+- OSPFv2 und OSPFv3 unterstützen Area-Filter per Prefix-Liste in beide
+  Richtungen (`out` aus dieser Area, `in` in diese Area); z. B. private Netze
+  aus Area 0 nicht in andere Areas annoncieren.
+- Referenzschutz für verwendete Prefix-Listen; GUI-Karten, Validierung,
+  Doku/Wiki (DE/EN) und Tests ergänzt.
+
 ## 0.1.0 - 2026-12-19
 
 Erstes Release von **Scutarius by Inboxes** (Firewall-, Router- und

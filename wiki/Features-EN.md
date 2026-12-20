@@ -15,7 +15,7 @@ LAN/management network, never directly from the WAN.
 | Firewall / NAT | nftables, zones, filter chains/rules, address lists, source/destination NAT, IPv4/IPv6 |
 | Interfaces / L2 | Physical interfaces, VLANs, bridges, bonds/LACP, VXLAN, VRRP, MTU, MAC override |
 | IP addresses / services | Static addresses, DHCPv4/v6, SLAAC, dnsmasq, Kea, radvd |
-| Routing | FRR with BGP/OSPF, static routes, policy routing, kernel routes |
+| Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes |
 | Multi-WAN / QoS | Up to eight providers, failover/balance, health checks, HTB QoS |
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |

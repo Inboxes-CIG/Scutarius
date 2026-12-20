@@ -1172,3 +1172,25 @@ vor den Änderungen angelegt.
   Gruppenübersicht.
 - **Tests**: `tests/phase34_unit.py` und `tests/phase34_live.py` (WebGUI,
   nftables/NAT66 und echter OpenConnect-Client mit IPv6-Adresse, Routen, DNS).
+
+## Phase 35 - Prefix-Listen fuer BGP und OSPF anwenden (umgesetzt)
+
+- **BGP in/out-Filter**: Prefix-Listen können pro Neighbor direkt als
+  `prefix_list_in` und `prefix_list_out` ausgewählt werden (FRR
+  `neighbor <peer> prefix-list <name> in|out` in der jeweiligen Address-Family).
+  Validierung prüft Existenz und Familienpassung (IPv4/IPv6), Route-Maps bleiben
+  für Attribute und Redistribution kombinierbar; Filter erscheinen als Badges in
+  der Neighbor-Tabelle.
+- **OSPFv2-/OSPFv3-Area-Filter**: Pro Area und Richtung (`out` = aus dieser Area
+  in andere Areas, `in` = von anderen Areas in diese Area) kann eine IPv4-
+  (OSPFv2) bzw. IPv6-Prefix-Liste (OSPFv3) angewendet werden; FRR rendert
+  `area <area> filter-list prefix <name> in|out`. Damit lassen sich z. B.
+  private Netze aus Area 0 von anderen Areas fernhalten; externe
+  Redistributionen werden über Route-Maps gefiltert.
+- **Schutz**: Referenzierte Prefix-Listen sind vor Löschen geschützt; pro Area
+  und Richtung ist nur ein Filter erlaubt; Familienfehler werden abgelehnt.
+- **GUI/Doku**: Selects im BGP-Neighbor-Formular, Area-Filter-Karten im
+  OSPF-Tab, Hinweise auf Prefix-Listen-/Redistributionskarten; Betriebs- und
+  Wiki-Doku (DE/EN) mit Beispielkonfigurationen.
+- **Tests**: `tests/phase35_unit.py`, `tests/phase35_live.py` (WebGUI,
+  Familien-/Duplikatprüfung, FRR-Apply/Running-Config, exakter State-Restore).

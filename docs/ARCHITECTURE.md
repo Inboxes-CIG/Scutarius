@@ -291,10 +291,13 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Routing-State/Renderer** (`routing.py`): normalisiert statische Routen,
   Prefix-/Community-Listen, Route-Maps, BGP, OSPFv2 und OSPFv3 inklusive
   Familienprüfung, Eindeutigkeit, Bereichsgrenzen und Referenzprüfung
-  (verwendete Listen/Route-Maps, Route-Map-Sequenzen). `render_frr()` erzeugt
-  die vollständige integrierte FRR-Konfiguration (`frr version 10.5`, Listen,
-  Route-Maps, Static-Routen, BGP-Adressfamilien, OSPF/OSPFv3, Top-Level-
-  `interface`-Blöcke für OSPFv3, `line vty`). BGP-Passwörter werden nie in
+  (verwendete Listen/Route-Maps, Route-Map-Sequenzen, BGP-Prefix-Listen und
+  OSPF-/OSPFv3-Area-Filter inkl. Familien-/Eindeutigkeitsprüfung).
+  `render_frr()` erzeugt die vollständige integrierte FRR-Konfiguration
+  (`frr version 10.5`, Prefix-/Community-Listen, Route-Maps, Static-Routen,
+  BGP-Adressfamilien inkl. `neighbor ... prefix-list ... in|out`, OSPF/OSPFv3
+  inkl. `area ... filter-list prefix ... in|out`, Top-Level-`interface`-Blöcke
+  für OSPFv3, `line vty`). BGP-Passwörter werden nie in
   Formulare zurückgerendert; die GUI-Update-Route behält das Passwort bei
   leerem Feld und löscht es nur über `clear_password`.
 - **FRR-Apply** (`roothelper.py` `routing-apply`): schreibt Kandidat
@@ -1081,6 +1084,27 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   und neue Formularfelder in `openconnect.html`.
 - **Tests**: `tests/phase34_unit.py`, `tests/phase34_live.py`.
 
+## BGP-/OSPF-Prefixlisten-Filter (Phase 35)
+
+- **BGP**: `bgp.neighbors[]` enthält `prefix_list_in`/`prefix_list_out`
+  (Referenzen auf `prefix_lists`, Familie passend zur Neighbor-Adresse).
+  `render_frr()` schreibt sie in der jeweiligen Address-Family als
+  `neighbor <addr> prefix-list <name> in|out`; Route-Map-Filter bleiben
+  kombinierbar. `main.py` speichert die Felder in Neighbor-Add/Update, das
+  Template zeigt Selects und Filter-Badges.
+- **OSPF/OSPFv3**: `ospf.area_filters` und `ospf6.area_filters` sind Listen aus
+  `{id, area, direction (in|out), prefix_list, desc, enabled}`.
+  `_normalize_area_filters()` prüft Prefix-List-Existenz, Familie (`ipv4` für
+  OSPFv2, `ipv6` für OSPFv3) und Eindeutigkeit pro `(area, direction)`.
+  `render_frr()` schreibt `area <area> filter-list prefix <name> in|out` unter
+  `router ospf` bzw. `router ospf6`. GUI-Endpunkte
+  `/routing/ospf/area-filter/{add,delete}` und
+  `/routing/ospf6/area-filter/{add,delete}` mit Karten im OSPF-Tab.
+- **Semantik**: `out` filtert Type-3-Summary-LSAs aus der angegebenen Area
+  heraus, `in` filtert in die Area hinein (ABR-Funktion). Externe
+  Redistributionen werden weiterhin über Route-Maps gefiltert.
+- **Tests**: `tests/phase35_unit.py`, `tests/phase35_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -1093,7 +1117,7 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/etc/scutarius/filter-rules.json` | Filterregeln (IPv4/IPv6/Chains/Adresslisten) |
 | `/etc/scutarius/nat-rules.json` | srcnat/dstnat-Regeln (IPv4, Adresslisten) |
 | `/etc/scutarius/address-lists.json` | benannte IPv4-/IPv6-Adresslisten (nft-Sets) |
-| `/etc/scutarius/routing.json` | Routing-State (FRR: Static, Policies, BGP, OSPF/OSPFv3) |
+| `/etc/scutarius/routing.json` | Routing-State (FRR: Static, Policies, BGP inkl. Prefix-List-Filter, OSPF/OSPFv3 inkl. Area-Filter) |
 | `/etc/scutarius/qos.json` | QoS-State (tc: Interfaces, Raten, Klassen) |
 | `/etc/scutarius/suricata.json` | Suricata-State Version 2 (Modus ips/ids, IDS-Interface, Custom-Regeln, `disabled_sids`; scutarius 0600) |
 | `/etc/suricata/rules/scutarius-custom.rules` | generierte Custom-Regeln (nur aktive Regeln, root 0644) |

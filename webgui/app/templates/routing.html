@@ -26,7 +26,7 @@
       </label>
       <div class="span2 right"><button class="btn primary" type="submit">BGP-Einstellungen speichern</button></div>
     </form>
-    <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert.</p>
+    <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert. Prefix-Listen werden direkt pro Neighbor als <strong>Prefix-Liste eingehend/ausgehend</strong> angewendet (eingehend filtert empfangene Routen, ausgehend filtert an den Peer annoncierte Routen). Alternativ oder zusaetzlich koennen Route-Maps mit Match-Prefix-Liste verwendet werden, um Attribute wie local-pref, MED, Community oder Next-Hop zu setzen. Die Prefix-Liste muss zur Adressfamilie des Neighbors passen.</p>
   </section>
 
   <section class="card">
@@ -34,7 +34,7 @@
     {% if routing.bgp.neighbors %}
     <div class="table-scroll">
     <table class="table">
-      <thead><tr><th>Adresse</th><th>Remote-AS</th><th>Beschreibung</th><th>Update-Source</th><th>eBGP-Multihop</th><th>Route-Map in/out</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Adresse</th><th>Remote-AS</th><th>Beschreibung</th><th>Update-Source</th><th>eBGP-Multihop</th><th>Filter in/out</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for n in routing.bgp.neighbors %}
         <tr>
@@ -44,9 +44,11 @@
           <td><code>{{ n.update_source or 'auto' }}</code></td>
           <td>{{ n.ebgp_multihop }}</td>
           <td class="small">
-            {% if n.route_map_in %}<span class="badge">in {{ n.route_map_in }}</span>{% endif %}
-            {% if n.route_map_out %}<span class="badge">out {{ n.route_map_out }}</span>{% endif %}
-            {% if not n.route_map_in and not n.route_map_out %}<span class="muted">-</span>{% endif %}
+            {% if n.prefix_list_in %}<span class="badge">PL in {{ n.prefix_list_in }}</span>{% endif %}
+            {% if n.prefix_list_out %}<span class="badge">PL out {{ n.prefix_list_out }}</span>{% endif %}
+            {% if n.route_map_in %}<span class="badge">RM in {{ n.route_map_in }}</span>{% endif %}
+            {% if n.route_map_out %}<span class="badge">RM out {{ n.route_map_out }}</span>{% endif %}
+            {% if not n.prefix_list_in and not n.prefix_list_out and not n.route_map_in and not n.route_map_out %}<span class="muted">-</span>{% endif %}
             {% if n.password %}<span class="badge warn">Passwort</span>{% endif %}
           </td>
           <td><span class="badge {{ 'ok' if n.enabled else 'bad' }}">{{ 'aktiv' if n.enabled else 'aus' }}</span></td>
@@ -80,6 +82,18 @@
         </label>
         <label>Passwort (TCP-MD5, optional) <input name="password" type="password" autocomplete="new-password"></label>
         <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="0"></label>
+        <label>Prefix-Liste eingehend (empfangene Routen filtern)
+          <select name="prefix_list_in">
+            <option value="">- keine -</option>
+            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Prefix-Liste ausgehend (annoncierte Routen filtern)
+          <select name="prefix_list_out">
+            <option value="">- keine -</option>
+            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+          </select>
+        </label>
         <label>Route-Map eingehend
           <select name="route_map_in">
             <option value="">- keine -</option>
@@ -116,6 +130,18 @@
       <label>Passwort (leer = unveraendert) <input name="password" type="password" autocomplete="new-password" placeholder="{{ 'gesetzt' if edit_neighbor.password else 'keins' }}"></label>
       <label class="check"><input type="checkbox" name="clear_password"> Passwort entfernen</label>
       <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="{{ edit_neighbor.ebgp_multihop }}"></label>
+      <label>Prefix-Liste eingehend (empfangene Routen filtern)
+        <select name="prefix_list_in">
+          <option value="">- keine -</option>
+          {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}" {{ 'selected' if edit_neighbor.prefix_list_in == pl.name }}>{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Prefix-Liste ausgehend (annoncierte Routen filtern)
+        <select name="prefix_list_out">
+          <option value="">- keine -</option>
+          {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}" {{ 'selected' if edit_neighbor.prefix_list_out == pl.name }}>{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+        </select>
+      </label>
       <label>Route-Map eingehend
         <select name="route_map_in">
           <option value="">- keine -</option>
@@ -285,7 +311,58 @@
   </section>
 
   <section class="card">
+    <h2>OSPFv2 Area-Filter (Prefix-Liste)</h2>
+    <p class="muted small">Area-Filter wirken auf einem ABR auf die Type-3-Summary-LSAs zwischen Areas. <strong>Ausgehend (out)</strong> filtert Netze, die aus dieser Area in andere Areas annonciert werden &ndash; z.&nbsp;B. Area <code>0.0.0.0</code> ausgehend, um private Netze nicht in andere Areas weiterzugeben. <strong>Eingehend (in)</strong> filtert Netze, die von anderen Areas in diese Area annonciert werden. Die Prefix-Liste muss IPv4 sein: <code>permit</code> erlaubt, <code>deny</code> verwirft; nicht passende Prefixe werden verworfen. Fuer extern in OSPF redistribuierte Routen (connected/static/bgp) stattdessen eine Route-Map mit Match-Prefix-Liste bei der Redistribution verwenden.</p>
+    {% if routing.ospf.area_filters %}
+    <table class="table">
+      <thead><tr><th>Area</th><th>Richtung</th><th>Prefix-Liste</th><th>Beschreibung</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for f in routing.ospf.area_filters %}
+        <tr>
+          <td><code>{{ f.area }}</code></td>
+          <td>{% if f.direction == 'out' %}<span class="badge">out (aus dieser Area)</span>{% else %}<span class="badge">in (in diese Area)</span>{% endif %}</td>
+          <td><code>{{ f.prefix_list }}</code></td>
+          <td>{{ f.desc or '-' }}</td>
+          <td><span class="badge {{ 'ok' if f.enabled else 'bad' }}">{{ 'aktiv' if f.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/ospf/area-filter/delete" class="inline" data-confirm="OSPF-Area-Filter {{ f.area }} {{ f.direction }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ f.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine OSPFv2-Area-Filter.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/ospf/area-filter/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label>Richtung
+          <select name="direction">
+            <option value="out">out &ndash; aus dieser Area in andere Areas</option>
+            <option value="in">in &ndash; von anderen Areas in diese Area</option>
+          </select>
+        </label>
+        <label>Prefix-Liste (IPv4)
+          <select name="prefix_list" required>
+            <option value="">- waehlen -</option>
+            {% for pl in routing.prefix_lists %}{% if pl.family == 'ipv4' %}<option value="{{ pl.name }}">{{ pl.name }}</option>{% endif %}{% endfor %}
+          </select>
+        </label>
+        <label>Beschreibung <input name="desc" maxlength="64" placeholder="z. B. keine privaten Netze aus Area 0"></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Area-Filter speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
     <h2>OSPFv2-Redistribution</h2>
+    <p class="muted small">Externe Routen (connected/static/bgp) werden nur in OSPF uebernommen, wenn die hier gewaehlte Route-Map sie per Match-Prefix-Liste erlaubt. Fuer die Filterung der zwischen Areas annoncierten Intra-Area-Netze die Area-Filter oben verwenden.</p>
     {% if routing.ospf.redistribute %}
     <table class="table">
       <thead><tr><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
@@ -376,7 +453,58 @@
   </section>
 
   <section class="card">
+    <h2>OSPFv3 Area-Filter (Prefix-Liste)</h2>
+    <p class="muted small">Filtert Type-3-Summary-LSAs zwischen OSPFv3-Areas auf einem ABR. <strong>Ausgehend (out)</strong> filtert Netze aus dieser Area, <strong>eingehend (in)</strong> filtert Netze in diese Area. Die Prefix-Liste muss IPv6 sein (<code>permit</code>/<code>deny</code>; nicht passende Prefixe werden verworfen). Fuer extern redistribuierte Routen Route-Map mit Match-Prefix-Liste verwenden.</p>
+    {% if routing.ospf6.area_filters %}
+    <table class="table">
+      <thead><tr><th>Area</th><th>Richtung</th><th>Prefix-Liste</th><th>Beschreibung</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for f in routing.ospf6.area_filters %}
+        <tr>
+          <td><code>{{ f.area }}</code></td>
+          <td>{% if f.direction == 'out' %}<span class="badge">out (aus dieser Area)</span>{% else %}<span class="badge">in (in diese Area)</span>{% endif %}</td>
+          <td><code>{{ f.prefix_list }}</code></td>
+          <td>{{ f.desc or '-' }}</td>
+          <td><span class="badge {{ 'ok' if f.enabled else 'bad' }}">{{ 'aktiv' if f.enabled else 'aus' }}</span></td>
+          <td class="right">
+            <form method="post" action="/routing/ospf6/area-filter/delete" class="inline" data-confirm="OSPFv3-Area-Filter {{ f.area }} {{ f.direction }} entfernen?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ f.id }}">
+              <button class="btn tiny danger" type="submit">Entfernen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">Keine OSPFv3-Area-Filter.</p>{% endif %}
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/routing/ospf6/area-filter/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label>Richtung
+          <select name="direction">
+            <option value="out">out &ndash; aus dieser Area in andere Areas</option>
+            <option value="in">in &ndash; von anderen Areas in diese Area</option>
+          </select>
+        </label>
+        <label>Prefix-Liste (IPv6)
+          <select name="prefix_list" required>
+            <option value="">- waehlen -</option>
+            {% for pl in routing.prefix_lists %}{% if pl.family == 'ipv6' %}<option value="{{ pl.name }}">{{ pl.name }}</option>{% endif %}{% endfor %}
+          </select>
+        </label>
+        <label>Beschreibung <input name="desc" maxlength="64" placeholder="z. B. keine ULA-Prefixe aus Area 0"></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="btn primary" type="submit">Area-Filter speichern</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card">
     <h2>OSPFv3-Redistribution</h2>
+    <p class="muted small">Externe Routen werden nur uebernommen, wenn die gewaehlte Route-Map sie per Match-Prefix-Liste (IPv6) erlaubt. Fuer Area-uebergreifende Summary-Filter die Area-Filter oben verwenden.</p>
     {% if routing.ospf6.redistribute %}
     <table class="table">
       <thead><tr><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
@@ -578,6 +706,7 @@
 <section data-fw-panel="policies" {{ 'hidden' if active_tab != 'policies' }}>
   <section class="card">
     <h2>Prefix-Listen</h2>
+    <p class="muted small">Prefix-Listen anwenden: bei <strong>BGP-Neighbors</strong> als Prefix-Liste eingehend/ausgehend, in <strong>Route-Maps</strong> als Match-Prefix-Liste (fuer Attribute/Redistribution) sowie in <strong>OSPF-/OSPFv3-Area-Filtern</strong> (Richtung in/out) zur Steuerung der zwischen Areas annoncierten Netze.</p>
     {% if routing.prefix_lists %}
     <table class="table">
       <thead><tr><th>Name</th><th>Familie</th><th>Eintraege</th><th>Beschreibung</th><th></th></tr></thead>

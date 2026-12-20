@@ -13,6 +13,7 @@ und Betriebsanleitungen in Deutsch und Englisch.
 - [WireGuard](WireGuard-DE.md)
 - [IPsec (Site-to-Site)](IPsec-DE.md)
 - [OpenConnect](OpenConnect-DE.md)
+- [Routing: Prefix-Listen, BGP-/OSPF-Filter](Routing-DE.md)
 - [Backup und Wiederherstellung](Backup-und-Restore-DE.md)
 - [Betrieb und Fehlerbehebung](Betrieb-DE.md)
 
@@ -51,6 +52,7 @@ configuration, and operation guides in German and English.
 - [WireGuard](WireGuard-EN.md)
 - [IPsec (site-to-site)](IPsec-EN.md)
 - [OpenConnect](OpenConnect-EN.md)
+- [Routing: prefix lists, BGP/OSPF filters](Routing-EN.md)
 - [Backup and Restore](Backup-and-Restore-EN.md)
 - [Operations and Troubleshooting](Operations-EN.md)
 
