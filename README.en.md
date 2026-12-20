@@ -35,7 +35,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 | **Multi-WAN / QoS** | Up to eight WAN providers with priority/weight, failover and load balancing, health checks (ping/TCP/link), provider tables and connmark policy routing, NAT per egress; QoS with HTB egress shaping, classes/priorities/ceilings, flower filters, and ingress rate limits |
 | **WireGuard** | Multiple WireGuard interfaces (`wg0` to `wg999`, network, port, endpoint, DNS, optional MTU 576-65535), public/private key management per interface, key rotation by button (interface and peer), JSON import/export of the full configuration, read-only view without keys/configurations, peers with allowed IPs, full or split tunnel, custom DNS servers, preshared key, optional peer key pair, client configuration, and QR code. **Disabled by default** until enabled/configured in the web GUI. |
 | **IPsec (strongSwan)** | Site-to-site/LAN-to-LAN tunnels only (no roadwarrior, no prefabricated connections); per connection choose **VTI (route-based)** with its own VTI interface, mark, and automatic routes, or **Policy-based** via traffic selectors; PSK or certificates from the PKI, IKEv1/IKEv2, reusable IKE/ESP proposals and connection profiles, live status including VTI. **Disabled by default** until configured in the web GUI. |
-| **OpenConnect (ocserv)** | AnyConnect-compatible TLS/DTLS VPN server, local users with groups (including renaming; no prefabricated default users), RADIUS client with Filter-Id/Class and group mapping, LDAP/Active Directory, editable LDAP/AD and RADIUS mappings and TOTP entries, TOTP as a second factor per group (QR/otpauth), split-tunnel/DNS/filter policies per VPN group, active sessions, and server status |
+| **OpenConnect (ocserv)** | AnyConnect-compatible TLS/DTLS VPN server, local users with groups (including renaming; no prefabricated default users), RADIUS client with Filter-Id/Class and group mapping, LDAP/Active Directory, editable LDAP/AD and RADIUS mappings and TOTP entries, TOTP as a second factor per group (QR/otpauth), split-tunnel/DNS/filter policies per VPN group for IPv4 and optional IPv6 (ULA pools, automatic /64 per group, /128 per client, IPv6 routes/DNS/filters incl. ICMPv6 and NAT66 to the WAN), active sessions, and server status |
 | **IDS / IPS** | Suricata inline via NFQUEUE 0 (IPS, drop rules) or AF_PACKET/alert-only (IDS), switchable in the GUI, custom rules with syntax and collision checks, rule updates, disabling base SIDs including search/notes |
 | **DNS / Dynamic DNS** | Shared **DNS** menu with DNS server (global upstreams, static records), DNS filter (blocklists with null-IP/NXDOMAIN, sources, allowlist overrides), and Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, custom URL with auth) |
 | **Diagnostics / automation** | Allowlist-based diagnostic terminal (ping, MTR, DNS, routes, interfaces, nftables, WireGuard, conntrack, journalctl), nmap scans, packet capture, Torch/conntrack flows, managed scripts, cron jobs, and Netwatch monitors with up/down triggers |
@@ -192,7 +192,11 @@ WireGuard is only activated in the web GUI.
 
 - **OpenConnect:** `https://<WAN-IP-or-DDNS>:443`. There is no default user;
   create the first local user in the GUI under **OpenConnect → Server**
-  (group `default`). Manage additional users and groups there as well.
+  (group `default`). Manage additional users and groups there as well. IPv6 is
+  optional: set a global ULA network (e.g. `fd30::/48`, empty = off) under
+  **OpenConnect → Server**; each group automatically receives a `/64` from it
+  (a custom `/64` is possible) and uses IPv6 routes, DNS, and filter rules
+  including `icmpv6`.
 - **IPsec:** site-to-site/LAN-to-LAN only (no roadwarrior, no prefabricated
   connections), disabled by default. In the GUI under **IPsec**, create a
   connection and choose per connection **VTI (route-based)** or

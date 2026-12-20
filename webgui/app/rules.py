@@ -24,7 +24,7 @@ GUI_PORT = 8443
 OCSERV_IF = "vpns*"
 GROUP_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,21}")
 GROUP_ACTIONS = {"accept", "drop", "reject"}
-GROUP_PROTOS = {"any", "tcp", "udp", "icmp"}
+GROUP_PROTOS = {"any", "tcp", "udp", "icmp", "icmpv6"}
 
 
 class RuleError(ValueError):
@@ -164,12 +164,14 @@ def _address_set_lines(
     return lines
 
 
-def _ocserv_group_lines(groups: list[dict] | None) -> list[str]:
+def _ocserv_group_lines(
+    groups: list[dict] | None, ipv6_enabled: bool = True
+) -> list[str]:
     """Per-group nftables rules for traffic coming from VPN clients (vpns*).
 
-    Every group has its own IPv4 pool. Rules are placed before the general
-    VPN forward rules; unmatched traffic falls through to the general rules
-    unless the group's default action is 'deny'.
+    Every group has its own IPv4 pool and optionally an IPv6 pool. Rules are
+    placed before the general VPN forward rules; unmatched traffic falls
+    through to the general rules unless the group's default action is 'deny'.
     """
     if not groups:
         return ["        # no OpenConnect group filter rules"]
@@ -186,6 +188,16 @@ def _ocserv_group_lines(groups: list[dict] | None) -> list[str]:
             raise RuleError(f"Ungueltiger IP-Pool der Gruppe {gid}") from exc
         if pool.version != 4:
             raise RuleError(f"IP-Pool der Gruppe {gid} muss IPv4 sein")
+        pool6: ipaddress.IPv6Network | None = None
+        raw_pool6 = str(group.get("ipv6_network") or "").strip()
+        if ipv6_enabled and raw_pool6:
+            try:
+                candidate6 = ipaddress.ip_network(raw_pool6, strict=False)
+            except ValueError as exc:
+                raise RuleError(f"Ungueltiger IPv6-Pool der Gruppe {gid}") from exc
+            if candidate6.version != 6:
+                raise RuleError(f"IPv6-Pool der Gruppe {gid} muss IPv6 sein")
+            pool6 = candidate6
         default = str(group.get("filter_default", "allow")).strip().lower()
         if default not in ("allow", "deny"):
             raise RuleError(f"Ungueltige Standardaktion der Gruppe {gid}")
@@ -199,44 +211,80 @@ def _ocserv_group_lines(groups: list[dict] | None) -> list[str]:
             proto = str(rule.get("proto", "any")).strip().lower()
             if proto not in GROUP_PROTOS:
                 raise RuleError(f"Ungueltiges Protokoll in Gruppe {gid}")
-            parts = [f'iifname "{OCSERV_IF}"', f"ip saddr {pool}"]
             dest = str(rule.get("dest", "") or "").strip()
+            dest_net: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
             if dest:
                 try:
                     dest_net = ipaddress.ip_network(dest, strict=False)
                 except ValueError as exc:
                     raise RuleError(f"Ungueltiges Ziel in Gruppe {gid}") from exc
-                if dest_net.version != 4:
-                    raise RuleError(f"Ziel in Gruppe {gid} muss IPv4 sein")
-                parts.append(f"ip daddr {dest_net}")
             dport = str(rule.get("dport", "") or "").strip()
-            if proto in ("tcp", "udp"):
-                if dport:
-                    dport = valid_port(dport)
-                    parts.append(f"{proto} dport {dport}")
-                else:
-                    parts.append(f"meta l4proto {proto}")
-            elif proto == "icmp":
-                parts.append("ip protocol icmp")
-            elif dport:
+            if dport and proto not in ("tcp", "udp"):
                 raise RuleError(f"Ports sind in Gruppe {gid} nur bei TCP/UDP erlaubt")
-            parts.append(action)
-            comment = clean_desc(rule.get("desc"), "")
-            if comment:
-                parts.append(f'comment "vpn-group {gid}: {comment}"')
+            if proto == "icmp" and dest_net is not None and dest_net.version != 4:
+                raise RuleError(f"ICMP-Ziel in Gruppe {gid} muss IPv4 sein")
+            if proto == "icmpv6" and dest_net is not None and dest_net.version != 6:
+                raise RuleError(f"ICMPv6-Ziel in Gruppe {gid} muss IPv6 sein")
+            if dest_net is not None:
+                families = ["ipv6" if dest_net.version == 6 else "ipv4"]
+            elif proto == "icmpv6":
+                families = ["ipv6"]
+            elif proto == "icmp":
+                families = ["ipv4"]
             else:
-                parts.append(f'comment "vpn-group {gid}"')
-            rendered.append("        " + " ".join(parts))
+                families = ["ipv4"] + (["ipv6"] if pool6 is not None else [])
+            for family in families:
+                if family == "ipv6":
+                    if not ipv6_enabled:
+                        continue
+                    if pool6 is None:
+                        if proto == "icmpv6" or (
+                            dest_net is not None and dest_net.version == 6
+                        ):
+                            raise RuleError(
+                                f"IPv6-Filterregel in Gruppe {gid} erfordert einen IPv6-Pool"
+                            )
+                        continue
+                    src_net: ipaddress.IPv4Network | ipaddress.IPv6Network = pool6
+                    src_expr = f"ip6 saddr {src_net}"
+                else:
+                    src_net = pool
+                    src_expr = f"ip saddr {src_net}"
+                parts = [f'iifname "{OCSERV_IF}"', src_expr]
+                if dest_net is not None:
+                    parts.append(
+                        f"{'ip' if dest_net.version == 4 else 'ip6'} daddr {dest_net}"
+                    )
+                if proto in ("tcp", "udp"):
+                    if dport:
+                        parts.append(f"{proto} dport {valid_port(dport)}")
+                    else:
+                        parts.append(f"meta l4proto {proto}")
+                elif proto == "icmp":
+                    parts.append("ip protocol icmp")
+                elif proto == "icmpv6":
+                    parts.append("ip6 nexthdr ipv6-icmp")
+                parts.append(action)
+                comment = clean_desc(rule.get("desc"), "")
+                if comment:
+                    parts.append(f'comment "vpn-group {gid}: {comment}"')
+                else:
+                    parts.append(f'comment "vpn-group {gid}"')
+                rendered.append("        " + " ".join(parts))
         if not rendered and default == "allow":
             continue
-        lines.append(f"        # VPN group {gid} filter (pool {pool})")
+        pool_label = f"{pool}, IPv6 {pool6}" if pool6 is not None else str(pool)
+        lines.append(f"        # VPN group {gid} filter (pool {pool_label})")
         lines.extend(rendered)
         if default == "deny":
             lines.append(
                 f'        iifname "{OCSERV_IF}" ip saddr {pool} drop comment "vpn-group {gid}: default deny"'
             )
+            if pool6 is not None:
+                lines.append(
+                    f'        iifname "{OCSERV_IF}" ip6 saddr {pool6} drop comment "vpn-group {gid}: default deny"'
+                )
     return lines or ["        # no OpenConnect group filter rules"]
-
 
 def _ntp_lines(ntp: dict | None) -> list[str]:
     if not isinstance(ntp, dict) or not ntp.get("server_enabled"):
@@ -311,7 +359,12 @@ def _vrrp_lines(vrrp: list[dict] | None) -> list[str]:
 
 def _ocserv_params(ocserv: dict | None) -> dict:
     if not isinstance(ocserv, dict) or not ocserv.get("enabled"):
-        return {"enabled": False, "port": 443, "network": "10.30.0.0/24"}
+        return {
+            "enabled": False,
+            "port": 443,
+            "network": "10.30.0.0/24",
+            "ipv6_network": "",
+        }
     try:
         port = int(ocserv.get("port", 443))
     except (TypeError, ValueError) as exc:
@@ -324,7 +377,24 @@ def _ocserv_params(ocserv: dict | None) -> dict:
         raise RuleError(f"Ungueltiges OpenConnect-Netz: {ocserv.get('network')!r}") from exc
     if network.version != 4:
         raise RuleError("OpenConnect-Netz muss IPv4 sein")
-    return {"enabled": True, "port": port, "network": str(network)}
+    ipv6_raw = str(ocserv.get("ipv6_network") or "").strip()
+    ipv6_network = ""
+    if ipv6_raw:
+        try:
+            net6 = ipaddress.ip_network(ipv6_raw, strict=False)
+        except ValueError as exc:
+            raise RuleError(
+                f"Ungueltiges OpenConnect-IPv6-Netz: {ocserv.get('ipv6_network')!r}"
+            ) from exc
+        if net6.version != 6:
+            raise RuleError("OpenConnect-IPv6-Netz muss IPv6 sein")
+        ipv6_network = str(net6)
+    return {
+        "enabled": True,
+        "port": port,
+        "network": str(network),
+        "ipv6_network": ipv6_network,
+    }
 
 
 def valid_port(value: object) -> str:
@@ -862,9 +932,25 @@ def _render(
     address_set_lines: list[str] | None = None,
     nat_set_lines: list[str] | None = None,
     suricata_ips: bool = True,
+    nat6_lines: str = "",
 ) -> str:
     def block(lines: list[str]) -> str:
         return "\n".join(lines)
+
+    nat6_enabled = bool(nat6_lines.strip())
+    nat6_flush = "add table ip6 nat\ndelete table ip6 nat\n" if nat6_enabled else ""
+    nat6_block = (
+        f"""
+table ip6 nat {{
+    chain postrouting {{
+        type nat hook postrouting priority srcnat; policy accept;
+{nat6_lines}
+    }}
+}}
+"""
+        if nat6_enabled
+        else ""
+    )
 
     if suricata_ips:
         ips_block = (
@@ -892,7 +978,7 @@ add table inet fw
 delete table inet fw
 add table ip nat
 delete table ip nat
-
+{nat6_flush}
 table inet fw {{
 {block(address_set_lines or ["    # no address lists"])}
 
@@ -996,7 +1082,7 @@ table ip nat {{
 {nat_line}
     }}
 }}
-"""
+{nat6_block}"""
 
 
 def _ipsec_policy_net_list(value: object) -> list[str]:
@@ -1103,7 +1189,7 @@ def _render_legacy(
     else:
         ocserv_fwd = ["        # OpenConnect VPN disabled"]
     group_filter = (
-        _ocserv_group_lines(vpn_groups)
+        _ocserv_group_lines(vpn_groups, ipv6_enabled=bool(oc["ipv6_network"]))
         if oc["enabled"]
         else ["        # OpenConnect VPN disabled"]
     )
@@ -1126,6 +1212,12 @@ def _render_legacy(
         f'        # policy-based S2S remote networks and the legacy IPsec pool stay un-NATed.\n'
         f'        oifname "{wan}" ip saddr {{ {nat_sources} }} '
         f'{exempt_expr} masquerade'
+    )
+    nat6_line = (
+        f'        oifname "{wan}" ip6 saddr {oc["ipv6_network"]} '
+        f'masquerade comment "openconnect ipv6 nat"'
+        if oc["enabled"] and oc["ipv6_network"]
+        else ""
     )
 
     return _render(
@@ -1157,6 +1249,7 @@ def _render_legacy(
         address_set_lines=address_set_lines,
         nat_set_lines=nat_set_lines,
         suricata_ips=suricata_ips,
+        nat6_lines=nat6_line,
     )
 
 
@@ -1304,7 +1397,7 @@ def _render_zones(
     else:
         ocserv_fwd = ["        # OpenConnect VPN disabled"]
     group_filter = (
-        _ocserv_group_lines(vpn_groups)
+        _ocserv_group_lines(vpn_groups, ipv6_enabled=bool(oc["ipv6_network"]))
         if oc["enabled"]
         else ["        # OpenConnect VPN disabled"]
     )
@@ -1329,6 +1422,15 @@ def _render_zones(
             f'        oifname "{_wan}" {exempt_expr} masquerade'
             for _wan in wan_ifaces
         ]
+    )
+    nat6_line = "\n".join(
+        [
+            f'        oifname "{_wan}" ip6 saddr {oc["ipv6_network"]} '
+            f'masquerade comment "openconnect ipv6 nat"'
+            for _wan in wan_ifaces
+        ]
+        if oc["enabled"] and oc["ipv6_network"]
+        else []
     )
 
     return _render(
@@ -1360,6 +1462,7 @@ def _render_zones(
         address_set_lines=address_set_lines,
         nat_set_lines=nat_set_lines,
         suricata_ips=suricata_ips,
+        nat6_lines=nat6_line,
     )
 
 

@@ -3501,10 +3501,14 @@ def ocserv_groups(settings: dict | None = None) -> tuple[dict, list[str]]:
     errors: list[str] = []
     if settings is None:
         settings, _ = ocserv_settings()
-    default = ocmod.default_groups_state(settings["network"], settings.get("full_tunnel", True))
+    default = ocmod.default_groups_state(
+        settings["network"],
+        settings.get("full_tunnel", True),
+        settings.get("ipv6_network", ""),
+    )
     try:
         raw = store.load("openconnect-groups.json", default)
-        return ocmod.normalize_groups_state(raw), errors
+        return ocmod.normalize_groups_state(raw, settings.get("ipv6_network", "")), errors
     except (store.StateError, ocmod.OpenConnectError) as exc:
         errors.append(str(exc))
         return default, errors
@@ -3556,6 +3560,7 @@ def _group_candidate(form, group_id: str, existing_rules: list[dict]) -> dict:
         "label": str(form.get("label", "")),
         "description": str(form.get("description", "")),
         "network": str(form.get("network", "")).strip(),
+        "ipv6_network": str(form.get("ipv6_network", "")).strip(),
         "full_tunnel": form.get("full_tunnel") == "on",
         "routes": str(form.get("routes", "")),
         "no_routes": str(form.get("no_routes", "")),
@@ -3658,6 +3663,12 @@ def openconnect_page(request: Request):
             active_tab = "auth"
     used_networks = [g["network"] for g in groups_state["groups"]]
     suggested_network = ocmod.suggest_group_network(settings["network"], used_networks)
+    used_ipv6 = [g["ipv6_network"] for g in groups_state["groups"] if g.get("ipv6_network")]
+    suggested_ipv6_network = (
+        ocmod.suggest_group_ipv6_network(settings.get("ipv6_network", ""), used_ipv6)
+        if settings.get("ipv6_network")
+        else ""
+    )
     group_labels = {g["id"]: g["label"] for g in groups_state["groups"]}
     totp_entries = []
     for entry in totp_state["entries"]:
@@ -3683,6 +3694,7 @@ def openconnect_page(request: Request):
         edit_radius_user=edit_radius_user,
         edit_totp=edit_totp,
         suggested_network=suggested_network,
+        suggested_ipv6_network=suggested_ipv6_network,
         group_labels=group_labels,
         ldap_password_set=bool(ldap_state.get("bind_password")),
         radius_secret_set=bool(radius_state.get("secret")),
@@ -3699,6 +3711,7 @@ async def openconnect_settings(request: Request):
         "enabled": form.get("enabled") == "on",
         "port": str(form.get("port", "443")),
         "network": str(form.get("network", "")),
+        "ipv6_network": str(form.get("ipv6_network", "")).strip(),
         "dns": csv_list(form.get("dns", "")),
         "full_tunnel": form.get("full_tunnel") == "on",
         "max_clients": str(form.get("max_clients", "16")),
@@ -3708,6 +3721,16 @@ async def openconnect_settings(request: Request):
         settings = ocmod.normalize_settings(candidate)
     except ocmod.OpenConnectError as exc:
         return back("/openconnect", err=str(exc))
+    try:
+        default_groups = ocmod.default_groups_state(
+            settings["network"],
+            settings.get("full_tunnel", True),
+            settings.get("ipv6_network", ""),
+        )
+        raw_groups = store.load("openconnect-groups.json", default_groups)
+        ocmod.normalize_groups_state(raw_groups, settings.get("ipv6_network", ""))
+    except (store.StateError, ocmod.OpenConnectError) as exc:
+        return back("/openconnect", err=f"OpenConnect-Einstellungen nicht gueltig: {exc}")
 
     before = store.load("openconnect.json", ocmod.default_settings())
     store.save("openconnect.json", settings)
@@ -3872,15 +3895,37 @@ async def openconnect_group_add(request: Request):
                 "/openconnect?tab=groups",
                 err="Kein freier IP-Pool mehr im OpenConnect-Netz - bitte Netz der Gruppe manuell angeben",
             )
+    if settings.get("ipv6_network"):
+        if not candidate["ipv6_network"]:
+            candidate["ipv6_network"] = ocmod.suggest_group_ipv6_network(
+                settings["ipv6_network"],
+                [g["ipv6_network"] for g in groups_state["groups"] if g.get("ipv6_network")],
+            )
+            if not candidate["ipv6_network"]:
+                return back(
+                    "/openconnect?tab=groups",
+                    err="Kein freier IPv6-Pool (/64) im globalen IPv6-Netz - bitte Netz vergroessern",
+                )
+    elif candidate["ipv6_network"]:
+        return back(
+            "/openconnect?tab=groups",
+            err="IPv6-Pool erfordert ein globales IPv6-Netz in den OpenConnect-Einstellungen",
+        )
     try:
         group = ocmod.normalize_group(candidate)
-        after = ocmod.normalize_groups_state({"groups": groups_state["groups"] + [group]})
+        after = ocmod.normalize_groups_state(
+            {"groups": groups_state["groups"] + [group]},
+            settings.get("ipv6_network", ""),
+        )
     except ocmod.OpenConnectError as exc:
         return back("/openconnect?tab=groups", err=str(exc))
     error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
     if error:
         return back("/openconnect?tab=groups", err=f"Gruppe konnte nicht angewendet werden: {error}")
-    return back("/openconnect?tab=groups", ok=f"Gruppe {gid} angelegt (Pool {group['network']})")
+    pool_text = group["network"] + (
+        f", IPv6 {group['ipv6_network']}" if group["ipv6_network"] else ""
+    )
+    return back("/openconnect?tab=groups", ok=f"Gruppe {gid} angelegt (Pool {pool_text})")
 
 
 @app.post("/openconnect/groups/update")
@@ -3900,10 +3945,32 @@ async def openconnect_group_update(request: Request):
     candidate = _group_candidate(form, gid, list(existing.get("filter_rules") or []))
     if not candidate["network"]:
         candidate["network"] = existing["network"]
+    if not settings.get("ipv6_network"):
+        if candidate["ipv6_network"] and candidate["ipv6_network"] != existing.get("ipv6_network", ""):
+            return back(
+                f"/openconnect?tab=groups&edit_group={gid}",
+                err="IPv6-Pool erfordert ein globales IPv6-Netz in den OpenConnect-Einstellungen",
+            )
+    elif not candidate["ipv6_network"]:
+        candidate["ipv6_network"] = ocmod.suggest_group_ipv6_network(
+            settings["ipv6_network"],
+            [
+                g["ipv6_network"]
+                for g in groups_state["groups"]
+                if g["id"] != gid and g.get("ipv6_network")
+            ],
+        )
+        if not candidate["ipv6_network"]:
+            return back(
+                f"/openconnect?tab=groups&edit_group={gid}",
+                err="Kein freier IPv6-Pool (/64) im globalen IPv6-Netz - bitte Netz vergroessern",
+            )
     try:
         group = ocmod.normalize_group(candidate)
         after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
-        after = ocmod.normalize_groups_state({"groups": after_groups})
+        after = ocmod.normalize_groups_state(
+            {"groups": after_groups}, settings.get("ipv6_network", "")
+        )
     except ocmod.OpenConnectError as exc:
         return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
     error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
@@ -3944,7 +4011,8 @@ async def openconnect_group_delete(request: Request):
         return back("/openconnect?tab=groups", err="Gruppe ist noch RADIUS-Benutzern zugewiesen")
     try:
         after = ocmod.normalize_groups_state(
-            {"groups": [g for g in groups_state["groups"] if g["id"] != gid]}
+            {"groups": [g for g in groups_state["groups"] if g["id"] != gid]},
+            settings.get("ipv6_network", ""),
         )
     except ocmod.OpenConnectError as exc:
         return back("/openconnect?tab=groups", err=str(exc))
@@ -3983,7 +4051,9 @@ async def openconnect_group_filter_add(request: Request):
         group["filter_rules"] = list(existing.get("filter_rules") or []) + [rule]
         group = ocmod.normalize_group(group)
         after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
-        after = ocmod.normalize_groups_state({"groups": after_groups})
+        after = ocmod.normalize_groups_state(
+            {"groups": after_groups}, settings.get("ipv6_network", "")
+        )
     except ocmod.OpenConnectError as exc:
         return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
     error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
@@ -4017,7 +4087,9 @@ async def openconnect_group_filter_delete(request: Request):
     group["filter_rules"] = rules
     try:
         after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
-        after = ocmod.normalize_groups_state({"groups": after_groups})
+        after = ocmod.normalize_groups_state(
+            {"groups": after_groups}, settings.get("ipv6_network", "")
+        )
     except ocmod.OpenConnectError as exc:
         return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
     error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)

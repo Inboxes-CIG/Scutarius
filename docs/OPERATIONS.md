@@ -332,7 +332,10 @@ LAN-Traffic wird nicht per VTI, sondern über die normale Route erfasst.
 ## OpenConnect (ocserv)
 
 AnyConnect-kompatibler SSL-VPN-Server, aktiv im WAN auf **TCP + UDP `443`**
-(TLS/DTLS), Standard-Pool `10.30.0.0/24`.
+(TLS/DTLS), Standard-Pool `10.30.0.0/24`. Optional ist zusätzlich ein
+globales IPv6-ULA-Netz (z. B. `fd30::/48`, leer = aus) aktivierbar; jede Gruppe
+bekommt daraus automatisch ein eigenes `/64`, Clients je eine Adresse (`/128`),
+und IPv6-Traffic ins WAN wird per NAT66 maskiert.
 
 ### Standardzugang
 
@@ -355,11 +358,14 @@ Die Seite hat vier Tabs: **Server**, **Gruppen**, **LDAP / AD** und
 
 **Server**:
 
-- **Serverstatus**: Dienststatus, Version, Port, globales Netz, Gruppenanzahl,
-  Auth-Status (PAM, LDAP/AD, RADIUS, TOTP-Einträge), Zertifikat (Fingerprint/Ablauf).
+- **Serverstatus**: Dienststatus, Version, Port, globales Netz (IPv4 und
+  optional IPv6), Gruppenanzahl, Auth-Status (PAM, LDAP/AD, RADIUS,
+  TOTP-Einträge), Zertifikat (Fingerprint/Ablauf).
 - **Globale Einstellungen**: aktiv/deaktiviert, Port, globales VPN-Netz
-  (RFC1918, `/30` oder größer; Fallback + Auto-Pool-Basis), globale DNS-Server
-  (kommagetrennt, max. 4), Full-Tunnel-Fallback, Max. Clients und Max. Clients
+  (RFC1918, `/30` oder größer; Fallback + Auto-Pool-Basis), optionales globales
+  IPv6-VPN-Netz (ULA `fc00::/7`, Präfix `/48`–`/64`; leer = IPv6 aus; dient als
+  Auto-Pool-Basis für Gruppen-`/64`), globale DNS-Server (kommagetrennt, IPv4
+  und/oder IPv6, max. 4), Full-Tunnel-Fallback, Max. Clients und Max. Clients
   pro Benutzer.
 - **Lokale Benutzer**: anlegen, Passwort zurücksetzen (gleicher Benutzername),
   Gruppe ändern (Passwort leer lassen) und löschen. Benutzer werden in
@@ -382,15 +388,26 @@ Im Tab **Gruppen**:
   OpenConnect-Netz; ein eigener Pool kann manuell angegeben werden. Pools
   dürfen sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard (`10.10.0.0/24`), IPsec
   (`10.20.0.0/24`) oder anderen Gruppen überschneiden.
+- Optional hat jede Gruppe einen **eigenen IPv6-Pool** (ULA `fc00::/7`, Präfix
+  `/48`–`/112`, üblich `/64`). Ist in den globalen Einstellungen ein IPv6-Netz
+  aktiv und das Gruppenfeld leer, wird automatisch das nächste freie `/64`
+  daraus vergeben (deterministisch in Gruppenreihenfolge). Ein eigener Pool muss
+  innerhalb des globalen IPv6-Netzes liegen; Überschneidungen mit anderen
+  Gruppen oder internen IPv6-Netzen werden abgelehnt. Bei deaktiviertem globalen
+  IPv6 bleibt ein gespeicherter Gruppenpool inaktiv.
 - **`default`** ist die feste Standardgruppe (nicht löschbar); bestehende
   bestehende lokale Benutzer (z. B. aus älteren Installationen) werden bei der
   ersten Übernahme auf `vpn-default` migriert.
-- **Full Tunnel**: `route = default` für die Gruppe; optional `no-route`-Ausnahmen.
-- **Split Tunnel**: eigene Routen (kommagetrennt) oder leer = automatisch alle
-  IPv4-Netze der Nicht-WAN-Interfaces (LAN, DMZ, VLANs, VXLAN; z. B.
-  `192.168.56.0/24`, `192.168.88.0/24`, `192.168.20.0/24`, `10.100.0.0/24`).
-  Internet bleibt lokal.
-- **Eigene DNS-Server** pro Gruppe (optional; leer = globale DNS-Server).
+- **Full Tunnel**: `route = default` für die Gruppe (IPv4- und, sofern IPv6
+  aktiv ist, IPv6-Standardroute); optional `no-route`-Ausnahmen (IPv4/IPv6).
+- **Split Tunnel**: eigene Routen (IPv4 und/oder IPv6, kommagetrennt) oder leer
+  = automatisch alle IPv4- und (bei aktivem IPv6-Pool) IPv6-Netze der
+  Nicht-WAN-Interfaces (LAN, DMZ, VLANs, VXLAN; z. B. `192.168.56.0/24`,
+  `192.168.88.0/24`, `fd00:88::/64`). Internet bleibt lokal. IPv6-Routen und
+  -Ausnahmen werden von ocserv als `X-CSTP-Split-Include-IP6` bzw.
+  `X-CSTP-Split-Exclude-IP6` an den Client übertragen.
+- **Eigene DNS-Server** pro Gruppe (optional, IPv4 und/oder IPv6; leer = globale
+  DNS-Server). IPv6-DNS wird als `X-CSTP-DNS-IP6`/`X-CSTP-DNS` ausgeliefert.
 - **Filter** pro Gruppe (siehe unten), **LDAP-/AD-Gruppen** (ein Name oder DN
   pro Zeile), **RADIUS Filter-Id/Class-Werte** (eine Zeile pro Wert; Phase 5)
   und **TOTP erforderlich** (zweiter Faktor für alle Benutzer der Gruppe;
@@ -405,20 +422,24 @@ Im Tab **Gruppen**:
 Jede Gruppe hat eine **Standardaktion** und eine geordnete Liste von Regeln:
 
 - Regeln werden für Traffic ausgewertet, der von VPN-Clients dieser Gruppe
-  ausgeht: `iifname "vpns*" ip saddr <Gruppen-Pool>`. Sie stehen in der
-  Forward-Chain **vor** den allgemeinen OpenConnect-Regeln (`vpns*` → WAN/LAN).
+  ausgeht: `iifname "vpns*" ip saddr <IPv4-Pool>` und – bei IPv6-Pool –
+  `ip6 saddr <IPv6-Pool>`. Sie stehen in der Forward-Chain **vor** den
+  allgemeinen OpenConnect-Regeln (`vpns*` → WAN/LAN).
 - Felder pro Regel: Aktion `accept`/`drop`/`reject`, Protokoll
-  `any`/`tcp`/`udp`/`icmp`, Ziel (IPv4-CIDR/IP, optional), Port/Range (nur
-  TCP/UDP), Beschreibung, aktiv.
+  `any`/`tcp`/`udp`/`icmp`/`icmpv6`, Ziel (IPv4- oder IPv6-CIDR/IP, optional),
+  Port/Range (nur TCP/UDP), Beschreibung, aktiv. Regeln ohne Ziel gelten für
+  IPv4 und – sofern die Gruppe einen IPv6-Pool hat – auch für IPv6; `icmp` gilt
+  nur für IPv4, `icmpv6` nur für IPv6 (`ip6 nexthdr ipv6-icmp`).
 - `accept` erlaubt den Traffic sofort (auch Ziele außerhalb der allgemeinen
   VPN-Freigaben, z. B. gezielt DMZ/IoT); `drop`/`reject` verwirft ihn.
 - Standardaktion **erlauben**: nicht passende Regeln fallen auf die
   allgemeinen VPN-Regeln zurück.
 - Standardaktion **verweigern**: nur explizit per `accept` erlaubte Regeln sind
-  erlaubt; der Rest des Gruppen-Pools wird verworfen (implizites DROP).
-- Der Filter gilt nur für ausgehenden Transit-Verkehr der VPN-Clients (IPv4);
-  er ersetzt nicht die Input-Regeln (SSH auf `vpns*` bleibt für alle Gruppen
-  erlaubt) und filtert keine eingehenden LAN→VPN-Verbindungen.
+  erlaubt; der Rest beider Gruppen-Pools (IPv4 und IPv6) wird verworfen
+  (implizites DROP je Adressfamilie).
+- Der Filter gilt nur für ausgehenden Transit-Verkehr der VPN-Clients (IPv4 und
+  IPv6); er ersetzt nicht die Input-Regeln (SSH auf `vpns*` bleibt für alle
+  Gruppen erlaubt) und filtert keine eingehenden LAN→VPN-Verbindungen.
 
 Beispiel (Gruppe `admins`, Pool `10.30.10.0/28`, Standard `verweigern`):
 
@@ -555,13 +576,16 @@ sudo jq '.groups | to_entries | map(select(.value.totp_required == true) | .key)
 
 Automatisch durch `rules.py` generiert, solange OpenConnect aktiviert ist:
 
-- Input: `iifname "wan0" tcp/udp dport 443 accept` (TLS/DTLS),
-  `iifname "vpns*" tcp dport 22 accept` (SSH über VPN)
-- Forward: Gruppen-Filterregeln (`vpns*` + Gruppen-Pool) vor den allgemeinen
-  Regeln; danach `vpns*` → `wan0`, `vpns*` → LAN-Interfaces,
-  LAN-Interfaces → `vpns*`
-- NAT (Zone-Modus): globale Masquerade für Internet-Outbound; Legacy-Modus
-  nimmt `10.30.0.0/24` in die saddr-Menge auf.
+- Input: `iifname "wan0" tcp/udp dport 443 accept` (TLS/DTLS, `inet fw`
+  gilt für IPv4 und IPv6), `iifname "vpns*" tcp dport 22 accept` (SSH über VPN)
+- Forward: Gruppen-Filterregeln (`vpns*` + IPv4-/IPv6-Gruppen-Pool) vor den
+  allgemeinen Regeln; danach `vpns*` → `wan0`, `vpns*` → LAN-Interfaces,
+  LAN-Interfaces → `vpns*` (jeweils IPv4 und IPv6)
+- NAT (Zone-Modus): globale IPv4-Masquerade für Internet-Outbound; Legacy-Modus
+  nimmt `10.30.0.0/24` in die saddr-Menge auf. Bei aktivem OpenConnect-IPv6 wird
+  zusätzlich `table ip6 nat` mit `oifname <WAN> ip6 saddr <globales IPv6-Netz>
+  masquerade` erzeugt (NAT66 nur für VPN-Clients ins WAN; LAN-IPv6 bleibt
+  geroutet).
 - ocserv erzeugt pro Client ein TUN-Gerät `vpns0`, `vpns1`, …; daher
   Wildcard `vpns*` (nicht `vpns`).
 
@@ -575,7 +599,8 @@ sudo occtl -s /run/ocserv-occtl.socket show users
 sudo occtl -s /run/ocserv-occtl.socket --json show users
 sudo journalctl -u ocserv -f
 sudo journalctl -t scutarius-vpn-auth -f          # Login-/Gruppen-Log
-sudo nft list ruleset | grep -E 'openconnect|vpn-group|vpns|443'
+sudo nft list ruleset | grep -E 'openconnect|vpn-group|vpns|443|ip6 saddr|table ip6 nat'
+sudo grep -E 'ipv6-network|ipv6-subnet-prefix' /etc/ocserv/ocserv.conf /etc/ocserv/config-per-group/vpn-default
 sudo scutarius-vpn-auth --test                    # LDAP/AD-Verbindungstest
 sudo scutarius-vpn-auth --test-radius             # RADIUS-Verbindungstest
 getent passwd <benutzer>; getent group vpn-default
@@ -585,13 +610,14 @@ sudo cat /etc/ocserv/config-per-group/vpn-default
 
 Konfiguration:
 
-- `/etc/scutarius/openconnect.json` (globale Einstellungen, GUI-Zustand)
-- `/etc/scutarius/openconnect-groups.json` (VPN-Gruppen, Pools, Filter, LDAP-/RADIUS-Mapping, TOTP-Pflicht)
+- `/etc/scutarius/openconnect.json` (globale Einstellungen inkl. optionalem `ipv6_network`, GUI-Zustand)
+- `/etc/scutarius/openconnect-groups.json` (VPN-Gruppen mit IPv4-Pool, optionalem `ipv6_network`, Routen, Filter, LDAP-/RADIUS-Mapping, TOTP-Pflicht)
 - `/etc/scutarius/openconnect-ldap.json` (LDAP/AD-Einstellungen + Benutzerzuordnungen)
 - `/etc/scutarius/openconnect-radius.json` (RADIUS-Client: Server, Port, Secret, Timeout, Versuche, NAS-ID, Gruppen)
 - `/etc/scutarius/openconnect-totp.json` (TOTP-Secrets pro Benutzer, scutarius 0600)
 - `/etc/ocserv/ocserv.conf` (generiert, wird bei GUI-Änderung überschrieben)
-- `/etc/ocserv/config-per-group/vpn-<id>` (generierte Gruppen-Konfiguration: Pool,
+- `/etc/ocserv/config-per-group/vpn-<id>` (generierte Gruppen-Konfiguration:
+  IPv4-Pool/-Netmask, optional `ipv6-network` + `ipv6-subnet-prefix = 128`,
   Routen, no-route, DNS; `root:root` 0640)
 - `/etc/ocserv/auth.json` (generierte Auth-/Gruppen-/LDAP-/RADIUS-/TOTP-Konfiguration
   für den PAM-Helfer, `root:root` 0600)
@@ -2047,6 +2073,36 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `verify.sh`-Prüfungen berücksichtigen aktive/inaktive VPNs.
 - **Tests**: `tests/phase33_unit.py` und `tests/phase32_unit.py`.
 
+## Phase 34 - OpenConnect mit IPv6
+
+- **Global/State**: `openconnect.json` erhält optional `ipv6_network` (ULA
+  `fc00::/7`, Präfix `/48`–`/64`, leer = aus); DNS akzeptiert IPv4 und IPv6.
+  Bestehende Zustände ohne Feld bleiben IPv4-only.
+- **Gruppen**: `openconnect-groups.json` erhält pro Gruppe optional
+  `ipv6_network` (ULA `/48`–`/112`); bei aktivem globalem IPv6 werden fehlende
+  Gruppenpools deterministisch als nächstes freies `/64` vergeben
+  (`suggest_group_ipv6_network`), Pools müssen im globalen Netz liegen und
+  dürfen sich nicht überschneiden. `routes`, `no_routes` und `dns` akzeptieren
+  IPv4 und IPv6. Gruppen-Filter akzeptieren IPv6-Ziele und `icmpv6`; IPv6-Regeln
+  benötigen einen IPv6-Pool bzw. aktives globales IPv6.
+- **ocserv/Root-Helper**: `render_config` schreibt `ipv6-network = <global>` und
+  `ipv6-subnet-prefix = 128`; `render_group_config` schreibt
+  `ipv6-network = <gruppenpool>` + `ipv6-subnet-prefix = 128` sowie IPv6-Routen,
+  -Ausnahmen und DNS (nur bei aktivem globalem IPv6). Clients erhalten je eine
+  Adresse (`/128`). Split-Tunnel-Auto-Routen umfassen auch interne IPv6-Netze
+  der Nicht-WAN-Interfaces; IPv6-Pools werden gegen reservierte interne
+  IPv6-Netze geprüft.
+- **Firewall**: `rules.py` rendert Gruppenfilter mit `ip6 saddr`/`ip6 daddr`,
+  `icmpv6` als `ip6 nexthdr ipv6-icmp` und Default-Deny für beide Pools. Bei
+  aktivem OpenConnect-IPv6 entsteht `table ip6 nat` mit NAT66-Masquerade des
+  globalen IPv6-Pools pro WAN-Interface (`openconnect ipv6 nat`).
+- **GUI**: Globales IPv6-Feld und DNS-Hinweis im Server-Tab, IPv6-Poolfeld im
+  Gruppenformular (mit Auto-Pool-Vorschlag), IPv6-Beispiele bei Routen/DNS,
+  Zielvalidierung und `icmpv6` im Filterformular; Gruppenübersicht zeigt beide
+  Pools. Installer-Defaults setzen `ipv6_network: ""`.
+- **Tests**: `tests/phase34_unit.py` und `tests/phase34_live.py` (u. a. echter
+  OpenConnect-Client erhält IPv6-Adresse, Split-Route, No-Route und IPv6-DNS).
+
 ## Updates
 
 - Sicherheitsupdates automatisch (unattended-upgrades, kein Auto-Reboot)
@@ -2091,8 +2147,10 @@ halten. Bei Total-Lockout: Konsole öffnen, mit `fwadmin` einloggen,
   Provider wird eine eigene Routing-Tabelle mit Connmark-Auswahl geführt,
   die Firewall erlaubt Ausgang/NAT über alle WAN-Interfaces.
 - **IPv4 + IPv6** pro Interface: je eine Adresse oder DHCPv4/DHCPv6/SLAAC.
-- **Kein NAT66** (IPv6 wird geroutet); DHCPv6-/SLAAC-Server sind seit Phase 12
-  pro Interface verfügbar (radvd/Kea, ohne NAT66).
+- **Kein allgemeines NAT66** (LAN/WAN-IPv6 wird geroutet); DHCPv6-/SLAAC-Server
+  sind seit Phase 12 pro Interface verfügbar (radvd/Kea, ohne NAT66). Nur der
+  optionale OpenConnect-IPv6-Pool wird für WAN-Outbound in `table ip6 nat`
+  maskiert.
 - NAT (srcnat/dstnat) ist IPv4-only; Filterregeln unterstützen IPv4 und IPv6.
 - Bridge-Ports/Bond-Slaves sind erstklassige Interfaces ohne L3; Bridges
   unterstützen physische NICs, VLANs, Bonds und VXLANs, RSTP über mstpd.
@@ -2104,9 +2162,11 @@ halten. Bei Total-Lockout: Konsole öffnen, mit `fwadmin` einloggen,
   Remote-Netz ggf. von der Masquerade ausnehmen (siehe oben).
 - Zertifikats-PKI wird intern verwaltet (Phase 13: CA, CSR, Widerruf/CRL,
   Zuweisung an GUI/ocserv); keine OCSP-/CRL-Verteilung per HTTP.
-- OpenConnect: ein IPv4-Pool pro Gruppe, ein Benutzer = eine Gruppe pro Sitzung;
-  Gruppen-Filter sind IPv4-only und gelten für ausgehenden Transit-Verkehr der
-  VPN-Clients.
+- OpenConnect: ein IPv4-Pool und optional ein IPv6-Pool pro Gruppe, ein
+  Benutzer = eine Gruppe pro Sitzung; Clients erhalten IPv4 und optional eine
+  IPv6-Adresse (`/128`). Gruppen-Filter gelten für IPv4 und IPv6 und für
+  ausgehenden Transit-Verkehr der VPN-Clients; IPv6-Internet-Outbound wird für
+  den VPN-Pool per NAT66 maskiert.
 - LDAP/AD: Authentifizierung über den PAM-Helfer (`pam_exec` + `python3-ldap3`,
   Simple Bind, kein Kerberos/SSO/SASL, keine verschachtelten Gruppen);
   Gruppenauflösung über explizite Zuordnung, LDAP-Gruppen-Mapping

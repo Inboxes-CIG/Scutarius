@@ -1032,9 +1032,13 @@ def _ensure_ocserv_passwd() -> None:
 def _load_groups_state(settings: dict) -> dict:
     raw = read_json(GROUPS_FILE, None)
     if raw is None:
-        return ocmod.default_groups_state(settings["network"], settings.get("full_tunnel", True))
+        return ocmod.default_groups_state(
+            settings["network"],
+            settings.get("full_tunnel", True),
+            settings.get("ipv6_network", ""),
+        )
     try:
-        return ocmod.normalize_groups_state(raw)
+        return ocmod.normalize_groups_state(raw, settings.get("ipv6_network", ""))
     except ocmod.OpenConnectError as exc:
         raise HelperError(f"OpenConnect-Gruppen-Zustand ungueltig: {exc}") from exc
 
@@ -1182,7 +1186,9 @@ def _system_usernames() -> set[str]:
     return names
 
 
-def _reserved_networks(cfg: dict) -> list[tuple[str, ipaddress.IPv4Network]]:
+def _reserved_networks(
+    cfg: dict, version: int = 4
+) -> list[tuple[str, ipaddress.IPv4Network | ipaddress.IPv6Network]]:
     reserved: list[tuple[str, str]] = []
     wg_list = cfg.get("wg_interfaces")
     wg_nets = [item.get("network") for item in wg_list if isinstance(item, dict)] if isinstance(wg_list, list) else []
@@ -1204,41 +1210,51 @@ def _reserved_networks(cfg: dict) -> list[tuple[str, ipaddress.IPv4Network]]:
                     net = ipaddress.ip_interface(str(addr)).network
                 except ValueError:
                     continue
-                if net.version == 4:
-                    reserved.append((label, str(net)))
+                reserved.append((label, str(net)))
     else:
         reserved.append(
             (str(cfg.get("lan_if", "lan0")), str(cfg.get("lan_net", "192.168.56.0/24")))
         )
-    result: list[tuple[str, ipaddress.IPv4Network]] = []
+    result: list[tuple[str, ipaddress.IPv4Network | ipaddress.IPv6Network]] = []
     for label, text in reserved:
         try:
             net = ipaddress.ip_network(text, strict=False)
         except ValueError:
             continue
-        if net.version == 4:
+        if net.version == version:
             result.append((label, net))
     return result
 
 
-def _validate_ocserv_pool(pool: ipaddress.IPv4Network, cfg: dict) -> None:
-    for label, net in _reserved_networks(cfg):
+def _validate_ocserv_pool(
+    pool: ipaddress.IPv4Network | ipaddress.IPv6Network, cfg: dict
+) -> None:
+    what = "OpenConnect-Netz" if pool.version == 4 else "OpenConnect-IPv6-Netz"
+    for label, net in _reserved_networks(cfg, pool.version):
         if pool.overlaps(net):
-            raise HelperError(f"OpenConnect-Netz {pool} ueberlappt mit {label} ({net})")
+            raise HelperError(f"{what} {pool} ueberlappt mit {label} ({net})")
 
 
 def _validate_group_networks(groups_state: dict, cfg: dict) -> None:
-    reserved = _reserved_networks(cfg)
+    reserved4 = _reserved_networks(cfg, 4)
+    reserved6 = _reserved_networks(cfg, 6)
     for group in groups_state["groups"]:
         pool = ipaddress.ip_network(group["network"], strict=False)
-        for label, net in reserved:
+        for label, net in reserved4:
             if pool.overlaps(net):
                 raise HelperError(
                     f"IP-Pool der Gruppe {group['id']} ({pool}) ueberlappt mit {label} ({net})"
                 )
+        if group.get("ipv6_network"):
+            pool6 = ipaddress.ip_network(group["ipv6_network"], strict=False)
+            for label, net in reserved6:
+                if pool6.overlaps(net):
+                    raise HelperError(
+                        f"IPv6-Pool der Gruppe {group['id']} ({pool6}) ueberlappt mit {label} ({net})"
+                    )
 
 
-def _internal_v4_networks(cfg: dict) -> list[str]:
+def _internal_networks(cfg: dict, version: int = 4) -> list[str]:
     routes: list[str] = []
     raw = read_json(INTERFACES_FILE, None)
     if isinstance(raw, dict) and raw.get("adopted"):
@@ -1250,12 +1266,12 @@ def _internal_v4_networks(cfg: dict) -> list[str]:
                     iface = ipaddress.ip_interface(str(addr))
                 except ValueError:
                     continue
-                if iface.version != 4:
+                if iface.version != version:
                     continue
                 cidr = str(iface.network)
                 if cidr not in routes:
                     routes.append(cidr)
-    if not routes:
+    if not routes and version == 4:
         try:
             lan_net = ipaddress.ip_network(str(cfg.get("lan_net", "192.168.56.0/24")), strict=False)
         except ValueError:
@@ -1265,24 +1281,48 @@ def _internal_v4_networks(cfg: dict) -> list[str]:
     return routes
 
 
+def _internal_v4_networks(cfg: dict) -> list[str]:
+    return _internal_networks(cfg, 4)
+
+
 def _ocserv_routes(settings: dict, cfg: dict) -> list[str]:
     if settings.get("full_tunnel", True):
         return ["default"]
     pool = ipaddress.ip_network(settings["network"], strict=False)
     internal = _internal_v4_networks(cfg)
     routes = [cidr for cidr in internal if not ipaddress.ip_network(cidr).overlaps(pool)]
-    return routes or internal
+    if not routes:
+        routes = list(internal)
+    ipv6_raw = str(settings.get("ipv6_network") or "").strip()
+    if ipv6_raw:
+        pool6 = ipaddress.ip_network(ipv6_raw, strict=False)
+        for cidr in _internal_networks(cfg, 6):
+            if ipaddress.ip_network(cidr).overlaps(pool6) or cidr in routes:
+                continue
+            routes.append(cidr)
+    return routes
 
 
-def _group_routes(group: dict, cfg: dict) -> list[str]:
+def _group_routes(group: dict, cfg: dict, ipv6_enabled: bool = True) -> list[str]:
     if group.get("full_tunnel", True):
         return ["default"]
     if group.get("routes"):
-        return list(group["routes"])
+        routes = list(group["routes"])
+        if not ipv6_enabled:
+            routes = [route for route in routes if ":" not in str(route)]
+        return routes
     pool = ipaddress.ip_network(group["network"], strict=False)
     internal = _internal_v4_networks(cfg)
     routes = [cidr for cidr in internal if not ipaddress.ip_network(cidr).overlaps(pool)]
-    return routes or internal
+    if not routes:
+        routes = list(internal)
+    if ipv6_enabled and group.get("ipv6_network"):
+        pool6 = ipaddress.ip_network(group["ipv6_network"], strict=False)
+        for cidr in _internal_networks(cfg, 6):
+            if ipaddress.ip_network(cidr).overlaps(pool6) or cidr in routes:
+                continue
+            routes.append(cidr)
+    return routes
 
 
 @contextmanager
@@ -1380,7 +1420,9 @@ def _sync_extrausers_now() -> None:
     _write_extrausers_text(group_text, passwd_text)
 
 
-def _write_config_per_group(groups_state: dict, cfg: dict) -> None:
+def _write_config_per_group(
+    groups_state: dict, cfg: dict, ipv6_enabled: bool = False
+) -> None:
     OCSERV_GROUPS_DIR.mkdir(parents=True, exist_ok=True)
     try:
         shutil.chown(OCSERV_GROUPS_DIR, "root", "root")
@@ -1391,7 +1433,9 @@ def _write_config_per_group(groups_state: dict, cfg: dict) -> None:
     for group in groups_state["groups"]:
         unix = ocmod.group_unix_name(group["id"])
         desired.add(unix)
-        text = ocmod.render_group_config(group, _group_routes(group, cfg))
+        text = ocmod.render_group_config(
+            group, _group_routes(group, cfg, ipv6_enabled), ipv6_enabled=ipv6_enabled
+        )
         _write_root_file(OCSERV_GROUPS_DIR / unix, text, 0o640)
     for path in OCSERV_GROUPS_DIR.iterdir():
         if path.is_file() and path.name.startswith("vpn-") and path.name not in desired:
@@ -1480,6 +1524,11 @@ def ocserv_apply() -> dict:
         settings = ocmod.normalize_settings(settings)
         pool = ipaddress.ip_network(settings["network"], strict=False)
         _validate_ocserv_pool(pool, cfg)
+        ipv6_enabled = bool(settings.get("ipv6_network"))
+        if ipv6_enabled:
+            _validate_ocserv_pool(
+                ipaddress.ip_network(settings["ipv6_network"], strict=False), cfg
+            )
         groups_state = _load_groups_state(settings)
         _validate_group_networks(groups_state, cfg)
         ldap_state = _load_ldap_state(groups_state)
@@ -1567,7 +1616,7 @@ def ocserv_apply() -> dict:
         if migrated:
             _write_ocserv_passwd_entries(normalised_entries)
         _write_root_file(OCSERV_CONF, config_text, 0o640)
-        _write_config_per_group(groups_state, cfg)
+        _write_config_per_group(groups_state, cfg, ipv6_enabled)
         _write_root_file(OCSERV_AUTH_JSON, auth_text, 0o600)
         _write_root_file(PAM_OCSERV, pam_text, 0o644)
         _write_extrausers_text(group_text, passwd_text)
@@ -1603,6 +1652,7 @@ def ocserv_apply() -> dict:
         "enabled": bool(settings["enabled"]),
         "port": settings["port"],
         "network": settings["network"],
+        "ipv6_network": settings.get("ipv6_network", ""),
         "routes": routes,
         "groups": len(groups_state["groups"]),
         "ldap_enabled": bool(ldap_state.get("enabled")),
@@ -1628,7 +1678,11 @@ def ocserv_status() -> dict:
         groups_state = _load_groups_state(settings)
     except (ocmod.OpenConnectError, HelperError) as exc:
         errors.append(str(exc))
-        groups_state = ocmod.default_groups_state(settings["network"], settings.get("full_tunnel", True))
+        groups_state = ocmod.default_groups_state(
+            settings["network"],
+            settings.get("full_tunnel", True),
+            settings.get("ipv6_network", ""),
+        )
     try:
         ldap_state = _load_ldap_state(groups_state)
     except (ocmod.OpenConnectError, HelperError) as exc:

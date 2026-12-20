@@ -1150,3 +1150,25 @@ vor den Änderungen angelegt.
   VTI/Policy-Regeln bleiben zu; erste Konfiguration in der WebGUI aktiviert
   Dienst und Firewall. Bestehende IPsec-Konfigurationen bleiben erhalten.
 - **Tests**: `tests/phase33_unit.py`, aktualisierte `tests/phase32_*`.
+
+## Phase 34 - OpenConnect mit IPv6 (umgesetzt)
+
+- **Global/Gruppen**: optionales globales IPv6-ULA-Netz (`/48`–`/64`, leer =
+  aus) in `openconnect.json`; pro Gruppe optionaler IPv6-Pool (ULA `/48`–`/112`,
+  automatisch nächstes freies `/64` aus dem globalen Netz). Clients erhalten je
+  eine Adresse (`/128`). IPv4-Verhalten und bestehende Zustände bleiben
+  unverändert.
+- **Routen/DNS/Filter**: `routes`, `no_routes` und `dns` akzeptieren IPv4 und
+  IPv6; Split-Tunnel-Auto-Routen umfassen interne IPv6-Netze. Gruppen-Filter
+  unterstützen IPv6-Ziele und `icmpv6`; Regeln ohne Ziel gelten für beide
+  Familien, Default-Deny verwirft beide Pools.
+- **Firewall/Root-Helper**: `ocserv`-Konfigurationen mit `ipv6-network` und
+  `ipv6-subnet-prefix = 128`; IPv6-Pool-Validierung gegen interne Netze;
+  nftables `ip6 saddr`/`ip6 daddr`/`ip6 nexthdr ipv6-icmp` sowie NAT66
+  (`table ip6 nat`, Masquerade des globalen IPv6-Pools pro WAN-Interface).
+- **GUI**: IPv6-Felder in Servereinstellungen und Gruppenformular (mit
+  Auto-Pool-Vorschlag), IPv6-Beispiele für Routen/DNS, `icmpv6` und
+  IPv6-Zielvalidierung im Filterformular, Anzeige beider Pools in der
+  Gruppenübersicht.
+- **Tests**: `tests/phase34_unit.py` und `tests/phase34_live.py` (WebGUI,
+  nftables/NAT66 und echter OpenConnect-Client mit IPv6-Adresse, Routen, DNS).

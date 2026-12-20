@@ -4,6 +4,10 @@
 
 ![OpenConnect-Seite](assets/openconnect.png)
 
+![OpenConnect-Gruppe mit IPv6-Pool](assets/openconnect-group.png)
+
+Die Screenshots stammen von der Entwicklungs-VM mit aktivem IPv6-Netz (keine Schl?ssel/Secrets sichtbar).
+
 ## Standardzustand und erster Benutzer
 
 Es gibt **keinen Standard-Benutzer**. Der Installer legt keinen lokalen
@@ -22,14 +26,39 @@ Benutzerliste zunächst leer.
 
 ## Gruppen
 
-- Jede Gruppe hat einen eigenen IPv4-Pool (Standardgruppe `default`, nicht
-  löschbar).
-- Pro Gruppe: Full-/Split-Tunnel, Routen, `no-route`-Ausnahmen, DNS,
-  Filterregeln (Standardaktion + Regeln), LDAP-/RADIUS-Zuordnung und
-  optionale TOTP-Pflicht.
+- Jede Gruppe hat einen eigenen IPv4-Pool und optional einen eigenen
+  IPv6-Pool (Standardgruppe `default`, nicht löschbar).
+- Pro Gruppe: Full-/Split-Tunnel, IPv4-/IPv6-Routen, `no-route`-Ausnahmen,
+  DNS (IPv4/IPv6), Filterregeln (Standardaktion + Regeln inkl. `icmpv6`),
+  LDAP-/RADIUS-Zuordnung und optionale TOTP-Pflicht.
 - Lokale Benutzer werden in `/etc/ocserv/ocpasswd`
   (`benutzer:vpn-<gruppe>:hash`) gespeichert; die Gruppe steuert Pool, Split
   Tunnel, DNS und Filter.
+
+## IPv6
+
+IPv6 ist optional und standardmäßig aus:
+
+1. **OpenConnect → Server → Globale Einstellungen**: unter *Globales
+   IPv6-VPN-Netz* ein ULA-Netz eintragen, z. B. `fd30::/48` (Präfix `/48`–`/64`,
+   leer = IPv6 aus). DNS-Server können IPv4 und/oder IPv6 sein.
+2. Jede Gruppe erhält automatisch das nächste freie `/64` aus diesem Netz
+   (`fd30::/64`, `fd30:0:0:1::/64`, …). Im Gruppenformular kann ein eigenes
+   ULA-`/64` (oder `/48`–`/112`) innerhalb des globalen Netzes gesetzt werden.
+3. Pro Gruppe IPv6-Split-Routen, `no-route`-Ausnahmen und IPv6-DNS eintragen
+   (Split-Tunnel ohne Routen nimmt automatisch interne IPv4- und IPv6-Netze).
+4. Filterregeln: Ziel kann IPv4- oder IPv6-CIDR/IP sein; Protokoll `icmpv6`
+   gilt nur für IPv6, `icmp` nur für IPv4. Regeln ohne Ziel gelten für beide
+   Familien; Default-Deny verwirft IPv4 und IPv6.
+5. Clients erhalten je eine IPv6-Adresse (`/128`); IPv6-Traffic ins WAN wird
+   per NAT66 (`table ip6 nat`) maskiert.
+
+```bash
+sudo grep -E 'ipv6-network|ipv6-subnet-prefix' /etc/ocserv/ocserv.conf
+sudo cat /etc/ocserv/config-per-group/vpn-default
+sudo nft list ruleset | grep -E 'table ip6 nat|ip6 saddr'
+sudo occtl -s /run/ocserv-occtl.socket show users
+```
 
 ## Bearbeiten
 

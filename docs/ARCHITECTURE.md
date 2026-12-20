@@ -119,11 +119,13 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 ## OpenConnect (ocserv)
 
 - `/etc/scutarius/openconnect.json`: globale Einstellungen (enabled, Port,
-  IPv4-Fallbacknetz, DNS, Full-Tunnel-Fallback, Client-Limits)
+  IPv4-Fallbacknetz, optionales IPv6-ULA-Netz `ipv6_network`, DNS für IPv4/IPv6,
+  Full-Tunnel-Fallback, Client-Limits)
 - `/etc/scutarius/openconnect-groups.json`: VPN-Gruppen mit eigenem IPv4-Pool,
-  Full/Split Tunnel (`routes`/`no_routes`), optionalem DNS, Standardaktion +
-  Filterregeln, LDAP-Gruppen-Mapping sowie (Phase 5) RADIUS-`Filter-Id`/
-  `Class`-Werten und `totp_required`
+  optionalem IPv6-Pool (`ipv6_network`), Full/Split Tunnel
+  (`routes`/`no_routes` für IPv4/IPv6), optionalem DNS, Standardaktion +
+  Filterregeln (IPv4/IPv6, `icmpv6`), LDAP-Gruppen-Mapping sowie (Phase 5)
+  RADIUS-`Filter-Id`/`Class`-Werten und `totp_required`
 - `/etc/scutarius/openconnect-ldap.json`: LDAP/AD-Einstellungen und explizite
   Benutzerzuordnungen
 - `/etc/scutarius/openconnect-radius.json` (Phase 5): RADIUS-Client-Einstellungen,
@@ -132,8 +134,10 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - `openconnect.py` validiert alles und rendert:
   - `/etc/ocserv/ocserv.conf` (`auth = "pam"`, `device = vpns`, TLS/DTLS-Port,
     `config-per-group = /etc/ocserv/config-per-group/`,
-    `default-group-config = .../vpn-default`, globale Fallback-Routen/DNS)
-  - `/etc/ocserv/config-per-group/vpn-<gruppe>` (Pool, Routen, no-route, DNS)
+    `default-group-config = .../vpn-default`, globale Fallback-Routen/DNS;
+    optional `ipv6-network = <global>` + `ipv6-subnet-prefix = 128`)
+  - `/etc/ocserv/config-per-group/vpn-<gruppe>` (IPv4-Pool/-Netmask, optional
+    IPv6-Pool + `ipv6-subnet-prefix = 128`, Routen, no-route, DNS)
   - `/etc/ocserv/auth.json` (Gruppen/GIDs inkl. TOTP-/RADIUS-Profil, LDAP-,
     RADIUS-Konfiguration inkl. Secrets und Benutzerzuordnungen, TOTP-Secrets,
     `local_passwd_file`; root 0600)
@@ -162,9 +166,11 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   `scutarius-vpn-auth --test`), `ocserv-radius-test` (ruft
   `scutarius-vpn-auth --test-radius`)
 - `rules.py`: bei aktiviertem OpenConnect WAN TCP/UDP-Port, SSH auf `vpns*`,
-  Gruppen-Filterregeln (`vpns*` + Gruppen-Pool) vor den allgemeinen Regeln,
-  Forward `vpns*` → WAN/LAN und LAN → `vpns*`; Legacy-NAT schließt das
-  OpenConnect-Netz ein
+  Gruppen-Filterregeln (`vpns*` + IPv4-/IPv6-Gruppen-Pool; `ip6 nexthdr
+  ipv6-icmp` für `icmpv6`; Default-Deny für beide Pools) vor den allgemeinen
+  Regeln, Forward `vpns*` → WAN/LAN und LAN → `vpns*` (inet, IPv4/IPv6);
+  Legacy-NAT schließt das OpenConnect-Netz ein. Bei aktivem IPv6 entsteht
+  `table ip6 nat` mit Masquerade des globalen OpenConnect-IPv6-Netzes pro WAN.
 - Self-signed Zertifikat unter `/etc/ocserv/ssl/` (`server.crt`, `server.key`
   0640 `root:ocserv`); lokale Benutzer in `/etc/ocserv/ocpasswd` (0640
   `root:ocserv`)
@@ -1048,6 +1054,33 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   erzeugt keinen IPsec-PSK mehr, prüft aktive bzw. deaktivierte Dienste je
   State; `verify.sh` akzeptiert deaktivierte VPNs.
 
+## OpenConnect mit IPv6 (Phase 34)
+
+- **Validierung/Auto-Pools**: `openconnect.py` validiert globale IPv6-Netze
+  (`fc00::/7`, `/48`–`/64`) und Gruppenpools (`/48`–`/112`).
+  `normalize_groups_state(raw, ipv6_global)` vergibt für Gruppen ohne eigenen
+  Pool deterministisch das nächste freie `/64` aus dem globalen Netz, prüft
+  Subnetz-Zugehörigkeit und Überschneidungen. `routes`/`no_routes`/`dns`
+  akzeptieren IPv4 und IPv6; Filterregeln erlauben IPv6-Ziele und `icmpv6`.
+- **Rendering**: `render_config()` schreibt `ipv6-network` +
+  `ipv6-subnet-prefix = 128`; `render_group_config(..., ipv6_enabled)` schreibt
+  IPv6-Pool, -Routen, -Ausnahmen und -DNS nur bei aktivem globalem IPv6.
+- **Root-Helper**: `_load_groups_state()` übergibt das globale IPv6-Netz an die
+  Normalisierung; `_validate_ocserv_pool()`/`_validate_group_networks()` prüfen
+  IPv6-Pools gegen interne IPv6-Netze; `_internal_networks(cfg, version)`
+  liefert Split-Tunnel-Auto-Routen für IPv4 und IPv6; `_group_routes()` filtert
+  IPv6-Routen bei deaktiviertem IPv6; `_write_config_per_group()` übergibt
+  `ipv6_enabled`.
+- **Firewall**: `_ocserv_group_lines(groups, ipv6_enabled)` erzeugt IPv6-
+  Filterregeln (`ip6 saddr/daddr`) und Default-Deny je Pool; `_ocserv_params()`
+  liefert `ipv6_network`; `_render_legacy()`/`_render_zones()` erzeugen
+  NAT66-Zeilen (`table ip6 nat`, `masquerade`) für das globale IPv6-Netz.
+- **GUI**: `POST /openconnect/settings` validiert Gruppen gegen das neue globale
+  IPv6-Netz vor dem Speichern; Gruppen-Add/Update schlagen fehlende Pools vor
+  bzw. lehnen IPv6-Pools ohne globales IPv6-Netz ab; `suggested_ipv6_network`
+  und neue Formularfelder in `openconnect.html`.
+- **Tests**: `tests/phase34_unit.py`, `tests/phase34_live.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -1124,8 +1157,8 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/etc/systemd/system/frr.service.d/10-scutarius-startlimit.conf` | deaktiviert FRR-Start-Limit für schnelle GUI-Änderungen |
 | `/usr/local/sbin/scutarius-qos-apply` | generiertes tc-Skript (QoS-Shaping/Filter/Police) |
 | `/etc/systemd/system/scutarius-qos.service` | Boot-/Apply-Unit für QoS |
-| `/etc/scutarius/openconnect.json` | globale OpenConnect-Einstellungen (GUI) |
-| `/etc/scutarius/openconnect-groups.json` | VPN-Gruppen (Pool, Tunnel, Filter, LDAP-Mapping) |
+| `/etc/scutarius/openconnect.json` | globale OpenConnect-Einstellungen inkl. optionalem IPv6-Netz (GUI) |
+| `/etc/scutarius/openconnect-groups.json` | VPN-Gruppen (IPv4-/IPv6-Pools, Tunnel, Filter, LDAP-Mapping) |
 | `/etc/scutarius/openconnect-ldap.json` | LDAP/AD-Einstellungen + Benutzerzuordnungen |
 | `/etc/scutarius/openconnect-radius.json` | RADIUS-Client-Einstellungen, Secret, Benutzerzuordnungen |
 | `/etc/scutarius/openconnect-totp.json` | TOTP-Secrets pro VPN-Benutzer (scutarius 0600) |

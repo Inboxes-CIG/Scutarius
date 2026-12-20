@@ -45,6 +45,11 @@ PRIVATE_NETS = (
     ipaddress.ip_network("172.16.0.0/12"),
     ipaddress.ip_network("192.168.0.0/16"),
 )
+ULA_NETS = (ipaddress.ip_network("fc00::/7"),)
+IPV6_GLOBAL_MIN_PREFIX = 48
+IPV6_GLOBAL_MAX_PREFIX = 64
+IPV6_POOL_MAX_PREFIX = 112
+IPV6_CLIENT_SUBNET_PREFIX = 128
 DEFAULT_DNS = ("1.1.1.1", "9.9.9.9")
 RADIUS_HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 RADIUS_NAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -154,6 +159,30 @@ def _private_v4_network(value: object, what: str) -> ipaddress.IPv4Network:
     return network
 
 
+def _private_v6_network(
+    value: object,
+    what: str,
+    min_prefix: int = IPV6_GLOBAL_MIN_PREFIX,
+    max_prefix: int = IPV6_POOL_MAX_PREFIX,
+) -> ipaddress.IPv6Network:
+    text = str(value or "").strip()
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError as exc:
+        raise OpenConnectError(f"Ungueltiges {what}: {text!r}") from exc
+    if network.version != 6:
+        raise OpenConnectError(f"{what} muss IPv6 sein")
+    if not any(network.subnet_of(ula) for ula in ULA_NETS):
+        raise OpenConnectError(
+            f"{what} muss ein ULA-Netz (fc00::/7, z. B. fd30::/48) sein"
+        )
+    if not min_prefix <= network.prefixlen <= max_prefix:
+        raise OpenConnectError(
+            f"{what} muss Praefix /{min_prefix} bis /{max_prefix} haben"
+        )
+    return network
+
+
 def _normalize_dns(value: object, required: bool = True) -> list[str]:
     if isinstance(value, str):
         parts = re.split(r"[,\s;]+", value.strip())
@@ -194,6 +223,7 @@ def default_settings() -> dict:
         "enabled": True,
         "port": 443,
         "network": "10.30.0.0/24",
+        "ipv6_network": "",
         "dns": list(DEFAULT_DNS),
         "full_tunnel": True,
         "max_clients": 16,
@@ -209,10 +239,22 @@ def normalize_settings(raw: object) -> dict:
     network = _private_v4_network(
         raw.get("network", defaults["network"]) or defaults["network"], "VPN-Netz"
     )
+    ipv6_raw = str(raw.get("ipv6_network", defaults["ipv6_network"]) or "").strip()
+    ipv6_network = ""
+    if ipv6_raw:
+        ipv6_network = str(
+            _private_v6_network(
+                ipv6_raw,
+                "Globales IPv6-VPN-Netz",
+                IPV6_GLOBAL_MIN_PREFIX,
+                IPV6_GLOBAL_MAX_PREFIX,
+            )
+        )
     return {
         "enabled": _as_bool(raw.get("enabled"), defaults["enabled"], "enabled"),
         "port": port,
         "network": str(network),
+        "ipv6_network": ipv6_network,
         "dns": _normalize_dns(raw.get("dns", defaults["dns"]), required=True),
         "full_tunnel": _as_bool(raw.get("full_tunnel"), defaults["full_tunnel"], "full_tunnel"),
         "max_clients": _as_int(
@@ -264,15 +306,52 @@ def suggest_group_network(
     return ""
 
 
-def default_group(full_tunnel: bool = True, global_network: str = "10.30.0.0/24") -> dict:
+def suggest_group_ipv6_network(
+    global_network: object,
+    existing: list[str] | tuple[str, ...] | None = None,
+    prefixlen: int = 64,
+) -> str:
+    try:
+        base = ipaddress.ip_network(str(global_network), strict=False)
+    except ValueError:
+        return ""
+    if base.version != 6 or base.prefixlen > prefixlen:
+        return ""
+    used: list[ipaddress.IPv6Network] = []
+    for item in existing or []:
+        try:
+            net = ipaddress.ip_network(str(item), strict=False)
+        except ValueError:
+            continue
+        if net.version == 6:
+            used.append(net)
+    if base.prefixlen < prefixlen:
+        candidates = base.subnets(new_prefix=prefixlen)
+    else:
+        candidates = iter([base])
+    for net in candidates:
+        if not any(net.overlaps(other) for other in used):
+            return str(net)
+    return ""
+
+
+def default_group(
+    full_tunnel: bool = True,
+    global_network: str = "10.30.0.0/24",
+    global_ipv6_network: str = "",
+) -> dict:
     network = suggest_group_network(global_network, [], 28) or str(
         ipaddress.ip_network(global_network, strict=False)
     )
+    ipv6_network = ""
+    if str(global_ipv6_network or "").strip():
+        ipv6_network = suggest_group_ipv6_network(global_ipv6_network, [], 64)
     return {
         "id": "default",
         "label": "Standard",
         "description": "Standard-VPN-Gruppe",
         "network": network,
+        "ipv6_network": ipv6_network,
         "full_tunnel": full_tunnel,
         "routes": [],
         "no_routes": [],
@@ -287,9 +366,11 @@ def default_group(full_tunnel: bool = True, global_network: str = "10.30.0.0/24"
 
 
 def default_groups_state(
-    global_network: str = "10.30.0.0/24", full_tunnel: bool = True
+    global_network: str = "10.30.0.0/24",
+    full_tunnel: bool = True,
+    global_ipv6_network: str = "",
 ) -> dict:
-    return {"groups": [default_group(full_tunnel, global_network)]}
+    return {"groups": [default_group(full_tunnel, global_network, global_ipv6_network)]}
 
 
 def normalize_group_id(value: object) -> str:
@@ -310,8 +391,6 @@ def normalize_route_list(value: object, what: str) -> list[str]:
             network = ipaddress.ip_network(token, strict=False)
         except ValueError as exc:
             raise OpenConnectError(f"Ungueltige Route in {what}: {token!r}") from exc
-        if network.version != 4:
-            raise OpenConnectError(f"{what}: nur IPv4-Netze werden unterstuetzt")
         text = str(network)
         if text not in routes:
             routes.append(text)
@@ -344,17 +423,25 @@ def normalize_group_filter_rule(raw: object) -> dict:
     if action not in ("accept", "drop", "reject"):
         raise OpenConnectError("Gruppen-Regel: Aktion muss accept, drop oder reject sein")
     proto = str(raw.get("proto", "any")).strip().lower()
-    if proto not in ("any", "tcp", "udp", "icmp"):
-        raise OpenConnectError("Gruppen-Regel: Protokoll muss any, tcp, udp oder icmp sein")
+    if proto not in ("any", "tcp", "udp", "icmp", "icmpv6"):
+        raise OpenConnectError(
+            "Gruppen-Regel: Protokoll muss any, tcp, udp, icmp oder icmpv6 sein"
+        )
     dest = str(raw.get("dest", "") or "").strip()
     if dest:
         try:
             network = ipaddress.ip_network(dest, strict=False)
         except ValueError as exc:
             raise OpenConnectError(f"Gruppen-Regel: ungueltiges Ziel {dest!r}") from exc
-        if network.version != 4:
-            raise OpenConnectError("Gruppen-Regel: Ziel muss IPv4 sein (z. B. 192.168.88.0/24)")
         dest = str(network)
+        if proto == "icmp" and network.version == 6:
+            raise OpenConnectError(
+                "Gruppen-Regel: icmp ist IPv4, fuer IPv6 bitte icmpv6 verwenden"
+            )
+        if proto == "icmpv6" and network.version == 4:
+            raise OpenConnectError(
+                "Gruppen-Regel: icmpv6 ist IPv6, fuer IPv4 bitte icmp verwenden"
+            )
     dport = str(raw.get("dport", "") or "").strip()
     if dport:
         if proto not in ("tcp", "udp"):
@@ -376,6 +463,17 @@ def normalize_group(raw: object) -> dict:
         raise OpenConnectError("Gruppe ist korrupt")
     gid = normalize_group_id(raw.get("id"))
     network = _private_v4_network(raw.get("network"), f"IP-Pool der Gruppe {gid}")
+    ipv6_raw = str(raw.get("ipv6_network", "") or "").strip()
+    ipv6_network = ""
+    if ipv6_raw:
+        ipv6_network = str(
+            _private_v6_network(
+                ipv6_raw,
+                f"IPv6-Pool der Gruppe {gid}",
+                IPV6_GLOBAL_MIN_PREFIX,
+                IPV6_POOL_MAX_PREFIX,
+            )
+        )
     full_tunnel = _as_bool(raw.get("full_tunnel"), True, "full_tunnel")
     filter_default = str(raw.get("filter_default", "allow")).strip().lower()
     if filter_default in ("accept", "allow", "permit"):
@@ -406,6 +504,7 @@ def normalize_group(raw: object) -> dict:
         "label": _clean_text(raw.get("label") or gid, 64) or gid,
         "description": _clean_text(raw.get("description"), 160),
         "network": str(network),
+        "ipv6_network": ipv6_network,
         "full_tunnel": full_tunnel,
         "routes": normalize_route_list(raw.get("routes"), "Split-Tunnel-Routen"),
         "no_routes": normalize_route_list(raw.get("no_routes"), "Ausgeschlossene Routen"),
@@ -419,7 +518,7 @@ def normalize_group(raw: object) -> dict:
     }
 
 
-def normalize_groups_state(raw: object) -> dict:
+def normalize_groups_state(raw: object, ipv6_global: str = "") -> dict:
     if not isinstance(raw, dict) or not isinstance(raw.get("groups"), list):
         raise OpenConnectError("OpenConnect-Gruppen-Zustand ist korrupt")
     groups = [normalize_group(item) for item in raw["groups"]]
@@ -432,6 +531,43 @@ def normalize_groups_state(raw: object) -> dict:
         ids.add(group["id"])
     if "default" not in ids:
         raise OpenConnectError("Die Standard-Gruppe 'default' fehlt")
+    ipv6_global_text = str(ipv6_global or "").strip()
+    global6 = (
+        _private_v6_network(
+            ipv6_global_text,
+            "Globales IPv6-VPN-Netz",
+            IPV6_GLOBAL_MIN_PREFIX,
+            IPV6_GLOBAL_MAX_PREFIX,
+        )
+        if ipv6_global_text
+        else None
+    )
+    if global6 is not None:
+        used_v6 = [g["ipv6_network"] for g in groups if g["ipv6_network"]]
+        for group in groups:
+            if group["ipv6_network"]:
+                net6 = ipaddress.ip_network(group["ipv6_network"], strict=False)
+                if not net6.subnet_of(global6):
+                    raise OpenConnectError(
+                        f"IPv6-Pool der Gruppe {group['id']} ({net6}) muss innerhalb des globalen IPv6-Netzes ({global6}) liegen"
+                    )
+            else:
+                suggested = suggest_group_ipv6_network(str(global6), used_v6, 64)
+                if not suggested:
+                    raise OpenConnectError(
+                        f"Kein freier IPv6-Pool (/{64}) mehr im globalen IPv6-Netz {global6}"
+                    )
+                group["ipv6_network"] = suggested
+                used_v6.append(suggested)
+    for group in groups:
+        has_v6 = bool(group["ipv6_network"])
+        for rule in group["filter_rules"]:
+            dest = str(rule.get("dest") or "")
+            dest6 = bool(dest) and ipaddress.ip_network(dest, strict=False).version == 6
+            if (rule.get("proto") == "icmpv6" or dest6) and not has_v6:
+                raise OpenConnectError(
+                    f"Gruppe {group['id']}: IPv6-Filterregel erfordert ein globales IPv6-Netz oder einen IPv6-Pool"
+                )
     seen: list[tuple[str, ipaddress.IPv4Network]] = []
     for group in groups:
         net = ipaddress.ip_network(group["network"], strict=False)
@@ -441,6 +577,17 @@ def normalize_groups_state(raw: object) -> dict:
                     f"IP-Pool der Gruppe {group['id']} ({net}) ueberlappt mit Gruppe {other_id} ({other_net})"
                 )
         seen.append((group["id"], net))
+    seen6: list[tuple[str, ipaddress.IPv6Network]] = []
+    for group in groups:
+        if not group["ipv6_network"]:
+            continue
+        net6 = ipaddress.ip_network(group["ipv6_network"], strict=False)
+        for other_id, other_net in seen6:
+            if net6.overlaps(other_net):
+                raise OpenConnectError(
+                    f"IPv6-Pool der Gruppe {group['id']} ({net6}) ueberlappt mit Gruppe {other_id} ({other_net})"
+                )
+        seen6.append((group["id"], net6))
     return {"groups": groups}
 
 
@@ -817,8 +964,6 @@ def normalize_routes(routes: object) -> list[str]:
                 network = ipaddress.ip_network(text, strict=False)
             except ValueError as exc:
                 raise OpenConnectError(f"Ungueltige Route: {text!r}") from exc
-            if network.version != 4:
-                raise OpenConnectError("Nur IPv4-Routen werden unterstuetzt")
             route = str(network)
         if route not in result:
             result.append(route)
@@ -828,8 +973,19 @@ def normalize_routes(routes: object) -> list[str]:
 def render_config(settings: dict, routes: list[str]) -> str:
     net = ipaddress.ip_network(settings["network"], strict=False)
     netmask = str(net.netmask)
-    route_lines = "\n".join(f"route = {route}" for route in normalize_routes(routes))
+    ipv6_raw = str(settings.get("ipv6_network") or "").strip()
+    route_list = normalize_routes(routes)
+    if not ipv6_raw:
+        route_list = [route for route in route_list if ":" not in route]
+    route_lines = "\n".join(f"route = {route}" for route in route_list)
     dns_lines = "\n".join(f"dns = {server}" for server in settings["dns"])
+    ipv6_lines = ""
+    if ipv6_raw:
+        net6 = ipaddress.ip_network(ipv6_raw, strict=False)
+        ipv6_lines = (
+            f"ipv6-network = {net6}\n"
+            f"ipv6-subnet-prefix = {IPV6_CLIENT_SUBNET_PREFIX}\n"
+        )
     return f"""# ============================================================================
 # fw01 OpenConnect (ocserv) configuration - GENERATED by scutarius.
 # Source: /etc/scutarius/openconnect*.json - manual edits are overwritten.
@@ -864,7 +1020,7 @@ device = vpns
 predictable-ips = true
 ipv4-network = {net.network_address}
 ipv4-netmask = {netmask}
-tunnel-all-dns = true
+{ipv6_lines}tunnel-all-dns = true
 {dns_lines}
 
 config-per-group = {OCSERV_GROUPS_DIR}
@@ -874,7 +1030,9 @@ default-group-config = {OCSERV_GROUPS_DIR}vpn-default
 """
 
 
-def render_group_config(group: dict, routes: list[str]) -> str:
+def render_group_config(
+    group: dict, routes: list[str], ipv6_enabled: bool = True
+) -> str:
     net = ipaddress.ip_network(group["network"], strict=False)
     lines = [
         "# ============================================================================",
@@ -883,11 +1041,26 @@ def render_group_config(group: dict, routes: list[str]) -> str:
         f"ipv4-network = {net.network_address}",
         f"ipv4-netmask = {net.netmask}",
     ]
-    for route in normalize_routes(routes):
+    ipv6_raw = str(group.get("ipv6_network") or "").strip()
+    active_v6 = bool(ipv6_enabled and ipv6_raw)
+    if active_v6:
+        net6 = ipaddress.ip_network(ipv6_raw, strict=False)
+        lines += [
+            f"ipv6-network = {net6}",
+            f"ipv6-subnet-prefix = {IPV6_CLIENT_SUBNET_PREFIX}",
+        ]
+    route_list = normalize_routes(routes)
+    no_routes = list(group.get("no_routes") or [])
+    dns_list = list(group.get("dns") or [])
+    if not active_v6:
+        route_list = [route for route in route_list if ":" not in route]
+        no_routes = [route for route in no_routes if ":" not in str(route)]
+        dns_list = [server for server in dns_list if ":" not in str(server)]
+    for route in route_list:
         lines.append(f"route = {route}")
-    for route in group.get("no_routes") or []:
+    for route in no_routes:
         lines.append(f"no-route = {route}")
-    for server in group.get("dns") or []:
+    for server in dns_list:
         lines.append(f"dns = {server}")
     return "\n".join(lines) + "\n"
 

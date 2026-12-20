@@ -19,7 +19,7 @@ erreichbar, nie direkt am WAN.
 | Multi-WAN / QoS | Bis zu acht Provider, Failover/Balance, Health-Checks, HTB-QoS |
 | WireGuard | Mehrere Interfaces, Peers, Schlüsselrotation, Import/Export — **standardmäßig deaktiviert** |
 | IPsec | Nur Site-to-Site/LAN-to-LAN, pro Verbindung **VTI** oder **Policy-based** — **standardmäßig deaktiviert** |
-| OpenConnect | TLS/DTLS-VPN, Gruppen, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
+| OpenConnect | TLS/DTLS-VPN, Gruppen mit IPv4-/optionalem IPv6-Pool, IPv6-Routen/DNS/Filter, NAT66, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
 | IDS/IPS & PKI | Suricata, interne CA, Zertifikate, ACME/Let's Encrypt |
 | System | Rollen (`admin`/`operator`/`readonly`), Audit-Log, NTP, Backups mit Timer/Retention |
 

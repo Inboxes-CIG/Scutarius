@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: Release 0.1.0 (nach Phase 33)
+Stand: nach Phase 34 (Release 0.1.0 + IPv6-OpenConnect)
 
 ## Offen
 
@@ -18,7 +18,8 @@ Stand: Release 0.1.0 (nach Phase 33)
 - **Phase 31 - OpenConnect**: kein Standard-/Default-Benutzer mehr.
 - **Phase 32 - Installer**: interaktiver Konsolen-Assistent (ohne WireGuard-/IPsec-Abfragen), optionaler Bootstrap-Netzplan und automatisches Pre-Installations-Backup.
 - **Phase 33 - VPN-Standard aus**: WireGuard und IPsec sind nach Neuinstallation deaktiviert, bis sie in der WebGUI konfiguriert werden; bestehende Konfigurationen bleiben erhalten.
+- **Phase 34 - OpenConnect IPv6**: optionales globales IPv6-ULA-Netz und automatische/eigene IPv6-Pools pro Gruppe, IPv6-Routen/-DNS/-Filter inkl. ICMPv6 sowie NAT66 für VPN-Clients ins WAN.
 
-Die umgesetzten Phasen 0–33 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–34 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

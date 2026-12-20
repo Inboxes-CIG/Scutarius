@@ -4,6 +4,10 @@
 
 ![OpenConnect page](assets/openconnect.png)
 
+![OpenConnect group with IPv6 pool](assets/openconnect-group.png)
+
+The screenshots are from the development VM with IPv6 enabled (no keys/secrets visible).
+
 ## Default state and first user
 
 There is **no default user**. The installer creates no local OpenConnect user
@@ -21,14 +25,40 @@ initially.
 
 ## Groups
 
-- Each group has its own IPv4 pool (default group `default`, cannot be
-  deleted).
-- Per group: full/split tunnel, routes, `no-route` exceptions, DNS, filter
-  rules (default action + rules), LDAP/RADIUS mapping, and optional TOTP
-  requirement.
+- Each group has its own IPv4 pool and optionally its own IPv6 pool
+  (default group `default`, cannot be deleted).
+- Per group: full/split tunnel, IPv4/IPv6 routes, `no-route` exceptions, DNS
+  (IPv4/IPv6), filter rules (default action + rules incl. `icmpv6`),
+  LDAP/RADIUS mapping, and optional TOTP requirement.
 - Local users are stored in `/etc/ocserv/ocpasswd`
   (`user:vpn-<group>:hash`); the group controls pool, split tunnel, DNS, and
   filters.
+
+## IPv6
+
+IPv6 is optional and disabled by default:
+
+1. **OpenConnect → Server → Global settings**: enter a ULA network in
+   *Global IPv6 VPN network*, e.g. `fd30::/48` (prefix `/48`–`/64`, empty =
+   IPv6 off). DNS servers may be IPv4 and/or IPv6.
+2. Each group automatically receives the next free `/64` from this network
+   (`fd30::/64`, `fd30:0:0:1::/64`, …). The group form allows a custom ULA
+   `/64` (or `/48`–`/112`) inside the global network.
+3. Set IPv6 split routes, `no-route` exceptions and IPv6 DNS per group (split
+   tunnel without routes automatically includes internal IPv4 and IPv6
+   networks).
+4. Filter rules: destination may be an IPv4 or IPv6 CIDR/IP; protocol `icmpv6`
+   applies to IPv6 only, `icmp` to IPv4 only. Rules without a destination apply
+   to both families; default deny drops IPv4 and IPv6.
+5. Each client receives an IPv6 address (`/128`); IPv6 traffic to the WAN is
+   masqueraded via NAT66 (`table ip6 nat`).
+
+```bash
+sudo grep -E 'ipv6-network|ipv6-subnet-prefix' /etc/ocserv/ocserv.conf
+sudo cat /etc/ocserv/config-per-group/vpn-default
+sudo nft list ruleset | grep -E 'table ip6 nat|ip6 saddr'
+sudo occtl -s /run/ocserv-occtl.socket show users
+```
 
 ## Editing
 

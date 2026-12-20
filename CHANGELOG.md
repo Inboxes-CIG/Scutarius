@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### OpenConnect mit IPv6
+
+- Optionales globales IPv6-ULA-Netz (`/48`–`/64`, leer = aus) in den
+  OpenConnect-Servereinstellungen; DNS unterstützt IPv4 und IPv6.
+- Pro VPN-Gruppe optionaler IPv6-Pool (`/48`–`/112`, automatisch nächstes
+  freies `/64` aus dem globalen Netz); Clients erhalten je eine Adresse
+  (`/128`).
+- IPv6 in Split-Tunnel-Routen, `no-route`-Ausnahmen und DNS pro Gruppe;
+  Auto-Routen berücksichtigen interne IPv6-Netze.
+- Gruppen-Filter mit IPv6-Zielen und `icmpv6`; Default-Deny für IPv4- und
+  IPv6-Pools. NAT66 (`table ip6 nat`) maskiert den OpenConnect-IPv6-Pool ins
+  WAN.
+- WebGUI-Formulare, Validierung und Doku/Wiki (DE/EN) aktualisiert.
+
 ## 0.1.0 - 2026-12-19
 
 Erstes Release von **Scutarius by Inboxes** (Firewall-, Router- und

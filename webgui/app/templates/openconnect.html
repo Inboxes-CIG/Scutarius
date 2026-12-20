@@ -33,7 +33,7 @@
           <br><span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab RADIUS &amp; TOTP)</span>
         </dd>
         <dt>Port</dt><dd><code>{{ settings.port }}/tcp</code> + <code>{{ settings.port }}/udp</code></dd>
-        <dt>Globales Netz</dt><dd><code>{{ settings.network }}</code></dd>
+        <dt>Globales Netz</dt><dd><code>{{ settings.network }}</code>{% if settings.ipv6_network %} · <code>{{ settings.ipv6_network }}</code>{% else %} <span class="muted small">IPv6 aus</span>{% endif %}</dd>
         <dt>Gruppen</dt><dd>{{ groups|length }} (<code>default</code> fest)</dd>
         <dt>DNS (global)</dt>
         <dd>{% for d in settings.dns %}<code>{{ d }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
@@ -47,7 +47,7 @@
         </dd>
         {% endif %}
       </dl>
-      <p class="muted small">Der Dienst lauscht auf TCP/UDP {{ settings.port }}. Die Firewall öffnet den Port im WAN und erlaubt <code>vpns*</code> → WAN/LAN sowie SSH über das VPN. Jeder Benutzer wird einer VPN-Gruppe zugeordnet; deren IP-Pool, Split-Tunnel-Routen, DNS und Filterregeln gelten pro Sitzung.</p>
+      <p class="muted small">Der Dienst lauscht auf TCP/UDP {{ settings.port }}. Die Firewall öffnet den Port im WAN und erlaubt <code>vpns*</code> → WAN/LAN (IPv4 und IPv6) sowie SSH über das VPN. Jeder Benutzer wird einer VPN-Gruppe zugeordnet; deren IPv4-/IPv6-Pools, Split-Tunnel-Routen, DNS und Filterregeln gelten pro Sitzung.</p>
     </section>
 
     <section class="card">
@@ -61,8 +61,11 @@
         <label>Globales VPN-Netz (IPv4, RFC1918; Fallback und Auto-Pool-Basis)
           <input name="network" value="{{ settings.network }}" placeholder="10.30.0.0/24" required>
         </label>
-        <label>Globale DNS-Server (kommagetrennt)
-          <input name="dns" value="{{ settings.dns|join(', ') }}" placeholder="1.1.1.1, 9.9.9.9" required>
+        <label>Globales IPv6-VPN-Netz (ULA, optional; leer = IPv6 aus; z. B. fd30::/48)
+          <input name="ipv6_network" value="{{ settings.ipv6_network }}" placeholder="fd30::/48">
+        </label>
+        <label>Globale DNS-Server (kommagetrennt, IPv4 und/oder IPv6)
+          <input name="dns" value="{{ settings.dns|join(', ') }}" placeholder="1.1.1.1, 9.9.9.9, 2606:4700:4700::1111" required>
         </label>
         <label class="check"><input type="checkbox" name="full_tunnel" {% if settings.full_tunnel %}checked{% endif %}> Full Tunnel als globaler Fallback</label>
         <label>Max. Clients
@@ -72,7 +75,7 @@
           <input name="max_same_clients" type="number" min="1" max="64" value="{{ settings.max_same_clients }}" required>
         </label>
         <button class="btn primary" type="submit">Speichern und anwenden</button>
-        <p class="muted small">Die eigentlichen Tunnel-/DNS-Einstellungen kommen aus der jeweiligen Gruppe (Tab <strong>Gruppen</strong>).</p>
+        <p class="muted small">Die eigentlichen Tunnel-/DNS-Einstellungen kommen aus der jeweiligen Gruppe (Tab <strong>Gruppen</strong>). Bei aktivem IPv6-Netz erhält jede Gruppe automatisch ein eigenes /64 daraus; Clients erhalten je eine Adresse (/128). IPv6-Traffic ins WAN wird per NAT66 maskiert.</p>
       </form>
     </section>
   </div>
@@ -124,7 +127,7 @@
         <input name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password">
       </label>
       <button class="btn primary" type="submit">Benutzer speichern</button>
-      <p class="muted small">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert. Die Gruppe bestimmt IP-Pool, Split Tunnel, DNS und Filter.</p>
+      <p class="muted small">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert. Die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
     </form>
     </details>
   </section>
@@ -153,7 +156,7 @@
       <label>Neues Passwort wiederholen
         <input name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
       </label>
-      <p class="muted small span2">Der Benutzername ist der Schlüssel in <code>ocpasswd</code> und kann &uuml;ber das Feld <strong>Neuer Benutzername</strong> umbenannt werden (inkl. TOTP-Eintrag). Gruppe und optionales Passwort werden gespeichert; die Gruppe bestimmt IP-Pool, Split Tunnel, DNS und Filter.</p>
+      <p class="muted small span2">Der Benutzername ist der Schlüssel in <code>ocpasswd</code> und kann &uuml;ber das Feld <strong>Neuer Benutzername</strong> umbenannt werden (inkl. TOTP-Eintrag). Gruppe und optionales Passwort werden gespeichert; die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
       <div class="span2 right">
         <a class="btn" href="/openconnect?tab=server">Abbrechen</a>
         <button class="btn primary" type="submit">Benutzer speichern</button>
@@ -227,15 +230,18 @@
       <label>IP-Pool der Gruppe (IPv4, RFC1918)
         <input name="network" value="{{ edit_group.network if edit_group else '' }}" placeholder="{{ 'z. B. 10.30.10.0/28' if edit_group else ('leer = automatisch (' ~ (suggested_network or 'kein freier Pool') ~ ')') }}" {% if edit_group %}required{% endif %}>
       </label>
+      <label>IPv6-Pool der Gruppe (ULA, optional; leer = automatisch aus globalem IPv6-Netz)
+        <input name="ipv6_network" value="{{ edit_group.ipv6_network if edit_group else '' }}" placeholder="{{ ('z. B. ' ~ suggested_ipv6_network) if suggested_ipv6_network else 'z. B. fd30:0:0:1::/64 (globales IPv6-Netz zuerst aktivieren)' }}">
+      </label>
       <label class="check"><input type="checkbox" name="full_tunnel" {% if not edit_group or edit_group.full_tunnel %}checked{% endif %}> Full Tunnel (Default-Route) für diese Gruppe</label>
-      <label>Split-Tunnel-Routen (kommagetrennt, wenn Full Tunnel aus; leer = alle internen Netze)
-        <input name="routes" value="{{ edit_group.routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/24, 192.168.88.0/24">
+      <label>Split-Tunnel-Routen (IPv4/IPv6, kommagetrennt, wenn Full Tunnel aus; leer = alle internen Netze)
+        <input name="routes" value="{{ edit_group.routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/24, fd00:1::/64">
       </label>
-      <label>Ausgeschlossene Routen (no-route, optional, kommagetrennt)
-        <input name="no_routes" value="{{ edit_group.no_routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/25">
+      <label>Ausgeschlossene Routen (no-route, IPv4/IPv6, optional, kommagetrennt)
+        <input name="no_routes" value="{{ edit_group.no_routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/25, fd00:1::/65">
       </label>
-      <label>Eigene DNS-Server (kommagetrennt; leer = globale DNS-Server)
-        <input name="dns" value="{{ edit_group.dns|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.88.1, 1.1.1.1">
+      <label>Eigene DNS-Server (kommagetrennt, IPv4 und/oder IPv6; leer = globale DNS-Server)
+        <input name="dns" value="{{ edit_group.dns|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.88.1, 2606:4700:4700::1111">
       </label>
       <label>Standardaktion des Gruppen-Filters
         <select name="filter_default">
@@ -250,7 +256,7 @@
         <textarea name="radius_groups" rows="2" placeholder="z. B. vpn-admins">{{ edit_group.radius_groups|join('\n') if edit_group else '' }}</textarea>
       </label>
       <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für diese Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
-      <p class="muted small">Der IP-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS &amp; TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab RADIUS &amp; TOTP.</p>
+      <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS &amp; TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab RADIUS &amp; TOTP.</p>
       <button class="btn primary" type="submit">{{ 'Gruppe speichern' if edit_group else 'Gruppe anlegen' }}</button>
       {% if edit_group %}<a class="btn" href="/openconnect?tab=groups">Abbrechen</a>{% endif %}
       </form>
@@ -260,7 +266,7 @@
   {% if edit_group %}
   <section class="card">
     <h2>Filterregeln der Gruppe <code>{{ edit_group.id }}</code></h2>
-    <p class="muted small">Diese Regeln gelten für Traffic, der von VPN-Clients dieser Gruppe (Quell-IP-Pool <code>{{ edit_group.network }}</code>) ausgeht, und werden vor den allgemeinen VPN-Forward-Regeln ausgewertet. Aktion <code>accept</code> erlaubt den Traffic sofort, <code>drop</code>/<code>reject</code> verwirft ihn. Bei Standardaktion <strong>verweigern</strong> wird nicht passender Traffic verworfen.</p>
+    <p class="muted small">Diese Regeln gelten für Traffic, der von VPN-Clients dieser Gruppe (Quell-Pools <code>{{ edit_group.network }}</code>{% if edit_group.ipv6_network %} und <code>{{ edit_group.ipv6_network }}</code>{% endif %}) ausgeht, und werden vor den allgemeinen VPN-Forward-Regeln ausgewertet. Regeln ohne Ziel gelten für IPv4 und – sofern ein IPv6-Pool vorhanden ist – auch für IPv6; <code>icmp</code> gilt nur für IPv4, <code>icmpv6</code> nur für IPv6. Aktion <code>accept</code> erlaubt den Traffic sofort, <code>drop</code>/<code>reject</code> verwirft ihn. Bei Standardaktion <strong>verweigern</strong> wird nicht passender Traffic (IPv4 und IPv6) verworfen.</p>
     {% if edit_group.filter_rules %}
     <table class="table">
       <thead><tr><th>Reihenfolge</th><th>Aktion</th><th>Proto</th><th>Ziel</th><th>Port</th><th>Beschreibung</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
@@ -306,11 +312,12 @@
           <option value="any">any</option>
           <option value="tcp">tcp</option>
           <option value="udp">udp</option>
-          <option value="icmp">icmp</option>
+          <option value="icmp">icmp (IPv4)</option>
+          <option value="icmpv6">icmpv6 (IPv6)</option>
         </select>
       </label>
-      <label>Ziel (IPv4-CIDR oder IP; leer = beliebig)
-        <input name="dest" placeholder="z. B. 192.168.56.0/24 oder 192.168.88.10">
+      <label>Ziel (IPv4-/IPv6-CIDR oder IP; leer = beliebig)
+        <input name="dest" placeholder="z. B. 192.168.56.0/24, fd00:1::/64 oder 2001:db8::10">
       </label>
       <label>Port / Range (nur TCP/UDP; leer = alle Ports)
         <input name="dport" placeholder="z. B. 443 oder 8000-8010">
@@ -333,7 +340,7 @@
       {% for g in groups %}
         <tr>
           <td><strong>{{ g.label }}</strong><br><code>{{ g.id }}</code>{% if g.id == 'default' %} <span class="badge">Standard</span>{% endif %}{% if g.totp_required %} <span class="badge warn">TOTP</span>{% endif %}{% if g.radius_groups %} <span class="badge">RADIUS</span>{% endif %}</td>
-          <td><code>{{ g.network }}</code></td>
+          <td><code>{{ g.network }}</code>{% if g.ipv6_network %}<br><code>{{ g.ipv6_network }}</code>{% endif %}</td>
           <td>
             {% if g.full_tunnel %}Full Tunnel
             {% else %}Split: {% if g.routes %}{% for r in g.routes %}<code>{{ r }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}interne Netze (auto){% endif %}
@@ -364,7 +371,7 @@
       {% endfor %}
       </tbody>
     </table>
-    <p class="muted small">Jede Gruppe hat einen eigenen IP-Pool und eigene Tunnel-/DNS-Einstellungen (ocserv <code>config-per-group</code>). <code>default</code> ist die feste Standardgruppe und kann nicht gelöscht werden.</p>
+    <p class="muted small">Jede Gruppe hat einen eigenen IPv4-Pool, optional einen IPv6-Pool und eigene Tunnel-/DNS-/Filter-Einstellungen (ocserv <code>config-per-group</code>). <code>default</code> ist die feste Standardgruppe und kann nicht gelöscht werden. IPv6 ist global in den Servereinstellungen aktivierbar; Gruppen ohne eigenen IPv6-Pool erhalten automatisch ein /64 aus dem globalen IPv6-Netz.</p>
   </section>
 </div>
 
