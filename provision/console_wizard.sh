@@ -20,19 +20,21 @@ wiz_trim() {
 
 load_existing_config() {
     local output="" values=()
-    if ! output="$(python3 - <<'PY'
+    if ! output="$(LANG_DE="$LANG_DE" python3 - <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
+lang_de = os.environ.get("LANG_DE") == "1"
 path = Path("/etc/scutarius/config.json")
 try:
     cfg = json.loads(path.read_text(encoding="utf-8"))
 except Exception as exc:
-    print(f"config.json nicht lesbar: {exc}", file=sys.stderr)
+    print(("config.json nicht lesbar: " if lang_de else "config.json not readable: ") + str(exc), file=sys.stderr)
     sys.exit(1)
 if not isinstance(cfg, dict):
-    print("config.json enthaelt kein JSON-Objekt", file=sys.stderr)
+    print("config.json enthaelt kein JSON-Objekt" if lang_de else "config.json does not contain a JSON object", file=sys.stderr)
     sys.exit(1)
 hostname = str(cfg.get("hostname") or cfg.get("site_name") or "fw01").strip()
 values = [
@@ -52,10 +54,10 @@ for value in values:
     print(str(value).replace("\n", " ").strip())
 PY
 )"; then
-        die "Bestehende Konfiguration /etc/scutarius/config.json konnte nicht gelesen werden"
+        die "$(t "Bestehende Konfiguration /etc/scutarius/config.json konnte nicht gelesen werden" "Existing configuration /etc/scutarius/config.json could not be read")"
     fi
     mapfile -t values <<<"$output"
-    (( ${#values[@]} >= 11 )) || die "Bestehende Konfiguration /etc/scutarius/config.json ist unvollstaendig"
+    (( ${#values[@]} >= 11 )) || die "$(t "Bestehende Konfiguration /etc/scutarius/config.json ist unvollstaendig" "Existing configuration /etc/scutarius/config.json is incomplete")"
     WAN_IF="${values[0]}"
     LAN_IF="${values[1]}"
     LAN_IP="${values[2]}"
@@ -150,7 +152,7 @@ sys.exit(0 if ok else 1)
 wiz_list_ifaces() {
     local idx=0 name ips mac state default_if marker
     default_if="$(wiz_default_route_iface || true)"
-    printf 'Erkannte Netzwerk-Interfaces:\n'
+    printf '%s\n' "$(t "Erkannte Netzwerk-Interfaces:" "Detected network interfaces:")"
     while IFS= read -r name; do
         [[ -n "$name" ]] || continue
         idx=$((idx + 1))
@@ -158,7 +160,7 @@ wiz_list_ifaces() {
         mac="$(wiz_iface_mac "$name")"
         state="$(wiz_iface_state "$name")"
         marker=""
-        [[ "$name" == "$default_if" ]] && marker=" [Default-Route]"
+        [[ "$name" == "$default_if" ]] && marker=" $(t "[Default-Route]" "[default route]")"
         printf '  %2d) %-10s %-9s %-19s %s%s\n' "$idx" "$name" "$state" "${mac:-?}" "${ips:--}" "$marker"
     done < <(wiz_iface_names)
 }
@@ -198,19 +200,19 @@ wiz_ask_secret() {
             return 0
         fi
         if (( ${#first} < 8 )); then
-            echo "    Mindestens 8 Zeichen erforderlich."
+            printf '    %s\n' "$(t "Mindestens 8 Zeichen erforderlich." "At least 8 characters required.")"
             continue
         fi
         if [[ "$first" == *[[:cntrl:]]* ]]; then
-            echo "    Steuerzeichen sind nicht erlaubt."
+            printf '    %s\n' "$(t "Steuerzeichen sind nicht erlaubt." "Control characters are not allowed.")"
             continue
         fi
-        printf 'Wiederholen: '
+        printf '%s' "$(t "Wiederholen: " "Repeat: ")"
         if ! read -r -s second; then second=""; fi
         second="${second%$'\r'}"
         printf '\n'
         if [[ "$first" != "$second" ]]; then
-            echo "    Eingaben stimmen nicht ueberein."
+            printf '    %s\n' "$(t "Eingaben stimmen nicht ueberein." "Entries do not match.")"
             continue
         fi
         WIZ_RESULT="$first"
@@ -219,8 +221,12 @@ wiz_ask_secret() {
 }
 
 wiz_ask_yes_no() {
-    local prompt="$1" default="${2:-j}" hint="[J/n]" reply=""
-    [[ "$default" == j || "$default" == J ]] || hint="[j/N]"
+    local prompt="$1" default="${2:-j}" hint="" reply=""
+    if [[ "$default" == j || "$default" == J ]]; then
+        hint="$(t "[J/n]" "[Y/n]")"
+    else
+        hint="$(t "[j/N]" "[y/N]")"
+    fi
     while true; do
         printf '%s %s: ' "$prompt" "$hint"
         if ! read -r reply; then reply="$default"; fi
@@ -229,7 +235,7 @@ wiz_ask_yes_no() {
         case "${reply,,}" in
             j|ja|y|yes) WIZ_YES=1; return 0 ;;
             n|nein|no) WIZ_YES=0; return 0 ;;
-            *) echo "    Bitte j oder n antworten." ;;
+            *) printf '    %s\n' "$(t "Bitte j oder n antworten." "Please answer y or n.")" ;;
         esac
     done
 }
@@ -237,15 +243,15 @@ wiz_ask_yes_no() {
 wiz_pick_interface() {
     local prompt="$1" default_name="$2" exclude="${3:-}" reply="" chosen=""
     while true; do
-        wiz_ask_plain "$prompt (Nummer oder Name)" "$default_name"
+        wiz_ask_plain "$prompt $(t "(Nummer oder Name)" "(number or name)")" "$default_name"
         reply="$WIZ_RESULT"
         if ! wiz_resolve_iface "$reply"; then
-            echo "    Interface '$reply' nicht gefunden."
+            printf '    %s\n' "$(t "Interface '$reply' nicht gefunden." "Interface '$reply' not found.")"
             continue
         fi
         chosen="$WIZ_RESULT"
         if [[ -n "$exclude" && "$chosen" == "$exclude" ]]; then
-            echo "    WAN- und LAN-Interface muessen verschieden sein."
+            printf '    %s\n' "$(t "WAN- und LAN-Interface muessen verschieden sein." "WAN and LAN interfaces must be different.")"
             continue
         fi
         WIZ_RESULT="$chosen"
@@ -256,48 +262,48 @@ wiz_pick_interface() {
 wiz_validate_all() {
     local errors=0
     if [[ "$WAN_IF" == "$LAN_IF" ]]; then
-        echo "WAN- und LAN-Interface sind identisch ($WAN_IF)."
+        printf '%s\n' "$(t "WAN- und LAN-Interface sind identisch ($WAN_IF)." "WAN and LAN interfaces are identical ($WAN_IF).")"
         errors=$((errors + 1))
     fi
     for iface in "$WAN_IF" "$LAN_IF"; do
         if ! ip link show dev "$iface" >/dev/null 2>&1; then
-            echo "Interface '$iface' nicht gefunden (vorhanden: $(wiz_iface_names | tr '\n' ' '))"
+            printf '%s\n' "$(t "Interface '$iface' nicht gefunden (vorhanden: $(wiz_iface_names | tr '\n' ' '))" "Interface '$iface' not found (available: $(wiz_iface_names | tr '\n' ' '))")"
             errors=$((errors + 1))
         fi
     done
-    wiz_valid_hostname "$SITE_HOSTNAME" || { echo "Ungueltiger Hostname: $SITE_HOSTNAME"; errors=$((errors + 1)); }
-    wiz_valid_fqdn "$SITE_FQDN" || { echo "Ungueltiger FQDN: $SITE_FQDN"; errors=$((errors + 1)); }
-    wiz_valid_ipv4 "$LAN_IP" || { echo "Ungueltige LAN-IP: $LAN_IP"; errors=$((errors + 1)); }
-    wiz_valid_network "$LAN_NET" || { echo "Ungueltiges LAN-Netz: $LAN_NET"; errors=$((errors + 1)); }
+    wiz_valid_hostname "$SITE_HOSTNAME" || { printf '%s\n' "$(t "Ungueltiger Hostname: $SITE_HOSTNAME" "Invalid hostname: $SITE_HOSTNAME")"; errors=$((errors + 1)); }
+    wiz_valid_fqdn "$SITE_FQDN" || { printf '%s\n' "$(t "Ungueltiger FQDN: $SITE_FQDN" "Invalid FQDN: $SITE_FQDN")"; errors=$((errors + 1)); }
+    wiz_valid_ipv4 "$LAN_IP" || { printf '%s\n' "$(t "Ungueltige LAN-IP: $LAN_IP" "Invalid LAN IP: $LAN_IP")"; errors=$((errors + 1)); }
+    wiz_valid_network "$LAN_NET" || { printf '%s\n' "$(t "Ungueltiges LAN-Netz: $LAN_NET" "Invalid LAN network: $LAN_NET")"; errors=$((errors + 1)); }
     if wiz_valid_ipv4 "$LAN_IP" && wiz_valid_network "$LAN_NET" && ! wiz_ip_in_network "$LAN_IP" "$LAN_NET"; then
-        echo "LAN-IP $LAN_IP liegt nicht in LAN-Netz $LAN_NET."
+        printf '%s\n' "$(t "LAN-IP $LAN_IP liegt nicht in LAN-Netz $LAN_NET." "LAN IP $LAN_IP is not inside LAN network $LAN_NET.")"
         errors=$((errors + 1))
     fi
     if [[ ! "$GUI_PORT" =~ ^[0-9]+$ ]] || (( GUI_PORT < 1024 || GUI_PORT > 65535 || GUI_PORT == 443 )); then
-        echo "GUI-Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein: $GUI_PORT"
+        printf '%s\n' "$(t "GUI-Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein: $GUI_PORT" "GUI port must be between 1024 and 65535 and must not be 443: $GUI_PORT")"
         errors=$((errors + 1))
     fi
     if ! wiz_valid_wg_net "$WG_NET" "$LAN_NET"; then
-        echo "Ungueltiges WireGuard-Netz: $WG_NET (privates IPv4 /8-/30, darf LAN-Netz nicht ueberlappen)."
+        printf '%s\n' "$(t "Ungueltiges WireGuard-Netz: $WG_NET (privates IPv4 /8-/30, darf LAN-Netz nicht ueberlappen)." "Invalid WireGuard network: $WG_NET (private IPv4 /8-/30, must not overlap the LAN network).")"
         errors=$((errors + 1))
     fi
     if [[ ! "$WG_PORT" =~ ^[0-9]+$ ]] || (( WG_PORT < 1 || WG_PORT > 65535 )); then
-        echo "Ungueltiger WireGuard-Port: $WG_PORT"
+        printf '%s\n' "$(t "Ungueltiger WireGuard-Port: $WG_PORT" "Invalid WireGuard port: $WG_PORT")"
         errors=$((errors + 1))
     fi
     if [[ ! "$ADMIN_USER" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$ ]]; then
-        echo "Ungueltiger Admin-Benutzername: $ADMIN_USER (2-32 Zeichen: Buchstaben, Ziffern, . _ -)."
+        printf '%s\n' "$(t "Ungueltiger Admin-Benutzername: $ADMIN_USER (2-32 Zeichen: Buchstaben, Ziffern, . _ -)." "Invalid admin username: $ADMIN_USER (2-32 characters: letters, digits, . _ -).")"
         errors=$((errors + 1))
     fi
     if [[ -n "$ADMIN_PASS" ]]; then
         if (( ${#ADMIN_PASS} < 8 )) || [[ "$ADMIN_PASS" == *[[:cntrl:]]* ]]; then
-            echo "Admin-Passwort muss mindestens 8 Zeichen haben und darf keine Steuerzeichen enthalten."
+            printf '%s\n' "$(t "Admin-Passwort muss mindestens 8 Zeichen haben und darf keine Steuerzeichen enthalten." "Admin password must be at least 8 characters and must not contain control characters.")"
             errors=$((errors + 1))
         fi
     fi
     if [[ -n "$IPSEC_PSK" ]]; then
         if (( ${#IPSEC_PSK} < 8 )) || [[ "$IPSEC_PSK" == *[[:cntrl:]]* ]]; then
-            echo "IPsec-PSK muss mindestens 8 Zeichen haben und darf keine Steuerzeichen enthalten."
+            printf '%s\n' "$(t "IPsec-PSK muss mindestens 8 Zeichen haben und darf keine Steuerzeichen enthalten." "IPsec PSK must be at least 8 characters and must not contain control characters.")"
             errors=$((errors + 1))
         fi
     fi
@@ -305,52 +311,61 @@ wiz_validate_all() {
 }
 
 wiz_print_summary() {
-    local backup_note="wird vor Installationsbeginn automatisch erstellt"
+    local backup_note
+    backup_note="$(t "wird vor Installationsbeginn automatisch erstellt" "created automatically before installation")"
     [[ -n "$PREINSTALL_BACKUP" ]] && backup_note="$PREINSTALL_BACKUP"
-    printf '\n'
-    printf '  %s\n' "============================================================"
-    printf '  %s\n' " Scutarius - Installationszusammenfassung"
-    printf '  %s\n' "============================================================"
-    printf '  Hostname / FQDN       : %s / %s\n' "$SITE_HOSTNAME" "$SITE_FQDN"
-    printf '  WAN-Interface         : %s\n' "$WAN_IF"
-    printf '  LAN-Interface         : %s\n' "$LAN_IF"
-    printf '  LAN-IP / Netz         : %s / %s\n' "$LAN_IP" "$LAN_NET"
-    printf '  WebGUI                : https://%s:%s\n' "$LAN_IP" "$GUI_PORT"
-    printf '  WireGuard             : Standard deaktiviert (bestehende Konfiguration bleibt erhalten)\n'
-    printf '  Admin-Benutzer        : %s (%s)\n' "$ADMIN_USER" "$([[ -n "$ADMIN_PASS" ]] && echo 'Passwort manuell gesetzt' || echo 'Passwort wird zufaellig erzeugt')"
-    if [[ -n "$IPSEC_PSK" ]]; then
-        printf '  IPsec                 : konfiguriert (IPSEC_PSK aus Umgebung; nur Site-to-Site/LAN-to-LAN)\n'
+    local pw_note
+    if [[ -n "$ADMIN_PASS" ]]; then
+        pw_note="$(t "Passwort manuell gesetzt" "password set manually")"
     else
-        printf '  IPsec                 : Standard deaktiviert bis Konfiguration in der WebGUI (nur Site-to-Site/LAN-to-LAN)\n'
+        pw_note="$(t "Passwort wird zufaellig erzeugt" "password will be generated randomly")"
     fi
-    printf '  OpenConnect           : kein Standardbenutzer (Konten in der WebGUI anlegen)\n'
-    printf '  Pre-Installations-Backup: %s\n' "$backup_note"
+    local sep="============================================================"
+    printf '\n'
+    printf '  %s\n' "$sep"
+    printf '  %s\n' "$(t " Scutarius - Installationszusammenfassung" " Scutarius - installation summary")"
+    printf '  %s\n' "$sep"
+    printf '  %s: %s / %s\n' "$(t "Hostname / FQDN       " "Hostname / FQDN       ")" "$SITE_HOSTNAME" "$SITE_FQDN"
+    printf '  %s: %s\n' "$(t "WAN-Interface         " "WAN interface         ")" "$WAN_IF"
+    printf '  %s: %s\n' "$(t "LAN-Interface         " "LAN interface         ")" "$LAN_IF"
+    printf '  %s: %s / %s\n' "$(t "LAN-IP / Netz         " "LAN IP / network      ")" "$LAN_IP" "$LAN_NET"
+    printf '  %s: https://%s:%s\n' "$(t "WebGUI                " "WebGUI                ")" "$LAN_IP" "$GUI_PORT"
+    printf '  %s: %s\n' "$(t "WireGuard             " "WireGuard             ")" "$(t "Standard deaktiviert (bestehende Konfiguration bleibt erhalten)" "disabled by default (existing configuration is preserved)")"
+    printf '  %s: %s (%s)\n' "$(t "Admin-Benutzer        " "Admin user            ")" "$ADMIN_USER" "$pw_note"
+    if [[ -n "$IPSEC_PSK" ]]; then
+        printf '  %s: %s\n' "$(t "IPsec                 " "IPsec                 ")" "$(t "konfiguriert (IPSEC_PSK aus Umgebung; nur Site-to-Site/LAN-to-LAN)" "configured (IPSEC_PSK from environment; site-to-site/LAN-to-LAN only)")"
+    else
+        printf '  %s: %s\n' "$(t "IPsec                 " "IPsec                 ")" "$(t "Standard deaktiviert bis Konfiguration in der WebGUI (nur Site-to-Site/LAN-to-LAN)" "disabled by default until configured in the WebGUI (site-to-site/LAN-to-LAN only)")"
+    fi
+    printf '  %s: %s\n' "$(t "OpenConnect           " "OpenConnect           ")" "$(t "kein Standardbenutzer (Konten in der WebGUI anlegen)" "no default user (create accounts in the WebGUI)")"
+    printf '  %s: %s\n' "$(t "Pre-Installations-Backup" "Pre-install backup    ")" "$backup_note"
     if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
         if [[ "$WAN_DHCP" -eq 1 ]]; then
-            printf '  Netzwerk-Bootstrap    : WAN %s per DHCP, LAN %s statisch %s/%s\n' "$WAN_IF" "$LAN_IF" "$LAN_IP" "$(wiz_lan_prefix "$LAN_NET")"
+            printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "WAN $WAN_IF via DHCP, LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")" "WAN $WAN_IF via DHCP, LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")")"
         else
-            printf '  Netzwerk-Bootstrap    : WAN %s statisch %s via %s (DNS %s), LAN %s statisch %s/%s\n' "$WAN_IF" "$WAN_CIDR" "$WAN_GATEWAY" "$WAN_DNS" "$LAN_IF" "$LAN_IP" "$(wiz_lan_prefix "$LAN_NET")"
+            printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "WAN $WAN_IF static $WAN_CIDR via $WAN_GATEWAY (DNS $WAN_DNS), LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")" "WAN $WAN_IF static $WAN_CIDR via $WAN_GATEWAY (DNS $WAN_DNS), LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")")"
         fi
     else
-        printf '  Netzwerk-Bootstrap    : nicht noetig (LAN-IP ist bereits aktiv)\n'
+        printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "nicht noetig (LAN-IP ist bereits aktiv)" "not required (LAN IP is already active)")"
     fi
-    printf '  %s\n' "============================================================"
+    printf '  %s\n' "$sep"
 }
 
 wiz_print_update_summary() {
+    local sep="============================================================"
     printf '\n'
-    printf '  %s\n' "============================================================"
-    printf '  %s\n' " Scutarius - Update bestehende Installation"
-    printf '  %s\n' "============================================================"
-    printf '  Modus                 : Update (bestehende Konfiguration, Benutzer, Zertifikate und States bleiben erhalten)\n'
-    printf '  Hostname / FQDN       : %s / %s\n' "$SITE_HOSTNAME" "$SITE_FQDN"
-    printf '  WAN-Interface         : %s\n' "$WAN_IF"
-    printf '  LAN-Interface         : %s\n' "$LAN_IF"
-    printf '  LAN-IP / Netz         : %s / %s\n' "$LAN_IP" "$LAN_NET"
-    printf '  WebGUI                : https://%s:%s\n' "${MGMT_IP:-$LAN_IP}" "$GUI_PORT"
-    printf '  Quelle                : %s\n' "${SRC:-?}"
-    printf '  Pre-Installations-Backup: wird vor Updatebeginn automatisch erstellt\n'
-    printf '  %s\n' "============================================================"
+    printf '  %s\n' "$sep"
+    printf '  %s\n' "$(t " Scutarius - Update bestehende Installation" " Scutarius - update existing installation")"
+    printf '  %s\n' "$sep"
+    printf '  %s: %s\n' "$(t "Modus                 " "Mode                  ")" "$(t "Update (bestehende Konfiguration, Benutzer, Zertifikate und States bleiben erhalten)" "update (existing configuration, users, certificates and states are preserved)")"
+    printf '  %s: %s / %s\n' "$(t "Hostname / FQDN       " "Hostname / FQDN       ")" "$SITE_HOSTNAME" "$SITE_FQDN"
+    printf '  %s: %s\n' "$(t "WAN-Interface         " "WAN interface         ")" "$WAN_IF"
+    printf '  %s: %s\n' "$(t "LAN-Interface         " "LAN interface         ")" "$LAN_IF"
+    printf '  %s: %s / %s\n' "$(t "LAN-IP / Netz         " "LAN IP / network      ")" "$LAN_IP" "$LAN_NET"
+    printf '  %s: https://%s:%s\n' "$(t "WebGUI                " "WebGUI                ")" "${MGMT_IP:-$LAN_IP}" "$GUI_PORT"
+    printf '  %s: %s\n' "$(t "Quelle                " "Source                ")" "${SRC:-?}"
+    printf '  %s: %s\n' "$(t "Pre-Installations-Backup" "Pre-install backup    ")" "$(t "wird vor Updatebeginn automatisch erstellt" "created automatically before the update starts")"
+    printf '  %s\n' "$sep"
 }
 
 wiz_check_ssh_key() {
@@ -360,11 +375,11 @@ wiz_check_ssh_key() {
         return 0
     fi
     printf '\n'
-    warn "Kein SSH-Public-Key gefunden ($home/.ssh/authorized_keys bzw. /root/.ssh/authorized_keys)."
-    warn "Das Provisioning deaktiviert SSH-Passwort-Anmeldung; ohne Schluessel ist nur noch Konsolen-Zugang moeglich."
-    wiz_ask_yes_no "Trotzdem ohne SSH-Key fortfahren?" "n"
+    warn "$(t "Kein SSH-Public-Key gefunden ($home/.ssh/authorized_keys bzw. /root/.ssh/authorized_keys)." "No SSH public key found ($home/.ssh/authorized_keys or /root/.ssh/authorized_keys).")"
+    warn "$(t "Das Provisioning deaktiviert SSH-Passwort-Anmeldung; ohne Schluessel ist nur noch Konsolen-Zugang moeglich." "Provisioning disables SSH password login; without a key only console access remains possible.")"
+    wiz_ask_yes_no "$(t "Trotzdem ohne SSH-Key fortfahren?" "Continue without an SSH key anyway?")" "n"
     if [[ "$WIZ_YES" -eq 0 ]]; then
-        die "Abgebrochen: bitte zuerst einen SSH-Public-Key hinterlegen."
+        die "$(t "Abgebrochen: bitte zuerst einen SSH-Public-Key hinterlegen." "Aborted: please add an SSH public key first.")"
     fi
 }
 
@@ -385,14 +400,14 @@ wizard_run() {
     [[ -n "$default_lan" ]] || default_lan="$default_wan"
 
     printf '\n'
-    printf 'Willkommen beim Scutarius-Installer. Die Abfragen koennen mit Enter uebernommen werden.\n'
+    printf '%s\n' "$(t "Willkommen beim Scutarius-Installer. Die Abfragen koennen mit Enter uebernommen werden." "Welcome to the Scutarius installer. Press Enter to accept the defaults.")"
 
     # 1) Hostname / FQDN
-    step "1/5 Hostname und FQDN"
+    step "$(t "1/5 Hostname und FQDN" "1/5 Hostname and FQDN")"
     while true; do
-        wiz_ask_plain "Hostname (kurz)" "$SITE_HOSTNAME"
+        wiz_ask_plain "$(t "Hostname (kurz)" "Hostname (short)")" "$SITE_HOSTNAME"
         if wiz_valid_hostname "$WIZ_RESULT"; then SITE_HOSTNAME="$WIZ_RESULT"; break; fi
-        echo "    Ungueltiger Hostname (Buchstaben, Ziffern, Bindestriche; max. 63 Zeichen)."
+        printf '    %s\n' "$(t "Ungueltiger Hostname (Buchstaben, Ziffern, Bindestriche; max. 63 Zeichen)." "Invalid hostname (letters, digits, hyphens; max. 63 characters).")"
     done
     if [[ -z "${SCUTARIUS_FQDN:-}" || "$SITE_FQDN" == "fw01.lan" ]]; then
         SITE_FQDN="${SITE_HOSTNAME}.lan"
@@ -400,32 +415,32 @@ wizard_run() {
     while true; do
         wiz_ask_plain "FQDN" "$SITE_FQDN"
         if wiz_valid_fqdn "$WIZ_RESULT"; then SITE_FQDN="$WIZ_RESULT"; break; fi
-        echo "    Ungueltiger FQDN (z. B. fw01.lan)."
+        printf '    %s\n' "$(t "Ungueltiger FQDN (z. B. fw01.lan)." "Invalid FQDN (e.g. fw01.lan).")"
     done
 
     # 2) Interfaces
-    step "2/5 Netzwerk-Interfaces"
-    wiz_pick_interface "WAN-Interface" "$default_wan"
+    step "$(t "2/5 Netzwerk-Interfaces" "2/5 Network interfaces")"
+    wiz_pick_interface "$(t "WAN-Interface" "WAN interface")" "$default_wan"
     WAN_IF="$WIZ_RESULT"
-    wiz_pick_interface "LAN-/Management-Interface" "$default_lan" "$WAN_IF"
+    wiz_pick_interface "$(t "LAN-/Management-Interface" "LAN/management interface")" "$default_lan" "$WAN_IF"
     LAN_IF="$WIZ_RESULT"
 
     # 3) LAN address
-    step "3/5 LAN-Adresse und Netz"
+    step "$(t "3/5 LAN-Adresse und Netz" "3/5 LAN address and network")"
     while true; do
-        wiz_ask_plain "LAN-/Management-IPv4" "$LAN_IP"
+        wiz_ask_plain "$(t "LAN-/Management-IPv4" "LAN/management IPv4")" "$LAN_IP"
         if wiz_valid_ipv4 "$WIZ_RESULT"; then LAN_IP="$WIZ_RESULT"; break; fi
-        echo "    Ungueltige IPv4-Adresse."
+        printf '    %s\n' "$(t "Ungueltige IPv4-Adresse." "Invalid IPv4 address.")"
     done
     local suggested_net
     suggested_net="$(wiz_suggest_lan_net "$LAN_IP" "$LAN_NET")"
     while true; do
-        wiz_ask_plain "LAN-Netz (CIDR)" "$suggested_net"
+        wiz_ask_plain "$(t "LAN-Netz (CIDR)" "LAN network (CIDR)")" "$suggested_net"
         if wiz_valid_network "$WIZ_RESULT" && wiz_ip_in_network "$LAN_IP" "$WIZ_RESULT"; then
             LAN_NET="$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1], strict=False))' "$WIZ_RESULT")"
             break
         fi
-        echo "    Ungueltiges LAN-Netz oder LAN-IP liegt nicht darin."
+        printf '    %s\n' "$(t "Ungueltiges LAN-Netz oder LAN-IP liegt nicht darin." "Invalid LAN network or LAN IP is not inside it.")"
     done
 
     BOOTSTRAP_NETPLAN=0
@@ -435,33 +450,33 @@ wizard_run() {
     WAN_DNS="1.1.1.1, 9.9.9.9"
     if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
         printf '\n'
-        warn "Die LAN-IP $LAN_IP ist auf $LAN_IF noch nicht aktiv."
+        warn "$(t "Die LAN-IP $LAN_IP ist auf $LAN_IF noch nicht aktiv." "LAN IP $LAN_IP is not yet active on $LAN_IF.")"
         local boot_default="j"
         [[ -n "${SSH_CONNECTION:-}" ]] && boot_default="n"
-        wiz_ask_yes_no "Bootstrap-Netzplan jetzt schreiben und anwenden (bestehende Netplan-Dateien werden gesichert; SSH kann kurz getrennt werden)?" "$boot_default"
+        wiz_ask_yes_no "$(t "Bootstrap-Netzplan jetzt schreiben und anwenden (bestehende Netplan-Dateien werden gesichert; SSH kann kurz getrennt werden)?" "Write and apply the bootstrap netplan now (existing netplan files are backed up; SSH may disconnect briefly)?")" "$boot_default"
         if [[ "$WIZ_YES" -eq 0 ]]; then
-            die "Abgebrochen: bitte zuerst $LAN_IP auf $LAN_IF konfigurieren oder den Bootstrap-Netzplan zulassen."
+            die "$(t "Abgebrochen: bitte zuerst $LAN_IP auf $LAN_IF konfigurieren oder den Bootstrap-Netzplan zulassen." "Aborted: please configure $LAN_IP on $LAN_IF first or allow the bootstrap netplan.")"
         fi
         BOOTSTRAP_NETPLAN=1
-        wiz_ask_yes_no "WAN-Interface $WAN_IF per DHCP konfigurieren?" "j"
+        wiz_ask_yes_no "$(t "WAN-Interface $WAN_IF per DHCP konfigurieren?" "Configure WAN interface $WAN_IF via DHCP?")" "j"
         if [[ "$WIZ_YES" -eq 1 ]]; then
             WAN_DHCP=1
         else
             WAN_DHCP=0
             while true; do
-                wiz_ask_plain "WAN-IPv4 mit Prefix (z. B. 203.0.113.10/24)" "${WAN_CIDR:-}"
+                wiz_ask_plain "$(t "WAN-IPv4 mit Prefix (z. B. 203.0.113.10/24)" "WAN IPv4 with prefix (e.g. 203.0.113.10/24)")" "${WAN_CIDR:-}"
                 if python3 -c 'import ipaddress, sys; ipaddress.IPv4Interface(sys.argv[1])' "$WIZ_RESULT" >/dev/null 2>&1; then
                     WAN_CIDR="$WIZ_RESULT"; break
                 fi
-                echo "    Ungueltige IPv4/CIDR-Angabe."
+                printf '    %s\n' "$(t "Ungueltige IPv4/CIDR-Angabe." "Invalid IPv4/CIDR value.")"
             done
             while true; do
-                wiz_ask_plain "WAN-Gateway (IPv4)" "${WAN_GATEWAY:-}"
+                wiz_ask_plain "$(t "WAN-Gateway (IPv4)" "WAN gateway (IPv4)")" "${WAN_GATEWAY:-}"
                 if wiz_valid_ipv4 "$WIZ_RESULT"; then WAN_GATEWAY="$WIZ_RESULT"; break; fi
-                echo "    Ungueltige Gateway-IPv4."
+                printf '    %s\n' "$(t "Ungueltige Gateway-IPv4." "Invalid gateway IPv4.")"
             done
             while true; do
-                wiz_ask_plain "WAN-DNS-Server (IPv4, kommagetrennt)" "$WAN_DNS"
+                wiz_ask_plain "$(t "WAN-DNS-Server (IPv4, kommagetrennt)" "WAN DNS servers (IPv4, comma-separated)")" "$WAN_DNS"
                 if python3 - "$WIZ_RESULT" <<'PY'
 import ipaddress, re, sys
 parts = [p.strip() for p in re.split(r"[,\s]+", sys.argv[1]) if p.strip()]
@@ -473,45 +488,45 @@ PY
                 then
                     WAN_DNS="$WIZ_RESULT"; break
                 fi
-                echo "    Ungueltige DNS-Server-Liste."
+                printf '    %s\n' "$(t "Ungueltige DNS-Server-Liste." "Invalid DNS server list.")"
             done
         fi
     fi
 
     # 4) GUI port
-    step "4/5 WebGUI-Port"
+    step "$(t "4/5 WebGUI-Port" "4/5 WebGUI port")"
     while true; do
-        wiz_ask_plain "HTTPS-Port der WebGUI" "$GUI_PORT"
+        wiz_ask_plain "$(t "HTTPS-Port der WebGUI" "WebGUI HTTPS port")" "$GUI_PORT"
         if [[ "$WIZ_RESULT" =~ ^[0-9]+$ ]] && (( WIZ_RESULT >= 1024 && WIZ_RESULT <= 65535 && WIZ_RESULT != 443 )); then
             GUI_PORT="$WIZ_RESULT"; break
         fi
-        echo "    Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein."
+        printf '    %s\n' "$(t "Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein." "Port must be between 1024 and 65535 and must not be 443.")"
     done
 
     # 5) Admin account
-    step "5/5 Admin-Benutzer"
+    step "$(t "5/5 Admin-Benutzer" "5/5 Admin user")"
     while true; do
-        wiz_ask_plain "Admin-Benutzername" "$ADMIN_USER"
+        wiz_ask_plain "$(t "Admin-Benutzername" "Admin username")" "$ADMIN_USER"
         if [[ "$WIZ_RESULT" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$ ]]; then
             ADMIN_USER="$WIZ_RESULT"; break
         fi
-        echo "    2-32 Zeichen: Buchstaben, Ziffern, . _ - (Beginn alphanumerisch)."
+        printf '    %s\n' "$(t "2-32 Zeichen: Buchstaben, Ziffern, . _ - (Beginn alphanumerisch)." "2-32 characters: letters, digits, . _ - (must start with an alphanumeric character).")"
     done
-    wiz_ask_secret "Admin-Passwort fuer ${ADMIN_USER} (leer = automatisch erzeugen): "
+    wiz_ask_secret "$(t "Admin-Passwort fuer ${ADMIN_USER} (leer = automatisch erzeugen): " "Admin password for ${ADMIN_USER} (empty = generate automatically): ")"
     ADMIN_PASS="$WIZ_RESULT"
-    echo "    WireGuard und IPsec sind standardmaessig deaktiviert und werden erst in der WebGUI konfiguriert."
-    echo "    IPsec ist ausschliesslich fuer Site-to-Site/LAN-to-LAN (VTI oder Policy pro Verbindung); OpenConnect ohne Standardbenutzer."
+    printf '    %s\n' "$(t "WireGuard und IPsec sind standardmaessig deaktiviert und werden erst in der WebGUI konfiguriert." "WireGuard and IPsec are disabled by default and are configured in the WebGUI.")"
+    printf '    %s\n' "$(t "IPsec ist ausschliesslich fuer Site-to-Site/LAN-to-LAN (VTI oder Policy pro Verbindung); OpenConnect ohne Standardbenutzer." "IPsec is only for site-to-site/LAN-to-LAN (VTI or policy per connection); OpenConnect has no default user.")"
     if ! wiz_validate_all; then
-        die "Konfiguration ungueltig (Details oben)."
+        die "$(t "Konfiguration ungueltig (Details oben)." "Invalid configuration (details above).")"
     fi
     wiz_print_summary
     if [[ "${DRY_RUN:-0}" -eq 1 ]]; then
         return 0
     fi
     wiz_check_ssh_key
-    wiz_ask_yes_no "Installation jetzt starten?" "j"
+    wiz_ask_yes_no "$(t "Installation jetzt starten?" "Start installation now?")" "j"
     if [[ "$WIZ_YES" -eq 0 ]]; then
-        die "Installation abgebrochen - es wurden keine Aenderungen vorgenommen."
+        die "$(t "Installation abgebrochen - es wurden keine Aenderungen vorgenommen." "Installation aborted - no changes were made.")"
     fi
 }
 
@@ -564,15 +579,15 @@ wizard_apply_bootstrap_netplan() {
         rm -f /etc/netplan/60-scutarius-bootstrap.yaml
         if (( ${#files[@]} > 0 )); then cp -a "$netplan_dir"/*.yaml /etc/netplan/; fi
         netplan generate >/dev/null 2>&1 || true
-        die "Netzwerk-Bootstrap: netplan generate fehlgeschlagen (alte Netplan-Dateien wiederhergestellt)."
+        die "$(t "Netzwerk-Bootstrap: netplan generate fehlgeschlagen (alte Netplan-Dateien wiederhergestellt)." "Network bootstrap: netplan generate failed (previous netplan files restored).")"
     fi
     if ! netplan apply; then
         rm -f /etc/netplan/60-scutarius-bootstrap.yaml
         if (( ${#files[@]} > 0 )); then cp -a "$netplan_dir"/*.yaml /etc/netplan/; fi
         netplan apply >/dev/null 2>&1 || true
-        die "Netzwerk-Bootstrap: netplan apply fehlgeschlagen (alte Netplan-Dateien wiederhergestellt)."
+        die "$(t "Netzwerk-Bootstrap: netplan apply fehlgeschlagen (alte Netplan-Dateien wiederhergestellt)." "Network bootstrap: netplan apply failed (previous netplan files restored).")"
     fi
-    ok "Bootstrap-Netzplan angewendet (alte Dateien gesichert unter $netplan_dir)"
+    ok "$(t "Bootstrap-Netzplan angewendet (alte Dateien gesichert unter $netplan_dir)" "Bootstrap netplan applied (previous files backed up under $netplan_dir)")"
 }
 
 create_preinstall_backup() {
@@ -622,7 +637,7 @@ create_preinstall_backup() {
         [[ -e "/$rel" ]] && existing+=("$rel")
     done
     if (( ${#existing[@]} == 0 )); then
-        die "Pre-Installations-Backup: keine Konfigurationsdateien gefunden"
+        die "$(t "Pre-Installations-Backup: keine Konfigurationsdateien gefunden" "Pre-install backup: no configuration files found")"
     fi
     tmp="${file}.tmp"
     old_umask="$(umask)"
@@ -630,7 +645,7 @@ create_preinstall_backup() {
     if ! tar --warning=no-file-changed --warning=no-file-removed -czf "$tmp" -C / "${existing[@]}"; then
         rm -f "$tmp"
         umask "$old_umask"
-        die "Pre-Installations-Backup fehlgeschlagen"
+        die "$(t "Pre-Installations-Backup fehlgeschlagen" "Pre-install backup failed")"
     fi
     chmod 0600 "$tmp"
     chown root:root "$tmp"
@@ -638,5 +653,5 @@ create_preinstall_backup() {
     ln -sfn "$(basename "$file")" /var/backups/scutarius/preinstall-latest.tar.gz
     umask "$old_umask"
     PREINSTALL_BACKUP="$file"
-    ok "Pre-Installations-Backup: $file ($(du -h "$file" | cut -f1), 0600 root)"
+    ok "$(t "Pre-Installations-Backup: $file ($(du -h "$file" | cut -f1), 0600 root)" "Pre-install backup: $file ($(du -h "$file" | cut -f1), 0600 root)")"
 }

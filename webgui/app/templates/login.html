@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="{{ lang or 'de' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,7 +8,11 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
-<body class="login-body">
+<body class="login-body" data-lang="{{ lang or 'de' }}">
+  <div class="login-lang">
+    <a class="btn tiny {{ 'primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next=%2Flogin">DE</a>
+    <a class="btn tiny {{ 'primary' if lang == 'en' else '' }}" href="/language/en?next=%2Flogin">EN</a>
+  </div>
   <button class="btn theme-toggle login-theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln">Hellmodus</button>
   <div class="login-wrap">
     <div class="login-card">
@@ -20,7 +24,7 @@
         </div>
       </div>
 
-      {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+      {% if error %}<div class="flash err">{{ error|tr }}</div>{% endif %}
 
       <form method="post" action="/login" autocomplete="off">
         <label for="username">Benutzername</label>

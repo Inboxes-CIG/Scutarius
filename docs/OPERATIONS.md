@@ -2283,6 +2283,36 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 41 - Sprachumschaltung, Umlaut-Fix und Standard-Blocklisten
+
+- **Installer**: Standardsprache ist jetzt **Englisch**; `--de` (bzw. `--deutsch`)
+  schaltet Hilfe, interaktiven Assistenten, Validierung, Zusammenfassungen und
+  Abschlussprüfung auf Deutsch, `--en` zurück auf Englisch. Die Umschaltung
+  erfolgt über die Hilfsfunktion `t` in `install.sh`/`console_wizard.sh`.
+- **WebGUI**: Umschalter **DE/EN** in Sidebar/Topbar und Login-Seite; die
+  Auswahl wird im Cookie `scutarius_lang` gespeichert. Die Route
+  `/language/{de|en}?next=...` setzt das Cookie und leitet sicher zurück.
+  Standard ist Deutsch; englische Templates werden beim Laden über
+  `i18n.py`/`i18n_catalog.py` übersetzt, dynamische Labels zusätzlich über
+  `translate_rendered_html`. JavaScript-Meldungen sind sprachabhängig.
+- **Umlaut-Fix**: Fehlerhafte `?`-Ersatzzeichen in der IDS-Kategorienansicht
+  (`W?hlt`, `Pr?fung`, `verf?gbar`, `15?20`) wurden auf korrekte UTF-8-Texte
+  (`Wählt`, `Prüfung`, `verfügbar`, `15–20 s`) korrigiert; Templates werden auf
+  gültiges UTF-8 geprüft.
+- **Blocklisten-Standard**: `blocklists.default_state()` enthält die üblichen
+  Vorlagen (FireHOL Level 1, Spamhaus DROP/DROPv6, abuse.ch Feodo Tracker)
+  **deaktiviert** und ohne Einträge. Migration Schema **23** ergänzt diese
+  Vorlagen bei bestehenden Installationen mit leerem Blocklisten-State und
+  lässt bereits konfigurierte Listen unverändert.
+- **Suricata-Kategorien-Fix**: Regeln mit `noalert`/`flowbits:noalert` bleiben
+  bei `suricata-update --drop-conf` absichtlich auf `alert`, erzeugen aber keine
+  Alerts. `categories_still_alert()` ignoriert sie jetzt, sodass
+  `ET EXPLOIT`, `ET EXPLOIT_KIT` und `ET MALWARE` nicht mehr fälschlich als
+  fehlgeschlagene Drop-Umstellung gemeldet werden.
+- **Versionierung**: Produktversion **0.8.1**; bis auf weiteres wird nur die
+  letzte Stelle erhöht (`0.8.1` → `0.8.2` …).
+- **Tests**: `tests/phase41_unit.py`.
+
 ## Phase 40 - IP-Blocklisten und Regel-Kategorieverwaltung
 
 - **IP-Blocklisten** (`/blocklists`, Sidebar **Sicherheit → Blocklisten**):

@@ -31,16 +31,20 @@ Then get the repository and start the interactive console installer:
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates
-sudo git clone --branch v0.1.0 https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
+sudo git clone --branch main https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
 cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Alternatively, download and extract the release archive
-`scutarius-0.1.0.tar.gz` from the
-[GitHub release page](https://github.com/Inboxes-CIG/Scutarius/releases/tag/v0.1.0).
+Current version: **0.8.1** (from now on only the last digit is incremented).
+Alternatively, download and extract the repository archive from the
+[GitHub releases page](https://github.com/Inboxes-CIG/Scutarius/releases).
 
 ## 2. Interactive installer
+
+The installer output is **English by default**; `--de` (e.g.
+`sudo bash provision/install.sh --de`) switches help, wizard and output to
+German (`--en` switches back to English).
 
 On a console or via `ssh -t` the wizard starts automatically. It shows the
 detected interfaces (state, MAC, IPv4, default route) and asks for:
@@ -111,6 +115,7 @@ More options:
 sudo bash provision/install.sh --dry-run       # validate + summary only
 sudo bash provision/install.sh --interactive   # force the wizard
 sudo bash provision/install.sh --update        # update an existing installation
+sudo bash provision/install.sh --de            # German output (default: English)
 sudo bash provision/install.sh --help          # help
 ```
 

@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 22
+CURRENT_SCHEMA = 23
 SCHEMA_FILE = "schema.json"
 
 
@@ -459,6 +459,22 @@ def _migrate_v22(state: Path) -> None:
         _write_json(sur_path, raw)
 
 
+def _migrate_v23(state: Path) -> None:
+    """Phase 41: seed common blocklists (disabled) when none are configured."""
+    import blocklists as blmod
+
+    path = state / blmod.STATE_FILE
+    raw = _read_json(path, None)
+    if raw is None:
+        _write_json(path, blmod.default_state())
+        return
+    if not isinstance(raw, dict):
+        return
+    lists = raw.get("lists")
+    if not isinstance(lists, list) or not lists:
+        _write_json(path, blmod.default_state())
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -511,6 +527,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v21(state)
     if version < 22:
         _migrate_v22(state)
+    if version < 23:
+        _migrate_v23(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

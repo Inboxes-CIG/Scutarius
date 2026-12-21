@@ -84,17 +84,17 @@ check(
 check(
     "installer self-checks accept inactive VPNs but verify active ones",
     "IPSEC_ACTIVE_SHOW=$(jq -r" in install_text
-    and "check \"WireGuard deaktiviert (Standard)\" bash -c '! systemctl is-active --quiet wg-quick@wg0'" in install_text
-    and "check \"IPsec deaktiviert (Standard)\" bash -c '! systemctl is-active --quiet strongswan'" in install_text
-    and 'check "WireGuard aktiv"   systemctl is-active --quiet wg-quick@wg0' in install_text
-    and 'check "strongSwan aktiv"  systemctl is-active --quiet strongswan' in install_text,
+    and '$(t "WireGuard deaktiviert (Standard)" "WireGuard disabled (default)")' in install_text
+    and '$(t "IPsec deaktiviert (Standard)" "IPsec disabled (default)")' in install_text
+    and '$(t "WireGuard aktiv" "WireGuard active")' in install_text
+    and '$(t "strongSwan aktiv" "strongSwan active")' in install_text,
 )
 check(
     "installer final output reports off/active WireGuard and IPsec by state",
-    "printf '  WireGuard         : deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)\\n'" in install_text
-    and "printf '  IPsec             : deaktiviert (Standard; Konfiguration in der WebGUI)\\n'" in install_text
-    and "WireGuard         : aktiv (Endpoint %s:%s)" in install_text
-    and "IPsec             : aktiv (Site-to-Site, VTI/Policy pro Verbindung)" in install_text,
+    '$(t "deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)" "disabled (default; enable/configure in the WebGUI)")' in install_text
+    and '$(t "deaktiviert (Standard; Konfiguration in der WebGUI)" "disabled (default; configure in the WebGUI)")' in install_text
+    and 'aktiv (Endpoint $LAN_IP:$WG_PORT)' in install_text
+    and 'aktiv (Site-to-Site, VTI/Policy pro Verbindung)' in install_text,
 )
 check(
     "verify.sh checks VPN units conditionally from state",
@@ -191,8 +191,9 @@ check(
     "WireGuard-Netz (privates IPv4-CIDR)" not in wizard_text
     and "WireGuard-UDP-Port" not in wizard_text
     and "Globaler IPsec-PSK" not in wizard_text
-    and "WireGuard             : Standard deaktiviert" in wizard_text
-    and "IPsec                 : Standard deaktiviert" in wizard_text
+    and '$(t "WireGuard             " "WireGuard             ")' in wizard_text
+    and "Standard deaktiviert (bestehende Konfiguration bleibt erhalten)" in wizard_text
+    and "Standard deaktiviert bis Konfiguration in der WebGUI" in wizard_text
     and '"5/5 Admin-Benutzer"' in wizard_text
     and '"4/5 WebGUI-Port"' in wizard_text,
 )

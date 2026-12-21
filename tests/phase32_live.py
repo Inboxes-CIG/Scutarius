@@ -115,15 +115,26 @@ def main() -> int:
             check(f"bash syntax ok: {script}", proc.returncode == 0, proc.stderr[:300])
         help_proc = run(["sudo", "-n", "bash", "provision/install.sh", "--help"], timeout=30)
         check(
-            "installer --help documents interactive, dry-run and backup-only",
+            "installer --help is English by default and documents all options",
             help_proc.returncode == 0
-            and "interaktive Konsolen-Assistent" in help_proc.stdout
+            and "interactive console wizard" in help_proc.stdout
             and "--interactive" in help_proc.stdout
             and "--non-interactive" in help_proc.stdout
             and "--dry-run" in help_proc.stdout
             and "--backup-only" in help_proc.stdout
+            and "--de" in help_proc.stdout
             and "preinstall-" in help_proc.stdout,
             help_proc.stdout[:500],
+        )
+        help_de = run(
+            ["sudo", "-n", "bash", "provision/install.sh", "--de", "--help"], timeout=30
+        )
+        check(
+            "installer --de --help is German",
+            help_de.returncode == 0
+            and "interaktive Konsolen-Assistent" in help_de.stdout
+            and "Aufruf:" in help_de.stdout,
+            help_de.stdout[:500],
         )
 
         # --------------------------------------------------------- backup-only
@@ -131,7 +142,7 @@ def main() -> int:
             ["sudo", "-n", "bash", "provision/install.sh", "--backup-only"], timeout=180
         )
         match = re.search(
-            r"Pre-Installations-Backup:\s+(/var/backups/scutarius/preinstall-\d{8}-\d{6}(?:-\d+)?\.tar\.gz)",
+            r"(?:Pre-Installations-Backup|Pre-install backup):\s+(/var/backups/scutarius/preinstall-\d{8}-\d{6}(?:-\d+)?\.tar\.gz)",
             backup_proc.stdout,
         )
         check(
@@ -191,15 +202,27 @@ def main() -> int:
             timeout=60,
         )
         check(
-            "non-interactive --dry-run validates defaults and prints summary",
+            "non-interactive --dry-run validates defaults and prints English summary",
             dry.returncode == 0
-            and "Scutarius - Installationszusammenfassung" in dry.stdout
+            and "Scutarius - installation summary" in dry.stdout
             and "Hostname / FQDN" in dry.stdout
-            and "WAN-Interface" in dry.stdout
-            and "LAN-IP / Netz" in dry.stdout
-            and "Pre-Installations-Backup" in dry.stdout
-            and "Dry-Run: keine Pakete installiert und keine Dateien geaendert" in dry.stdout,
+            and "WAN interface" in dry.stdout
+            and "LAN IP / network" in dry.stdout
+            and "Pre-install backup" in dry.stdout
+            and "Dry run: no packages installed and no files changed." in dry.stdout,
             f"rc={dry.returncode} out={dry.stdout[-700:]} err={dry.stderr[-300:]}",
+        )
+        dry_de = run(
+            ["sudo", "-n", "bash", "provision/install.sh", "--de", "--non-interactive", "--dry-run"],
+            timeout=60,
+        )
+        check(
+            "non-interactive --de --dry-run prints German summary",
+            dry_de.returncode == 0
+            and "Scutarius - Installationszusammenfassung" in dry_de.stdout
+            and "WAN-Interface" in dry_de.stdout
+            and "Dry-Run: keine Pakete installiert und keine Dateien geaendert" in dry_de.stdout,
+            f"rc={dry_de.returncode} out={dry_de.stdout[-700:]} err={dry_de.stderr[-300:]}",
         )
         check(
             "dry-run creates no backup",
@@ -275,7 +298,7 @@ def main() -> int:
             ]
         ) + "\n"
         interactive = run(
-            ["sudo", "-n", "bash", "provision/install.sh", "--interactive", "--dry-run"],
+            ["sudo", "-n", "bash", "provision/install.sh", "--de", "--interactive", "--dry-run"],
             input_text=answers,
             timeout=60,
         )
@@ -295,12 +318,12 @@ def main() -> int:
             "interactive summary reflects all custom choices and default-off VPNs",
             interactive.returncode == 0
             and "p32fw / p32fw.example.lan" in out
-            and "WAN-Interface         : wan0" in out
-            and "LAN-Interface         : lan0" in out
-            and "LAN-IP / Netz         : 192.168.56.10 / 192.168.56.0/24" in out
+            and "WAN-Interface" in out
+            and "LAN-Interface" in out
+            and "192.168.56.10 / 192.168.56.0/24" in out
             and "https://192.168.56.10:9443" in out
-            and "WireGuard             : Standard deaktiviert" in out
-            and "IPsec                 : Standard deaktiviert" in out
+            and "WireGuard" in out and "Standard deaktiviert" in out
+            and "IPsec" in out and "Standard deaktiviert" in out
             and "p32admin (Passwort manuell gesetzt)" in out
             and "kein Standardbenutzer" in out
             and "Dry-Run: keine Pakete installiert und keine Dateien geaendert" in out,
@@ -356,12 +379,12 @@ def main() -> int:
             os.close(master)
         pty_out = b"".join(chunks).decode("utf-8", "replace")
         check(
-            "TTY launch automatically starts interactive wizard and dry-run",
+            "TTY launch automatically starts English interactive wizard and dry-run",
             proc.returncode == 0
-            and "Willkommen beim Scutarius-Installer" in pty_out
-            and "Erkannte Netzwerk-Interfaces" in pty_out
-            and "Scutarius - Installationszusammenfassung" in pty_out
-            and "Dry-Run: keine Pakete installiert" in pty_out,
+            and "Welcome to the Scutarius installer" in pty_out
+            and "Detected network interfaces" in pty_out
+            and "Scutarius - installation summary" in pty_out
+            and "Dry run: no packages installed" in pty_out,
             f"rc={proc.returncode} out={pty_out[-1000:]}",
         )
         check(

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.0.1_dev** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.1** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1269,6 +1269,28 @@ vor den Änderungen angelegt.
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 41 - Deutsch/Englisch, Umlaut-Fix und Standard-Blocklisten (umgesetzt)
+
+- **Installer-Sprache**: Standard **Englisch**, `--de` für Deutsch (Hilfe,
+  Assistent, Validierung, Zusammenfassung, Abschlussprüfung), `--en` wieder
+  Englisch; identische Funktionen und Sicherheitsprüfungen in beiden Sprachen.
+- **WebGUI-Sprache**: **DE/EN**-Umschalter auf allen Seiten inkl. Login;
+  Cookie `scutarius_lang`, Standard Deutsch, vollständige englische
+  Template-/Laufzeitübersetzungen (`i18n.py`, `i18n_catalog.py`), sprachabhängige
+  JavaScript-Meldungen.
+- **Umlaute**: `?`-Ersatzzeichen in der IDS-Kategorienansicht behoben;
+  UTF-8-Prüfung für alle Templates.
+- **Blocklisten**: Übliche Listen (FireHOL Level 1, Spamhaus DROP/DROPv6,
+  abuse.ch Feodo Tracker) sind **deaktiviert vorkonfiguriert**; Migration
+  Schema 23 ergänzt sie bei leerem State, ohne bestehende Listen zu ändern.
+- **Suricata-Fix**: `categories_still_alert()` ignoriert `noalert`-Regeln
+  (`flowbits:noalert`/`noalert`), die `suricata-update --drop-conf` absichtlich
+  als `alert` belässt; Drop-Kategorien wie `ET EXPLOIT`, `ET EXPLOIT_KIT` und
+  `ET MALWARE` lassen sich damit zuverlässig umstellen.
+- **Versionierung**: Produktversion **0.8.1**, künftig nur Patch-Stelle erhöhen.
+- **Tests**: `tests/phase41_unit.py`; Installer-Hilfe Englisch/Deutsch,
+  i18n-Transformation, Standard-Blocklisten und Migration v23.
 
 ## Phase 40 - IP-Blocklisten und Regel-Kategorieverwaltung (umgesetzt)
 

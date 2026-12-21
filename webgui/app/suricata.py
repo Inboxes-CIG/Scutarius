@@ -714,6 +714,16 @@ def list_base_categories(base_text: str | bytes) -> list[dict]:
     return result
 
 
+def _rule_has_noalert(line: str) -> bool:
+    """Return True for rules carrying a noalert option (e.g. flowbits:noalert).
+
+    suricata-update leaves such rules with the ``alert`` action because they
+    never emit alerts anyway; they must not be treated as a failed drop
+    override.
+    """
+    return bool(re.search(r"(?<![A-Za-z0-9_])noalert(?![A-Za-z0-9_])", line))
+
+
 def categories_still_alert(base_text: str | bytes, categories: set[str] | list[str]) -> list[str]:
     wanted = {str(item) for item in (categories or [])}
     if not wanted:
@@ -721,6 +731,8 @@ def categories_still_alert(base_text: str | bytes, categories: set[str] | list[s
     still: set[str] = set()
     for line in _text_lines(base_text):
         if not re.match(r"^alert\s", line):
+            continue
+        if _rule_has_noalert(line):
             continue
         msg = MSG_RE.search(line)
         if not msg:

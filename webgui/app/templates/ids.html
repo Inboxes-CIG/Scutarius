@@ -250,16 +250,16 @@
 <section class="card" id="ids-categories">
   <h2>Regelkategorien &amp; Drop-Overrides</h2>
   <p class="muted small">
-    W?hlt Basis-Regelkategorien aus, deren Regeln per <code>suricata-update --drop-conf</code> von
+    Wählt Basis-Regelkategorien aus, deren Regeln per <code>suricata-update --drop-conf</code> von
     <code>alert</code> in <code>drop</code> umgewandelt werden. Drop-Regeln blockieren nur im
-    <strong>IPS-Modus</strong> (NFQUEUE 0). ?nderungen erzeugen den Basissatz offline neu und starten
-    Suricata neu (ca. 15?20 s); Regeln mit <code>noalert</code> werden nicht umgestellt. Bitte zuerst im
-    Alert-Modus beobachten und nur hochsichere Kategorien ausw?hlen.
+    <strong>IPS-Modus</strong> (NFQUEUE 0). Änderungen erzeugen den Basissatz offline neu und starten
+    Suricata neu (ca. 15–20 s); Regeln mit <code>noalert</code> werden nicht umgestellt. Bitte zuerst im
+    Alert-Modus beobachten und nur hochsichere Kategorien auswählen.
   </p>
-  {% if categories_error %}<div class="flash err">Kategorien nicht verf?gbar: {{ categories_error }}</div>{% endif %}
+  {% if categories_error %}<div class="flash err">Kategorien nicht verfügbar: {{ categories_error }}</div>{% endif %}
   {% if categories %}
   <form method="post" action="/ids/categories"
-        data-confirm="Drop-Kategorien speichern? Basissatz wird offline neu erzeugt und Suricata neu gestartet (ca. 15?20 s).">
+        data-confirm="Drop-Kategorien speichern? Basissatz wird offline neu erzeugt und Suricata neu gestartet (ca. 15–20 s).">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="table-scroll">
     <table class="table">
@@ -267,13 +267,13 @@
       <tbody>
       {% for c in categories %}
         <tr>
-          <td><input type="checkbox" name="drop_categories" value="{{ c.name }}" {{ 'checked' if c.selected }} aria-label="Drop f?r {{ c.name }}"></td>
+          <td><input type="checkbox" name="drop_categories" value="{{ c.name }}" {{ 'checked' if c.selected }} aria-label="Drop für {{ c.name }}"></td>
           <td><code>{{ c.name }}</code>{% if c.dropped %}<br><span class="muted small">{{ c.dropped }} bereits drop</span>{% endif %}</td>
           <td class="right">{{ c.count }}</td>
           <td class="small">
             {% if c.hint == 'recommended' %}<span class="badge ok">eher geeignet</span>
             {% elif c.hint == 'caution' %}<span class="badge warn">Vorsicht / Fehlalarme</span>
-            {% else %}<span class="muted small">nach Pr?fung</span>{% endif %}
+            {% else %}<span class="muted small">nach Prüfung</span>{% endif %}
           </td>
         </tr>
       {% endfor %}
@@ -282,11 +282,11 @@
     </div>
     <div class="inline-row" style="margin-top: 12px;">
       <button class="btn primary" type="submit">Drop-Kategorien speichern &amp; anwenden</button>
-      <span class="muted small">Ausgew?hlt: {{ selected_drop_count }} Kategorie(n)</span>
+      <span class="muted small">Ausgewählt: {{ selected_drop_count }} Kategorie(n)</span>
     </div>
   </form>
   {% else %}
-    <p class="muted">Keine Basiskategorien verf?gbar (Basissatz fehlt oder ist nicht lesbar).</p>
+    <p class="muted">Keine Basiskategorien verfügbar (Basissatz fehlt oder ist nicht lesbar).</p>
   {% endif %}
 </section>
 </div>

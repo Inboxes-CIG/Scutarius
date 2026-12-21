@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 - **Product:** Scutarius by Inboxes
-- **Version:** `0.1.0` (release)
+- **Version:** `0.8.1` (patch versioning: only the last digit is incremented)
 - **Target system:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
 
@@ -28,7 +28,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 | Area | Scope |
 |---|---|
-| **Firewall / NAT** | nftables with zones (`wan`, `lan`, `dmz`, `mgmt`, and custom zones), filter chains and rules (interface, source/destination network, protocol, port, connection state, logging, address lists), custom chains with jump targets, address lists (IPv4/IPv6), **IP blocklists** from HTTP/HTTPS sources (automatic drop rules in `input`/`forward`/`output`, daily update timer, FireHOL/Spamhaus/Feodo templates), source NAT/masquerade and destination NAT/port forwards, IPv4 and IPv6, default DROP on WAN |
+| **Firewall / NAT** | nftables with zones (`wan`, `lan`, `dmz`, `mgmt`, and custom zones), filter chains and rules (interface, source/destination network, protocol, port, connection state, logging, address lists), custom chains with jump targets, address lists (IPv4/IPv6), **IP blocklists** from HTTP/HTTPS sources (automatic drop rules in `input`/`forward`/`output`, daily update timer, FireHOL/Spamhaus/Feodo templates; common feeds preconfigured but disabled), source NAT/masquerade and destination NAT/port forwards, IPv4 and IPv6, default DROP on WAN |
 | **Interfaces / L2** | Physical interfaces, VLANs, bridges (STP/RSTP, priority, VLAN filtering, PVID/Ethertype), bonds (LACP, monitoring, hash policy), VXLAN, VRRP (keepalived), speed/duplex/autonegotiation, pause, MTU, MAC override, ARP modes, loop protection, optional display name/alias per interface (e.g. `wan0`/`lan0`) |
 | **IP addresses / DHCP / services** | Static IPv4/IPv6 addresses, DHCPv4 client, DHCPv6, SLAAC, gateways and DNS per interface, dedicated **DHCP** menu with tabs for DHCPv4 server per interface, IPv6 server (SLAAC/DHCPv6, radvd/Kea), static DHCP leases and current leases (dnsmasq/Kea), DNS forwarding and DNS server per interface under **DNS**, static DNS records (A/AAAA/CNAME) |
 | **Routing** | FRR with BGP (IPv4/IPv6, neighbors, networks, redistribution, prefix lists applied directly inbound/outbound per neighbor), OSPFv2/OSPFv3 (incl. per-area prefix-list filters in/out), static routes, prefix and community lists, route maps, policy-based routing (rules by interface/source/destination/port to provider or gateway tables), kernel routes in the `main` table including default routes |
@@ -41,7 +41,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 | **Diagnostics / automation** | Allowlist-based diagnostic terminal (ping, MTR, DNS, routes, interfaces, nftables, WireGuard, conntrack, journalctl), nmap scans, packet capture, Torch/conntrack flows, managed scripts, cron jobs, and Netwatch monitors with up/down triggers |
 | **Monitoring** | Read-only SNMP agent (v2c, allowed networks, automatic firewall allowance), remote syslog (UDP/TCP), webhook alerts with optional secret header on Netwatch and script events |
 | **Certificates / PKI** | Certificate store, internal CA for issuing/revoking certificates (including CSR and CRL), assignment to WebGUI/OpenConnect, ACME/Let's Encrypt via certbot (HTTP-01, staging/production, automatic renewal) |
-| **System / administration** | First-run wizard for hostname/FQDN, WAN/management/LAN topology (optional dedicated MGMT, optional bridge with link detection) and IPv4/IPv6; web GUI with roles (`admin`, `operator`, `readonly`), audit log, account/password changes, NTP client/server (chrony), reboot/shutdown, configuration backups as validated `.tar.gz` archives with manifest/SHA-256 including restore and automatic pre-restore backup, optional scheduled backups via a systemd timer with retention policy, hostname/version in the header |
+| **System / administration** | First-run wizard for hostname/FQDN, WAN/management/LAN topology (optional dedicated MGMT, optional bridge with link detection) and IPv4/IPv6; **bilingual German/English web GUI** (DE/EN switch, German default), roles (`admin`, `operator`, `readonly`), audit log, account/password changes, NTP client/server (chrony), reboot/shutdown, configuration backups as validated `.tar.gz` archives with manifest/SHA-256 including restore and automatic pre-restore backup, optional scheduled backups via a systemd timer with retention policy, hostname/version in the header |
 | **Security / operation** | SSH hardening (key-only, no root login), fail2ban for SSH and the web GUI, unattended upgrades, log rotation, hardened system services, root helper with a fixed allowlist and sudoers restriction |
 
 Open items and planned extensions are listed in [AGENDA.md](AGENDA.md) (German).
@@ -136,8 +136,12 @@ sudo bash provision/install.sh --dry-run           # validate input + summary, c
 sudo bash provision/install.sh --interactive       # force the wizard
 sudo bash provision/install.sh --non-interactive   # no prompts (environment/defaults)
 sudo bash provision/install.sh --update            # update an existing installation
+sudo bash provision/install.sh --de                # German output (default: English)
 sudo bash provision/install.sh --help              # help
 ```
+
+The installer is **English by default**; `--de` switches help, wizard, summary
+and final checks to German (`--en` switches back to English).
 
 `--update` detects an existing installation via `/etc/scutarius/config.json`
 and `users.json`, reads hostname, interfaces and addresses from the saved
@@ -185,7 +189,7 @@ WireGuard is only activated in the web GUI.
    later be replaced via the GUI with your own/ACME certificate.
 3. Sign in with `ADMIN_USER` (default `admin`) and the generated or supplied
    password.
-4. Change the password immediately under **Account / Password**.
+4. Change the password immediately under **Account / Password**. The web GUI is German by default; use **DE/EN** at the top right to switch the entire interface (the choice is stored in the browser).
 5. After sign-in the **first-run wizard** (`/installer`) opens automatically.
    There you set hostname and FQDN, the WAN interface (DHCPv4 or static), an
    optional dedicated management interface, an optional bridge for multiple

@@ -48,7 +48,7 @@ wait_active() {
     done
     return 1
 }
-trap 'die "Abbruch in Zeile $LINENO: $BASH_COMMAND"' ERR
+trap 'die "$(t "Abbruch in Zeile $LINENO: $BASH_COMMAND" "Aborted at line $LINENO: $BASH_COMMAND")"' ERR
 
 apt_lock_busy() {
     local lock
@@ -65,11 +65,11 @@ wait_apt_lock() {
     local limit="${1:-180}" waited=0
     while apt_lock_busy; do
         if (( waited >= limit )); then
-            warn "APT-/DPKG-Lock ist seit ${limit}s belegt - bitte laufende Paket-Updates abwarten"
+            warn "$(t "APT-/DPKG-Lock ist seit ${limit}s belegt - bitte laufende Paket-Updates abwarten" "APT/DPKG lock has been held for ${limit}s - wait for running package updates")"
             return 1
         fi
         if (( waited % 15 == 0 )); then
-            warn "Warte auf laufende APT-/DPKG-Transaktion (${waited}s)..."
+            warn "$(t "Warte auf laufende APT-/DPKG-Transaktion (${waited}s)..." "Waiting for running APT/DPKG transaction (${waited}s)...")"
         fi
         sleep 2
         waited=$((waited + 2))
@@ -82,14 +82,34 @@ random_secret() {
 }
 validate_secret() {
     local label="$1" value="$2"
-    (( ${#value} >= 8 )) || die "$label muss mindestens 8 Zeichen lang sein"
+    (( ${#value} >= 8 )) || die "$(t "$label muss mindestens 8 Zeichen lang sein" "$label must be at least 8 characters long")"
     if [[ "$value" == *[[:cntrl:]]* ]]; then
-        die "$label darf keine Steuerzeichen enthalten"
+        die "$(t "$label darf keine Steuerzeichen enthalten" "$label must not contain control characters")"
+    fi
+}
+
+# Installer language: English by default, German with --de.
+LANG_DE=0
+for _arg in "$@"; do
+    case "$_arg" in
+        --de|--deutsch) LANG_DE=1 ;;
+        --en|--english) LANG_DE=0 ;;
+    esac
+done
+unset _arg
+
+# t DE EN prints the message in the selected installer language.
+t() {
+    if [[ "$LANG_DE" -eq 1 ]]; then
+        printf '%s' "$1"
+    else
+        printf '%s' "$2"
     fi
 }
 
 usage() {
-    cat <<'EOF'
+    if [[ "$LANG_DE" -eq 1 ]]; then
+        cat <<'EOF'
 Scutarius Installer (Ubuntu 26.04 LTS, als root/sudo ausfuehren)
 
 Aufruf:
@@ -107,6 +127,8 @@ Optionen:
       --update            Bestehende Installation aktualisieren (Konfiguration,
                           Benutzer, Zertifikate und States bleiben erhalten;
                           keine interaktiven Abfragen)
+      --de                Deutsche Ausgabe verwenden (Standard: Englisch)
+      --en                Englische Ausgabe verwenden (Standard)
   -h, --help              Diese Hilfe anzeigen
 
 Wichtige Umgebungsvariablen:
@@ -118,6 +140,39 @@ Wichtige Umgebungsvariablen:
 Vor jeder Installation wird automatisch ein Pre-Installations-Backup unter
 /var/backups/scutarius/preinstall-<zeitstempel>.tar.gz (0600 root) erstellt.
 EOF
+    else
+        cat <<'EOF'
+Scutarius installer (Ubuntu 26.04 LTS, run as root/sudo)
+
+Usage:
+  sudo bash provision/install.sh [options]
+
+Without options an interactive console wizard starts automatically on a
+terminal (console/SSH -t). In non-interactive mode (pipe/cron) environment
+variables or defaults are used.
+
+Options:
+  -i, --interactive       Force the wizard (even with redirected stdin)
+      --non-interactive   No prompts; use environment values/defaults
+  -n, --dry-run           Validate inputs and show the summary only
+      --backup-only       Only create the pre-install configuration backup
+      --update            Update an existing installation (configuration,
+                          users, certificates and states are preserved;
+                          no interactive prompts)
+      --de                Use German output (default: English)
+      --en                Use English output (default)
+  -h, --help              Show this help
+
+Important environment variables:
+  WAN_IF LAN_IF LAN_IP LAN_NET GUI_PORT
+  SCUTARIUS_HOSTNAME SCUTARIUS_FQDN
+  WG_NET WG_PORT ADMIN_USER ADMIN_PASS IPSEC_PSK
+  SCUTARIUS_INTERACTIVE=auto|1|0
+
+Before every installation a pre-install backup is created automatically under
+/var/backups/scutarius/preinstall-<timestamp>.tar.gz (0600 root).
+EOF
+    fi
 }
 
 INTERACTIVE_MODE="${SCUTARIUS_INTERACTIVE:-auto}"
@@ -132,24 +187,26 @@ for arg in "$@"; do
         -n|--dry-run) DRY_RUN=1 ;;
         --backup-only) BACKUP_ONLY=1 ;;
         --update) UPDATE_MODE=1 ;;
+        --de|--deutsch) LANG_DE=1 ;;
+        --en|--english) LANG_DE=0 ;;
         -h|--help) usage; exit 0 ;;
-        *) die "Unbekannte Option: $arg (siehe --help)" ;;
+        *) die "$(t "Unbekannte Option: $arg (siehe --help)" "Unknown option: $arg (see --help)")" ;;
     esac
 done
 
-[[ $EUID -eq 0 ]] || die "install.sh muss als root laufen"
-[[ -d "$SRC/provision" ]] || die "Provisioning-Bundle fehlt unter $SRC"
-[[ -f "$SCRIPT_DIR/console_wizard.sh" ]] || die "provision/console_wizard.sh fehlt neben install.sh"
+[[ $EUID -eq 0 ]] || die "$(t "install.sh muss als root laufen" "install.sh must be run as root")"
+[[ -d "$SRC/provision" ]] || die "$(t "Provisioning-Bundle fehlt unter $SRC" "Provisioning bundle is missing under $SRC")"
+[[ -f "$SCRIPT_DIR/console_wizard.sh" ]] || die "$(t "provision/console_wizard.sh fehlt neben install.sh" "provision/console_wizard.sh is missing next to install.sh")"
 # shellcheck source=provision/console_wizard.sh
 source "$SCRIPT_DIR/console_wizard.sh"
 
 if [[ $UPDATE_MODE -eq 1 ]]; then
     if [[ ! -s /etc/scutarius/config.json || ! -s /etc/scutarius/users.json ]]; then
-        die "Keine bestehende Scutarius-Installation gefunden (/etc/scutarius/config.json und users.json erforderlich) - ohne --update installieren."
+        die "$(t "Keine bestehende Scutarius-Installation gefunden (/etc/scutarius/config.json und users.json erforderlich) - ohne --update installieren." "No existing Scutarius installation found (/etc/scutarius/config.json and users.json required) - install without --update.")"
     fi
     load_existing_config
     INTERACTIVE_MODE=0
-    printf '\n%sUpdate-Modus: bestehende Scutarius-Installation erkannt.%s\n' "$C_STEP" "$C_OFF"
+    printf '\n%s%s%s\n' "$C_STEP" "$(t "Update-Modus: bestehende Scutarius-Installation erkannt." "Update mode: existing Scutarius installation detected.")" "$C_OFF"
 fi
 
 case "${INTERACTIVE_MODE,,}" in
@@ -158,12 +215,12 @@ case "${INTERACTIVE_MODE,,}" in
     auto)
         if [[ -t 0 && -t 1 ]]; then WIZARD=1; else WIZARD=0; fi
         ;;
-    *) die "SCUTARIUS_INTERACTIVE muss auto, 1 oder 0 sein" ;;
+    *) die "$(t "SCUTARIUS_INTERACTIVE muss auto, 1 oder 0 sein" "SCUTARIUS_INTERACTIVE must be auto, 1 or 0")" ;;
 esac
 
 if [[ $BACKUP_ONLY -eq 1 ]]; then
     create_preinstall_backup
-    printf 'Pre-Installations-Backup: %s\n' "$PREINSTALL_BACKUP"
+    printf '%s: %s\n' "$(t "Pre-Installations-Backup" "Pre-install backup")" "$PREINSTALL_BACKUP"
     exit 0
 fi
 
@@ -171,7 +228,7 @@ if [[ $WIZARD -eq 1 ]]; then
     wizard_run
 else
     if ! wiz_validate_all; then
-        die "Konfiguration ungueltig (Details oben)."
+        die "$(t "Konfiguration ungueltig (Details oben)." "Invalid configuration (details above).")"
     fi
     if [[ $UPDATE_MODE -eq 1 ]]; then
         wiz_print_update_summary
@@ -183,9 +240,9 @@ GUI_IP="${MGMT_IP:-$LAN_IP}"
 
 if [[ $DRY_RUN -eq 1 ]]; then
     if [[ $UPDATE_MODE -eq 1 ]]; then
-        printf 'Dry-Run (Update): keine Pakete installiert und keine Dateien geaendert.\n'
+        printf '%s\n' "$(t "Dry-Run (Update): keine Pakete installiert und keine Dateien geaendert." "Dry run (update): no packages installed and no files changed.")"
     else
-        printf 'Dry-Run: keine Pakete installiert und keine Dateien geaendert.\n'
+        printf '%s\n' "$(t "Dry-Run: keine Pakete installiert und keine Dateien geaendert." "Dry run: no packages installed and no files changed.")"
     fi
     exit 0
 fi
@@ -201,11 +258,11 @@ if [[ $UPDATE_MODE -eq 0 ]]; then
         fi
     fi
     if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
-        die "LAN-IP $LAN_IP ist auf $LAN_IF nicht aktiv - bitte Netzwerk konfigurieren (z. B. Bootstrap-Netzplan) und Installer erneut starten."
+        die "$(t "LAN-IP $LAN_IP ist auf $LAN_IF nicht aktiv - bitte Netzwerk konfigurieren (z. B. Bootstrap-Netzplan) und Installer erneut starten." "LAN IP $LAN_IP is not active on $LAN_IF - configure networking (e.g. bootstrap netplan) and restart the installer.")"
     fi
 else
     if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
-        warn "LAN-IP $LAN_IP ist auf $LAN_IF derzeit nicht aktiv - Update wird fortgesetzt"
+        warn "$(t "LAN-IP $LAN_IP ist auf $LAN_IF derzeit nicht aktiv - Update wird fortgesetzt" "LAN IP $LAN_IP is currently not active on $LAN_IF - update will continue")"
     fi
 fi
 
@@ -219,12 +276,12 @@ if command -v chronyc >/dev/null 2>&1 && systemctl is-active --quiet chrony; the
 fi
 
 # ---------------------------------------------------------------------------
-step "Pakete installieren (nftables, Suricata, strongSwan, WireGuard, OpenConnect, Python)"
-wait_apt_lock 180 || die "APT-/DPKG-Lock belegt - bitte unattended-upgrades/apt abwarten und Installer erneut starten"
+step "$(t "Pakete installieren (nftables, Suricata, strongSwan, WireGuard, OpenConnect, Python)" "Install packages (nftables, Suricata, strongSwan, WireGuard, OpenConnect, Python)")"
+wait_apt_lock 180 || die "$(t "APT-/DPKG-Lock belegt - bitte unattended-upgrades/apt abwarten und Installer erneut starten" "APT/DPKG lock is busy - wait for unattended-upgrades/apt and restart the installer")"
 apt-get update -qq
 # Suricata/fail2ban live in "universe". Make sure it is enabled (deb822).
 if ! apt-cache show suricata >/dev/null 2>&1; then
-    warn "suricata nicht gefunden - aktiviere universe"
+    warn "$(t "suricata nicht gefunden - aktiviere universe" "suricata not found - enabling universe")"
     if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
         sed -i -E 's/^Components:.*/Components: main restricted universe multiverse/' \
             /etc/apt/sources.list.d/ubuntu.sources
@@ -240,18 +297,18 @@ apt-get install -y -qq --no-install-recommends \
     ca-certificates logrotate keepalived ethtool frr \
     bind9-dnsutils nmap conntrack tcpdump mtr-tiny iputils-ping \
     snmpd snmp radvd kea-dhcp6-server isc-dhcp-client certbot >/dev/null
-ok "Pakete installiert"
+ok "$(t "Pakete installiert" "Packages installed")"
 # mstpd provides RSTP (mstpd/mstpctl/bridge-stp) for Linux bridges. The small
 # pinned Ubuntu package is bundled because it is not in the resolute index.
 if ! command -v mstpd >/dev/null 2>&1 || ! command -v mstpctl >/dev/null 2>&1; then
     MSTPD_DEB="$SRC/provision/vendor/mstpd_0.2.0-2_amd64.deb"
-    [[ -f "$MSTPD_DEB" ]] || die "mstpd-Paket fehlt: $MSTPD_DEB"
-    apt-get install -y -qq "$MSTPD_DEB" >/dev/null || die "mstpd konnte nicht installiert werden"
+    [[ -f "$MSTPD_DEB" ]] || die "$(t "mstpd-Paket fehlt: $MSTPD_DEB" "mstpd package missing: $MSTPD_DEB")"
+    apt-get install -y -qq "$MSTPD_DEB" >/dev/null || die "$(t "mstpd konnte nicht installiert werden" "mstpd could not be installed")"
 fi
 if [[ -x /usr/sbin/mstpd && -x /usr/sbin/mstpctl && -x /usr/sbin/bridge-stp ]]; then
-    ok "mstpd/mstpctl installiert (RSTP verfuegbar)"
+    ok "$(t "mstpd/mstpctl installiert (RSTP verfuegbar)" "mstpd/mstpctl installed (RSTP available)")"
 else
-    warn "mstpd/bridge-stp Helfer unvollstaendig - RSTP nicht verfuegbar"
+    warn "$(t "mstpd/bridge-stp Helfer unvollstaendig - RSTP nicht verfuegbar" "mstpd/bridge-stp helpers incomplete - RSTP unavailable")"
 fi
 systemctl disable --now ufw 2>/dev/null || true
 
@@ -278,7 +335,7 @@ LEGACY_STATE="/etc/$LEGACY"
 LEGACY_OPT="/opt/$LEGACY"
 LEGACY_LOG="/var/log/$LEGACY"
 if [[ -d "$LEGACY_STATE" || -d "$LEGACY_OPT" || -d "$LEGACY_LOG" || -x "/usr/local/sbin/$LEGACY-root" ]]; then
-    step "Bestand vom frueheren Branding uebernehmen"
+    step "$(t "Bestand vom frueheren Branding uebernehmen" "Migrate data from previous branding")"
     shopt -s nullglob
     for unit_file in /etc/systemd/system/${LEGACY}*.service /etc/systemd/system/${LEGACY}*.timer; do
         unit=$(basename "$unit_file")
@@ -382,11 +439,11 @@ if [[ -d "$LEGACY_STATE" || -d "$LEGACY_OPT" || -d "$LEGACY_LOG" || -x "/usr/loc
     done
     chown -R scutarius:scutarius /etc/scutarius /var/log/scutarius 2>/dev/null || true
     systemctl daemon-reload
-    ok "Daten, Dienste und Konfiguration auf Scutarius umgestellt"
+    ok "$(t "Daten, Dienste und Konfiguration auf Scutarius umgestellt" "Data, services and configuration migrated to Scutarius")"
 fi
 
 # ---------------------------------------------------------------------------
-step "IP-Forwarding und Kernel-Haertung"
+step "$(t "IP-Forwarding und Kernel-Haertung" "IP forwarding and kernel hardening")"
 cat >/etc/sysctl.d/99-fw01.conf <<EOF
 # fw01 gateway
 net.ipv4.ip_forward = 1
@@ -402,10 +459,10 @@ net.ipv4.conf.all.log_martians = 1
 net.ipv6.conf.all.forwarding = 1
 EOF
 sysctl --system >/dev/null
-ok "ip_forward=$(cat /proc/sys/net/ipv4/ip_forward)"
+ok "$(t "ip_forward=$(cat /proc/sys/net/ipv4/ip_forward)" "ip_forward=$(cat /proc/sys/net/ipv4/ip_forward)")"
 
 # ---------------------------------------------------------------------------
-step "Benutzer und Verzeichnisse"
+step "$(t "Benutzer und Verzeichnisse" "Users and directories")"
 if ! id -u scutarius >/dev/null 2>&1; then
     useradd --system --home /opt/scutarius --shell /usr/sbin/nologin scutarius
 fi
@@ -433,22 +490,22 @@ for line in lines:
     out.append(line)
 path.write_text("\n".join(out) + "\n")
 PY
-ok "Benutzer scutarius angelegt (NSS extrausers fuer VPN-Gruppen aktiv)"
+ok "$(t "Benutzer scutarius angelegt (NSS extrausers fuer VPN-Gruppen aktiv)" "User scutarius created (NSS extrausers enabled for VPN groups)")"
 
 # ---------------------------------------------------------------------------
-step "WebGUI installieren"
+step "$(t "WebGUI installieren" "Install WebGUI")"
 if [[ $UPDATE_MODE -eq 1 && -x /opt/scutarius/venv/bin/pip ]]; then
     rm -rf /opt/scutarius/app
     cp -a "$SRC/webgui/app" /opt/scutarius/app
     cp -a "$SRC/webgui/requirements.txt" /opt/scutarius/requirements.txt
     if ! /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
             -r /opt/scutarius/requirements.txt; then
-        warn "Abhaengigkeits-Update fehlgeschlagen - pruefe Kernpakete ohne QR-Support"
+        warn "$(t "Abhaengigkeits-Update fehlgeschlagen - pruefe Kernpakete ohne QR-Support" "Dependency update failed - trying core packages without QR support")"
         /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
             "fastapi>=0.115,<1.0" "uvicorn>=0.30,<1.0" "jinja2>=3.1,<4.0" "python-multipart>=0.0.9,<1.0" \
-            || die "WebGUI-Abhaengigkeiten konnten nicht installiert werden"
+            || die "$(t "WebGUI-Abhaengigkeiten konnten nicht installiert werden" "WebGUI dependencies could not be installed")"
     fi
-    ok "WebGUI-Code aktualisiert und Python-Abhaengigkeiten geprueft (bestehende venv beibehalten)"
+    ok "$(t "WebGUI-Code aktualisiert und Python-Abhaengigkeiten geprueft (bestehende venv beibehalten)" "WebGUI code updated and Python dependencies checked (existing venv kept)")"
 else
     rm -rf /opt/scutarius/app /opt/scutarius/venv
     cp -a "$SRC/webgui/app" /opt/scutarius/app
@@ -456,12 +513,12 @@ else
     python3 -m venv /opt/scutarius/venv
     if ! /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
             -r /opt/scutarius/requirements.txt; then
-        warn "Vollinstallation fehlgeschlagen - installiere Kernpakete ohne QR-Support"
+        warn "$(t "Vollinstallation fehlgeschlagen - installiere Kernpakete ohne QR-Support" "Full installation failed - installing core packages without QR support")"
         /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
             "fastapi>=0.115,<1.0" "uvicorn>=0.30,<1.0" "jinja2>=3.1,<4.0" "python-multipart>=0.0.9,<1.0" \
-            || die "WebGUI-Abhaengigkeiten konnten nicht installiert werden"
+            || die "$(t "WebGUI-Abhaengigkeiten konnten nicht installiert werden" "WebGUI dependencies could not be installed")"
     fi
-    ok "Python-Abhaengigkeiten installiert"
+    ok "$(t "Python-Abhaengigkeiten installiert" "Python dependencies installed")"
 fi
 
 # --- initial state (root, then chown) --------------------------------------
@@ -774,9 +831,9 @@ install -d -o root -g root -m 0700 /etc/scutarius/backups
 install -d -o root -g root -m 0700 /etc/scutarius/certificates
 if ! runuser -u scutarius -- /opt/scutarius/venv/bin/python /opt/scutarius/app/migrations.py >/tmp/scutarius-migrate.log 2>&1; then
     cat /tmp/scutarius-migrate.log
-    die "State-Migration fehlgeschlagen"
+    die "$(t "State-Migration fehlgeschlagen" "State migration failed")"
 fi
-ok "Zustand, Admin-Benutzer und Schema-Migration abgeschlossen"
+ok "$(t "Zustand, Admin-Benutzer und Schema-Migration abgeschlossen" "State, admin user and schema migration completed")"
 
 # --- TLS -------------------------------------------------------------------
 install -d -o scutarius -g scutarius -m 0750 /etc/scutarius/tls
@@ -787,7 +844,7 @@ if [[ ! -s /etc/scutarius/tls/cert.pem || ! -s /etc/scutarius/tls/key.pem ]]; th
 fi
 chown scutarius:scutarius /etc/scutarius/tls/*.pem
 chmod 0600 /etc/scutarius/tls/key.pem
-ok "Self-signed TLS-Zertifikat vorhanden"
+ok "$(t "Self-signed TLS-Zertifikat vorhanden" "Self-signed TLS certificate present")"
 
 # --- root helper + sudoers --------------------------------------------------
 for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth; do
@@ -799,30 +856,30 @@ scutarius ALL=(root) NOPASSWD: /usr/local/sbin/scutarius-root
 EOF
 chmod 0440 /etc/sudoers.d/80-scutarius
 visudo -cf /etc/sudoers.d/80-scutarius >/dev/null
-ok "Root-Helper installiert"
+ok "$(t "Root-Helper installiert" "Root helper installed")"
 
 if ! /usr/local/sbin/scutarius-root config-backup-apply < /etc/scutarius/backup-schedule.json > /tmp/backup-schedule-apply.json 2>/tmp/backup-schedule-apply.err; then
     cat /tmp/backup-schedule-apply.json /tmp/backup-schedule-apply.err 2>/dev/null || true
-    die "Backup-Zeitplan konnte nicht angewendet werden"
+    die "$(t "Backup-Zeitplan konnte nicht angewendet werden" "Backup schedule could not be applied")"
 fi
 if ! jq -e '.ok == true' /tmp/backup-schedule-apply.json >/dev/null; then
     cat /tmp/backup-schedule-apply.json
-    die "Backup-Zeitplan ungueltig"
+    die "$(t "Backup-Zeitplan ungueltig" "Backup schedule invalid")"
 fi
-ok "Backup-Zeitplan bereit (Aktiviert=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), Timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))"
+ok "$(t "Backup-Zeitplan bereit (Aktiviert=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), Timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))" "Backup schedule ready (enabled=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))")"
 
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     if ! /usr/local/sbin/scutarius-root interfaces-l2-regenerate | tee /tmp/scutarius-l2-regenerate.json | jq -e '.ok == true' >/dev/null; then
         cat /tmp/scutarius-l2-regenerate.json
-        die "L2-Helfer/Service konnte nicht regeneriert werden"
+        die "$(t "L2-Helfer/Service konnte nicht regeneriert werden" "L2 helper/service could not be regenerated")"
     fi
-    ok "L2-Helfer regeneriert (scutarius-l2.service aktiv)"
+    ok "$(t "L2-Helfer regeneriert (scutarius-l2.service aktiv)" "L2 helper regenerated (scutarius-l2.service active)")"
 else
-    ok "L2-Helfer wartet auf die erste Uebernahme der Netzwerkkonfiguration in der WebGUI"
+    ok "$(t "L2-Helfer wartet auf die erste Uebernahme der Netzwerkkonfiguration in der WebGUI" "L2 helper waits for the first network configuration adoption in the WebGUI")"
 fi
 
 # ---------------------------------------------------------------------------
-step "FRR (BGP/OSPF/OSPFv3/staticd) und QoS (tc) initialisieren"
+step "$(t "FRR (BGP/OSPF/OSPFv3/staticd) und QoS (tc) initialisieren" "Initialize FRR (BGP/OSPF/OSPFv3/staticd) and QoS (tc)")"
 if [[ -f /etc/frr/daemons ]]; then
     tmp=$(mktemp)
     grep -vE '^(bgpd|ospfd|ospf6d|staticd)=' /etc/frr/daemons >"$tmp" || true
@@ -835,27 +892,27 @@ fi
 systemctl enable frr >/dev/null 2>&1
 systemctl reset-failed frr >/dev/null 2>&1 || true
 systemctl restart frr
-wait_active frr 30 || die "FRR startet nicht"
+wait_active frr 30 || die "$(t "FRR startet nicht" "FRR does not start")"
 if ! /usr/local/sbin/scutarius-root routing-apply | tee /tmp/routing-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/routing-apply.json
-    die "FRR-Konfiguration konnte nicht angewendet werden"
+    die "$(t "FRR-Konfiguration konnte nicht angewendet werden" "FRR configuration could not be applied")"
 fi
 if ! /usr/local/sbin/scutarius-root qos-apply | tee /tmp/qos-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/qos-apply.json
-    die "QoS-Konfiguration konnte nicht angewendet werden"
+    die "$(t "QoS-Konfiguration konnte nicht angewendet werden" "QoS configuration could not be applied")"
 fi
-ok "FRR aktiv (bgpd, ospfd, ospf6d, staticd) und QoS-Dienst eingerichtet"
+ok "$(t "FRR aktiv (bgpd, ospfd, ospf6d, staticd) und QoS-Dienst eingerichtet" "FRR active (bgpd, ospfd, ospf6d, staticd) and QoS service configured")"
 
 # ---------------------------------------------------------------------------
-step "nftables-Regelsatz anwenden"
+step "$(t "nftables-Regelsatz anwenden" "Apply nftables ruleset")"
 if ! /usr/local/sbin/scutarius-root firewall-apply | tee /tmp/fw-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/fw-apply.json
-    die "nftables-Regeln konnten nicht angewendet werden"
+    die "$(t "nftables-Regeln konnten nicht angewendet werden" "nftables rules could not be applied")"
 fi
 systemctl enable nftables >/dev/null 2>&1
 systemctl restart nftables
-wait_active nftables 20 || die "nftables.service startet nicht"
-ok "Regelsatz aktiv (Policy: INPUT/FORWARD DROP, NAT fuer LAN/WG/IPsec)"
+wait_active nftables 20 || die "$(t "nftables.service startet nicht" "nftables.service does not start")"
+ok "$(t "Regelsatz aktiv (Policy: INPUT/FORWARD DROP, NAT fuer LAN/WG/IPsec)" "Ruleset active (policy: INPUT/FORWARD DROP, NAT for LAN/WG/IPsec)")"
 
 # --- dnsmasq is installed but disabled until DHCP/DNS is enabled in the GUI --
 install -d -m 0755 /etc/dnsmasq.d
@@ -870,19 +927,19 @@ if [[ -f /etc/scutarius/interfaces.json ]]; then
 fi
 if [[ ${DNS_ACTIVE:-0} -gt 0 ]]; then
     systemctl enable dnsmasq >/dev/null 2>&1 || true
-    systemctl restart dnsmasq || warn "dnsmasq startet nicht - DHCP/DNS in der GUI pruefen"
-    ok "dnsmasq aktiv (DHCP/DNS im Zustand konfiguriert)"
+    systemctl restart dnsmasq || warn "$(t "dnsmasq startet nicht - DHCP/DNS in der GUI pruefen" "dnsmasq does not start - check DHCP/DNS in the GUI")"
+    ok "$(t "dnsmasq aktiv (DHCP/DNS im Zustand konfiguriert)" "dnsmasq active (DHCP/DNS configured in state)")"
 else
     systemctl disable --now dnsmasq >/dev/null 2>&1 || true
-    ok "dnsmasq installiert (deaktiviert, bis DHCP/DNS in der GUI aktiviert wird)"
+    ok "$(t "dnsmasq installiert (deaktiviert, bis DHCP/DNS in der GUI aktiviert wird)" "dnsmasq installed (disabled until DHCP/DNS is enabled in the GUI)")"
 fi
 
 # ---------------------------------------------------------------------------
-step "Suricata als Inline-IPS konfigurieren"
+step "$(t "Suricata als Inline-IPS konfigurieren" "Configure Suricata as inline IPS")"
 SURI_YAML=/etc/suricata/suricata.yaml
-[[ -f $SURI_YAML ]] || die "suricata.yaml fehlt"
+[[ -f $SURI_YAML ]] || die "$(t "suricata.yaml fehlt" "suricata.yaml is missing")"
 sed -i -E 's|^([[:space:]]*)HOME_NET:.*|\1HOME_NET: "[192.168.56.0/24,10.10.0.0/24,10.20.0.0/24,10.30.0.0/24]"|' "$SURI_YAML"
-grep -qE '^[[:space:]]*HOME_NET:' "$SURI_YAML" || die "HOME_NET konnte nicht gesetzt werden"
+grep -qE '^[[:space:]]*HOME_NET:' "$SURI_YAML" || die "$(t "HOME_NET konnte nicht gesetzt werden" "HOME_NET could not be set")"
 if ! grep -qE '^nfq:' "$SURI_YAML"; then
     printf '\nnfq:\n  - fail-open: yes\n' >>"$SURI_YAML"
 fi
@@ -930,38 +987,38 @@ SURI_UPDATE_ARGS=()
 [[ -f /etc/suricata/disable.conf ]] && SURI_UPDATE_ARGS+=(--disable-conf /etc/suricata/disable.conf)
 [[ -f /etc/suricata/drop.conf ]] && SURI_UPDATE_ARGS+=(--drop-conf /etc/suricata/drop.conf)
 if suricata-update "${SURI_UPDATE_ARGS[@]}" >/tmp/suricata-update.log 2>&1; then
-    ok "Regelsatz aktualisiert ($(grep -c '' /var/lib/suricata/rules/suricata.rules 2>/dev/null || echo '?') Regeln)"
+    ok "$(t "Regelsatz aktualisiert ($(grep -c '' /var/lib/suricata/rules/suricata.rules 2>/dev/null || echo '?') Regeln)" "Ruleset updated ($(grep -c '' /var/lib/suricata/rules/suricata.rules 2>/dev/null || echo '?') rules)")"
 else
-    warn "suricata-update fehlgeschlagen - siehe /tmp/suricata-update.log"
+    warn "$(t "suricata-update fehlgeschlagen - siehe /tmp/suricata-update.log" "suricata-update failed - see /tmp/suricata-update.log")"
 fi
 RULE_DIR=$(sed -nE 's|^[[:space:]]*default-rule-path:[[:space:]]*"?([^"]+)"?[[:space:]]*$|\1|p' "$SURI_YAML" | head -1)
 RULE_DIR=${RULE_DIR:-/var/lib/suricata/rules}
 if [[ ! -s "$RULE_DIR/suricata.rules" ]]; then
-    warn "Keine Suricata-Regeln vorhanden - lege Platzhalter an (IPS laeuft ohne Signaturen)"
+    warn "$(t "Keine Suricata-Regeln vorhanden - lege Platzhalter an (IPS laeuft ohne Signaturen)" "No Suricata rules present - creating placeholder (IPS runs without signatures)")"
     install -d -m 0755 "$RULE_DIR"
     printf '# no rules downloaded yet\n' >"$RULE_DIR/suricata.rules"
 fi
 
 timeout 300 suricata -T -c "$SURI_YAML" >/tmp/suricata-test.log 2>&1 \
-    || die "Suricata-Konfiguration ungueltig: $(tail -5 /tmp/suricata-test.log)"
-ok "Konfiguration validiert"
+    || die "$(t "Suricata-Konfiguration ungueltig: $(tail -5 /tmp/suricata-test.log)" "Suricata configuration invalid: $(tail -5 /tmp/suricata-test.log)")"
+ok "$(t "Konfiguration validiert" "Configuration validated")"
 
 systemctl enable suricata >/dev/null 2>&1
 systemctl restart suricata
 if wait_active suricata 60; then
-    ok "Suricata laeuft auf NFQUEUE 0"
+    ok "$(t "Suricata laeuft auf NFQUEUE 0" "Suricata is running on NFQUEUE 0")"
 else
     journalctl -u suricata -n 30 --no-pager || true
-    die "Suricata startet nicht"
+    die "$(t "Suricata startet nicht" "Suricata does not start")"
 fi
 if ! /usr/local/sbin/scutarius-root suricata-apply | tee /tmp/suricata-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/suricata-apply.json
-    die "Suricata-Modus/Custom-Regeln konnten nicht angewendet werden"
+    die "$(t "Suricata-Modus/Custom-Regeln konnten nicht angewendet werden" "Suricata mode/custom rules could not be applied")"
 fi
-ok "Suricata-Modus/Custom-Regeln angewendet (mode=$(jq -r '.mode' /tmp/suricata-apply.json), Regeln=$(jq -r '.custom_rules' /tmp/suricata-apply.json))"
+ok "$(t "Suricata-Modus/Custom-Regeln angewendet (mode=$(jq -r '.mode' /tmp/suricata-apply.json), Regeln=$(jq -r '.custom_rules' /tmp/suricata-apply.json))" "Suricata mode/custom rules applied (mode=$(jq -r '.mode' /tmp/suricata-apply.json), rules=$(jq -r '.custom_rules' /tmp/suricata-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "WireGuard einrichten"
+step "$(t "WireGuard einrichten" "Configure WireGuard")"
 WG_ENABLED_COUNT=$(jq -r '[.interfaces[]? | select(.enabled == true)] | length' /etc/scutarius/wireguard.json 2>/dev/null || echo 0)
 if [[ "${WG_ENABLED_COUNT:-0}" -gt 0 ]]; then
     if [[ ! -s /etc/wireguard/server.key ]]; then
@@ -976,16 +1033,16 @@ fi
 
 if ! /usr/local/sbin/scutarius-root wg-apply | tee /tmp/wg-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/wg-apply.json
-    die "WireGuard-Konfiguration konnte nicht angewendet werden"
+    die "$(t "WireGuard-Konfiguration konnte nicht angewendet werden" "WireGuard configuration could not be applied")"
 fi
 if [[ "$(jq -r '.active | length' /tmp/wg-apply.json)" -gt 0 ]]; then
-    ok "WireGuard aktiv ($(jq -r '.active | map(.name + ":" + (.port | tostring)) | join(", ")' /tmp/wg-apply.json))"
+    ok "$(t "WireGuard aktiv ($(jq -r '.active | map(.name + ":" + (.port | tostring)) | join(", ")' /tmp/wg-apply.json))" "WireGuard active ($(jq -r '.active | map(.name + ":" + (.port | tostring)) | join(", ")' /tmp/wg-apply.json))")"
 else
-    ok "WireGuard deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)"
+    ok "$(t "WireGuard deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)" "WireGuard disabled (default; enable/configure in the WebGUI)")"
 fi
 
 # ---------------------------------------------------------------------------
-step "strongSwan (Site-to-Site VTI, route-based) einrichten"
+step "$(t "strongSwan (Site-to-Site VTI, route-based) einrichten" "Configure strongSwan (site-to-site VTI, route-based)")"
 # No prefabricated / roadwarrior connections; only generated S2S connections.
 rm -f /etc/swanctl/conf.d/20-connections.conf
 install -D -m 0644 -o root -g root "$SRC/provision/strongswan/scutarius.conf" \
@@ -998,20 +1055,20 @@ fi
 systemctl disable --now strongswan-starter >/dev/null 2>&1 || true
 if ! /usr/local/sbin/scutarius-root ipsec-psk-apply | tee /tmp/ipsec-psk-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ipsec-psk-apply.json
-    die "IPsec-PSK/Status konnte nicht angewendet werden"
+    die "$(t "IPsec-PSK/Status konnte nicht angewendet werden" "IPsec PSK/status could not be applied")"
 fi
 if ! /usr/local/sbin/scutarius-root ipsec-s2s-apply | tee /tmp/ipsec-s2s-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ipsec-s2s-apply.json
-    die "Site-to-Site-Konfiguration konnte nicht angewendet werden"
+    die "$(t "Site-to-Site-Konfiguration konnte nicht angewendet werden" "Site-to-site configuration could not be applied")"
 fi
 if [[ "$(jq -r '.enabled // false' /tmp/ipsec-psk-apply.json)" = "true" ]]; then
-    ok "strongSwan aktiv (nur Site-to-Site: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) Verbindung(en), VTI $(jq -r '(.vti // []) | join(",")' /tmp/ipsec-s2s-apply.json))"
+    ok "$(t "strongSwan aktiv (nur Site-to-Site: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) Verbindung(en), VTI $(jq -r '(.vti // []) | join(",")' /tmp/ipsec-s2s-apply.json))" "strongSwan active (site-to-site only: $(jq -r '.enabled' /tmp/ipsec-s2s-apply.json) connection(s), VTI $(jq -r '(.vti // []) | join(",")' /tmp/ipsec-s2s-apply.json))")"
 else
-    ok "IPsec deaktiviert (Standard; Konfiguration in der WebGUI)"
+    ok "$(t "IPsec deaktiviert (Standard; Konfiguration in der WebGUI)" "IPsec disabled (default; configure in the WebGUI)")"
 fi
 
 # ---------------------------------------------------------------------------
-step "OpenConnect (ocserv) einrichten"
+step "$(t "OpenConnect (ocserv) einrichten" "Configure OpenConnect (ocserv)")"
 install -d -o root -g ocserv -m 0750 /etc/ocserv/ssl
 if [[ ! -s /etc/ocserv/ssl/server.crt || ! -s /etc/ocserv/ssl/server.key ]]; then
     openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
@@ -1029,45 +1086,45 @@ else
 fi
 if ! /usr/local/sbin/scutarius-root ocserv-apply | tee /tmp/ocserv-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ocserv-apply.json
-    die "OpenConnect-Konfiguration konnte nicht angewendet werden"
+    die "$(t "OpenConnect-Konfiguration konnte nicht angewendet werden" "OpenConnect configuration could not be applied")"
 fi
 if systemctl is-active --quiet ocserv; then
-    ok "OpenConnect aktiv (ocserv, Port $(jq -r '.port // 443' /etc/scutarius/openconnect.json)/tcp+udp)"
+    ok "$(t "OpenConnect aktiv (ocserv, Port $(jq -r '.port // 443' /etc/scutarius/openconnect.json)/tcp+udp)" "OpenConnect active (ocserv, port $(jq -r '.port // 443' /etc/scutarius/openconnect.json)/tcp+udp)")"
 else
-    ok "OpenConnect installiert (in der GUI deaktiviert)"
+    ok "$(t "OpenConnect installiert (in der GUI deaktiviert)" "OpenConnect installed (disabled in the GUI)")"
 fi
 
 # ---------------------------------------------------------------------------
-step "NTP (chrony) initialisieren"
+step "$(t "NTP (chrony) initialisieren" "Initialize NTP (chrony)")"
 if ! /usr/local/sbin/scutarius-root ntp-apply | tee /tmp/ntp-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ntp-apply.json
-    die "NTP-Konfiguration konnte nicht angewendet werden"
+    die "$(t "NTP-Konfiguration konnte nicht angewendet werden" "NTP configuration could not be applied")"
 fi
-wait_active chrony 20 || die "chrony startet nicht"
-ok "NTP aktiv (chrony, Quellen aus /etc/scutarius/ntp.json)"
+wait_active chrony 20 || die "$(t "chrony startet nicht" "chrony does not start")"
+ok "$(t "NTP aktiv (chrony, Quellen aus /etc/scutarius/ntp.json)" "NTP active (chrony, sources from /etc/scutarius/ntp.json)")"
 
 # ---------------------------------------------------------------------------
-step "DNS-Filter (Phase 8)"
+step "$(t "DNS-Filter (Phase 8)" "DNS filter (Phase 8)")"
 install -d -m 0755 /etc/systemd/system/dnsmasq.service.d
 install -m 0644 -o root -g root "$SRC/provision/systemd/dnsmasq-startlimit.conf" \
     /etc/systemd/system/dnsmasq.service.d/10-scutarius-startlimit.conf
 systemctl daemon-reload
 if ! /usr/local/sbin/scutarius-root dns-filter-apply | tee /tmp/dnsfilter-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/dnsfilter-apply.json
-    die "DNS-Filter konnte nicht angewendet werden"
+    die "$(t "DNS-Filter konnte nicht angewendet werden" "DNS filter could not be applied")"
 fi
-ok "DNS-Filter bereit (enabled=$(jq -r '.enabled' /tmp/dnsfilter-apply.json), mode=$(jq -r '.mode' /tmp/dnsfilter-apply.json), Sperrdomains=$(jq -r '.effective_blocked' /tmp/dnsfilter-apply.json))"
+ok "$(t "DNS-Filter bereit (enabled=$(jq -r '.enabled' /tmp/dnsfilter-apply.json), mode=$(jq -r '.mode' /tmp/dnsfilter-apply.json), Sperrdomains=$(jq -r '.effective_blocked' /tmp/dnsfilter-apply.json))" "DNS filter ready (enabled=$(jq -r '.enabled' /tmp/dnsfilter-apply.json), mode=$(jq -r '.mode' /tmp/dnsfilter-apply.json), blocked domains=$(jq -r '.effective_blocked' /tmp/dnsfilter-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "Ueberwachung (Phase 9)"
+step "$(t "Ueberwachung (Phase 9)" "Monitoring (Phase 9)")"
 if ! printf '{}' | /usr/local/sbin/scutarius-root monitoring-apply | tee /tmp/monitoring-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/monitoring-apply.json
-    die "Ueberwachung konnte nicht angewendet werden"
+    die "$(t "Ueberwachung konnte nicht angewendet werden" "Monitoring could not be applied")"
 fi
-ok "Ueberwachung bereit (SNMP=$(jq -r '.summary.snmp_enabled' /tmp/monitoring-apply.json), Remote-Syslog=$(jq -r '.summary.syslog_enabled' /tmp/monitoring-apply.json), Webhook=$(jq -r '.summary.webhook_enabled' /tmp/monitoring-apply.json))"
+ok "$(t "Ueberwachung bereit (SNMP=$(jq -r '.summary.snmp_enabled' /tmp/monitoring-apply.json), Remote-Syslog=$(jq -r '.summary.syslog_enabled' /tmp/monitoring-apply.json), Webhook=$(jq -r '.summary.webhook_enabled' /tmp/monitoring-apply.json))" "Monitoring ready (SNMP=$(jq -r '.summary.snmp_enabled' /tmp/monitoring-apply.json), remote syslog=$(jq -r '.summary.syslog_enabled' /tmp/monitoring-apply.json), webhook=$(jq -r '.summary.webhook_enabled' /tmp/monitoring-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "Multi-WAN (Phase 11)"
+step "$(t "Multi-WAN (Phase 11)" "Multi-WAN (Phase 11)")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-multiwan.service" \
     /etc/systemd/system/scutarius-multiwan.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-multiwan.timer" \
@@ -1075,12 +1132,12 @@ install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-multiwan.timer
 systemctl daemon-reload
 if ! /usr/local/sbin/scutarius-root multiwan-apply | tee /tmp/multiwan-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/multiwan-apply.json
-    die "Multi-WAN konnte nicht angewendet werden"
+    die "$(t "Multi-WAN konnte nicht angewendet werden" "Multi-WAN could not be applied")"
 fi
-ok "Multi-WAN bereit (Modus $(jq -r '.mode' /tmp/multiwan-apply.json), Provider aktiv: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))"
+ok "$(t "Multi-WAN bereit (Modus $(jq -r '.mode' /tmp/multiwan-apply.json), Provider aktiv: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))" "Multi-WAN ready (mode $(jq -r '.mode' /tmp/multiwan-apply.json), active providers: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "IP-Blocklisten (Phase 40)"
+step "$(t "IP-Blocklisten (Phase 40)" "IP blocklists (Phase 40)")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.service" \
     /etc/systemd/system/scutarius-blocklists.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.timer" \
@@ -1089,12 +1146,12 @@ systemctl daemon-reload
 systemctl enable --now scutarius-blocklists.timer >/dev/null 2>&1 || true
 if [[ -f /etc/scutarius/blocklists.json ]]; then
     jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json >/dev/null 2>&1 \
-        || die "blocklists.json ungueltig"
+        || die "$(t "blocklists.json ungueltig" "blocklists.json is invalid")"
 fi
-ok "Blocklisten-State bereit, taeglicher Update-Timer scutarius-blocklists.timer aktiv"
+ok "$(t "Blocklisten-State bereit, taeglicher Update-Timer scutarius-blocklists.timer aktiv" "Blocklist state ready, daily update timer scutarius-blocklists.timer active")"
 
 # ---------------------------------------------------------------------------
-step "Lets Encrypt / ACME (Phase 14)"
+step "$(t "Lets Encrypt / ACME (Phase 14)" "Let's Encrypt / ACME (Phase 14)")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-acme-renew.service" \
     /etc/systemd/system/scutarius-acme-renew.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-acme-renew.timer" \
@@ -1102,39 +1159,39 @@ install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-acme-renew.tim
 systemctl daemon-reload
 if ! /usr/local/sbin/scutarius-root acme-apply | tee /tmp/acme-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/acme-apply.json
-    die "ACME-Renewal-Timer konnte nicht angewendet werden"
+    die "$(t "ACME-Renewal-Timer konnte nicht angewendet werden" "ACME renewal timer could not be applied")"
 fi
-ok "ACME-Renewal-Timer aktiv (Zertifikat: $(jq -r '.summary.cert_exists' /tmp/acme-apply.json))"
+ok "$(t "ACME-Renewal-Timer aktiv (Zertifikat: $(jq -r '.summary.cert_exists' /tmp/acme-apply.json))" "ACME renewal timer active (certificate: $(jq -r '.summary.cert_exists' /tmp/acme-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "Policy-Routing (Phase 15)"
+step "$(t "Policy-Routing (Phase 15)" "Policy routing (Phase 15)")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-pbr.service" \
     /etc/systemd/system/scutarius-pbr.service
 systemctl daemon-reload
 if ! /usr/local/sbin/scutarius-root pbr-apply | tee /tmp/pbr-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/pbr-apply.json
-    die "Policy-Routing konnte nicht angewendet werden"
+    die "$(t "Policy-Routing konnte nicht angewendet werden" "Policy routing could not be applied")"
 fi
-ok "Policy-Routing bereit ($(jq -r '.summary.rules' /tmp/pbr-apply.json) Regeln, $(jq -r '.summary.enabled' /tmp/pbr-apply.json) aktiv)"
+ok "$(t "Policy-Routing bereit ($(jq -r '.summary.rules' /tmp/pbr-apply.json) Regeln, $(jq -r '.summary.enabled' /tmp/pbr-apply.json) aktiv)" "Policy routing ready ($(jq -r '.summary.rules' /tmp/pbr-apply.json) rules, $(jq -r '.summary.enabled' /tmp/pbr-apply.json) active)")"
 
 # ---------------------------------------------------------------------------
-step "Dynamic DNS (Phase 18)"
+step "$(t "Dynamic DNS (Phase 18)" "Dynamic DNS (Phase 18)")"
 if ! /usr/local/sbin/scutarius-root ddns-apply | tee /tmp/ddns-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ddns-apply.json
-    die "Dynamic DNS konnte nicht angewendet werden"
+    die "$(t "Dynamic DNS konnte nicht angewendet werden" "Dynamic DNS could not be applied")"
 fi
-ok "Dynamic DNS bereit ($(jq -r '.summary.entries' /tmp/ddns-apply.json) Eintraege, Timer $(jq -r '.timer' /tmp/ddns-apply.json))"
+ok "$(t "Dynamic DNS bereit ($(jq -r '.summary.entries' /tmp/ddns-apply.json) Eintraege, Timer $(jq -r '.timer' /tmp/ddns-apply.json))" "Dynamic DNS ready ($(jq -r '.summary.entries' /tmp/ddns-apply.json) entries, timer $(jq -r '.timer' /tmp/ddns-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "Kernel-Routen (Phase 20)"
+step "$(t "Kernel-Routen (Phase 20)" "Kernel routes (Phase 20)")"
 if ! /usr/local/sbin/scutarius-root kernel-routes-apply | tee /tmp/kernel-routes-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/kernel-routes-apply.json
-    die "Kernel-Routen konnten nicht angewendet werden"
+    die "$(t "Kernel-Routen konnten nicht angewendet werden" "Kernel routes could not be applied")"
 fi
-ok "Kernel-Routen bereit ($(jq -r '.applied' /tmp/kernel-routes-apply.json) aktiv, Dienst $(jq -r '.service' /tmp/kernel-routes-apply.json))"
+ok "$(t "Kernel-Routen bereit ($(jq -r '.applied' /tmp/kernel-routes-apply.json) aktiv, Dienst $(jq -r '.service' /tmp/kernel-routes-apply.json))" "Kernel routes ready ($(jq -r '.applied' /tmp/kernel-routes-apply.json) active, service $(jq -r '.service' /tmp/kernel-routes-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "Skripte/Cron und Netwatch (Phase 7)"
+step "$(t "Skripte/Cron und Netwatch (Phase 7)" "Scripts/cron and Netwatch (Phase 7)")"
 install -d -o root -g scutarius -m 0750 /var/log/scutarius
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.service" \
     /etc/systemd/system/scutarius-netwatch.service
@@ -1143,28 +1200,28 @@ install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.timer
 systemctl daemon-reload
 if ! /usr/local/sbin/scutarius-root scripts-apply | tee /tmp/scripts-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/scripts-apply.json
-    die "Skripte/Cron konnten nicht angewendet werden"
+    die "$(t "Skripte/Cron konnten nicht angewendet werden" "Scripts/cron could not be applied")"
 fi
 if ! /usr/local/sbin/scutarius-root netwatch-apply | tee /tmp/netwatch-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/netwatch-apply.json
-    die "Netwatch konnte nicht angewendet werden"
+    die "$(t "Netwatch konnte nicht angewendet werden" "Netwatch could not be applied")"
 fi
-ok "Skripte/Cron bereit ($(jq -r '.scripts' /tmp/scripts-apply.json) Skripte, $(jq -r '.jobs' /tmp/scripts-apply.json) Jobs), Netwatch-Timer aktiv"
+ok "$(t "Skripte/Cron bereit ($(jq -r '.scripts' /tmp/scripts-apply.json) Skripte, $(jq -r '.jobs' /tmp/scripts-apply.json) Jobs), Netwatch-Timer aktiv" "Scripts/cron ready ($(jq -r '.scripts' /tmp/scripts-apply.json) scripts, $(jq -r '.jobs' /tmp/scripts-apply.json) jobs), Netwatch timer active")"
 
 # ---------------------------------------------------------------------------
-step "WebGUI-Dienst starten"
+step "$(t "WebGUI-Dienst starten" "Start WebGUI service")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius.service" /etc/systemd/system/scutarius.service
 systemctl daemon-reload
 systemctl enable scutarius >/dev/null 2>&1
 systemctl restart scutarius
 wait_active scutarius 40 || {
     journalctl -u scutarius -n 30 --no-pager || true
-    die "scutarius startet nicht"
+    die "$(t "scutarius startet nicht" "scutarius does not start")"
 }
-ok "WebGUI laeuft auf https://${GUI_IP}:${GUI_PORT}"
+ok "$(t "WebGUI laeuft auf https://${GUI_IP}:${GUI_PORT}" "WebGUI is running at https://${GUI_IP}:${GUI_PORT}")"
 
 # ---------------------------------------------------------------------------
-step "SSH haerten, fail2ban, Logs und Updates"
+step "$(t "SSH haerten, fail2ban, Logs und Updates" "Harden SSH, configure fail2ban, logs and updates")"
 # 00- prefix is important: sshd uses the FIRST value it sees, and cloud-init
 # may drop a 50-cloud-init.conf with "PasswordAuthentication yes".
 cat >/etc/ssh/sshd_config.d/00-fw01.conf <<'EOF'
@@ -1184,27 +1241,27 @@ if systemctl is-active --quiet ssh.service; then
     elif systemctl try-restart ssh.service >/dev/null 2>&1; then
         :
     else
-        warn "SSH-Konfiguration geschrieben, aber ssh.service konnte nicht neu geladen werden"
+        warn "$(t "SSH-Konfiguration geschrieben, aber ssh.service konnte nicht neu geladen werden" "SSH configuration written, but ssh.service could not be reloaded")"
     fi
-    ok "SSH: nur noch Schluessel-Authentifizierung (ssh.service neu geladen)"
+    ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.service neu geladen)" "SSH: key-only authentication (ssh.service reloaded)")"
 elif systemctl is-active --quiet sshd.service; then
     if systemctl reload sshd.service >/dev/null 2>&1; then
         :
     elif systemctl try-restart sshd.service >/dev/null 2>&1; then
         :
     else
-        warn "SSH-Konfiguration geschrieben, aber sshd.service konnte nicht neu geladen werden"
+        warn "$(t "SSH-Konfiguration geschrieben, aber sshd.service konnte nicht neu geladen werden" "SSH configuration written, but sshd.service could not be reloaded")"
     fi
-    ok "SSH: nur noch Schluessel-Authentifizierung (sshd.service neu geladen)"
+    ok "$(t "SSH: nur noch Schluessel-Authentifizierung (sshd.service neu geladen)" "SSH: key-only authentication (sshd.service reloaded)")"
 elif systemctl is-active --quiet ssh.socket; then
-    ok "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiv; neue Konfiguration gilt ab der naechsten Verbindung)"
+    ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiv; neue Konfiguration gilt ab der naechsten Verbindung)" "SSH: key-only authentication (ssh.socket active; new configuration applies to the next connection)")"
 else
     if systemctl enable --now ssh.socket >/dev/null 2>&1; then
-        ok "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiviert)"
+        ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiviert)" "SSH: key-only authentication (ssh.socket enabled)")"
     elif systemctl enable --now ssh.service >/dev/null 2>&1; then
-        ok "SSH: nur noch Schluessel-Authentifizierung (ssh.service aktiviert)"
+        ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.service aktiviert)" "SSH: key-only authentication (ssh.service enabled)")"
     else
-        warn "SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv"
+        warn "$(t "SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv" "SSH configuration written (sshd -t ok), but neither ssh.service nor ssh.socket is active")"
     fi
 fi
 
@@ -1215,7 +1272,7 @@ chown scutarius:adm /var/log/scutarius/auth.log /var/log/scutarius/audit.log
 chmod 0640 /var/log/scutarius/auth.log /var/log/scutarius/audit.log
 systemctl enable fail2ban >/dev/null 2>&1
 systemctl restart fail2ban
-ok "fail2ban aktiv (sshd + WebGUI)"
+ok "$(t "fail2ban aktiv (sshd + WebGUI)" "fail2ban active (sshd + WebGUI)")"
 
 install -m 0644 "$SRC/provision/logrotate/scutarius" /etc/logrotate.d/scutarius
 systemctl enable chrony >/dev/null 2>&1 || true
@@ -1225,90 +1282,90 @@ APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 EOF
 systemctl enable unattended-upgrades >/dev/null 2>&1 || true
-ok "Unattended-Upgrades aktiviert"
+ok "$(t "Unattended-Upgrades aktiviert" "Unattended upgrades enabled")"
 
 # ---------------------------------------------------------------------------
 OC_ENABLED_SHOW=$(jq -r '.enabled // false' /etc/scutarius/openconnect.json 2>/dev/null || echo false)
 OC_PORT_SHOW=$(jq -r '.port // 443' /etc/scutarius/openconnect.json 2>/dev/null || echo 443)
 
-step "Abschlusspruefung"
+step "$(t "Abschlusspruefung" "Final verification")"
 FAILED=0
 check() {
     local label="$1"; shift
-    if "$@" >/dev/null 2>&1; then ok "$label"; else warn "FEHLGESCHLAGEN: $label"; FAILED=1; fi
+    if "$@" >/dev/null 2>&1; then ok "$label"; else warn "$(t "FEHLGESCHLAGEN: $label" "FAILED: $label")"; FAILED=1; fi
 }
 WG_ACTIVE_COUNT=$(jq -r '[.interfaces[]? | select(.enabled == true)] | length' /etc/scutarius/wireguard.json 2>/dev/null || echo 0)
 IPSEC_ACTIVE_SHOW=$(jq -r 'if ((.psk // "") | length) > 0 or ((.connections // []) | length) > 0 then "true" else "false" end' /etc/scutarius/ipsec.json 2>/dev/null || echo false)
-check "nftables aktiv"        systemctl is-active --quiet nftables
-check "Suricata aktiv"        systemctl is-active --quiet suricata
+check "$(t "nftables aktiv" "nftables active")"        systemctl is-active --quiet nftables
+check "$(t "Suricata aktiv" "Suricata active")"        systemctl is-active --quiet suricata
 if [[ "${WG_ACTIVE_COUNT:-0}" -gt 0 ]]; then
-    check "WireGuard aktiv"   systemctl is-active --quiet wg-quick@wg0
+    check "$(t "WireGuard aktiv" "WireGuard active")"   systemctl is-active --quiet wg-quick@wg0
 else
-    check "WireGuard deaktiviert (Standard)" bash -c '! systemctl is-active --quiet wg-quick@wg0'
+    check "$(t "WireGuard deaktiviert (Standard)" "WireGuard disabled (default)")" bash -c '! systemctl is-active --quiet wg-quick@wg0'
 fi
 if [[ "${IPSEC_ACTIVE_SHOW:-false}" = "true" ]]; then
-    check "strongSwan aktiv"  systemctl is-active --quiet strongswan
+    check "$(t "strongSwan aktiv" "strongSwan active")"  systemctl is-active --quiet strongswan
 else
-    check "IPsec deaktiviert (Standard)" bash -c '! systemctl is-active --quiet strongswan'
+    check "$(t "IPsec deaktiviert (Standard)" "IPsec disabled (default)")" bash -c '! systemctl is-active --quiet strongswan'
 fi
-check "WebGUI aktiv"          systemctl is-active --quiet scutarius
-check "IP-Forwarding"         test "$(cat /proc/sys/net/ipv4/ip_forward)" = "1"
-check "GUI HTTPS antwortet"   curl -ksf --max-time 10 "https://${GUI_IP}:${GUI_PORT}/healthz"
+check "$(t "WebGUI aktiv" "WebGUI active")"          systemctl is-active --quiet scutarius
+check "$(t "IP-Forwarding" "IP forwarding")"         test "$(cat /proc/sys/net/ipv4/ip_forward)" = "1"
+check "$(t "GUI HTTPS antwortet" "GUI HTTPS responds")"   curl -ksf --max-time 10 "https://${GUI_IP}:${GUI_PORT}/healthz"
 SUR_MODE_INSTALL=$(jq -r '.mode // "ips"' /etc/scutarius/suricata.json 2>/dev/null || echo ips)
 if [[ "$SUR_MODE_INSTALL" = "ids" ]]; then
-    check "nftables ohne Queue (IDS)" bash -c "! nft list ruleset | grep -q 'queue flags bypass to 0'"
+    check "$(t "nftables ohne Queue (IDS)" "nftables without queue (IDS)")" bash -c "! nft list ruleset | grep -q 'queue flags bypass to 0'"
 else
-    check "nftables Queue-Regel"  bash -c "nft list ruleset | grep -q 'queue flags bypass to 0'"
+    check "$(t "nftables Queue-Regel" "nftables queue rule")"  bash -c "nft list ruleset | grep -q 'queue flags bypass to 0'"
 fi
-check "NAT-Masquerade"        bash -c "nft list ruleset | grep -q masquerade"
+check "$(t "NAT-Masquerade" "NAT masquerade")"        bash -c "nft list ruleset | grep -q masquerade"
 if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
-    check "OpenConnect aktiv" systemctl is-active --quiet ocserv
-    check "OpenConnect Port ${OC_PORT_SHOW}/tcp" bash -c "nft list ruleset | grep -q 'tcp dport ${OC_PORT_SHOW} accept'"
-    check "OpenConnect Port ${OC_PORT_SHOW}/udp" bash -c "nft list ruleset | grep -q 'udp dport ${OC_PORT_SHOW} accept'"
+    check "$(t "OpenConnect aktiv" "OpenConnect active")" systemctl is-active --quiet ocserv
+    check "$(t "OpenConnect Port ${OC_PORT_SHOW}/tcp" "OpenConnect port ${OC_PORT_SHOW}/tcp")" bash -c "nft list ruleset | grep -q 'tcp dport ${OC_PORT_SHOW} accept'"
+    check "$(t "OpenConnect Port ${OC_PORT_SHOW}/udp" "OpenConnect port ${OC_PORT_SHOW}/udp")" bash -c "nft list ruleset | grep -q 'udp dport ${OC_PORT_SHOW} accept'"
 fi
-check "OpenConnect Gruppen/PAM" bash -c "test -x /usr/local/sbin/scutarius-vpn-auth && grep -q 'scutarius-vpn-auth' /etc/pam.d/ocserv && test -s /etc/ocserv/config-per-group/vpn-default && grep -qE '^passwd:.*extrausers' /etc/nsswitch.conf"
-check "NTP/chrony aktiv"        systemctl is-active --quiet chrony
-check "State-Schema migriert"   bash -c "jq -e '.version >= 21' /etc/scutarius/schema.json"
-check "DNS-Filter-State"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json
-check "DNS-Filter-Drop-in"       bash -c "test -f /etc/dnsmasq.d/scutarius-filter.conf && dnsmasq --test -C /etc/dnsmasq.d/scutarius-filter.conf"
-check "Blocklisten-State"        jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json
-check "Blocklisten-Update-Timer" systemctl is-enabled --quiet scutarius-blocklists.timer
-check "Suricata-Drop-conf"       test -f /etc/suricata/drop.conf
-check "Monitoring-State"         jq -e '.version == 1 and (.snmp | type == "object") and (.syslog | type == "object") and (.webhook | type == "object")' /etc/scutarius/monitoring.json
-check "Monitoring-Status"        bash -c "/usr/local/sbin/scutarius-root monitoring-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
-check "MultiWAN-State"           jq -e '.version == 1 and (.mode == "failover" or .mode == "balance") and (.providers | type == "array")' /etc/scutarius/multiwan.json
-check "MultiWAN-Status"          bash -c "/usr/local/sbin/scutarius-root multiwan-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
-check "PKI-State"                jq -e '.version == 1 and (.certificates | type == "array")' /etc/scutarius/pki.json
-check "PKI-Status"               bash -c "/usr/local/sbin/scutarius-root pki-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
-check "IPsec-S2S-State"          jq -e '.version == 2 and (.connections | type == "array")' /etc/scutarius/ipsec.json
-check "IPsec-Profile-State"       jq -e '.version == 1 and (.proposals | type == "array") and (.profiles | type == "array")' /etc/scutarius/ipsec-profiles.json
-check "DDNS-State"                jq -e '.version == 1 and (.entries | type == "array")' /etc/scutarius/ddns.json
-check "Dynamic-DNS-Timer aktiv"   systemctl is-active --quiet scutarius-ddns.timer
-check "Kernel-Routen-State"       jq -e '.version == 1 and (.routes | type == "array")' /etc/scutarius/kernel-routes.json
-check "Kernel-Routen-Dienst"      systemctl is-enabled --quiet scutarius-kernel-routes.service
-check "WireGuard-State"           jq -e '.version == 2 and (.interfaces | type == "array") and (.peers | type == "array")' /etc/scutarius/wireguard.json
-check "Backup-Zeitplan-State"      jq -e '.version == 1 and (.enabled | type == "boolean") and (.interval_hours >= 1 and .interval_hours <= 168) and (.retention_keep >= 1 and .retention_keep <= 1000)' /etc/scutarius/backup-schedule.json
-check "Backup-Zeitplan-Status"     bash -c "/usr/local/sbin/scutarius-root config-backup-status | jq -e '.ok == true and (.schedule | type == \"object\")' >/dev/null"
-check "Backup-Timer-Units"         bash -c "test -f /etc/systemd/system/scutarius-config-backup.service && test -f /etc/systemd/system/scutarius-config-backup.timer"
-check "ACME-State"               jq -e '.version == 1 and (.domains | type == "array") and (.targets | type == "object")' /etc/scutarius/acme.json
-check "ACME-Status"              bash -c "/usr/local/sbin/scutarius-root acme-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
-check "certbot vorhanden"        command -v certbot
-check "PBR-State"                jq -e '.version == 1 and (.rules | type == "array")' /etc/scutarius/pbr.json
-check "PBR-Status"               bash -c "/usr/local/sbin/scutarius-root pbr-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
-check "Cron-Dienst aktiv"       systemctl is-active --quiet cron
-check "Netwatch-Timer aktiv"    systemctl is-active --quiet scutarius-netwatch.timer
-check "Skript/Cron-State"       jq -e '.version == 1 and (.scripts | type == "array") and (.jobs | type == "array")' /etc/scutarius/scripts.json
-check "Netwatch-State"          jq -e '.version == 1 and (.monitors | type == "array")' /etc/scutarius/netwatch.json
-check "Diagnose-Tools"          bash -c "command -v nmap && command -v conntrack && command -v tcpdump && command -v mtr && command -v dig && command -v ping"
-check "Audit-Log vorhanden"     test -f /var/log/scutarius/audit.log
-check "keepalived installiert"  command -v keepalived
-check "mstpd/mstpctl fuer RSTP" bash -c "command -v mstpd && command -v mstpctl && test -x /usr/sbin/bridge-stp"
-check "ethtool installiert"     command -v ethtool
-check "FRR aktiv"               systemctl is-active --quiet frr
-check "FRR-Daemons laufen"      bash -c "pgrep -x bgpd && pgrep -x ospfd && pgrep -x ospf6d && pgrep -x staticd"
-check "FRR-Konfiguration"       bash -c "vtysh -C -f /etc/frr/frr.conf"
-check "QoS-Dienst aktiv"        systemctl is-active --quiet scutarius-qos
-check "QoS-Helfer vorhanden"    test -x /usr/local/sbin/scutarius-qos-apply
+check "$(t "OpenConnect Gruppen/PAM" "OpenConnect groups/PAM")" bash -c "test -x /usr/local/sbin/scutarius-vpn-auth && grep -q 'scutarius-vpn-auth' /etc/pam.d/ocserv && test -s /etc/ocserv/config-per-group/vpn-default && grep -qE '^passwd:.*extrausers' /etc/nsswitch.conf"
+check "$(t "NTP/chrony aktiv" "NTP/chrony active")"        systemctl is-active --quiet chrony
+check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 23' /etc/scutarius/schema.json"
+check "$(t "DNS-Filter-State" "DNS filter state")"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json
+check "$(t "DNS-Filter-Drop-in" "DNS filter drop-in")"       bash -c "test -f /etc/dnsmasq.d/scutarius-filter.conf && dnsmasq --test -C /etc/dnsmasq.d/scutarius-filter.conf"
+check "$(t "Blocklisten-State" "Blocklist state")"        jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json
+check "$(t "Blocklisten-Update-Timer" "Blocklist update timer")" systemctl is-enabled --quiet scutarius-blocklists.timer
+check "$(t "Suricata-Drop-conf" "Suricata drop.conf")"       test -f /etc/suricata/drop.conf
+check "$(t "Monitoring-State" "Monitoring state")"         jq -e '.version == 1 and (.snmp | type == "object") and (.syslog | type == "object") and (.webhook | type == "object")' /etc/scutarius/monitoring.json
+check "$(t "Monitoring-Status" "Monitoring status")"        bash -c "/usr/local/sbin/scutarius-root monitoring-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
+check "$(t "MultiWAN-State" "Multi-WAN state")"           jq -e '.version == 1 and (.mode == "failover" or .mode == "balance") and (.providers | type == "array")' /etc/scutarius/multiwan.json
+check "$(t "MultiWAN-Status" "Multi-WAN status")"          bash -c "/usr/local/sbin/scutarius-root multiwan-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
+check "$(t "PKI-State" "PKI state")"                jq -e '.version == 1 and (.certificates | type == "array")' /etc/scutarius/pki.json
+check "$(t "PKI-Status" "PKI status")"               bash -c "/usr/local/sbin/scutarius-root pki-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
+check "$(t "IPsec-S2S-State" "IPsec S2S state")"          jq -e '.version == 2 and (.connections | type == "array")' /etc/scutarius/ipsec.json
+check "$(t "IPsec-Profile-State" "IPsec profile state")"       jq -e '.version == 1 and (.proposals | type == "array") and (.profiles | type == "array")' /etc/scutarius/ipsec-profiles.json
+check "$(t "DDNS-State" "DDNS state")"                jq -e '.version == 1 and (.entries | type == "array")' /etc/scutarius/ddns.json
+check "$(t "Dynamic-DNS-Timer aktiv" "Dynamic DNS timer active")"   systemctl is-active --quiet scutarius-ddns.timer
+check "$(t "Kernel-Routen-State" "Kernel route state")"       jq -e '.version == 1 and (.routes | type == "array")' /etc/scutarius/kernel-routes.json
+check "$(t "Kernel-Routen-Dienst" "Kernel route service")"      systemctl is-enabled --quiet scutarius-kernel-routes.service
+check "$(t "WireGuard-State" "WireGuard state")"           jq -e '.version == 2 and (.interfaces | type == "array") and (.peers | type == "array")' /etc/scutarius/wireguard.json
+check "$(t "Backup-Zeitplan-State" "Backup schedule state")"      jq -e '.version == 1 and (.enabled | type == "boolean") and (.interval_hours >= 1 and .interval_hours <= 168) and (.retention_keep >= 1 and .retention_keep <= 1000)' /etc/scutarius/backup-schedule.json
+check "$(t "Backup-Zeitplan-Status" "Backup schedule status")"     bash -c "/usr/local/sbin/scutarius-root config-backup-status | jq -e '.ok == true and (.schedule | type == \"object\")' >/dev/null"
+check "$(t "Backup-Timer-Units" "Backup timer units")"         bash -c "test -f /etc/systemd/system/scutarius-config-backup.service && test -f /etc/systemd/system/scutarius-config-backup.timer"
+check "$(t "ACME-State" "ACME state")"               jq -e '.version == 1 and (.domains | type == "array") and (.targets | type == "object")' /etc/scutarius/acme.json
+check "$(t "ACME-Status" "ACME status")"              bash -c "/usr/local/sbin/scutarius-root acme-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
+check "$(t "certbot vorhanden" "certbot present")"        command -v certbot
+check "$(t "PBR-State" "PBR state")"                jq -e '.version == 1 and (.rules | type == "array")' /etc/scutarius/pbr.json
+check "$(t "PBR-Status" "PBR status")"               bash -c "/usr/local/sbin/scutarius-root pbr-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
+check "$(t "Cron-Dienst aktiv" "Cron service active")"       systemctl is-active --quiet cron
+check "$(t "Netwatch-Timer aktiv" "Netwatch timer active")"    systemctl is-active --quiet scutarius-netwatch.timer
+check "$(t "Skript/Cron-State" "Script/cron state")"       jq -e '.version == 1 and (.scripts | type == "array") and (.jobs | type == "array")' /etc/scutarius/scripts.json
+check "$(t "Netwatch-State" "Netwatch state")"          jq -e '.version == 1 and (.monitors | type == "array")' /etc/scutarius/netwatch.json
+check "$(t "Diagnose-Tools" "Diagnostic tools")"          bash -c "command -v nmap && command -v conntrack && command -v tcpdump && command -v mtr && command -v dig && command -v ping"
+check "$(t "Audit-Log vorhanden" "Audit log present")"     test -f /var/log/scutarius/audit.log
+check "$(t "keepalived installiert" "keepalived installed")"  command -v keepalived
+check "$(t "mstpd/mstpctl fuer RSTP" "mstpd/mstpctl for RSTP")" bash -c "command -v mstpd && command -v mstpctl && test -x /usr/sbin/bridge-stp"
+check "$(t "ethtool installiert" "ethtool installed")"     command -v ethtool
+check "$(t "FRR aktiv" "FRR active")"               systemctl is-active --quiet frr
+check "$(t "FRR-Daemons laufen" "FRR daemons running")"      bash -c "pgrep -x bgpd && pgrep -x ospfd && pgrep -x ospf6d && pgrep -x staticd"
+check "$(t "FRR-Konfiguration" "FRR configuration")"       bash -c "vtysh -C -f /etc/frr/frr.conf"
+check "$(t "QoS-Dienst aktiv" "QoS service active")"        systemctl is-active --quiet scutarius-qos
+check "$(t "QoS-Helfer vorhanden" "QoS helper present")"    test -x /usr/local/sbin/scutarius-qos-apply
 
 cat >/etc/motd <<EOF
 
@@ -1327,37 +1384,37 @@ EOF
 printf '\n'
 if [[ $UPDATE_MODE -eq 1 ]]; then
     if [[ $FAILED -eq 0 ]]; then
-        printf '%sUpdate erfolgreich.%s\n\n' "$C_OK" "$C_OFF"
+        printf '%s%s%s\n\n' "$C_OK" "$(t "Update erfolgreich." "Update successful.")" "$C_OFF"
     else
-        printf '%sUpdate mit Warnungen beendet - siehe oben.%s\n\n' "$C_WARN" "$C_OFF"
+        printf '%s%s%s\n\n' "$C_WARN" "$(t "Update mit Warnungen beendet - siehe oben." "Update finished with warnings - see above.")" "$C_OFF"
     fi
 elif [[ $FAILED -eq 0 ]]; then
-    printf '%sProvisioning erfolgreich.%s\n\n' "$C_OK" "$C_OFF"
+    printf '%s%s%s\n\n' "$C_OK" "$(t "Provisioning erfolgreich." "Provisioning successful.")" "$C_OFF"
 else
-    printf '%sProvisioning mit Warnungen beendet - siehe oben.%s\n\n' "$C_WARN" "$C_OFF"
+    printf '%s%s%s\n\n' "$C_WARN" "$(t "Provisioning mit Warnungen beendet - siehe oben." "Provisioning finished with warnings - see above.")" "$C_OFF"
 fi
-printf '  WebGUI : https://%s:%s  (Benutzer: %s' "$GUI_IP" "$GUI_PORT" "$ADMIN_USER"
+printf '  %s : https://%s:%s  (%s: %s' "$(t "WebGUI" "WebGUI")" "$GUI_IP" "$GUI_PORT" "$(t "Benutzer" "user")" "$ADMIN_USER"
 if [[ $SHOW_ADMIN_PASS -eq 1 ]]; then
-    printf ' / generiertes Passwort: %s' "$ADMIN_PASS"
+    printf ' / %s: %s' "$(t "generiertes Passwort" "generated password")" "$ADMIN_PASS"
 fi
 printf ')\n'
 if [[ "${WG_ACTIVE_COUNT:-0}" -gt 0 ]]; then
-    printf '  WireGuard         : aktiv (Endpoint %s:%s)\n' "$LAN_IP" "$WG_PORT"
+    printf '  %s: %s\n' "$(t "WireGuard         " "WireGuard         ")" "$(t "aktiv (Endpoint $LAN_IP:$WG_PORT)" "active (endpoint $LAN_IP:$WG_PORT)")"
 else
-    printf '  WireGuard         : deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)\n'
+    printf '  %s: %s\n' "$(t "WireGuard         " "WireGuard         ")" "$(t "deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)" "disabled (default; enable/configure in the WebGUI)")"
 fi
 if [[ "${IPSEC_ACTIVE_SHOW:-false}" = "true" ]]; then
-    printf '  IPsec             : aktiv (Site-to-Site, VTI/Policy pro Verbindung)\n'
+    printf '  %s: %s\n' "$(t "IPsec             " "IPsec             ")" "$(t "aktiv (Site-to-Site, VTI/Policy pro Verbindung)" "active (site-to-site, VTI/policy per connection)")"
 else
-    printf '  IPsec             : deaktiviert (Standard; Konfiguration in der WebGUI)\n'
+    printf '  %s: %s\n' "$(t "IPsec             " "IPsec             ")" "$(t "deaktiviert (Standard; Konfiguration in der WebGUI)" "disabled (default; configure in the WebGUI)")"
 fi
 if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
-    printf '  OpenConnect       : https://<WAN-IP>:%s  (keine Standard-Benutzer; Konten in der WebGUI anlegen)\n' "$OC_PORT_SHOW"
+    printf '  %s: %s\n' "$(t "OpenConnect       " "OpenConnect       ")" "$(t "https://<WAN-IP>:$OC_PORT_SHOW  (keine Standard-Benutzer; Konten in der WebGUI anlegen)" "https://<WAN-IP>:$OC_PORT_SHOW  (no default users; create accounts in the WebGUI)")"
 fi
 if [[ $SHOW_ADMIN_PASS -eq 1 ]]; then
-    printf '  Hinweis: Generierte Geheimnisse werden nur jetzt angezeigt. Bitte sicher speichern und danach aendern.\n'
+    printf '  %s\n' "$(t "Hinweis: Generierte Geheimnisse werden nur jetzt angezeigt. Bitte sicher speichern und danach aendern." "Note: generated secrets are shown only now. Store them safely and change them afterwards.")"
 fi
 if [[ -n "${PREINSTALL_BACKUP:-}" ]]; then
-    printf '  Backup vor Installation: %s\n' "$PREINSTALL_BACKUP"
+    printf '  %s: %s\n' "$(t "Backup vor Installation" "Pre-install backup")" "$PREINSTALL_BACKUP"
 fi
 printf '\n'

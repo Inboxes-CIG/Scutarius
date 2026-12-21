@@ -64,8 +64,8 @@ check(
     all(
         token in wizard_text
         for token in (
-            "wiz_pick_interface \"WAN-Interface\"",
-            "wiz_pick_interface \"LAN-/Management-Interface\"",
+            'wiz_pick_interface "$(t "WAN-Interface" "WAN interface")"',
+            'wiz_pick_interface "$(t "LAN-/Management-Interface" "LAN/management interface")"',
             "LAN-/Management-IPv4",
             "LAN-Netz (CIDR)",
             "HTTPS-Port der WebGUI",
@@ -116,8 +116,9 @@ check(
     and "leer = automatisch erzeugen" in wizard_text
     and "Passwort wird zufaellig erzeugt" in wizard_text
     and "kein Standardbenutzer" in wizard_text
-    and "WireGuard             : Standard deaktiviert" in wizard_text
-    and "IPsec                 : Standard deaktiviert" in wizard_text
+    and '$(t "WireGuard             " "WireGuard             ")' in wizard_text
+    and "Standard deaktiviert (bestehende Konfiguration bleibt erhalten)" in wizard_text
+    and "Standard deaktiviert bis Konfiguration in der WebGUI" in wizard_text
     and "WireGuard und IPsec sind standardmaessig deaktiviert" in wizard_text,
 )
 check(
@@ -143,9 +144,11 @@ check(
 check(
     "installer prints backup hint/location and backup-only output",
     "Pre-Installations-Backup: $file" in wizard_text
-    and "printf 'Pre-Installations-Backup: %s\\n' \"$PREINSTALL_BACKUP\"" in install_text
-    and "Backup vor Installation: %s" in install_text
-    and "Pre-Installations-Backup: %s" in wizard_text,
+    and "Pre-Installations-Backup" in install_text
+    and "Pre-install backup" in install_text
+    and "Backup vor Installation" in install_text
+    and "Pre-Installations-Backup" in wizard_text
+    and "Pre-install backup" in wizard_text,
 )
 check(
     "SSH key warning before disabling password login",

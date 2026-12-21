@@ -40,8 +40,10 @@
     </p>
     <p class="muted small">
       Empfehlungen: <strong>Spamhaus DROP/EDROP</strong> (bekannte gekaperte Netze), <strong>FireHOL Level 1</strong>
-      (hochsichere IPv4-Liste) und <strong>abuse.ch Feodo Tracker</strong> (C2-IPs; ggf. Auth-Key nötig). Vor dem
-      Aktivieren eigener Netze/Provider-Ranges prüfen; Quellen können sich ändern.
+      (hochsichere IPv4-Liste) und <strong>abuse.ch Feodo Tracker</strong> (C2-IPs; ggf. Auth-Key nötig). Übliche
+      Listen sind bereits <strong>deaktiviert</strong> vorkonfiguriert und werden erst nach dem Aktivieren und
+      <strong>Quellen aktualisieren</strong> angewendet. Vor dem Aktivieren eigener Netze/Provider-Ranges prüfen;
+      Quellen können sich ändern.
     </p>
   </section>
 </div>
@@ -55,7 +57,7 @@
     <tbody>
     {% for s in bl_state.lists %}
       <tr>
-        <td><strong>{{ s.name }}</strong>{% if s.description %}<br><span class="muted small">{{ s.description }}</span>{% endif %}<br><code class="small">{{ s.id }}</code></td>
+        <td><strong>{{ s.name }}</strong>{% if s.description %}<br><span class="muted small">{{ s.description|tr }}</span>{% endif %}<br><code class="small">{{ s.id }}</code></td>
         <td class="small"><code style="word-break: break-all;">{{ s.url }}</code></td>
         <td><span class="badge {{ 'ok' if s.family == 'ipv4' else 'sev3' }}">{{ s.family }}</span></td>
         <td><span class="badge {{ 'ok' if s.enabled else 'bad' }}">{{ 'aktiv' if s.enabled else 'aus' }}</span></td>
@@ -92,8 +94,9 @@
         <select data-blocklist-preset>
           <option value="">-- eigene Blockliste --</option>
           {% for p in presets %}
-            <option value="{{ p.key }}" data-name="{{ p.name }}" data-url="{{ p.url }}" data-family="{{ p.family }}" data-description="{{ p.description }}">{{ p.name }} ({{ p.family }})</option>
+            <option value="{{ p.key }}" data-name="{{ p.name }}" data-url="{{ p.url }}" data-family="{{ p.family }}" data-description="{{ p.description_en if lang == 'en' and p.description_en else p.description }}">{{ p.name }} ({{ p.family }})</option>
           {% endfor %}
+          {% if not presets %}<option value="" disabled>-- alle Vorlagen bereits konfiguriert --</option>{% endif %}
         </select>
       </label>
       <label>Name

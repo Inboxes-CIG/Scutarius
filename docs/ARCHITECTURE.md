@@ -1189,6 +1189,40 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Sprachumschaltung, Umlaute und Standard-Blocklisten (Phase 41)
+
+- **WebGUI-i18n** (`i18n.py`, `i18n_catalog.py`): `templates` (Deutsch) und
+  `templates_en` (Jinja-Environment mit `TranslatedLoader`) werden getrennt
+  gehalten. Der Loader übersetzt beim Laden literale Textknoten und
+  Attribute (`placeholder`, `title`, `aria-label`, `data-confirm`, `alt`);
+  Jinja-Ausdrücke und Control-Blöcke bleiben unverändert. Platzhalter in
+  Katalogschlüsseln (`§0§`, `§1§`) werden in Werte (`{0}`, `{1}`) umgesetzt.
+  `main.templates_for(request)` wählt das Environment anhand des Cookies
+  `scutarius_lang` (`de`/`en`, Standard `de`). `GET /language/{code}` setzt
+  das Cookie (One-Jahr-Laufzeit, SameSite=Lax) und leitet über `safe_next`
+  zurück; die Route ist öffentlich, damit auch die Login-Seite umschaltbar ist.
+  `translate_runtime()` übersetzt Titel, Flash-Meldungen (`ok`/`err`),
+  Modul-Fehlertexte (exakte Karte + Phrasenersetzung) und dynamische Labels;
+  `translate_rendered_html()` übersetzt nach dem Rendern verbliebene exakte
+  dynamische Labels (`aktiv`, `aus`, `Deaktivieren`, …) in HTML-Antworten.
+  JavaScript nutzt `tr(de, en)` anhand `<html lang>`.
+- **Umlaute**: `ids.html` enthält wieder korrekte UTF-8-Texte; Tests prüfen
+  UTF-8/Mojibake in allen Templates.
+- **Blocklisten-Standard**: `blocklists.default_state()` erzeugt die vier
+  Vorlagen aus `PRESETS` mit `enabled: false` und `entries: []` (inkl.
+  `description_en`). `_migrate_v23()` ergänzt diese Vorlagen bei leerem
+  `blocklists.json`; bestehende Konfigurationen bleiben unverändert.
+  `CURRENT_SCHEMA` ist **23**. `verify.sh` prüft den Blocklisten-State weiterhin
+  über Version 1 und die Liste; `install.sh` prüft Schema >= 23.
+- **Suricata-Drop-Prüfung**: `suricata._rule_has_noalert()` erkennt
+  `noalert`/`flowbits:noalert`; `categories_still_alert()` überspringt solche
+  Regeln, weil `suricata-update --drop-conf` sie trotz Drop-Override als
+  `alert` belässt, sie aber nie auslösen.
+- **Version**: `config.PRODUCT_VERSION = "0.8.1"`; Regel: nur die letzte Stelle
+  erhöhen, bis etwas anderes festgelegt wird.
+- **Tests**: `tests/phase41_unit.py` (Umlaute, i18n, Installer-Sprachwahl,
+  Standard-Blocklisten, Migration v23, Version).
+
 ## IP-Blocklisten und Regelkategorien (Phase 40)
 
 - **Blocklisten** (`blocklists.py`, `/blocklists`): State

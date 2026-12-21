@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 - 2026-12-21
+
+Versionierung: Bis auf weiteres wird nur die letzte Stelle erhöht
+(`0.8.1` → `0.8.2` …).
+
+### Deutsch/Englisch, Umlaut-Fix und Standard-Blocklisten
+
+- **Installer**: Standardsprache Englisch; `--de` schaltet Hilfe, Assistent,
+  Validierung, Zusammenfassung und Abschlussprüfung auf Deutsch (`--en`
+  Englisch). Alle bestehenden Sicherheits- und Update-Funktionen bleiben
+  unverändert.
+- **WebGUI**: DE/EN-Umschalter in Sidebar/Topbar und Login; Cookie
+  `scutarius_lang`, Standard Deutsch, englische Templates und dynamische
+  Meldungen (`i18n.py`, `i18n_catalog.py`), sprachabhängige JS-Meldungen.
+- **Umlaute**: `?`-Ersetzungen in der IDS-Kategorienansicht behoben;
+  UTF-8-Prüfung der Templates.
+- **Blocklisten**: FireHOL Level 1, Spamhaus DROP/DROPv6 und abuse.ch Feodo
+  Tracker sind deaktiviert vorkonfiguriert; Migration Schema 23 ergänzt sie
+  bei leerem State, bestehende Listen bleiben unverändert.
+- **Suricata-Kategorien-Fix**: `categories_still_alert()` ignoriert Regeln mit
+  `noalert`/`flowbits:noalert`. Diese bleiben nach `suricata-update
+  --drop-conf` absichtlich auf `alert` und lösten sonst fälschlich
+  „Drop-Kategorien konnten nicht umgestellt werden“ aus (z. B. `ET EXPLOIT`,
+  `ET EXPLOIT_KIT`, `ET MALWARE`).
+- **Version**: Produktversion 0.8.1 (nur Patch-Stelle wird erhöht).
+- **Tests**: `tests/phase41_unit.py`.
 
 ### IP-Blocklisten und Suricata-Regelkategorieverwaltung
 

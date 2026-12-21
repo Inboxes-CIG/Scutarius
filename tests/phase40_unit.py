@@ -27,10 +27,25 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 # --------------------------------------------------------------- blocklists
+default_bl = bl.default_state()
 check(
-    "blocklist default state roundtrips",
-    bl.default_state() == {"version": 1, "lists": []}
-    and bl.normalize_state({}) == bl.default_state(),
+    "blocklist default state seeds common feeds disabled with no entries",
+    default_bl["version"] == 1
+    and len(default_bl["lists"]) >= 4
+    and all(not item["enabled"] and item["entries"] == [] for item in default_bl["lists"])
+    and {item["id"] for item in default_bl["lists"]} >= {
+        "firehol_level1",
+        "spamhaus_drop",
+        "spamhaus_dropv6",
+        "feodo_ip",
+    }
+    and bl.normalize_state(default_bl) == default_bl
+    and bl.effective_entries(default_bl) == ([], []),
+    str(default_bl),
+)
+check(
+    "blocklist normalize_state({}) accepts an explicitly empty list",
+    bl.normalize_state({}) == {"version": 1, "lists": []},
 )
 
 parsed4 = bl.parse_blocklist(
@@ -249,6 +264,18 @@ check(
     "categories_still_alert detects alert rules in selected category",
     sur.categories_still_alert(base_text, {"ET MALWARE"}) == ["ET MALWARE"]
     and sur.categories_still_alert(base_text, {"SURICATA STREAM"}) == [],
+)
+noalert_text = base_text + (
+    'alert tcp any any -> any any (msg:"ET EXPLOIT Helper noalert"; '
+    "flowbits:noalert; sid:5; rev:1;)\n"
+    'alert tcp any any -> any any (msg:"ET EXPLOIT_KIT Helper noalert"; '
+    "noalert; sid:6; rev:1;)\n"
+)
+check(
+    "categories_still_alert ignores noalert/flowbits:noalert rules",
+    sur.categories_still_alert(noalert_text, {"ET EXPLOIT", "ET EXPLOIT_KIT"}) == []
+    and sur.categories_still_alert(noalert_text, {"ET MALWARE"}) == ["ET MALWARE"],
+    str(sur.categories_still_alert(noalert_text, {"ET EXPLOIT", "ET EXPLOIT_KIT"})),
 )
 drop_text = sur.render_drop_conf(st)
 check(

@@ -543,8 +543,8 @@ if command -v ethtool >/dev/null 2>&1; then
 else
     fail "ethtool fehlt"
 fi
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 21' /etc/scutarius/schema.json >/dev/null 2>&1; then
-    pass "State-Schema Phase 21 (version $(jq -r '.version' /etc/scutarius/schema.json))"
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 23' /etc/scutarius/schema.json >/dev/null 2>&1; then
+    pass "State-Schema Phase 23 (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
     fail "State-Schema-Migration Phase 21 fehlt"
 fi
@@ -1138,6 +1138,23 @@ if jq -e '[.lists[]? | select(.enabled == true) | .entries[]?] | length > 0' "$B
     fi
 fi
 
+section "Sprachumschaltung und Version (Phase 41)"
+if [[ -f /opt/scutarius/app/i18n.py ]] && [[ -f /opt/scutarius/app/i18n_catalog.py ]] \
+    && grep -q 'templates_for' /opt/scutarius/app/main.py 2>/dev/null \
+    && grep -q 'LANGUAGE_COOKIE' /opt/scutarius/app/i18n.py 2>/dev/null; then
+    pass "WebGUI-Sprachumschaltung DE/EN installiert"
+else
+    fail "WebGUI-Sprachumschaltung DE/EN fehlt"
+fi
+if [[ -f /opt/scutarius/app/config.py ]] && grep -q 'PRODUCT_VERSION = "0.8.1"' /opt/scutarius/app/config.py; then
+    pass "Produktversion 0.8.1 aktiv"
+else
+    fail "Produktversion 0.8.1 nicht gefunden"
+fi
+if jq -e '.version == 1 and (.lists | length) >= 4 and ([.lists[] | select(.enabled == true)] | length) == 0' "$BL_STATE" >/dev/null 2>&1; then
+    pass "Standard-Blocklisten deaktiviert vorkonfiguriert ($(jq -r '.lists | length' "$BL_STATE") Vorlagen)"
+fi
+
 section "Diagnose / Skripte / Netwatch (Phase 7)"
 for tool in nmap conntrack tcpdump mtr dig ping journalctl; do
     if command -v "$tool" >/dev/null 2>&1; then
@@ -1220,7 +1237,7 @@ else
 fi
 
 section "System (Phase 1)"
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 21' /etc/scutarius/schema.json >/dev/null 2>&1; then
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 23' /etc/scutarius/schema.json >/dev/null 2>&1; then
     pass "State-Schema migriert (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
     fail "State-Schema-Migration fehlt"

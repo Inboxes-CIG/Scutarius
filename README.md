@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.1.0` (Release)
+- **Version:** `0.8.1` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
@@ -29,7 +29,7 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 | Bereich | Umfang |
 |---|---|
-| **Firewall / NAT** | nftables mit Zonen (`wan`, `lan`, `dmz`, `mgmt` und eigene), Filter-Chains und Regeln (Interface, Quell-/Zielnetz, Protokoll, Port, Connection-State, Logging, Adresslisten), eigene Chains mit Jump-Zielen, Adresslisten (IPv4/IPv6), **IP-Blocklisten** aus HTTP/HTTPS-Quellen (automatische Drop-Regeln in `input`/`forward`/`output`, täglicher Update-Timer, Vorlagen für FireHOL/Spamhaus/Feodo), Source-NAT/Masquerade und Destination-NAT/Portfreigaben, IPv4 und IPv6, Default-DROP am WAN |
+| **Firewall / NAT** | nftables mit Zonen (`wan`, `lan`, `dmz`, `mgmt` und eigene), Filter-Chains und Regeln (Interface, Quell-/Zielnetz, Protokoll, Port, Connection-State, Logging, Adresslisten), eigene Chains mit Jump-Zielen, Adresslisten (IPv4/IPv6), **IP-Blocklisten** aus HTTP/HTTPS-Quellen (automatische Drop-Regeln in `input`/`forward`/`output`, täglicher Update-Timer, Vorlagen für FireHOL/Spamhaus/Feodo; übliche Listen deaktiviert vorkonfiguriert), Source-NAT/Masquerade und Destination-NAT/Portfreigaben, IPv4 und IPv6, Default-DROP am WAN |
 | **Interfaces / L2** | Physische Interfaces, VLANs, Bridges (STP/RSTP, Priorität, VLAN-Filtering, PVID/Ethertype), Bonds (LACP, Monitoring, Hash-Policy), VXLAN, VRRP (keepalived), Geschwindigkeit/Duplex/Autonegotiation, Pause, MTU, MAC-Override, ARP-Modi, Loop-Protect, optionaler Anzeigename/Alias pro Interface (z. B. `wan0`/`lan0`) |
 | **IP-Adressen / DHCP / Dienste** | Statische IPv4-/IPv6-Adressen, DHCPv4-Client, DHCPv6, SLAAC, Gateways und DNS pro Interface, eigener Menüpunkt **DHCP** mit Tabs für DHCPv4-Server pro Interface, IPv6-Server (SLAAC/DHCPv6, radvd/Kea), statische DHCP-Leases und aktuelle Leases (dnsmasq/Kea), DNS-Weiterleitung und DNS-Server pro Interface unter **DNS**, statische DNS-Einträge (A/AAAA/CNAME) |
 | **Routing** | FRR mit BGP (IPv4/IPv6, Nachbarn, Netzwerke, Redistribution, Prefix-Listen direkt eingehend/ausgehend pro Nachbar), OSPFv2/OSPFv3 (inkl. Area-Filter per Prefix-Liste in/out), statischen Routen, Prefix- und Community-Listen, Route-Maps, Policy-Based Routing (Regeln mit Interface/Quelle/Ziel/Port auf Provider- oder Gateway-Tabellen), Kernel-Routen in der `main`-Tabelle inkl. Default-Routen |
@@ -42,7 +42,7 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 | **Diagnose / Automatisierung** | Allowlist-basiertes Diagnose-Terminal (Ping, MTR, DNS, Routen, Interfaces, nftables, WireGuard, Conntrack, journalctl), nmap-Scan, Packet Capture, Torch/Conntrack-Flows, verwaltete Skripte, Cron-Jobs und Netwatch-Monitore mit Up/Down-Triggern |
 | **Überwachung** | Read-only SNMP-Agent (v2c, erlaubte Netze, automatische Firewall-Freigabe), Remote-Syslog (UDP/TCP), Webhook-Alarme mit optionalem Secret-Header auf Netwatch- und Skript-Ereignisse |
 | **Zertifikate / PKI** | Zertifikatsspeicher, interne CA zum Ausstellen/Widerrufen von Zertifikaten (inkl. CSR und CRL), Zuordnung zu WebGUI/OpenConnect, ACME/Let's Encrypt per certbot (HTTP-01, Staging/Production, automatische Erneuerung) |
-| **System / Verwaltung** | Erststart-Assistent fuer Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge mit Link-Erkennung) und IPv4/IPv6; WebGUI mit Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
+| **System / Verwaltung** | Erststart-Assistent fuer Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge mit Link-Erkennung) und IPv4/IPv6; **WebGUI zweisprachig Deutsch/Englisch** (DE/EN-Umschalter, Standard Deutsch), Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
 | **Sicherheit / Betrieb** | SSH-Härtung (nur Schlüssel, kein Root-Login), fail2ban für SSH und WebGUI, Unattended-Upgrades, Logrotation, gehärtete Systemdienste, Root-Helfer mit fester Allowlist und sudoers-Einschränkung |
 
 Offene Punkte und geplante Erweiterungen stehen in [AGENDA.md](AGENDA.md).
@@ -136,8 +136,12 @@ sudo bash provision/install.sh --dry-run           # Eingaben prüfen + Zusammen
 sudo bash provision/install.sh --interactive       # Assistent erzwingen
 sudo bash provision/install.sh --non-interactive   # keine Abfragen (Umgebung/Defaults)
 sudo bash provision/install.sh --update            # bestehende Installation aktualisieren
+sudo bash provision/install.sh --de                # deutsche Ausgabe (Standard: Englisch)
 sudo bash provision/install.sh --help              # Hilfe
 ```
+
+Der Installer ist **standardmäßig englisch**; `--de` schaltet Hilfe, Assistent,
+Zusammenfassung und Abschlussprüfung auf Deutsch (`--en` wieder auf Englisch).
 
 `--update` erkennt eine vorhandene Installation an `/etc/scutarius/config.json`
 und `users.json`, liest Hostname, Interfaces und Adressen aus der gespeicherten
@@ -186,7 +190,7 @@ WireGuard-Standardwerte; aktiviert wird WireGuard erst in der WebGUI.
    ersetzt werden.
 3. Mit `ADMIN_USER` (Standard `admin`) und dem bei der Installation erzeugten
    oder vorgegebenen Passwort anmelden.
-4. Das Passwort sofort unter **Konto / Passwort** ändern.
+4. Das Passwort sofort unter **Konto / Passwort** ändern. Die WebGUI ist standardmäßig deutsch; oben rechts schaltet **DE/EN** die gesamte Oberfläche um (die Auswahl wird im Browser gespeichert).
 5. Nach der Anmeldung öffnet sich automatisch der **Ersteinrichtungs-Assistent**
    (`/installer`). Dort werden Hostname und FQDN, das WAN-Interface (DHCPv4 oder
    statisch), optional ein dediziertes Management-Interface, optional eine

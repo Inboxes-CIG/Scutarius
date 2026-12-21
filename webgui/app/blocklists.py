@@ -43,6 +43,7 @@ PRESETS: tuple[dict, ...] = (
         "family": "ipv4",
         "url": "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
         "description": "Hochsichere IP-Blockliste (FireHOL Level 1, IPv4)",
+        "description_en": "High-security IP blocklist (FireHOL Level 1, IPv4)",
     },
     {
         "key": "spamhaus_drop",
@@ -50,6 +51,7 @@ PRESETS: tuple[dict, ...] = (
         "family": "ipv4",
         "url": "https://www.spamhaus.org/drop/drop.txt",
         "description": "Spamhaus DROP (bekannte gekaperte Netze, IPv4)",
+        "description_en": "Spamhaus DROP (known hijacked networks, IPv4)",
     },
     {
         "key": "spamhaus_dropv6",
@@ -57,6 +59,7 @@ PRESETS: tuple[dict, ...] = (
         "family": "ipv6",
         "url": "https://www.spamhaus.org/drop/dropv6.txt",
         "description": "Spamhaus DROP (bekannte gekaperte Netze, IPv6)",
+        "description_en": "Spamhaus DROP (known hijacked networks, IPv6)",
     },
     {
         "key": "feodo_ip",
@@ -64,6 +67,7 @@ PRESETS: tuple[dict, ...] = (
         "family": "ipv4",
         "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
         "description": "Feodo-Tracker-C2-IPs (abuse.ch, ggf. Auth-Key erforderlich)",
+        "description_en": "Feodo Tracker C2 IPs (abuse.ch, auth key may be required)",
     },
 )
 
@@ -227,7 +231,27 @@ def normalize_source(raw: object) -> dict:
 
 
 def default_state() -> dict:
-    return {"version": 1, "lists": []}
+    """Default state with common feeds preconfigured but disabled.
+
+    The feeds are seeded with no entries; the operator must explicitly enable
+    them and refresh sources before any network is blocked.
+    """
+    lists = []
+    for preset in PRESETS:
+        source = normalize_source(
+            {
+                "id": preset["key"],
+                "name": preset["name"],
+                "description": preset.get("description", ""),
+                "url": preset["url"],
+                "family": preset["family"],
+                "enabled": False,
+                "entries": [],
+            }
+        )
+        lists.append(source)
+    lists.sort(key=lambda entry: entry["name"].casefold())
+    return {"version": 1, "lists": lists}
 
 
 def normalize_state(raw: object) -> dict:

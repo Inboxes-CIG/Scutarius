@@ -31,16 +31,21 @@ Dann das Repository holen und den interaktiven Konsolen-Installer starten:
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates
-sudo git clone --branch v0.1.0 https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
+sudo git clone --branch main https://github.com/Inboxes-CIG/Scutarius.git /opt/scutarius-src
 cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Alternativ kann das Release-Archiv `scutarius-0.1.0.tar.gz` von der
-[GitHub-Release-Seite](https://github.com/Inboxes-CIG/Scutarius/releases/tag/v0.1.0)
+Aktuelle Version: **0.8.1** (künftig wird nur die letzte Stelle erhöht).
+Alternativ kann das Repository als Archiv über die
+[GitHub-Release-Seite](https://github.com/Inboxes-CIG/Scutarius/releases)
 heruntergeladen und entpackt werden.
 
 ## 2. Interaktiver Installer
+
+Der Installer ist standardmäßig **englisch**; mit `--de` (z. B.
+`sudo bash provision/install.sh --de`) werden Hilfe, Assistent und Ausgaben
+auf Deutsch umgestellt (`--en` wieder auf Englisch).
 
 Auf Konsole oder per `ssh -t` startet automatisch der Assistent. Er zeigt die
 erkannten Interfaces (Status, MAC, IPv4, Default-Route) und fragt ab:
@@ -112,6 +117,7 @@ Weitere Optionen:
 sudo bash provision/install.sh --dry-run       # nur prüfen + Zusammenfassung
 sudo bash provision/install.sh --interactive   # Assistent erzwingen
 sudo bash provision/install.sh --update        # bestehende Installation aktualisieren
+sudo bash provision/install.sh --de            # deutsche Ausgabe (Standard: Englisch)
 sudo bash provision/install.sh --help          # Hilfe
 ```
 

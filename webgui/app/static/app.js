@@ -1,6 +1,11 @@
 (function () {
   "use strict";
 
+  var PAGE_LANG = (document.documentElement.getAttribute("lang") || "de").toLowerCase();
+  function tr(de, en) {
+    return PAGE_LANG.indexOf("en") === 0 ? en : de;
+  }
+
   // Confirm dialogs for destructive forms
   document.querySelectorAll("form[data-confirm]").forEach(function (form) {
     form.addEventListener("submit", function (event) {
@@ -142,7 +147,7 @@
     function persistOrder() {
       var ids = ruleRows().map(function (row) { return row.getAttribute("data-rule-id"); });
       var token = firewallCsrf();
-      setReorderStatus("Speichere Reihenfolge...", false);
+      setReorderStatus(tr("Speichere Reihenfolge...", "Saving order..."), false);
       fetch("/firewall/reorder", {
         method: "POST",
         credentials: "same-origin",
@@ -159,12 +164,12 @@
           });
         })
         .then(function (result) {
-          if (!result.ok || !result.data.ok) throw new Error(result.data.error || "Fehler");
-          setReorderStatus("Reihenfolge gespeichert", false);
+          if (!result.ok || !result.data.ok) throw new Error(result.data.error || tr("Fehler", "Error"));
+          setReorderStatus(tr("Reihenfolge gespeichert", "Order saved"), false);
         })
         .catch(function (error) {
-          setReorderStatus("Fehler: " + error.message, true);
-          window.alert("Reihenfolge konnte nicht gespeichert werden: " + error.message);
+          setReorderStatus(tr("Fehler: ", "Error: ") + error.message, true);
+          window.alert(tr("Reihenfolge konnte nicht gespeichert werden: ", "Order could not be saved: ") + error.message);
           window.location.reload();
         });
     }
@@ -629,10 +634,10 @@
             var option = options[i];
             if (option.getAttribute("data-state") !== "up" || excluded[option.value]) continue;
             option.selected = true;
-            if (result) result.textContent = "Erkannt: " + option.value;
+            if (result) result.textContent = tr("Erkannt: ", "Detected: ") + option.value;
             return;
           }
-          if (result) result.textContent = "Kein aktiver Link gefunden";
+          if (result) result.textContent = tr("Kein aktiver Link gefunden", "No active link found");
           return;
         }
         var target = wizard.querySelector('[name="' + targetName + '"]');
@@ -643,10 +648,10 @@
           if (candidate.value === "__auto__" || candidate.getAttribute("data-state") !== "up") continue;
           if (excluded[candidate.value]) continue;
           target.value = candidate.value;
-          if (result) result.textContent = "Erkannt: " + candidate.value;
+          if (result) result.textContent = tr("Erkannt: ", "Detected: ") + candidate.value;
           return;
         }
-        if (result) result.textContent = "Kein aktiver Link gefunden";
+        if (result) result.textContent = tr("Kein aktiver Link gefunden", "No active link found");
       });
     });
 
@@ -970,7 +975,7 @@
     ifaceBody.textContent = "";
     var names = Object.keys(interfaces).sort();
     if (!names.length) {
-      emptyRow(ifaceBody, 8, "Keine Interfaces gefunden.");
+      emptyRow(ifaceBody, 8, tr("Keine Interfaces gefunden.", "No interfaces found."));
     }
     names.forEach(function (name) {
       var s = interfaces[name];
@@ -1004,15 +1009,15 @@
     var flows = data.flows || [];
     if (noteEl) {
       if (data.flows_error) {
-        noteEl.textContent = "Conntrack nicht verfügbar: " + data.flows_error;
+        noteEl.textContent = tr("Conntrack nicht verfügbar: ", "Conntrack unavailable: ") + data.flows_error;
       } else if (flows.length) {
-        noteEl.textContent = "Top " + flows.length + " Verbindungen nach Bytes (max. 40).";
+        noteEl.textContent = tr("Top " + flows.length + " Verbindungen nach Bytes (max. 40).", "Top " + flows.length + " connections by bytes (max. 40).");
       } else {
-        noteEl.textContent = "Keine Conntrack-Verbindungen vorhanden.";
+        noteEl.textContent = tr("Keine Conntrack-Verbindungen vorhanden.", "No conntrack connections present.");
       }
     }
     if (!flows.length) {
-      emptyRow(flowBody, 6, data.flows_error ? "(Conntrack nicht verfügbar)" : "(keine Verbindungen)");
+      emptyRow(flowBody, 6, data.flows_error ? tr("(Conntrack nicht verfügbar)", "(conntrack unavailable)") : tr("(keine Verbindungen)", "(no connections)"));
     }
     flows.forEach(function (flow) {
       var tr = document.createElement("tr");
@@ -1026,9 +1031,9 @@
       tr.appendChild(makeCell(fmtBytes(flow.bytes), "right"));
       flowBody.appendChild(tr);
     });
-    if (timeEl) timeEl.textContent = "Stand " + new Date().toLocaleTimeString();
+    if (timeEl) timeEl.textContent = tr("Stand ", "Updated ") + new Date().toLocaleTimeString();
     if (stateEl) {
-      stateEl.textContent = "Aktualisierung aktiv";
+      stateEl.textContent = tr("Aktualisierung aktiv", "Live refresh active");
       stateEl.className = "badge ok";
     }
   }
@@ -1042,7 +1047,7 @@
       .then(render)
       .catch(function (err) {
         if (stateEl) {
-          stateEl.textContent = "Torch nicht verfügbar: " + err.message;
+          stateEl.textContent = tr("Torch nicht verfügbar: ", "Torch unavailable: ") + err.message;
           stateEl.className = "badge bad";
         }
       });

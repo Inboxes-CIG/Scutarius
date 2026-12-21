@@ -69,8 +69,9 @@ sudo cat /var/lib/kea/kea-leases6.csv
 
 - **Blocklists** (`/blocklists`, sidebar **Security → Blocklists**): manage
   HTTP/HTTPS IP lists (IPv4/IPv6), toggle them and load with **Refresh
-  sources**; templates for FireHOL Level 1, Spamhaus DROP/DROPv6 and abuse.ch
-  Feodo Tracker. Active lists are rendered as nftables sets
+  sources**; FireHOL Level 1, Spamhaus DROP/DROPv6 and abuse.ch Feodo Tracker
+  are preconfigured **disabled** (migration schema 23 seeds them when the list
+  is empty). Active lists are rendered as nftables sets
   `bl_ipv4`/`bl_ipv6` with automatic drop rules in `input`/`forward`/`output`;
   private/loopback/link-local networks are ignored. The timer
   `scutarius-blocklists.timer` updates daily. Console:
@@ -85,6 +86,15 @@ sudo cat /var/lib/kea/kea-leases6.csv
   Only effective in IPS mode; changes regenerate the base offline and restart
   Suricata (~15–20 s). Treat `ET POLICY`, `ET INFO`, `ET SCAN`, `ET HUNTING`
   and `ET ADWARE_PUP` with caution due to false positives.
+
+## German/English and versioning
+
+- **Installer**: English is the default; `--de` switches to German and `--en`
+  back to English (`sudo bash provision/install.sh --update --de`).
+- **WebGUI**: Use **DE/EN** at the top right or on the login page to switch the
+  whole interface; the selection is stored in the browser. German is the default.
+- **Version**: currently **0.8.1**; until further notice only the last digit is
+  incremented (`0.8.1` → `0.8.2` ...).
 
 ## Update an existing installation
 

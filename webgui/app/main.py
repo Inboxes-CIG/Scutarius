@@ -40,6 +40,7 @@ import configbackup as cfgmod
 import ddns as ddnsmod
 import diagnostics as diagmod
 import dnsfilter as dnsfmod
+import i18n
 import interfaces as ifaces
 import installer as installermod
 import ipsecprofiles as ipsecprofmod
@@ -80,6 +81,13 @@ except ImportError:  # pragma: no cover - GUI still works without QR
 app = FastAPI(title="scutarius", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates_en = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates_en.env.loader = i18n.TranslatedLoader(TEMPLATE_DIR, "en")
+templates_en.env.cache.clear()
+
+
+def templates_for(request: Request):
+    return templates_en if i18n.get_request_language(request) == "en" else templates
 
 try:
     migrations.ensure_current()
@@ -128,20 +136,23 @@ def fmt_ts(value: Any) -> str:
         return "-"
 
 
-templates.env.globals.update(
-    product_name=appconfig.PRODUCT_NAME,
-    product_vendor=appconfig.PRODUCT_VENDOR,
-    product_version=appconfig.PRODUCT_VERSION,
-)
-templates.env.filters["bytes"] = human_bytes
-templates.env.filters["duration"] = human_duration
-templates.env.filters["ts"] = fmt_ts
-templates.env.filters["ipv4"] = lambda values: next(
-    (value for value in (values or []) if ":" not in value), ""
-)
-templates.env.filters["ipv6"] = lambda values: next(
-    (value for value in (values or []) if ":" in value), ""
-)
+for _env in (templates.env, templates_en.env):
+    _env.globals.update(
+        product_name=appconfig.PRODUCT_NAME,
+        product_vendor=appconfig.PRODUCT_VENDOR,
+        product_version=appconfig.PRODUCT_VERSION,
+    )
+    _env.filters["bytes"] = human_bytes
+    _env.filters["duration"] = human_duration
+    _env.filters["ts"] = fmt_ts
+    _env.filters["ipv4"] = lambda values: next(
+        (value for value in (values or []) if ":" not in value), ""
+    )
+    _env.filters["ipv6"] = lambda values: next(
+        (value for value in (values or []) if ":" in value), ""
+    )
+templates.env.filters["tr"] = lambda value: i18n.translate_runtime(value, "de")
+templates_en.env.filters["tr"] = lambda value: i18n.translate_runtime(value, "en")
 
 
 def network_adopted() -> bool:
@@ -155,21 +166,40 @@ def network_adopted() -> bool:
 def page(request: Request, name: str, title: str, page_name: str, **ctx):
     session = getattr(request.state, "session", None) or {}
     role = session.get("role", "")
+    lang = i18n.get_request_language(request)
+    ok = request.query_params.get("ok", "")[:300]
+    err = request.query_params.get("err", "")[:300]
     context = {
         "request": request,
         "title": title,
         "page": page_name,
+        "lang": lang,
         "csrf": session.get("csrf", ""),
         "user": session.get("u", ""),
         "role": role,
         "role_label": security.ROLES.get(role, role),
         "cfg": load_config(),
         "network_adopted": network_adopted(),
-        "ok": request.query_params.get("ok", "")[:300],
-        "err": request.query_params.get("err", "")[:300],
+        "ok": i18n.translate_runtime(ok, lang),
+        "err": i18n.translate_runtime(err, lang),
         **ctx,
     }
-    return templates.TemplateResponse(request=request, name=name, context=context)
+    return templates_for(request).TemplateResponse(request=request, name=name, context=context)
+
+
+def login_page(request: Request, error: str = "", status_code: int = 200):
+    lang = i18n.get_request_language(request)
+    return templates_for(request).TemplateResponse(
+        request=request,
+        name="login.html",
+        context={
+            "request": request,
+            "error": i18n.translate_runtime(error, lang),
+            "cfg": load_config(),
+            "lang": lang,
+        },
+        status_code=status_code,
+    )
 
 
 def back(url: str, ok: str | None = None, err: str | None = None) -> RedirectResponse:
@@ -484,7 +514,11 @@ PUBLIC_PATHS = {"/login", "/healthz"}
 @app.middleware("http")
 async def session_and_headers(request: Request, call_next):
     path = request.url.path
-    public = path in PUBLIC_PATHS or path.startswith("/static/")
+    public = (
+        path in PUBLIC_PATHS
+        or path.startswith("/static/")
+        or path.startswith("/language/")
+    )
     client_ip = request.client.host if request.client else ""
 
     if not public:
@@ -556,21 +590,57 @@ async def session_and_headers(request: Request, call_next):
             f"path={path} status={response.status_code}",
             ip=client_ip,
         )
+    if (
+        i18n.get_request_language(request) == "en"
+        and str(response.headers.get("content-type", "")).startswith("text/html")
+    ):
+        try:
+            if hasattr(response, "body_iterator"):
+                body = b"".join([chunk async for chunk in response.body_iterator])
+            else:
+                body = bytes(response.body)
+            translated = i18n.translate_rendered_html(
+                body.decode("utf-8"), "en"
+            ).encode("utf-8")
+            headers = dict(response.headers)
+            headers.pop("content-length", None)
+            response = Response(
+                content=translated,
+                status_code=response.status_code,
+                headers=headers,
+                background=getattr(response, "background", None),
+            )
+        except Exception:  # noqa: BLE001 - never break a page on translation
+            pass
     return response
 
 
 # --------------------------------------------------------------------------
 # auth
 # --------------------------------------------------------------------------
+@app.get("/language/{code}")
+def set_language(request: Request, code: str):
+    next_url = safe_next(request.query_params.get("next"))
+    normalized = str(code or "").strip().lower()
+    response = RedirectResponse(next_url, status_code=303)
+    if normalized in i18n.SUPPORTED_LANGUAGES:
+        response.set_cookie(
+            i18n.LANGUAGE_COOKIE,
+            normalized,
+            max_age=i18n.LANGUAGE_COOKIE_MAX_AGE,
+            httponly=False,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            path="/",
+        )
+    return response
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_form(request: Request):
     if security.read_session(request.cookies.get("scutarius_session")):
         return RedirectResponse("/", status_code=303)
-    return templates.TemplateResponse(
-        request=request,
-        name="login.html",
-        context={"request": request, "error": "", "cfg": load_config()},
-    )
+    return login_page(request)
 
 
 @app.post("/login")
@@ -589,14 +659,9 @@ async def login(request: Request):
     form = await request.form()
     ip = request.client.host if request.client else "?"
     if security.limiter.blocked(ip):
-        return templates.TemplateResponse(
-            request=request,
-            name="login.html",
-            context={
-                "request": request,
-                "error": "Zu viele Fehlversuche. Bitte 5 Minuten warten.",
-                "cfg": load_config(),
-            },
+        return login_page(
+            request,
+            error="Zu viele Fehlversuche. Bitte 5 Minuten warten.",
             status_code=429,
         )
 
@@ -626,12 +691,7 @@ async def login(request: Request):
     security.auth_log(f"LOGIN FAILED user={username or '-'} ip={ip}")
     security.audit_log(username or "-", "login.failed", "", ip=ip)
     time.sleep(0.4)
-    return templates.TemplateResponse(
-        request=request,
-        name="login.html",
-        context={"request": request, "error": "Benutzername oder Passwort falsch.", "cfg": load_config()},
-        status_code=401,
-    )
+    return login_page(request, error="Benutzername oder Passwort falsch.", status_code=401)
 
 
 @app.post("/logout")
@@ -7339,6 +7399,8 @@ async def _blocklists_commit(
 @app.get("/blocklists", response_class=HTMLResponse)
 def blocklists_page(request: Request):
     bl_state, bl_errors = _blocklists_load()
+    configured_urls = {entry.get("url") for entry in bl_state.get("lists", [])}
+    available_presets = [p for p in blmod.PRESETS if p["url"] not in configured_urls]
     return page(
         request,
         "blocklists.html",
@@ -7347,7 +7409,7 @@ def blocklists_page(request: Request):
         bl_state=bl_state,
         bl_errors=bl_errors,
         bl_summary=blmod.summary(bl_state),
-        presets=blmod.PRESETS,
+        presets=available_presets,
     )
 
 

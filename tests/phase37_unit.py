@@ -52,7 +52,8 @@ check(
     "installer also supports sshd.service alias and warns instead of aborting",
     'elif systemctl is-active --quiet sshd.service; then' in install_text
     and "systemctl reload sshd.service" in install_text
-    and 'warn "SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv"' in install_text,
+    and 'SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv' in install_text
+    and 'SSH configuration written (sshd -t ok), but neither ssh.service nor ssh.socket is active' in install_text,
 )
 check(
     "verify.sh accepts ssh.service or ssh.socket as active SSH",

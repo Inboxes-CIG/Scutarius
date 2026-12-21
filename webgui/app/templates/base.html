@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="de">
+<html lang="{{ lang or 'de' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}">
-  <title>{{ title }} · {{ cfg.site_name }}</title>
+  <title>{{ title|tr }} · {{ cfg.site_name }}</title>
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
-<body>
+<body data-lang="{{ lang or 'de' }}">
 <div class="shell">
   <aside class="sidebar">
     <div class="brand">
@@ -62,7 +62,7 @@
         <span class="avatar">{{ user[:1]|upper }}</span>
         <span class="user-block">
           <span>{{ user }}</span>
-          {% if role_label %}<span class="role-pill">{{ role_label }}</span>{% endif %}
+          {% if role_label %}<span class="role-pill">{{ role_label|tr }}</span>{% endif %}
         </span>
       </div>
       <div class="side-links">
@@ -77,8 +77,13 @@
 
   <main class="main">
     <header class="topbar">
-      <h1>{{ title }}</h1>
+      <h1>{{ title|tr }}</h1>
       <div class="top-actions">
+        {% set next_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+        <span class="lang-switch" role="group" aria-label="Sprache">
+          <a class="btn tiny {{ 'primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next={{ next_url|urlencode }}">DE</a>
+          <a class="btn tiny {{ 'primary' if lang == 'en' else '' }}" href="/language/en?next={{ next_url|urlencode }}">EN</a>
+        </span>
         <button class="btn theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln">Hellmodus</button>
         {% block actions %}{% endblock %}
       </div>
