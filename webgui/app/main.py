@@ -275,7 +275,7 @@ def addresses_from_form(form) -> list[str]:
     return addresses
 
 
-def interface_common_from_form(form, dns_enabled=None) -> dict:
+def interface_common_from_form(form) -> dict:
     return {
         "zone": str(form.get("zone", "lan")),
         "addresses": addresses_from_form(form),
@@ -287,9 +287,24 @@ def interface_common_from_form(form, dns_enabled=None) -> dict:
         "dns_servers": csv_list(form.get("dns_servers")),
         "mtu": str(form.get("mtu", "1500")).strip() or "1500",
         "arp_mode": str(form.get("arp_mode", "enabled")).strip() or "enabled",
-        "dhcp_server": dhcp_from_form(form),
-        "dns": {"enabled": form.get("dns_enabled") == "on"},
         "managed": True,
+    }
+
+
+def interface_service_defaults(form) -> dict:
+    """Default DHCP server/DNS state for newly created interfaces.
+
+    Existing interfaces keep their service settings when edited via
+    /interfaces/update; DHCP and DNS have their own configuration pages.
+    """
+    dhcp_fields = any(
+        key in form for key in ("dhcp_enabled", "dhcp_start", "dhcp_end", "dhcp_lease")
+    )
+    return {
+        "dhcp_server": dhcp_from_form(form)
+        if dhcp_fields
+        else {"enabled": False, "start": "", "end": "", "lease": ifaces.DEFAULT_LEASE},
+        "dns": {"enabled": form.get("dns_enabled") == "on"},
     }
 
 
@@ -4829,6 +4844,19 @@ async def _net_post(request: Request, tab: str | None = None, error_url: str | N
 def interfaces_page(request: Request):
     if not network_adopted():
         return RedirectResponse("/installer", status_code=303)
+    # Legacy links from the former Interfaces "DHCP & DNS" tab.
+    if request.query_params.get("edit_lease"):
+        query = urllib.parse.urlencode(
+            {"tab": "static", "edit_lease": request.query_params.get("edit_lease", "")}
+        )
+        return RedirectResponse(f"/dhcp?{query}", status_code=303)
+    if request.query_params.get("edit_dns"):
+        query = urllib.parse.urlencode(
+            {"tab": "server", "edit_dns": request.query_params.get("edit_dns", "")}
+        )
+        return RedirectResponse(f"/dns?{query}", status_code=303)
+    if request.query_params.get("tab") == "dns":
+        return RedirectResponse("/dhcp", status_code=303)
     try:
         status = json_call("interfaces-status", timeout=60)
         status_error = ""
@@ -4844,24 +4872,15 @@ def interfaces_page(request: Request):
             plan = {"ok": False, "error": str(exc)}
 
     active_tab = request.query_params.get("tab", "ifaces")
-    if active_tab not in ("ifaces", "zones", "dns", "vrrp"):
+    if active_tab not in ("ifaces", "zones", "vrrp"):
         active_tab = "ifaces"
     edit_name = request.query_params.get("edit", "")
     edit_vrrp_name = request.query_params.get("edit_vrrp", "")
-    edit_lease_id = request.query_params.get("edit_lease", "")
-    edit_dns_id = request.query_params.get("edit_dns", "")
     if edit_vrrp_name and "tab" not in request.query_params:
         active_tab = "vrrp"
-    if (edit_lease_id or edit_dns_id) and "tab" not in request.query_params:
-        active_tab = "dns"
 
     edit_iface = None
     edit_vrrp = None
-    edit_lease = None
-    edit_dns = None
-    dhcp_static: list[dict] = []
-    dns_static: list[dict] = []
-    dhcp_server_interfaces: list[dict] = []
     inv_map = {}
     physicals = []
     parents = []
@@ -4888,20 +4907,6 @@ def interfaces_page(request: Request):
             (entry for entry in status.get("vrrp", []) if entry.get("name") == edit_vrrp_name),
             None,
         )
-        dhcp_static = list(status.get("dhcp_static", []))
-        dns_static = list(status.get("dns_static", []))
-        edit_lease = next(
-            (entry for entry in dhcp_static if entry.get("id") == edit_lease_id), None
-        )
-        edit_dns = next(
-            (entry for entry in dns_static if entry.get("id") == edit_dns_id), None
-        )
-        dhcp_server_interfaces = [
-            i for i in interfaces_list
-            if i.get("name") not in enslaved
-            and (i.get("dhcp_server") or {}).get("enabled")
-            and any(":" not in value for value in (i.get("addresses") or []))
-        ]
         inv_map = {link.get("name"): link for link in status.get("inventory", [])}
         physicals = [
             link for link in status.get("inventory", []) if link.get("kind") == "physical"
@@ -4971,11 +4976,6 @@ def interfaces_page(request: Request):
         plan=plan,
         edit=edit_iface,
         edit_vrrp=edit_vrrp,
-        edit_lease=edit_lease,
-        edit_dns=edit_dns,
-        dhcp_static=dhcp_static,
-        dns_static=dns_static,
-        dhcp_server_interfaces=dhcp_server_interfaces,
         edit_bridge_ports=edit_bridge_ports,
         bridges=bridges,
         vxlan_bridge_name=vxlan_bridge_name,
@@ -5131,7 +5131,14 @@ async def interfaces_add(request: Request):
         if not name or not mac:
             return back("/interfaces", err="Physische NIC und Name sind erforderlich")
         extra = physical_l2_from_form(form)
-        item = {"name": name, "kind": "physical", "mac": mac, **common, **extra}
+        item = {
+            "name": name,
+            "kind": "physical",
+            "mac": mac,
+            **common,
+            **interface_service_defaults(form),
+            **extra,
+        }
     elif kind == "vlan":
         link = str(form.get("link", ""))
         try:
@@ -5145,6 +5152,7 @@ async def interfaces_add(request: Request):
             "id": vlan_id,
             "mac": str(form.get("mac", "")).strip(),
             **common,
+            **interface_service_defaults(form),
         }
     elif kind == "bridge":
         name = str(form.get("name", "")).strip().lower()
@@ -5153,12 +5161,24 @@ async def interfaces_add(request: Request):
         bridge_fields, bridge_err = bridge_from_form(form)
         if bridge_err:
             return back("/interfaces", err=bridge_err)
-        item = {"name": name, "kind": "bridge", **common, **(bridge_fields or {})}
+        item = {
+            "name": name,
+            "kind": "bridge",
+            **common,
+            **interface_service_defaults(form),
+            **(bridge_fields or {}),
+        }
     elif kind == "bond":
         name = str(form.get("name", "")).strip().lower()
         if not name:
             return back("/interfaces", err="Bond-Name fehlt")
-        item = {"name": name, "kind": "bond", **common, **bond_l2_from_form(form)}
+        item = {
+            "name": name,
+            "kind": "bond",
+            **common,
+            **interface_service_defaults(form),
+            **bond_l2_from_form(form),
+        }
     elif kind == "vxlan":
         link = str(form.get("link", ""))
         name = str(form.get("name", "")).strip().lower()
@@ -5180,6 +5200,7 @@ async def interfaces_add(request: Request):
             "df": form.get("df") == "on",
             "mac": str(form.get("mac", "")).strip(),
             **common,
+            **interface_service_defaults(form),
         }
     else:
         return back("/interfaces", err="Unbekannter Interface-Typ")
@@ -5315,25 +5336,27 @@ async def interfaces_vrrp_delete(request: Request):
     return back("/interfaces?tab=vrrp", ok=f"VRRP {name} entfernt - jetzt anwenden")
 
 
+@app.post("/dhcp/static/add")
 @app.post("/interfaces/dhcp-static/add")
 async def interfaces_dhcp_static_add(request: Request):
-    form, state = await _net_post(request, "dns")
+    form, state = await _net_post(request, error_url="/dhcp?tab=static")
     if form is None:
         return state
     item = dhcp_static_from_form(form)
     state.setdefault("dhcp_static", []).append(item)
     error = net_save(state)
     if error:
-        return back("/interfaces?tab=dns", err=error)
+        return back("/dhcp?tab=static", err=error)
     return back(
-        "/interfaces?tab=dns",
+        "/dhcp?tab=static",
         ok=f"Statische DHCP-Lease {item.get('ip') or ''} gespeichert - jetzt anwenden",
     )
 
 
+@app.post("/dhcp/static/update")
 @app.post("/interfaces/dhcp-static/update")
 async def interfaces_dhcp_static_update(request: Request):
-    form, state = await _net_post(request, "dns")
+    form, state = await _net_post(request, error_url="/dhcp?tab=static")
     if form is None:
         return state
     ident = str(form.get("id", "")).strip()
@@ -5342,7 +5365,7 @@ async def interfaces_dhcp_static_update(request: Request):
         None,
     )
     if existing is None:
-        return back("/interfaces?tab=dns", err="Statische DHCP-Lease nicht gefunden")
+        return back("/dhcp?tab=static", err="Statische DHCP-Lease nicht gefunden")
     updated = dhcp_static_from_form(form, existing)
     updated["id"] = ident
     state["dhcp_static"] = [
@@ -5351,16 +5374,17 @@ async def interfaces_dhcp_static_update(request: Request):
     ]
     error = net_save(state)
     if error:
-        return back("/interfaces?tab=dns", err=error)
+        return back("/dhcp?tab=static", err=error)
     return back(
-        "/interfaces?tab=dns",
+        "/dhcp?tab=static",
         ok=f"Statische DHCP-Lease {updated.get('ip') or ''} gespeichert - jetzt anwenden",
     )
 
 
+@app.post("/dhcp/static/delete")
 @app.post("/interfaces/dhcp-static/delete")
 async def interfaces_dhcp_static_delete(request: Request):
-    form, state = await _net_post(request, "dns")
+    form, state = await _net_post(request, error_url="/dhcp?tab=static")
     if form is None:
         return state
     ident = str(form.get("id", "")).strip()
@@ -5369,11 +5393,11 @@ async def interfaces_dhcp_static_delete(request: Request):
         entry for entry in state.get("dhcp_static", []) if entry.get("id") != ident
     ]
     if len(state["dhcp_static"]) == before:
-        return back("/interfaces?tab=dns", err="Statische DHCP-Lease nicht gefunden")
+        return back("/dhcp?tab=static", err="Statische DHCP-Lease nicht gefunden")
     error = net_save(state)
     if error:
-        return back("/interfaces?tab=dns", err=error)
-    return back("/interfaces?tab=dns", ok="Statische DHCP-Lease entfernt - jetzt anwenden")
+        return back("/dhcp?tab=static", err=error)
+    return back("/dhcp?tab=static", ok="Statische DHCP-Lease entfernt - jetzt anwenden")
 
 
 @app.post("/interfaces/dns-static/add")
@@ -6926,6 +6950,17 @@ def dns_page(request: Request):
         server_error = str(exc)
     dns_static = list(status.get("dns_static", [])) if isinstance(status, dict) else []
     edit_dns = next((entry for entry in dns_static if entry.get("id") == edit_dns_id), None)
+    dns_interfaces: list[dict] = []
+    if isinstance(status, dict):
+        interfaces_list = status.get("interfaces", [])
+        enslaved = membership_context({"interfaces": interfaces_list})["enslaved"]
+        dns_interfaces = [
+            item
+            for item in interfaces_list
+            if item.get("name") not in enslaved
+            and item.get("zone") != "wan"
+            and item.get("addresses")
+        ]
     dns_state, dns_errors = _dnsfilter_load()
     try:
         dns_status = json_call("dns-filter-status", timeout=20)
@@ -6942,12 +6977,127 @@ def dns_page(request: Request):
         server_error=server_error,
         dns_static=dns_static,
         edit_dns=edit_dns,
+        dns_interfaces=dns_interfaces,
         dns_state=dns_state,
         dns_errors=dns_errors,
         dns_summary=dnsfmod.summary(dns_state),
         dns_status=dns_status,
         modes=dnsfmod.MODES,
         **ddns_ctx,
+    )
+
+
+@app.post("/dns/interface")
+async def dns_interface_update(request: Request):
+    form, state = await _net_post(request, error_url="/dns?tab=server")
+    if form is None:
+        return state
+    name = str(form.get("iface", "")).strip().lower()
+    item = next(
+        (entry for entry in state.get("interfaces", []) if entry.get("name") == name),
+        None,
+    )
+    if item is None:
+        return back("/dns?tab=server", err=f"Interface {name} nicht gefunden")
+    enabled = form.get("dns_enabled") == "on"
+    item["dns"] = {"enabled": enabled}
+    error = net_save(state)
+    if error:
+        return back("/dns?tab=server", err=error)
+    state_text = "aktiviert" if enabled else "deaktiviert"
+    return back(
+        "/dns?tab=server",
+        ok=f"DNS-Server auf {name} {state_text} - jetzt anwenden",
+    )
+
+
+@app.get("/dhcp", response_class=HTMLResponse)
+def dhcp_page(request: Request):
+    active_tab = request.query_params.get("tab", "v4")
+    if active_tab not in ("v4", "ipv6", "static", "leases"):
+        active_tab = "v4"
+    edit_lease_id = request.query_params.get("edit_lease", "")
+    if edit_lease_id and "tab" not in request.query_params:
+        active_tab = "static"
+    try:
+        status = json_call("interfaces-status", timeout=60)
+        status_error = ""
+    except HelperError as exc:
+        status = None
+        status_error = str(exc)
+    try:
+        leases_status = json_call("dhcp-leases", timeout=30)
+        leases_error = ""
+    except HelperError as exc:
+        leases_status = None
+        leases_error = str(exc)
+    dhcp_static: list[dict] = []
+    edit_lease = None
+    dhcp_config_interfaces: list[dict] = []
+    dhcp_server_interfaces: list[dict] = []
+    ipv6_server_interfaces: list[dict] = []
+    if isinstance(status, dict):
+        interfaces_list = status.get("interfaces", [])
+        enslaved = membership_context({"interfaces": interfaces_list})["enslaved"]
+        dhcp_static = list(status.get("dhcp_static", []))
+        edit_lease = next(
+            (entry for entry in dhcp_static if entry.get("id") == edit_lease_id), None
+        )
+        dhcp_config_interfaces = [
+            item
+            for item in interfaces_list
+            if item.get("name") not in enslaved
+            and item.get("zone") != "wan"
+            and any(":" not in value for value in (item.get("addresses") or []))
+        ]
+        dhcp_server_interfaces = [
+            item
+            for item in dhcp_config_interfaces
+            if (item.get("dhcp_server") or {}).get("enabled")
+        ]
+        ipv6_server_interfaces = [
+            item
+            for item in interfaces_list
+            if item.get("name") not in enslaved
+            and any(":" in value for value in (item.get("addresses") or []))
+        ]
+    return page(
+        request,
+        "dhcp.html",
+        "DHCP",
+        "dhcp",
+        active_tab=active_tab,
+        status=status,
+        status_error=status_error,
+        dhcp_static=dhcp_static,
+        edit_lease=edit_lease,
+        dhcp_config_interfaces=dhcp_config_interfaces,
+        dhcp_server_interfaces=dhcp_server_interfaces,
+        ipv6_server_interfaces=ipv6_server_interfaces,
+        leases_status=leases_status,
+        leases_error=leases_error,
+    )
+
+
+@app.post("/dhcp/interface")
+async def dhcp_interface_update(request: Request):
+    form, state = await _net_post(request, error_url="/dhcp?tab=v4")
+    if form is None:
+        return state
+    name = str(form.get("iface", "")).strip().lower()
+    item = next(
+        (entry for entry in state.get("interfaces", []) if entry.get("name") == name),
+        None,
+    )
+    if item is None:
+        return back("/dhcp?tab=v4", err=f"Interface {name} nicht gefunden")
+    item["dhcp_server"] = dhcp_from_form(form)
+    error = net_save(state)
+    if error:
+        return back("/dhcp?tab=v4", err=error)
+    return back(
+        "/dhcp?tab=v4",
+        ok=f"DHCP-Server für {name} gespeichert - jetzt anwenden",
     )
 
 
@@ -8744,21 +8894,22 @@ async def multiwan_check(request: Request):
     )
 
 
+@app.post("/dhcp/ipv6-server")
 @app.post("/interfaces/ipv6-server")
 async def interfaces_ipv6_server(request: Request):
     form = await request.form()
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/interfaces?tab=dns", err="CSRF-Token ungueltig")
+        return back("/dhcp?tab=ipv6", err="CSRF-Token ungueltig")
     guard = net_mutation_guard()
     if guard:
-        return back("/interfaces?tab=dns", err=guard)
+        return back("/dhcp?tab=ipv6", err=guard)
     name = str(form.get("iface", "")).strip().lower()
     before = net_state()
     candidate = copy.deepcopy(before)
     item = next((i for i in candidate.get("interfaces", []) if i.get("name") == name), None)
     if item is None:
-        return back("/interfaces?tab=dns", err=f"Interface {name} nicht gefunden")
+        return back("/dhcp?tab=ipv6", err=f"Interface {name} nicht gefunden")
     item["ipv6_server"] = {
         "enabled": form.get("enabled") == "on",
         "mode": str(form.get("mode", "slaac")),
@@ -8771,12 +8922,12 @@ async def interfaces_ipv6_server(request: Request):
     }
     error = net_save(candidate)
     if error:
-        return back("/interfaces?tab=dns", err=f"IPv6-Server: {error}")
+        return back("/dhcp?tab=ipv6", err=f"IPv6-Server: {error}")
     try:
         result = await run_in_threadpool(json_call, "interfaces-apply", timeout=300)
     except HelperError as exc:
         store.save("interfaces.json", before)
-        return back("/interfaces?tab=dns", err=f"IPv6-Server anwenden: {exc}")
+        return back("/dhcp?tab=ipv6", err=f"IPv6-Server anwenden: {exc}")
     security.audit_log(
         str(session.get("u", "-")),
         "interfaces.ipv6_server",
@@ -8785,7 +8936,7 @@ async def interfaces_ipv6_server(request: Request):
     )
     pending = result.get("pending") or {}
     return back(
-        "/interfaces?tab=dns",
+        "/dhcp?tab=ipv6",
         ok=("IPv6-Server gespeichert - Änderung wartet auf Bestätigung"
             if pending else "IPv6-Server angewendet"),
     )

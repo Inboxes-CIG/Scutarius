@@ -786,7 +786,7 @@ ok "Regelsatz aktiv (Policy: INPUT/FORWARD DROP, NAT fuer LAN/WG/IPsec)"
 # --- dnsmasq is installed but disabled until DHCP/DNS is enabled in the GUI --
 install -d -m 0755 /etc/dnsmasq.d
 if [[ ! -f /etc/dnsmasq.d/scutarius.conf ]]; then
-    printf '# fw01 dnsmasq - managed by scutarius (Interfaces > DHCP & DNS)\n' \
+    printf '# fw01 dnsmasq - managed by scutarius (DHCP menu / DNS)\n' \
         >/etc/dnsmasq.d/scutarius.conf
 fi
 DNS_ACTIVE=0
@@ -796,7 +796,7 @@ if [[ -f /etc/scutarius/interfaces.json ]]; then
 fi
 if [[ ${DNS_ACTIVE:-0} -gt 0 ]]; then
     systemctl enable dnsmasq >/dev/null 2>&1 || true
-    systemctl restart dnsmasq || warn "dnsmasq startet nicht - Interfaces > DHCP & DNS pruefen"
+    systemctl restart dnsmasq || warn "dnsmasq startet nicht - DHCP/DNS in der GUI pruefen"
     ok "dnsmasq aktiv (DHCP/DNS im Zustand konfiguriert)"
 else
     systemctl disable --now dnsmasq >/dev/null 2>&1 || true

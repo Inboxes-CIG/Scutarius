@@ -14,7 +14,7 @@ erreichbar, nie direkt am WAN.
 |---|---|
 | Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, Source-/Destination-NAT, IPv4/IPv6 |
 | Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override |
-| IP-Adressen / Dienste | Statische Adressen, DHCPv4/v6, SLAAC, dnsmasq, Kea, radvd |
+| IP-Adressen / DHCP / Dienste | Statische Adressen, DHCPv4/v6, SLAAC; eigener **DHCP**-Menüpunkt (DHCPv4-Server, IPv6/SLAAC, statische und aktuelle Leases mit dnsmasq/Kea), **DNS** mit DNS-Server pro Interface |
 | Routing | FRR mit BGP (Prefix-Listen in/out pro Neighbor), OSPF/OSPFv3 (Area-Filter in/out), statische Routen, Policy-Routing, Kernel-Routen |
 | Multi-WAN / QoS | Bis zu acht Provider, Failover/Balance, Health-Checks, HTB-QoS |
 | WireGuard | Mehrere Interfaces, Peers, Schlüsselrotation, Import/Export — **standardmäßig deaktiviert** |

@@ -1,0 +1,95 @@
+{% if leases_error %}
+<div class="flash err">Leases nicht verfügbar: {{ leases_error }}</div>
+{% endif %}
+{% if leases_status %}
+{% set svc = leases_status.services or {} %}
+{% set src4 = leases_status.sources.dnsmasq or {} %}
+{% set src6 = leases_status.sources.kea or {} %}
+<section class="card" id="dhcp-leases">
+  <div class="card-head">
+    <h2>Aktuelle Leases</h2>
+    <div class="inline-row">
+      <span class="badge {{ 'ok' if svc.dnsmasq == 'active' else '' }}">dnsmasq {{ svc.dnsmasq or 'unbekannt' }}</span>
+      <span class="badge {{ 'ok' if svc.kea_dhcp6 == 'active' else '' }}">Kea DHCPv6 {{ svc.kea_dhcp6 or 'unbekannt' }}</span>
+      <a class="btn tiny" href="/dhcp?tab=leases">Aktualisieren</a>
+    </div>
+  </div>
+  <p class="muted small">
+    Aktive Leases aus <code>{{ src4.path }}</code> (IPv4, dnsmasq) und
+    <code>{{ src6.path }}</code> (IPv6, Kea). Stand: {{ leases_status.generated_at|ts }}.
+    Abgelaufene und nur historische Lease-Einträge werden ausgeblendet.
+  </p>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>IPv4-Leases (dnsmasq)</h2>
+    <span class="muted small">{{ leases_status.ipv4|length }} aktiv</span>
+  </div>
+  {% if src4.error %}
+    <div class="flash err">Lease-Datei nicht lesbar: {{ src4.error }}</div>
+  {% endif %}
+  {% if leases_status.ipv4 %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Interface</th><th>IP-Adresse</th><th>MAC</th><th>Hostname</th><th>Ablauf</th><th>Restlaufzeit</th></tr></thead>
+    <tbody>
+    {% for lease in leases_status.ipv4 %}
+      <tr>
+        <td>{% if lease.interface %}<strong>{{ lease.interface }}</strong>{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td><code>{{ lease.address }}</code></td>
+        <td><code>{{ lease.mac }}</code></td>
+        <td>{{ lease.hostname or '-' }}</td>
+        <td>{{ 'unbegrenzt' if lease.infinite else (lease.expires_at|ts) }}</td>
+        <td>{{ 'unbegrenzt' if lease.infinite else (lease.remaining_s|duration) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif not src4.exists %}
+    <p class="muted small">Keine Lease-Datei vorhanden (<code>{{ src4.path }}</code>). DHCPv4 wurde auf diesem System noch nicht genutzt.</p>
+  {% else %}
+    <p class="muted">Keine aktiven IPv4-Leases.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>IPv6-Leases (Kea DHCPv6)</h2>
+    <span class="muted small">{{ leases_status.ipv6|length }} aktiv</span>
+  </div>
+  {% if src6.error %}
+    <div class="flash err">Lease-Datei nicht lesbar: {{ src6.error }}</div>
+  {% endif %}
+  {% if leases_status.ipv6 %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Interface</th><th>Adresse</th><th>Hostname</th><th>DUID</th><th>MAC / HWAddr</th><th>IAID</th><th>Ablauf</th><th>Restlaufzeit</th></tr></thead>
+    <tbody>
+    {% for lease in leases_status.ipv6 %}
+      <tr>
+        <td>{% if lease.interface %}<strong>{{ lease.interface }}</strong>{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td><code>{{ lease.address }}</code>{% if lease.prefix_len %}<span class="muted small">/{{ lease.prefix_len }}</span>{% endif %}</td>
+        <td>{{ lease.hostname or '-' }}</td>
+        <td><code class="small" title="{{ lease.duid }}">{{ lease.duid[:23] }}{% if lease.duid|length > 23 %}…{% endif %}</code></td>
+        <td><code class="small">{{ lease.mac or '-' }}</code></td>
+        <td>{{ lease.iaid or '-' }}</td>
+        <td>{{ 'unbegrenzt' if lease.infinite else (lease.expires_at|ts) }}</td>
+        <td>{{ 'unbegrenzt' if lease.infinite else (lease.remaining_s|duration) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% elif not src6.exists %}
+    <p class="muted small">Keine Lease-Datei vorhanden (<code>{{ src6.path }}</code>). Kea DHCPv6 wurde auf diesem System noch nicht genutzt.</p>
+  {% else %}
+    <p class="muted">Keine aktiven IPv6-Leases.</p>
+  {% endif %}
+</section>
+{% else %}
+{% if not leases_error %}
+<section class="card"><p class="muted">Keine Lease-Daten verfügbar.</p></section>
+{% endif %}
+{% endif %}

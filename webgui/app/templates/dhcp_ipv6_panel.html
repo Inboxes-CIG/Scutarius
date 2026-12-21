@@ -1,0 +1,51 @@
+{% if not status %}
+<section class="card"><p class="muted">Keine DHCPv6-Daten verfügbar.</p></section>
+{% else %}
+<section class="card" id="dhcp-ipv6">
+  <h2>IPv6-Server (SLAAC / DHCPv6)</h2>
+  <p class="muted small">
+    Router-Advertisements (<code>radvd</code>) und zustandsbehaftetes DHCPv6 (<code>kea-dhcp6-server</code>) je Interface mit statischer
+    IPv6-Adresse. Das Anwenden nutzt den bestehenden Netzwerk-Bestätigungsfluss (120 s, sonst Rollback). Die Firewall lässt
+    DHCPv6 (UDP 547) auf diesen Interfaces zu. Ohne DNS-Server im Formular werden bei aktivem DNS die Router-Adresse verwendet.
+  </p>
+  {% if ipv6_server_interfaces %}
+    {% for i in ipv6_server_interfaces %}
+      {% set srv = i.ipv6_server or {} %}
+      <form method="post" action="/dhcp/ipv6-server" class="form-grid" data-confirm="IPv6-Server für {{ i.name }} speichern und Netzwerk-Änderung anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="iface" value="{{ i.name }}">
+        <label class="check"><input type="checkbox" name="enabled" {% if srv.enabled %}checked{% endif %}> IPv6-Server aktiv: <code>{{ i.name }}</code></label>
+        <label>Modus
+          <select name="mode">
+            <option value="slaac" {% if srv.mode == 'slaac' %}selected{% endif %}>Nur SLAAC (RA autonom)</option>
+            <option value="dhcpv6-stateless" {% if srv.mode == 'dhcpv6-stateless' %}selected{% endif %}>Stateless DHCPv6 (nur Optionen/DNS)</option>
+            <option value="dhcpv6-stateful" {% if srv.mode == 'dhcpv6-stateful' %}selected{% endif %}>Stateful DHCPv6 (Adressen)</option>
+            <option value="slaac-dhcpv6" {% if srv.mode == 'slaac-dhcpv6' %}selected{% endif %}>SLAAC + DHCPv6</option>
+          </select>
+        </label>
+        <label>DNS-Server (ein Eintrag pro Zeile, leer = Router bei aktivem DNS)
+          <textarea name="dns_servers" rows="2">{{ (srv.dns_servers or [])|join('\n') }}</textarea>
+        </label>
+        <label>DHCPv6-Leasezeit (s, 60–604800)
+          <input name="lease_time_s" type="number" min="60" max="604800" value="{{ srv.lease_time_s or 3600 }}" required>
+        </label>
+        <label>RA-Intervall (s, 4–1800)
+          <input name="ra_interval_s" type="number" min="4" max="1800" value="{{ srv.ra_interval_s or 30 }}" required>
+        </label>
+        <label>Router-Lebenszeit (s, 0–86400)
+          <input name="router_lifetime_s" type="number" min="0" max="86400" value="{{ srv.router_lifetime_s or 1800 }}" required>
+        </label>
+        <label>Pool-Start (IPv6, leer = Auto bei /64)
+          <input name="pool_start" value="{{ srv.pool_start or '' }}" placeholder="fd00:88::64">
+        </label>
+        <label>Pool-Ende (IPv6)
+          <input name="pool_end" value="{{ srv.pool_end or '' }}" placeholder="fd00:88::c8">
+        </label>
+        <div class="span2 right"><button class="btn primary" type="submit">IPv6-Server für {{ i.name }} speichern &amp; anwenden</button></div>
+      </form>
+    {% endfor %}
+  {% else %}
+    <p class="muted small">Keine Interfaces mit statischer IPv6-Adresse vorhanden.</p>
+  {% endif %}
+</section>
+{% endif %}

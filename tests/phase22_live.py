@@ -176,9 +176,11 @@ def main() -> int:
             and panel_hidden(html, "ddns"),
         )
         check(
-            "DNS-Server-Inhalte + Static-DNS- und Upstream-Formulare vorhanden",
+            "DNS-Server-Inhalte + Per-Interface-DNS, Static-DNS- und Upstream-Formulare vorhanden",
             "DNS-Server (dnsmasq)" in html
             and "Globale DNS-Upstreams" in html
+            and "DNS-Server pro Interface" in html
+            and 'action="/dns/interface"' in html
             and 'action="/interfaces/dns"' in html
             and "Statische DNS-Einträge" in html
             and 'action="/interfaces/dns-static/add"' in html
@@ -226,13 +228,20 @@ def main() -> int:
         check("Alt-URL /ddns rendert nach Redirect die Dynamic-DNS-Seite",
               final.endswith("/dns?tab=ddns") and "Dynamic DNS" in fetched)
 
+        code, location = gui.raw_get("/interfaces?tab=dns")
+        check(
+            "Alt-URL /interfaces?tab=dns leitet 303 auf /dhcp um",
+            code == 303 and location == "/dhcp",
+            f"{code} {location}",
+        )
         final, legacy = gui.get("/interfaces?tab=dns")
         check(
-            "Interfaces-Tab DHCP/DNS bleibt funktional ohne doppelte DNS-Formulare",
-            final.endswith("/interfaces?tab=dns")
-            and "DHCP-Server und DNS pro Interface" in legacy
+            "DHCP-Seite bleibt funktional ohne doppelte DNS-Formulare",
+            final.endswith("/dhcp")
+            and "DHCPv4-Server pro Interface" in legacy
             and "Statische DHCP-Leases" in legacy
             and "IPv6-Server (SLAAC / DHCPv6)" in legacy
+            and "Aktuelle Leases" in legacy
             and 'action="/interfaces/dns"' not in legacy
             and 'action="/interfaces/dns-static/add"' not in legacy
             and 'href="/dns"' in legacy,

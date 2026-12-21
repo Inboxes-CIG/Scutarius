@@ -127,7 +127,7 @@ class Gui:
     def login(self) -> None:
         final, _, _ = self.post("/login", [("username", self.username), ("password", self.password)])
         assert "/login" not in final, f"login failed for {self.username}: {final}"
-        _, html = self.get("/interfaces?tab=dns")
+        _, html = self.get("/dhcp")
         match = re.search(r'<meta name="csrf-token" content="([^"]+)"', html)
         assert match, "CSRF token missing"
         self.csrf = match.group(1)
@@ -191,18 +191,18 @@ def main() -> int:
         if pre_token:
             rc, _data = helper_raw("interfaces-confirm", pre_token, timeout=60)
             check("Vorhandene Pending-Bestätigung aus Provisioning bestätigt", rc == 0 and not pending_token())
-        _, html = gui.get("/interfaces?tab=dns")
+        _, html = gui.get("/dhcp?tab=ipv6")
         check(
-            "Interfaces-Seite zeigt IPv6-Server-Karte für br0",
+            "DHCP-Seite zeigt IPv6-Server-Karte für br0",
             "IPv6-Server (SLAAC / DHCPv6)" in html
             and 'name="iface" value="br0"' in html
-            and 'action="/interfaces/ipv6-server"' in html
+            and 'action="/dhcp/ipv6-server"' in html
             and "slaac-dhcpv6" in html,
         )
 
         # ------------------------------------------------------------ SLAAC
         _, query, _ = gui.submit(
-            "/interfaces/ipv6-server",
+            "/dhcp/ipv6-server",
             {
                 "iface": "br0",
                 "enabled": "on",
@@ -255,7 +255,7 @@ def main() -> int:
 
         # ---------------------------------------------------------- DHCPv6
         _, query, _ = gui.submit(
-            "/interfaces/ipv6-server",
+            "/dhcp/ipv6-server",
             {
                 "iface": "br0",
                 "enabled": "on",
@@ -309,7 +309,7 @@ def main() -> int:
         # invalid: wan zone rejected by GUI route (net_save error)
         before = ifaces_state()
         _, query, _ = gui.submit(
-            "/interfaces/ipv6-server",
+            "/dhcp/ipv6-server",
             {
                 "iface": "wan0",
                 "enabled": "on",
@@ -334,7 +334,7 @@ def main() -> int:
         ro = Gui("p12ro", TEMP_USER_PASS)
         ro.login()
         _, query, _ = ro.submit(
-            "/interfaces/ipv6-server",
+            "/dhcp/ipv6-server",
             {
                 "iface": "br0",
                 "enabled": "",
@@ -357,7 +357,7 @@ def main() -> int:
 
         # ---------------------------------------------------------- disable
         _, query, _ = gui.submit(
-            "/interfaces/ipv6-server",
+            "/dhcp/ipv6-server",
             {
                 "iface": "br0",
                 "enabled": "",
@@ -390,8 +390,8 @@ def main() -> int:
         users_after = json.loads(sudo_read(USERS_FILE))
         check("Keine Testbenutzer mehr in users.json", "p12ro" not in users_after)
         check("Interfaces-State nach Cleanup wie initial", ifaces_state() == INITIAL["interfaces"])
-        _, html = gui.get("/interfaces?tab=dns")
-        check("Interfaces-Seite nach Cleanup fehlerfrei", "flash err" not in html and "IPv6-Server (SLAAC / DHCPv6)" in html)
+        _, html = gui.get("/dhcp?tab=ipv6")
+        check("DHCP-Seite nach Cleanup fehlerfrei", "flash err" not in html and "IPv6-Server (SLAAC / DHCPv6)" in html)
         for unit in ("scutarius", "nftables", "suricata", "dnsmasq", "cron"):
             st = run(["systemctl", "is-active", unit], check_rc=False).stdout.strip()
             check(f"Dienst {unit} am Ende aktiv", st == "active", st)

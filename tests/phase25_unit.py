@@ -503,7 +503,11 @@ check(
     "normalize_state prefers dedicated MGMT zone over LAN",
     interfaces_py.index('c[0]["zone"] == "mgmt"') < interfaces_py.index('c[0]["zone"] == "lan"'),
 )
-check("provisioning seeds hostname/FQDN", '"hostname": "fw01"' in install_sh and '"fqdn": "fw01.lan"' in install_sh)
+check(
+    "provisioning seeds hostname/FQDN",
+    '"hostname": os.environ.get("SITE_HOSTNAME") or "fw01"' in install_sh
+    and '"fqdn": os.environ.get("SITE_FQDN") or "fw01.lan"' in install_sh,
+)
 
 print()
 if failures:

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+{% if status_error %}<div class="flash err">Netzwerkstatus nicht verfügbar: {{ status_error }}</div>{% endif %}
+{% if status and status.pending %}
+<section class="card pending">
+  <h2>Netzwerk-Änderung wartet auf Bestätigung</h2>
+  <p class="muted small">
+    Es läuft noch eine Bestätigung für eine Netzwerk-Änderung.
+    <a href="/interfaces">Bestätigen oder zurückrollen</a>.
+  </p>
+</section>
+{% endif %}
+
+<div class="tabs" data-dhcp-tabs data-initial-tab="{{ active_tab or 'v4' }}">
+  <button class="tab {{ 'active' if active_tab == 'v4' }}" type="button" data-dhcp-tab="v4">DHCPv4-Server</button>
+  <button class="tab {{ 'active' if active_tab == 'ipv6' }}" type="button" data-dhcp-tab="ipv6">IPv6-Server (SLAAC/DHCPv6)</button>
+  <button class="tab {{ 'active' if active_tab == 'static' }}" type="button" data-dhcp-tab="static">Statische Leases</button>
+  <button class="tab {{ 'active' if active_tab == 'leases' }}" type="button" data-dhcp-tab="leases">Aktuelle Leases</button>
+</div>
+
+<div data-dhcp-panel="v4" {{ 'hidden' if active_tab != 'v4' }}>
+  {% include "dhcp_v4_panel.html" %}
+</div>
+
+<div data-dhcp-panel="ipv6" {{ 'hidden' if active_tab != 'ipv6' }}>
+  {% include "dhcp_ipv6_panel.html" %}
+</div>
+
+<div data-dhcp-panel="static" {{ 'hidden' if active_tab != 'static' }}>
+  {% include "dhcp_static_panel.html" %}
+</div>
+
+<div data-dhcp-panel="leases" {{ 'hidden' if active_tab != 'leases' }}>
+  {% include "dhcp_leases_panel.html" %}
+</div>
+{% endblock %}

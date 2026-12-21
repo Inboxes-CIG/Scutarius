@@ -50,6 +50,7 @@ import pbr as pbrmod  # noqa: E402
 import pki as pkimod  # noqa: E402
 import s2s as s2smod  # noqa: E402
 import interfaces as ifaces  # noqa: E402  (local module next to this file)
+import leases as leasemod  # noqa: E402  (local module next to this file)
 import openconnect as ocmod  # noqa: E402  (local module next to this file)
 import qos  # noqa: E402
 import routing  # noqa: E402
@@ -3177,6 +3178,23 @@ def _apply_network(
         except Exception as restore_exc:  # noqa: BLE001
             _log_net(f"ROLLBACK FAILED: {restore_exc}")
         return {"ok": False, "error": str(exc)}
+
+
+def dhcp_leases() -> dict:
+    """Return active dnsmasq (DHCPv4) and Kea (DHCPv6) leases for the GUI."""
+    data = leasemod.collect_leases(now=int(time.time()))
+    try:
+        raw = read_json(INTERFACES_FILE, {})
+    except HelperError:
+        raw = {}
+    interfaces = raw.get("interfaces", []) if isinstance(raw, dict) else []
+    leasemod.attach_interfaces(data.get("ipv4", []), interfaces)
+    leasemod.attach_interfaces(data.get("ipv6", []), interfaces)
+    data["services"] = {
+        "dnsmasq": service_state("dnsmasq"),
+        "kea_dhcp6": service_state("kea-dhcp6-server"),
+    }
+    return {"ok": True, **data}
 
 
 def interfaces_status() -> dict:
@@ -8185,6 +8203,8 @@ def main(argv: list[str]) -> int:
             result = system_power(args[0] if args else "")
         elif action == "interfaces-status":
             result = interfaces_status()
+        elif action == "dhcp-leases":
+            result = dhcp_leases()
         elif action == "installer-plan":
             result = installer_plan(sys.stdin.read())
         elif action == "installer-apply":

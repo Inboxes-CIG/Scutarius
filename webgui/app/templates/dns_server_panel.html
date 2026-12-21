@@ -20,12 +20,58 @@
   <p class="muted small">dnsmasq nutzt <code>no-resolv</code> und ausschließlich diese Upstreams. Ohne aktivierten DNS-Server auf einem Interface erhalten DHCP-Clients die Upstreams direkt. Die Änderung wird über den Netzwerk-Apply-Fluss (Bestätigung/Rollback) angewendet.</p>
 </section>
 
+<section class="card" id="dns-interfaces">
+  <div class="card-head">
+    <h2>DNS-Server pro Interface</h2>
+    <span class="muted small">Per-Interface-Aktivierung für dnsmasq</span>
+  </div>
+  <p class="muted small">
+    DNS wird nur auf Interfaces mit statischer Adresse außerhalb der WAN-Zone angeboten.
+    Bridge-Ports und Bond-Slaves sind ausgenommen. DHCP-Clients auf einem Interface mit
+    aktiviertem DNS-Server erhalten die Interface-Adresse als DNS-Server, sonst die globalen Upstreams.
+    Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.
+  </p>
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Interface</th><th>Zone</th><th>Adresse</th><th>DNS-Server</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% if status and dns_interfaces %}
+      {% for i in dns_interfaces %}
+        {% set dns = i.dns or {} %}
+        <tr>
+          <td><strong>{{ i.name }}</strong></td>
+          <td><span class="badge">{{ i.zone }}</span></td>
+          <td><code>{{ i.addresses|join(', ') }}</code></td>
+          <td>
+            {% if dns.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge">aus</span>{% endif %}
+          </td>
+          <td class="right nowrap">
+            <form method="post" action="/dns/interface" class="inline-row"
+                  data-confirm="DNS-Server-Einstellung für {{ i.name }} speichern? Die Änderung wird erst nach Netzwerk-Apply aktiv.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="iface" value="{{ i.name }}">
+              <label class="check"><input type="checkbox" name="dns_enabled" {{ 'checked' if dns.enabled }}> aktiv</label>
+              <button class="btn tiny primary" type="submit">Speichern</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    {% elif status %}
+      <tr><td colspan="5" class="muted">Keine geeigneten Interfaces mit statischer Adresse vorhanden.</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">Keine Daten verfügbar.</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
 <section class="card" id="dns-static">
   <div class="card-head">
     <h2>Statische DNS-Einträge</h2>
     <span class="muted small">Lokale A/AAAA/CNAME-Einträge für dnsmasq</span>
   </div>
-  <p class="muted small">Lokale A/AAAA/CNAME-Einträge (<code>host-record</code>/<code>cname</code>) werden auf Interfaces mit aktiviertem DNS beantwortet; pro Name sind ein A- und ein AAAA-Eintrag (oder alternativ ein CNAME) möglich. Die Per-Interface-Einstellungen (DHCP/DNS) liegen unter <a href="/interfaces?tab=dns">Interfaces → DHCP &amp; DNS</a>.</p>
+  <p class="muted small">Lokale A/AAAA/CNAME-Einträge (<code>host-record</code>/<code>cname</code>) werden auf Interfaces mit aktiviertem DNS beantwortet; pro Name sind ein A- und ein AAAA-Eintrag (oder alternativ ein CNAME) möglich. Die Per-Interface-Aktivierung liegt oben unter <a href="/dns?tab=server#dns-interfaces">DNS-Server pro Interface</a>.</p>
   <table class="table">
     <thead><tr><th>Name</th><th>Typ</th><th>Wert</th><th class="right">Aktion</th></tr></thead>
     <tbody>

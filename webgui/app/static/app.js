@@ -317,6 +317,26 @@
     });
   }
 
+  // DHCP tabs (DHCPv4 / IPv6-Server / Statische Leases / Aktuelle Leases)
+  var dhcpRoot = document.querySelector("[data-dhcp-tabs]");
+  if (dhcpRoot) {
+    var dhcpButtons = dhcpRoot.querySelectorAll("[data-dhcp-tab]");
+    var dhcpPanels = document.querySelectorAll("[data-dhcp-panel]");
+    var activateDhcp = function (name) {
+      dhcpButtons.forEach(function (button) {
+        button.classList.toggle("active", button.getAttribute("data-dhcp-tab") === name);
+      });
+      dhcpPanels.forEach(function (panel) {
+        panel.hidden = panel.getAttribute("data-dhcp-panel") !== name;
+      });
+    };
+    dhcpButtons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        activateDhcp(button.getAttribute("data-dhcp-tab"));
+      });
+    });
+  }
+
   // WireGuard: show split-tunnel network/DNS fields only when not full tunnel
   document.querySelectorAll("[data-wg-peer-form]").forEach(function (form) {
     var full = form.querySelector("[data-wg-full]");

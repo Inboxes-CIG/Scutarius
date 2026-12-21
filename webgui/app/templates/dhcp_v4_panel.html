@@ -1,0 +1,58 @@
+{% if not status %}
+<section class="card"><p class="muted">Keine DHCP-Daten verfügbar.</p></section>
+{% else %}
+{% set dnsmasq_state = (leases_status.services.dnsmasq if leases_status and leases_status.services else 'unbekannt') %}
+<section class="card" id="dhcp-v4">
+  <div class="card-head">
+    <h2>DHCPv4-Server pro Interface</h2>
+    <span class="badge {{ 'ok' if dnsmasq_state == 'active' else '' }}">dnsmasq {{ dnsmasq_state }}</span>
+  </div>
+  <p class="muted small">
+    DHCPv4 wird über <code>dnsmasq</code> bereitgestellt. Konfigurierbar sind Interfaces mit
+    statischer IPv4-Adresse außerhalb der WAN-Zone; Bridge-Ports und Bond-Slaves sind ausgenommen.
+    Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.
+  </p>
+  {% if status.pending %}
+    <div class="flash err">Es läuft noch eine Bestätigung. <a href="/interfaces">Zur Bestätigung / zum Rollback</a>.</div>
+  {% endif %}
+  {% if dhcp_config_interfaces %}
+  <div class="grid two">
+    {% for i in dhcp_config_interfaces %}
+      {% set dhcp = i.dhcp_server or {} %}
+      <section class="card">
+        <div class="card-head">
+          <h2>{{ i.name }} <span class="badge">{{ i.zone }}</span></h2>
+          <span class="badge {{ 'ok' if dhcp.enabled else '' }}">{{ 'aktiv' if dhcp.enabled else 'aus' }}</span>
+        </div>
+        <p class="muted small">
+          Statische Adresse: <code>{{ i.addresses|ipv4 }}</code>
+          {% if dhcp.enabled %} &middot; Pool {{ dhcp.start }} – {{ dhcp.end }} ({{ dhcp.lease or '12h' }}){% endif %}
+        </p>
+        <form method="post" action="/dhcp/interface" class="form-grid"
+              data-confirm="DHCPv4-Server für {{ i.name }} speichern? Die Änderung wird erst nach Netzwerk-Apply aktiv.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="iface" value="{{ i.name }}">
+          <label class="check span2">
+            <input type="checkbox" name="dhcp_enabled" {{ 'checked' if dhcp.enabled }}> DHCPv4-Server aktiv
+          </label>
+          <label>Start (IPv4)
+            <input name="dhcp_start" value="{{ dhcp.start or '' }}" placeholder="192.168.88.100">
+          </label>
+          <label>Ende (IPv4)
+            <input name="dhcp_end" value="{{ dhcp.end or '' }}" placeholder="192.168.88.200">
+          </label>
+          <label>Lease (z. B. 12h)
+            <input name="dhcp_lease" value="{{ dhcp.lease or '12h' }}" placeholder="12h">
+          </label>
+          <div class="span2 right">
+            <button class="btn primary" type="submit">Speichern</button>
+          </div>
+        </form>
+      </section>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small">Keine geeigneten Interfaces mit statischer IPv4-Adresse vorhanden. Zuerst unter <a href="/interfaces">Interfaces</a> ein Interface mit statischer IPv4-Adresse außerhalb der WAN-Zone anlegen.</p>
+  {% endif %}
+</section>
+{% endif %}

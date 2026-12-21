@@ -175,7 +175,8 @@ def main() -> int:
 
     # ---------------------------------------------------------- Listen-Ansichten
     page_markers = {
-        "/interfaces": ["/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add", "/interfaces/dhcp-static/add"],
+        "/interfaces": ["/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add"],
+        "/dhcp": ["/dhcp/static/add"],
         "/firewall": ["/firewall/chain/add", "/firewall/filter/add", "/firewall/nat/srcnat/add", "/firewall/nat/dstnat/add", "/firewall/lists/add"],
         "/routing": ["/routing/static/add", "/routing/kernel/add", "/routing/prefix-list/add", "/routing/policy/add"],
         "/multiwan": ["/multiwan/provider/add"],

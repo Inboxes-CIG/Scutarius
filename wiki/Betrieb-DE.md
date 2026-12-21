@@ -32,7 +32,38 @@ Der Screenshot oben stammt von der Entwicklungs-VM; auf einer Neuinstallation
 sind WireGuard/IPsec im Dashboard zunächst als deaktiviert erkennbar und die
 VPN-Portregeln fehlen entsprechend.
 
+## DHCP, DNS und aktuelle Leases
+
+- **DHCP** ist ein eigener Menüpunkt (`/dhcp`) mit den Tabs
+  **DHCPv4-Server**, **IPv6-Server (SLAAC/DHCPv6)**, **Statische Leases**
+  und **Aktuelle Leases**.
+- Der Tab **Aktuelle Leases** zeigt aktive IPv4-Leases aus
+  `/var/lib/misc/dnsmasq.leases` und IPv6-Leases aus
+  `/var/lib/kea/kea-leases6.csv` inkl. Interface, Hostname, Ablauf und
+  Restlaufzeit. Abgelaufene und historische Kea-Einträge (State ≠ 0) werden
+  ausgeblendet; **Aktualisieren** lädt die Anzeige neu.
+- **DNS-Server pro Interface** wird unter **DNS → DNS-Server** aktiviert.
+  Der Interface-Editor konfiguriert kein DHCP/DNS mehr und behält vorhandene
+  Einstellungen beim Speichern.
+- Prüfung auf der Konsole:
+
+```bash
+sudo /usr/local/sbin/scutarius-root dhcp-leases | jq .
+sudo cat /var/lib/misc/dnsmasq.leases
+sudo cat /var/lib/kea/kea-leases6.csv
+```
+
 ## Häufige Probleme
+
+### Aktuelle Leases bleiben leer
+
+- Läuft `dnsmasq` bzw. `kea-dhcp6-server`? `systemctl status dnsmasq kea-dhcp6-server`
+- Ist DHCP auf dem Interface aktiv und wurde die Änderung über
+  **Interfaces → Vorschau und Anwenden** bestätigt?
+- Enthält die Lease-Datei aktive Einträge? Abgelaufene Einträge und
+  historische Kea-Zeilen (State ≠ 0) werden absichtlich nicht angezeigt.
+  `sudo /usr/local/sbin/scutarius-root dhcp-leases | jq .` zeigt Quellen und
+  Dienststatus.
 
 ### WebGUI nicht erreichbar
 

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Eigener DHCP-Menüpunkt, aktuelle Leases und DNS pro Interface
+
+- Neuer Sidebar-Punkt **DHCP** (`/dhcp`) mit den Tabs **DHCPv4-Server**,
+  **IPv6-Server (SLAAC/DHCPv6)**, **Statische Leases** und **Aktuelle Leases**.
+  Der Interface-Editor konfiguriert kein DHCP/DNS mehr und behält bestehende
+  Einstellungen beim Speichern bei.
+- **Aktuelle Leases**: IPv4-Leases aus `/var/lib/misc/dnsmasq.leases` und
+  IPv6-Leases aus `/var/lib/kea/kea-leases6.csv` werden über den Root-Helfer
+  (`dhcp-leases`) gelesen und mit Interface-Zuordnung, Adresse, MAC/HWAddr,
+  Hostname, Ablauf und Restlaufzeit angezeigt. Abgelaufene und nur historische
+  Kea-Einträge werden ausgeblendet; die Seite bietet einen Aktualisieren-Button.
+- **DNS-Server pro Interface** wurde von der Interface-Seite in den Punkt
+  **DNS > DNS-Server** (`POST /dns/interface`) verschoben.
+- Alte Links (`/interfaces?tab=dns`, Lease-/DNS-Bearbeitungslinks) leiten auf
+  die neuen Seiten um; die bisherigen POST-Pfade bleiben als Aliase erhalten.
+  Kein State-/Schema-Bump.
+
 ### OpenConnect mit IPv6
 
 - Optionales globales IPv6-ULA-Netz (`/48`–`/64`, leer = aus) in den

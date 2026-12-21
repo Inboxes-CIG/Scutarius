@@ -100,7 +100,7 @@ check(
     "verify.sh checks VPN units conditionally from state",
     "WG_ENABLED_VERIFY=$(jq -r" in verify_text
     and "IPSEC_CONFIGURED_VERIFY=$(jq -r" in verify_text
-    and "for unit in nftables suricata scutarius ssh fail2ban; do" in verify_text
+    and "for unit in nftables suricata scutarius fail2ban; do" in verify_text
     and 'WireGuard deaktiviert (Standard; Aktivierung in der WebGUI)' in verify_text
     and 'IPsec deaktiviert (Standard; Konfiguration in der WebGUI)' in verify_text,
 )

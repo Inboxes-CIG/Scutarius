@@ -144,9 +144,9 @@ vor den Änderungen angelegt.
   Hostname; MAC/IP pro Interface eindeutig) und `dns_static` (Name, A/AAAA/
   CNAME, Familienprüfung, max. ein A und ein AAAA pro Name bzw. CNAME allein).
   dnsmasq rendert `dhcp-host`, `host-record` und `cname`; DNS-Einträge werden
-  auf Interfaces mit aktiviertem DNS beantwortet. GUI im Tab **DHCP & DNS**
-  mit Anlegen/Bearbeiten/Löschen; bei Fehlern zeigt die Seite die
-  Validierungsmeldung, nichts wird gespeichert.
+  auf Interfaces mit aktiviertem DNS beantwortet. GUI im Tab **DHCP →
+  Statische Leases** (seit Phase 38) mit Anlegen/Bearbeiten/Löschen; bei
+  Fehlern zeigt die Seite die Validierungsmeldung, nichts wird gespeichert.
 - **Darstellung**: umschaltbares Hell-/Dunkel-Theme (`theme.js`, CSS-Variablen
   für beide Paletten, Speicherung in `localStorage`, initial
   `prefers-color-scheme`) für alle Seiten inkl. Login; der globale
@@ -724,9 +724,9 @@ vor den Änderungen angelegt.
   deaktiviert; Backup/Rollback des Netzwerk-Applys umfasst beide Dateien
   und Aktivierungszustände. Firewall: `udp dport 547 accept` je
   IPv6-Server-Interface.
-- **GUI**: Interfaces-Seite, Tab **DHCP & DNS**, je Interface mit IPv6 ein
-  Formular (`POST /interfaces/ipv6-server`) über den bestehenden
-  Apply-/Bestätigungsfluss (120 s); Audit `interfaces.ipv6_server`.
+- **GUI**: DHCP-Seite, Tab **IPv6-Server**, je Interface mit IPv6 ein
+  Formular (`POST /dhcp/ipv6-server`; Alias `/interfaces/ipv6-server`) über den
+  bestehenden Apply-/Bestätigungsfluss (120 s); Audit `interfaces.ipv6_server`.
 - **Tests**: `tests/phase12_unit.py` (37 Checks) und `tests/phase12_live.py`
   (31 Checks: radvd-Config/Dienst, Netns-SLAAC-Client erhält globale
   `fd00:88::`-Adresse, Kea-Config/Dienst, ISC-dhclient `-N` erhält Lease aus
@@ -984,8 +984,10 @@ vor den Änderungen angelegt.
   (A/AAAA/CNAME) wurden aus `interfaces.html` in den Tab **DNS-Server** verschoben;
   die bestehenden POST-Routen `/interfaces/dns` und
   `/interfaces/dns-static/{add,update,delete}` bleiben erhalten und leiten auf
-  `/dns?tab=server` zurück. Der Interfaces-Tab **DHCP & DNS** (`/interfaces?tab=dns`)
-  behält Per-Interface-DHCP/DNS, statische DHCP-Leases und IPv6-Server.
+  `/dns?tab=server` zurück. Der damalige Interfaces-Tab **DHCP & DNS**
+  (`/interfaces?tab=dns`) behielt Per-Interface-DHCP/DNS, statische
+  DHCP-Leases und IPv6-Server; Phase 38 ersetzt ihn durch den eigenen
+  DHCP-Menüpunkt und DNS-Server pro Interface unter DNS.
 - **Kompatibilität/Sicherheit**: `GET /dnsfilter` leitet mit 303 auf
   `/dns?tab=filter`, `GET /ddns` inklusive Query auf `/dns?tab=ddns` um;
   CSRF-, Rollen- und Audit-Verhalten der Formulare bleibt unverändert. Kein
@@ -1214,3 +1216,33 @@ vor den Änderungen angelegt.
   `ssh.socket`.
 - **Tests**: `tests/phase36_unit.py`, `tests/phase37_unit.py`, Regression
   `tests/phase6_unit.py`.
+
+## Phase 37 - SSH-Härtung mit socket-aktiviertem SSH (umgesetzt)
+
+- `install.sh` prüft `sshd -t` und lädt `ssh.service`/`sshd.service` nur bei
+  aktivem Dienst neu; bei aktivem `ssh.socket` (Ubuntu 26.04) wird kein
+  inaktiver Dienst reloadet. Im Fehlerfall Warnung statt Abbruch. `verify.sh`
+  akzeptiert `ssh.service` oder `ssh.socket`.
+- **Tests**: `tests/phase37_unit.py`.
+
+## Phase 38 - Eigener DHCP-Menüpunkt, aktuelle Leases und DNS pro Interface (umgesetzt)
+
+- **DHCP-Menü**: Sidebar-Punkt **DHCP** (`/dhcp`) mit Tabs **DHCPv4-Server**
+  (`POST /dhcp/interface`), **IPv6-Server (SLAAC/DHCPv6)**
+  (`POST /dhcp/ipv6-server`), **Statische Leases**
+  (`/dhcp/static/{add,update,delete}`) und **Aktuelle Leases**. Alte Pfade
+  `/interfaces?tab=dns`, `/interfaces/dhcp-static/*`,
+  `/interfaces/ipv6-server` und Lease-Edit-Links bleiben als Weiterleitungen
+  bzw. Aliase erhalten.
+- **Aktuelle Leases**: `leases.py` parst aktive dnsmasq-Leases
+  (`/var/lib/misc/dnsmasq.leases`) und Kea-Leases
+  (`/var/lib/kea/kea-leases6.csv`, nur State 0, nicht abgelaufen), ordnet sie
+  per Interface-Subnetz zu und liefert Restlaufzeit/Ablauf. Root-Helfer
+  `dhcp-leases` inkludiert Dienststatus; die GUI zeigt IPv4- und IPv6-Tabellen
+  mit Aktualisieren-Button.
+- **DNS pro Interface**: Karte **DNS-Server pro Interface** unter **DNS >
+  DNS-Server** (`POST /dns/interface`); der Interface-Editor konfiguriert kein
+  DHCP/DNS mehr und bewahrt bestehende Einstellungen beim Speichern. Kein
+  State-/Schema-Bump.
+- **Tests**: `tests/phase38_unit.py`, aktualisierte Phase-22/23/33- und
+  App-Smoke-Tests; Live-Prüfung auf der VM mit State-Restore.

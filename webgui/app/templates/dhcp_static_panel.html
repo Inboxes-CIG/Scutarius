@@ -1,0 +1,79 @@
+{% if not status %}
+<section class="card"><p class="muted">Keine DHCP-Daten verfügbar.</p></section>
+{% else %}
+<section class="card" id="dhcp-static">
+  <h2>Statische DHCP-Leases</h2>
+  <p class="muted small">Feste MAC→IP-Zuordnungen (<code>dhcp-host</code> in dnsmasq). Die IP muss im Subnetz des gewählten Interfaces mit aktivem DHCP-Server liegen. Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.</p>
+  <table class="table">
+    <thead><tr><th>Interface</th><th>MAC</th><th>IP</th><th>Hostname</th><th></th></tr></thead>
+    <tbody>
+    {% for lease in dhcp_static %}
+      <tr>
+        <td><strong>{{ lease.interface }}</strong></td>
+        <td><code>{{ lease.mac }}</code></td>
+        <td><code>{{ lease.ip }}</code></td>
+        <td>{{ lease.hostname or '-' }}</td>
+        <td class="right nowrap">
+          <a class="btn tiny" href="/dhcp?tab=static&amp;edit_lease={{ lease.id|urlencode }}#edit-lease">Bearbeiten</a>
+          <form method="post" action="/dhcp/static/delete" class="inline"
+                data-confirm="Statische DHCP-Lease {{ lease.ip }} entfernen? Die Änderung wird erst nach Apply aktiv.">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ lease.id }}">
+            <button class="btn tiny danger" type="submit">Entfernen</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">Keine statischen DHCP-Leases konfiguriert.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+  {% if dhcp_server_interfaces %}
+  <form method="post" action="/dhcp/static/add" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Interface
+      <select name="interface">
+        {% for i in dhcp_server_interfaces %}
+          <option value="{{ i.name }}">{{ i.name }} ({{ i.addresses|ipv4 }}, Pool {{ i.dhcp_server.start }}–{{ i.dhcp_server.end }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>MAC-Adresse <input name="mac" placeholder="08:00:27:aa:bb:cc" pattern="[0-9A-Fa-f:]{17}" required></label>
+    <label>IP-Adresse (IPv4) <input name="ip" placeholder="192.168.88.50" required></label>
+    <label>Hostname (optional) <input name="hostname" placeholder="printer"></label>
+    <div class="span2 right">
+      <button class="btn primary" type="submit">Statische Lease speichern</button>
+    </div>
+  </form>
+  {% else %}
+    <p class="muted small">Zuerst den DHCP-Server auf einem Interface mit statischer IPv4-Adresse aktivieren.</p>
+  {% endif %}
+  </details>
+</section>
+
+{% if edit_lease %}
+<section class="card edit-card" id="edit-lease">
+  <h2>Statische DHCP-Lease {{ edit_lease.ip }} bearbeiten</h2>
+  <form method="post" action="/dhcp/static/update" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ edit_lease.id }}">
+    <label>Interface
+      <select name="interface">
+        {% for i in dhcp_server_interfaces %}
+          <option value="{{ i.name }}" {{ 'selected' if i.name == edit_lease.interface }}>{{ i.name }} ({{ i.addresses|ipv4 }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>MAC-Adresse <input name="mac" value="{{ edit_lease.mac }}" pattern="[0-9A-Fa-f:]{17}" required></label>
+    <label>IP-Adresse (IPv4) <input name="ip" value="{{ edit_lease.ip }}" required></label>
+    <label>Hostname (optional) <input name="hostname" value="{{ edit_lease.hostname or '' }}"></label>
+    <div class="span2 right">
+      <a class="btn" href="/dhcp?tab=static">Abbrechen</a>
+      <button class="btn primary" type="submit">Speichern</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endif %}

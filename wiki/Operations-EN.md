@@ -32,7 +32,37 @@ The screenshot above is from the development VM; on a fresh installation
 WireGuard/IPsec are initially recognisable as disabled on the dashboard and
 the corresponding VPN port rules are absent.
 
+## DHCP, DNS and current leases
+
+- **DHCP** is a dedicated menu (`/dhcp`) with the tabs **DHCPv4 server**,
+  **IPv6 server (SLAAC/DHCPv6)**, **Static leases** and **Current leases**.
+- The **Current leases** tab shows active IPv4 leases from
+  `/var/lib/misc/dnsmasq.leases` and IPv6 leases from
+  `/var/lib/kea/kea-leases6.csv` including interface, hostname, expiry and
+  remaining time. Expired entries and historical Kea records (state != 0) are
+  hidden; **Refresh** reloads the page.
+- **DNS server per interface** is enabled under **DNS → DNS server**. The
+  interface editor no longer configures DHCP/DNS and preserves existing
+  settings when saving.
+- Console check:
+
+```bash
+sudo /usr/local/sbin/scutarius-root dhcp-leases | jq .
+sudo cat /var/lib/misc/dnsmasq.leases
+sudo cat /var/lib/kea/kea-leases6.csv
+```
+
 ## Common problems
+
+### Current leases stay empty
+
+- Is `dnsmasq` or `kea-dhcp6-server` running? `systemctl status dnsmasq kea-dhcp6-server`
+- Is DHCP enabled on the interface and was the change confirmed through
+  **Interfaces → Preview and apply**?
+- Does the lease file contain active entries? Expired entries and historical
+  Kea rows (state != 0) are intentionally hidden.
+  `sudo /usr/local/sbin/scutarius-root dhcp-leases | jq .` shows sources and
+  service status.
 
 ### Web GUI not reachable
 

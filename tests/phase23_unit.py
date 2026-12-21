@@ -140,8 +140,9 @@ expected_markers = {
         "/firewall/nat/srcnat/add", "/firewall/nat/dstnat/add", "/firewall/lists/add",
     ],
     "ids.html": ["/ids/rules/add"],
+    "dhcp_static_panel.html": ["/dhcp/static/add"],
     "interfaces.html": [
-        "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add", "/interfaces/dhcp-static/add",
+        "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add",
     ],
     "ipsec.html": ["/ipsec/s2s/add", "/ipsec/proposals/add", "/ipsec/profiles/add"],
     "multiwan.html": ["'/multiwan/provider/add'"],

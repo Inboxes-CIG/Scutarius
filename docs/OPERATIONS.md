@@ -1193,12 +1193,14 @@ Dateien:
 
 ## DNS-Filter (Phase 8)
 
-Seit Phase 22 bündelt der Sidebar-Punkt **DNS** (`/dns`) die Tabs
-**DNS-Server** (`?tab=server`), **DNS-Filter** (`?tab=filter`) und
-**Dynamic DNS** (`?tab=ddns`). Die Alt-URLs `/dnsfilter` und `/ddns` leiten auf
-die passenden Tabs um; die Per-Interface-Einstellungen DHCP/DNS, statische
-DHCP-Leases und der IPv6-Server bleiben unter **Interfaces > DHCP & DNS**
-(`/interfaces?tab=dns`).
+Der Sidebar-Punkt **DNS** (`/dns`) bündelt die Tabs **DNS-Server**
+(`?tab=server`), **DNS-Filter** (`?tab=filter`) und **Dynamic DNS**
+(`?tab=ddns`). Die Alt-URLs `/dnsfilter` und `/ddns` leiten auf die passenden
+Tabs um. Im Tab **DNS-Server** liegen globale Upstreams, **DNS-Server pro
+Interface** (`POST /dns/interface`) und statische DNS-Einträge. DHCP ist seit
+Phase 38 ein eigener Sidebar-Punkt **DHCP** (`/dhcp`) mit Tabs für
+DHCPv4-Server, IPv6-Server (SLAAC/DHCPv6), statische und aktuelle Leases;
+`/interfaces?tab=dns` leitet auf `/dhcp` um.
 
 Der Tab **DNS-Filter** (`/dns?tab=filter`, Alt-URL `/dnsfilter`) steuert
 einen dnsmasq-Drop-in zur Domain-Sperrung (Werbung/Tracker/Malware) mit
@@ -1515,7 +1517,7 @@ wirksam. Zeitgesteuerte Backups sind optional (Systemd-Timer, Default aus).
   sudo systemctl status scutarius-multiwan.timer scutarius-multiwan.service
   ```
 
-### IPv6-Server (Interfaces → DHCP & DNS)
+### IPv6-Server (DHCP → IPv6-Server)
 
 - Je Interface mit statischer IPv6-Adresse (kein WAN, kein Bridge-Port):
   Aktiv, Modus (SLAAC / Stateless / Stateful DHCPv6 / SLAAC+DHCPv6),
@@ -1812,15 +1814,35 @@ VXLAN); die übrigen Formulare bleiben ausgeblendet.
 - DHCPv6 und SLAAC (`accept-ra`) sind als Client-Optionen verfügbar;
   die Firewall öffnet DHCPv6-Client (UDP 546) und ICMPv6 automatisch.
 - IPv6-Filterregeln werden unterstützt; **NAT ist IPv4-only**.
-- Ein **DHCPv6-/SLAAC-Server** ist nicht enthalten (nur DHCPv4 + DNS via
-  dnsmasq). IPv6-Clients brauchen statische Adressen oder einen anderen
-  RA/DHCPv6-Server.
+- Ein **DHCPv6-/SLAAC-Server** ist pro Interface unter **DHCP → IPv6-Server
+  (SLAAC/DHCPv6)** verfügbar (radvd/Kea); siehe Abschnitt oben.
 - IPv6-Forwarding ist aktiv (`net.ipv6.conf.all.forwarding=1`); ein globaler
   IPv6-Uplink muss vom Provider/Netz vorhanden sein.
 
-### DHCP/DNS
+### DHCP, DNS und aktuelle Leases
 
-- Pro Interface getrennt schaltbar (Tab **Interfaces > DHCP & DNS** bzw. Interface-Editor).
+- **Eigener DHCP-Menüpunkt** (`/dhcp`) mit Tabs:
+  - **DHCPv4-Server**: pro Interface aktivieren/deaktivieren, Start/Ende/Lease
+    (`POST /dhcp/interface`); nur Interfaces mit statischer IPv4-Adresse
+    außerhalb der WAN-Zone, keine Bridge-Ports/Bond-Slaves.
+  - **IPv6-Server (SLAAC/DHCPv6)**: je Interface mit statischer IPv6-Adresse,
+    `POST /dhcp/ipv6-server` (bisheriger Pfad `/interfaces/ipv6-server` bleibt
+    als Alias erhalten).
+  - **Statische Leases**: MAC→IP-Zuordnungen (`/dhcp/static/{add,update,delete}`;
+    alte `/interfaces/dhcp-static/*`-Pfade bleiben als Aliase erhalten).
+  - **Aktuelle Leases**: liest IPv4-Leases aus `/var/lib/misc/dnsmasq.leases`
+    und IPv6-Leases aus `/var/lib/kea/kea-leases6.csv` über den Root-Helfer
+    `scutarius-root dhcp-leases`. Angezeigt werden Interface (Zuordnung über
+    das Interface-Subnetz), Adresse, MAC bzw. HWAddr, Hostname, Ablauf und
+    Restlaufzeit; abgelaufene und historische Kea-Einträge (State ≠ 0) werden
+    ausgeblendet. Der Button **Aktualisieren** lädt die Seite neu.
+- **DNS-Server pro Interface** liegt unter **DNS → DNS-Server** (`/dns?tab=server`,
+  `POST /dns/interface`) und ist nur für Interfaces mit statischer Adresse
+  außerhalb der WAN-Zone verfügbar; Bridge-Ports/Bond-Slaves sind ausgenommen.
+  Der Interface-Editor konfiguriert kein DHCP/DNS mehr und behält vorhandene
+  Werte beim Speichern. Änderungen an DHCP/DNS-Einstellungen werden wie bisher
+  erst über **Interfaces → Vorschau und Anwenden** aktiv (IPv6-Server nutzt
+  direkt den Apply-/Bestätigungsfluss).
 - DHCP-Server nur mit statischer Adresse und nie im WAN.
 - Range muss im Subnetz liegen, die Router-IP ausschließen und darf sich nicht
   mit anderen Ranges überschneiden.
@@ -1829,11 +1851,11 @@ VXLAN); die übrigen Formulare bleiben ausgeblendet.
 - DNS auf einem Interface liefert dessen IPv4 als DNS-Server an DHCP-Clients;
   ohne DNS erhalten Clients die globalen Upstreams.
 - dnsmasq bietet DNS auch auf IPv6-Adressen der aktivierten Interfaces an;
-  einen DHCPv6-/RA-Server gibt es nicht.
+  DHCPv6/SLAAC wird über den Tab **IPv6-Server** (radvd/Kea) konfiguriert.
 - Bei minimal einer DHCP-/DNS-Schnittstelle oder statischen DNS-Einträgen
   startet der Helper dnsmasq, sonst wird er deaktiviert.
 
-### Statische DHCP-Leases (Tab "Interfaces > DHCP & DNS") und DNS-Einträge (Tab "DNS > DNS-Server")
+### Statische DHCP-Leases (Tab "DHCP > Statische Leases") und DNS-Einträge (Tab "DNS > DNS-Server")
 
 - **Statische DHCP-Leases**: Tabelle + Formular „Neue statische Lease“;
   Felder Interface (nur Interfaces mit aktivem DHCP-Server und statischer
@@ -1841,7 +1863,9 @@ VXLAN); die übrigen Formulare bleiben ausgeblendet.
   Validierung: MAC-Format, IP im Interface-Subnetz, nicht Router-/Netz-/
   Broadcast-Adresse, MAC und IP pro Interface eindeutig. Bearbeiten/Löschen
   über die Tabellenaktionen; Änderungen werden erst mit **Anwenden** aktiv.
-  dnsmasq-Ausgabe: `dhcp-host=<mac>,<ip>[,<hostname>]`.
+  dnsmasq-Ausgabe: `dhcp-host=<mac>,<ip>[,<hostname>]`. Die Lease-Datei
+  `/var/lib/misc/dnsmasq.leases` wird im Tab **DHCP > Aktuelle Leases**
+  angezeigt.
 - **Statische DNS-Einträge**: Tabelle + Formular „Neuer statischer
   DNS-Eintrag“; Felder Name (Hostname/FQDN), Typ `A`, `AAAA` oder `CNAME`,
   Wert (Verwaltung im Tab **DNS-Server** unter `/dns?tab=server`). Validierung: gültiger DNS-Name, IPv4/IPv6 passend zum Typ, CNAME
@@ -2216,6 +2240,26 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Tests**: `tests/phase36_unit.py`, `tests/phase37_unit.py`;
   `tests/phase6_unit.py` unverändert grün.
 
+## Phase 38 - Eigener DHCP-Menüpunkt, aktuelle Leases und DNS pro Interface
+
+- **DHCP-Seite** (`/dhcp`): Sidebar-Punkt **DHCP** mit Tabs **DHCPv4-Server**,
+  **IPv6-Server (SLAAC/DHCPv6)**, **Statische Leases** und **Aktuelle Leases**
+  (`dhcp.html` mit Partials `dhcp_v4_panel.html`, `dhcp_ipv6_panel.html`,
+  `dhcp_static_panel.html`, `dhcp_leases_panel.html`; `app.js` schaltet die
+  Tabs). Der Interface-Editor konfiguriert kein DHCP/DNS mehr und bewahrt
+  bestehende `dhcp_server`-/`dns`-Werte beim Speichern.
+- **Leases**: `leases.py` parst dnsmasq (`/var/lib/misc/dnsmasq.leases`) und
+  Kea-Memfile (`/var/lib/kea/kea-leases6.csv`) ohne Schreibzugriff; der
+  Root-Helfer `dhcp-leases` liefert aktive IPv4-/IPv6-Leases inkl. Interface-
+  Zuordnung, Ablauf/Restlaufzeit und Dienststatus. Abgelaufene und historische
+  Kea-Einträge (State ≠ 0) werden gefiltert.
+- **DNS pro Interface**: Karte **DNS-Server pro Interface** im DNS-Server-Tab
+  (`POST /dns/interface`); Altlinks `/interfaces?tab=dns` bzw. Lease-/DNS-Edit-
+  Links leiten auf `/dhcp` bzw. `/dns?tab=server` um.
+- **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
+  `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
+  Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
+
 ## Updates
 
 - Sicherheitsupdates automatisch (unattended-upgrades, kein Auto-Reboot)
@@ -2269,8 +2313,10 @@ halten. Bei Total-Lockout: Konsole öffnen, mit `fwadmin` einloggen,
   unterstützen physische NICs, VLANs, Bonds und VXLANs, RSTP über mstpd.
 - VXLAN: Local/Remote IPv4 oder IPv6; Parent physische NIC, Bridge, Bond oder
   VLAN; MTU max. Parent-MTU − 50.
-- DHCP/DNS: ein dnsmasq, globale Upstreams; DHCPv4-Server plus DHCPv6/RA
-  (Phase 12), statische Leases und statische DNS-Einträge (A/AAAA/CNAME).
+- DHCP/DNS: ein dnsmasq, globale Upstreams; eigener DHCP-Menüpunkt mit
+  DHCPv4-Server, IPv6-Server (DHCPv6/RA, Phase 12), statischen Leases und
+  aktuellen Leases (dnsmasq/Kea); DNS-Server pro Interface und statische
+  DNS-Einträge unter **DNS** (A/AAAA/CNAME).
 - Site-to-Site wird in der GUI verwaltet (Phase 13, PSK oder PKI-Zertifikate);
   Remote-Netz ggf. von der Masquerade ausnehmen (siehe oben).
 - Zertifikats-PKI wird intern verwaltet (Phase 13: CA, CSR, Widerruf/CRL,

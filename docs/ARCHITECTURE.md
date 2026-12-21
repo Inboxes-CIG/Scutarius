@@ -657,8 +657,9 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   `/etc/kea/kea-dhcp6.conf` (Memfile-Leases); `_apply_network` validiert
   (`radvd -c`, `kea-dhcp6 -t` als `_kea`), schreibt/entfernt beide Dateien,
   steuert `radvd`/`kea-dhcp6-server` und nimmt sie in Backup/Rollback auf.
-  Firewall: UDP 547 je Server-Interface. GUI: Interfaces-Tab DHCP &amp; DNS
-  (`POST /interfaces/ipv6-server`) über den Apply-Bestätigungsfluss.
+  Firewall: UDP 547 je Server-Interface. GUI: DHCP-Menü, Tab **IPv6-Server**
+  (`POST /dhcp/ipv6-server`; Alias `/interfaces/ipv6-server`) über den
+  Apply-Bestätigungsfluss.
 - **PKI** (`pki.py`): State `/etc/scutarius/pki.json` v1; CA unter
   `/etc/scutarius/pki/ca` (OpenSSL-CA-Index/Serial, `render_ca_config()`),
   Zertifikate unter `/etc/scutarius/pki/issued/<id>/`. Root-Helfer:
@@ -820,9 +821,11 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   Query) um. POST-Endpunkte `/dnsfilter/*`, `/ddns/*` sowie
   `/interfaces/dns` und `/interfaces/dns-static/*` bleiben unverändert; Erfolgs-
   und Fehler-Redirects führen auf den jeweiligen DNS-Tab.
-- **Abgrenzung**: Globale Upstreams und statische DNS-Einträge liegen im
-  DNS-Server-Tab; `/interfaces?tab=dns` behält Per-Interface-DHCP/DNS, statische
-  DHCP-Leases und IPv6-Server. Kein State-/Schema-Bump (v21).
+- **Abgrenzung**: Globale Upstreams und statische DNS-Einträge lagen im
+  DNS-Server-Tab; `/interfaces?tab=dns` enthielt Per-Interface-DHCP/DNS,
+  statische DHCP-Leases und IPv6-Server. Seit Phase 38 sind DHCP (eigene
+  Seite `/dhcp`) und DNS pro Interface (`/dns?tab=server`) getrennt. Kein
+  State-/Schema-Bump (v21).
 - **Tests**: `tests/phase22_unit.py` (18 Checks) und `tests/phase22_live.py`
   (31 Checks).
 
@@ -1120,6 +1123,32 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   Übernahme funktioniert.
 - **Tests**: `tests/phase36_unit.py`.
 
+## DHCP-Menü, aktuelle Leases und DNS pro Interface (Phase 38)
+
+- **Navigation/Templates**: eigener Sidebar-Punkt **DHCP** (`/dhcp`,
+  `dhcp_page`) mit den Tabs `v4`, `ipv6`, `static`, `leases` (`dhcp.html` und
+  Partials `dhcp_v4_panel.html`, `dhcp_ipv6_panel.html`,
+  `dhcp_static_panel.html`, `dhcp_leases_panel.html`); `app.js` schaltet die
+  Panels clientseitig. **DNS-Server pro Interface** liegt im DNS-Server-Tab
+  (`dns_server_panel.html`, `POST /dns/interface`).
+- **Interface-Editor**: `interface_common_from_form()` überträgt kein
+  `dhcp_server`/`dns` mehr; `interface_service_defaults()` setzt Defaults nur
+  beim Anlegen, `interfaces_update` bewahrt bestehende Werte. `/interfaces?tab=dns`
+  leitet mit 303 auf `/dhcp`, Lease-/DNS-Edit-Links auf die jeweilige Seite um.
+- **Routen**: `POST /dhcp/interface`, `POST /dhcp/ipv6-server` (Alias
+  `/interfaces/ipv6-server`), `/dhcp/static/{add,update,delete}` (Aliase
+  `/interfaces/dhcp-static/*`), `POST /dns/interface`; alle Mutationen nutzen
+  CSRF-, Pending- und Read-only-Schutz. Kein State-/Schema-Bump (interfaces v5).
+- **Leases**: `leases.py` parst dnsmasq-Leasezeilen (`expiry mac ip hostname
+  clientid`, 0 = unbegrenzt, abgelaufene werden ignoriert) und Kea-CSV
+  (`state 0` = aktiv, `expire`-Prüfung, DUID/IAID/HWAddr/Hostname/Prefix).
+  `attach_interfaces()` ordnet Einträge über Interface-Subnetze zu.
+  `roothelper.dhcp_leases()` ruft `collect_leases()` auf, ergänzt Dienststatus
+  (`dnsmasq`, `kea-dhcp6-server`) und ist als `dhcp-leases` freigeschaltet.
+  Fehlende Lease-Dateien sind kein Fehler (leere Liste + `exists=false`).
+- **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
+  `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -1179,7 +1208,8 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/var/log/scutarius/multiwan.log` | Multi-WAN-Protokoll (root:scutarius 0640) |
 | `/etc/radvd.conf` | generierte RA-Konfiguration (0644 root, nur wenn IPv6-Server aktiv) |
 | `/etc/kea/kea-dhcp6.conf` | generierte Kea-DHCPv6-Konfiguration (0644 root, nur stateful) |
-| `/var/lib/kea/kea-leases6.csv` | Kea-DHCPv6-Leases (Memfile, `_kea`) |
+| `/var/lib/kea/kea-leases6.csv` | Kea-DHCPv6-Leases (Memfile, `_kea`; gelesen von `dhcp-leases`) |
+| `/var/lib/misc/dnsmasq.leases` | dnsmasq-DHCPv4-Leases (gelesen von `dhcp-leases`) |
 | `/etc/scutarius/pki.json` | PKI-State Version 1 (CA-Metadaten + Zertifikatsliste, scutarius 0600) |
 | `/etc/scutarius/pki/ca/{ca.crt,ca.key,ca.crl,index.txt,serial,ca.cnf}` | interne CA (Schlüssel 0600 root, Verzeichnis 0700 root) |
 | `/etc/scutarius/pki/issued/<id>/{cert.pem,key.pem,req.csr}` | ausgestellte Zertifikate (0600 root) |
