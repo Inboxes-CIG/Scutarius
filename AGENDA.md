@@ -20,7 +20,7 @@ Stand: nach Phase 36 (Release 0.1.0 + IPv6-OpenConnect + Routing-Filter)
 - **Phase 33 - VPN-Standard aus**: WireGuard und IPsec sind nach Neuinstallation deaktiviert, bis sie in der WebGUI konfiguriert werden; bestehende Konfigurationen bleiben erhalten.
 - **Phase 34 - OpenConnect IPv6**: optionales globales IPv6-ULA-Netz und automatische/eigene IPv6-Pools pro Gruppe, IPv6-Routen/-DNS/-Filter inkl. ICMPv6 sowie NAT66 für VPN-Clients ins WAN.
 - **Phase 35 - BGP-/OSPF-Filter**: Prefix-Listen direkt pro BGP-Neighbor eingehend/ausgehend sowie OSPFv2-/OSPFv3-Area-Filter (in/out) zum Steuern der zwischen Areas annoncierten Netze.
-- **Phase 36 - Installer-Fix**: Suricata-Initialzustand nutzt das konfigurierte WAN-Interface (kein festes `wan0`); alte IPS-Zustände werden repariert, `firewall-apply` blockiert nicht mehr bei inaktivem IDS-Interface.
+- **Phase 36 - Installer-Fix**: Suricata-Initialzustand nutzt das konfigurierte WAN-Interface (kein festes `wan0`); alte IPS-Zustände werden repariert, `firewall-apply` blockiert nicht mehr bei inaktivem IDS-Interface. SSH-Härtung berücksichtigt socket-aktiviertes SSH (`ssh.socket`), `verify.sh` akzeptiert Service oder Socket.
 
 Die umgesetzten Phasen 0–36 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und

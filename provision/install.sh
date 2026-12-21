@@ -1081,8 +1081,39 @@ PermitRootLogin no
 MaxAuthTries 4
 EOF
 sshd -t
-systemctl reload ssh
-ok "SSH: nur noch Schluessel-Authentifizierung"
+# Ubuntu 26.04 uses ssh.socket activation: without an active SSH connection
+# ssh.service is inactive and "systemctl reload ssh" fails. Reload only a
+# running daemon; with ssh.socket active the next connection reads the new
+# configuration automatically.
+if systemctl is-active --quiet ssh.service; then
+    if systemctl reload ssh.service >/dev/null 2>&1; then
+        :
+    elif systemctl try-restart ssh.service >/dev/null 2>&1; then
+        :
+    else
+        warn "SSH-Konfiguration geschrieben, aber ssh.service konnte nicht neu geladen werden"
+    fi
+    ok "SSH: nur noch Schluessel-Authentifizierung (ssh.service neu geladen)"
+elif systemctl is-active --quiet sshd.service; then
+    if systemctl reload sshd.service >/dev/null 2>&1; then
+        :
+    elif systemctl try-restart sshd.service >/dev/null 2>&1; then
+        :
+    else
+        warn "SSH-Konfiguration geschrieben, aber sshd.service konnte nicht neu geladen werden"
+    fi
+    ok "SSH: nur noch Schluessel-Authentifizierung (sshd.service neu geladen)"
+elif systemctl is-active --quiet ssh.socket; then
+    ok "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiv; neue Konfiguration gilt ab der naechsten Verbindung)"
+else
+    if systemctl enable --now ssh.socket >/dev/null 2>&1; then
+        ok "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiviert)"
+    elif systemctl enable --now ssh.service >/dev/null 2>&1; then
+        ok "SSH: nur noch Schluessel-Authentifizierung (ssh.service aktiviert)"
+    else
+        warn "SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv"
+    fi
+fi
 
 install -m 0644 "$SRC/provision/fail2ban/scutarius.conf" /etc/fail2ban/filter.d/scutarius.conf
 install -m 0644 "$SRC/provision/fail2ban/jail.local" /etc/fail2ban/jail.local

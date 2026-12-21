@@ -37,6 +37,11 @@
   streng).
 - Root-Helfer berücksichtigt die konfigurierten WAN-/LAN-Interface-Namen aus
   `config.json` auch vor der ersten Netzwerk-Übernahme.
+- **SSH-Härtung**: `systemctl reload ssh` wird nur noch bei aktivem
+  `ssh.service` ausgeführt; bei socket-aktiviertem SSH (`ssh.socket`, Standard
+  auf Ubuntu 26.04) wird kein inaktiver Dienst reloadet, sondern die neue
+  Konfiguration greift automatisch bei der nächsten Verbindung. `verify.sh`
+  akzeptiert `ssh.service` oder `ssh.socket`.
 
 ## 0.1.0 - 2026-12-19
 

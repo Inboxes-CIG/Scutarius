@@ -30,10 +30,17 @@ printf '  IP-Forwarding: %s\n' "$(cat /proc/sys/net/ipv4/ip_forward)"
 [[ "$(cat /proc/sys/net/ipv4/ip_forward)" = "1" ]] && pass "IP-Forwarding aktiv" || fail "IP-Forwarding aus"
 
 section "Dienste"
-for unit in nftables suricata scutarius ssh fail2ban; do
+for unit in nftables suricata scutarius fail2ban; do
     state=$(systemctl is-active "$unit" 2>/dev/null || true)
     if [[ $state = active ]]; then pass "$unit aktiv"; else fail "$unit: $state"; fi
 done
+SSH_SERVICE_STATE=$(systemctl is-active ssh.service 2>/dev/null || true)
+SSH_SOCKET_STATE=$(systemctl is-active ssh.socket 2>/dev/null || true)
+if [[ $SSH_SERVICE_STATE = active || $SSH_SOCKET_STATE = active ]]; then
+    pass "ssh aktiv (ssh.service: ${SSH_SERVICE_STATE:-unknown}, ssh.socket: ${SSH_SOCKET_STATE:-unknown})"
+else
+    fail "ssh: weder ssh.service noch ssh.socket aktiv (service=${SSH_SERVICE_STATE:-unknown}, socket=${SSH_SOCKET_STATE:-unknown})"
+fi
 WG_ENABLED_VERIFY=$(jq -r '[.interfaces[]? | select(.enabled == true)] | length' /etc/scutarius/wireguard.json 2>/dev/null || echo 0)
 if [[ "${WG_ENABLED_VERIFY:-0}" -gt 0 ]]; then
     state=$(systemctl is-active wg-quick@wg0 2>/dev/null || true)

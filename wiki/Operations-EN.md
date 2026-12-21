@@ -53,6 +53,14 @@ sudo systemctl status wg-quick@wg0
 sudo journalctl -u wg-quick@wg0 -n 50 --no-pager
 ```
 
+### Installer stops with "ssh.service is not active, cannot reload"
+
+Ubuntu 26.04 uses socket-activated SSH (`ssh.socket`); without an active SSH
+connection `ssh.service` is inactive and `systemctl reload ssh` fails. The
+current installer only reloads a running service and otherwise accepts
+`ssh.socket`; the new `sshd_config` is read on the next SSH connection. Update
+the repository and re-run `sudo bash provision/install.sh`.
+
 ### Installer stops with "IDS-Interface 'wan0' is not configured"
 
 This error occurred on older installers when the real NIC names (e.g.

@@ -2208,7 +2208,13 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   aus `config.json` und ergänzt Interface-State bzw. Systeminventar sowie
   `wg0`; der konfigurierte WAN-Name ist damit auch vor der ersten
   Netzwerk-Übernahme bekannt.
-- **Tests**: `tests/phase36_unit.py`; `tests/phase6_unit.py` unverändert grün.
+- **SSH-Härtung**: `systemctl reload ssh` wird nur bei aktivem `ssh.service`
+  ausgeführt; bei aktivem `ssh.socket` (Standard auf Ubuntu 26.04) läuft kein
+  Reload eines inaktiven Dienstes – die neue `sshd_config` gilt automatisch ab
+  der nächsten SSH-Verbindung. `verify.sh` prüft `ssh.service` oder
+  `ssh.socket` als aktiv.
+- **Tests**: `tests/phase36_unit.py`, `tests/phase37_unit.py`;
+  `tests/phase6_unit.py` unverändert grün.
 
 ## Updates
 

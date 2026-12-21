@@ -1207,4 +1207,10 @@ vor den Änderungen angelegt.
   IDS-Interface) einen Fallback auf ein bekanntes Interface zu, im IDS-Modus
   bleibt die strenge Prüfung. `_known_network_interfaces()` berücksichtigt
   `wan_if`/`lan_if` aus `config.json` vor Inventar/State.
-- **Tests**: `tests/phase36_unit.py`, Regression `tests/phase6_unit.py`.
+- **SSH**: Härtung (`PasswordAuthentication no`, `PermitRootLogin no`) lädt
+  `ssh.service` nur bei aktivem Dienst neu; bei socket-aktiviertem SSH
+  (`ssh.socket`) wird der inaktive Dienst nicht reloadet (neue Verbindungen
+  lesen die neue Konfiguration). `verify.sh` akzeptiert `ssh.service` oder
+  `ssh.socket`.
+- **Tests**: `tests/phase36_unit.py`, `tests/phase37_unit.py`, Regression
+  `tests/phase6_unit.py`.
