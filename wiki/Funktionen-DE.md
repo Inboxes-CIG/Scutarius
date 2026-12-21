@@ -12,7 +12,7 @@ erreichbar, nie direkt am WAN.
 
 | Bereich | Kurzüberblick |
 |---|---|
-| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, Source-/Destination-NAT, IPv4/IPv6 |
+| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, **IP-Blocklisten** mit Auto-Drop und täglichem Update-Timer, Source-/Destination-NAT, IPv4/IPv6 |
 | Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override |
 | IP-Adressen / DHCP / Dienste | Statische Adressen, DHCPv4/v6, SLAAC; eigener **DHCP**-Menüpunkt (DHCPv4-Server, IPv6/SLAAC, statische und aktuelle Leases mit dnsmasq/Kea), **DNS** mit DNS-Server pro Interface |
 | Routing | FRR mit BGP (Prefix-Listen in/out pro Neighbor), OSPF/OSPFv3 (Area-Filter in/out), statische Routen, Policy-Routing, Kernel-Routen |
@@ -20,7 +20,7 @@ erreichbar, nie direkt am WAN.
 | WireGuard | Mehrere Interfaces, Peers, Schlüsselrotation, Import/Export — **standardmäßig deaktiviert** |
 | IPsec | Nur Site-to-Site/LAN-to-LAN, pro Verbindung **VTI** oder **Policy-based** — **standardmäßig deaktiviert** |
 | OpenConnect | TLS/DTLS-VPN, Gruppen mit IPv4-/optionalem IPv6-Pool, IPv6-Routen/DNS/Filter, NAT66, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
-| IDS/IPS & PKI | Suricata, interne CA, Zertifikate, ACME/Let's Encrypt |
+| IDS/IPS & PKI | Suricata mit Custom-Regeln, Alerts-Tab und **Regelkategorie-Drop-Overrides**; interne CA, Zertifikate, ACME/Let's Encrypt |
 | System | Rollen (`admin`/`operator`/`readonly`), Audit-Log, NTP, Backups mit Timer/Retention |
 
 ## Wichtige Standards bei Neuinstallation

@@ -181,7 +181,7 @@ def main() -> int:
     check(
         "Ausgangszustand: SID aktiv, keine deaktivierten SIDs",
         bool(initial_line)
-        and initial_state["version"] == 2
+        and initial_state["version"] == 3
         and initial_state["disabled_sids"] == []
         and "(keine deaktivierten SIDs)" in initial_disable,
         f"sid={test_sid} msg={test_msg}",

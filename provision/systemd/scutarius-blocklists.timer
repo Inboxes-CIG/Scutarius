@@ -1,0 +1,12 @@
+[Unit]
+Description=Scutarius daily IP blocklist update
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=scutarius-blocklists.service
+
+[Install]
+WantedBy=timers.target

@@ -1269,3 +1269,25 @@ vor den Änderungen angelegt.
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 40 - IP-Blocklisten und Regel-Kategorieverwaltung (umgesetzt)
+
+- **IP-Blocklisten**: neue Seite `/blocklists` mit HTTP/HTTPS-Quellen
+  (IPv4/IPv6), Vorlagen (FireHOL Level 1, Spamhaus DROP/DROPv6, abuse.ch
+  Feodo Tracker), Toggle/Löschen/Anlegen und **Quellen aktualisieren**.
+  `blocklists.py` validiert URLs/Familien, parst IP-/CIDR-/Hosts-Listen und
+  ignoriert private/reservierte/loopback/link-local/multicast-Netze;
+  `roothelper.blocklist_update()` lädt aktive Feeds, persistiert
+  `blocklists.json` (0600 scutarius) und wendet die Firewall mit Rollback an.
+  `rules.render_firewall()` erzeugt `bl_ipv4`/`bl_ipv6`-Sets und automatische
+  Drop-Regeln in `input`/`forward`/`output`. Timer
+  `scutarius-blocklists.timer` aktualisiert täglich.
+- **Regelkategorie-Drop-Overrides**: `/ids`-Tab **Regelkategorien** zeigt
+  aktive Basiskategorien (ET/GPL/SURICATA) mit Anzahl/Empfehlung; Auswahl
+  landet in `suricata.json` v3 `drop_categories`, wird als
+  `/etc/suricata/drop.conf` gerendert und im Offline-Basissatz sowie beim
+  Regelupdate über `suricata-update --drop-conf` angewendet. Migration
+  Schema 22; `verify.sh` prüft State/Drop-conf/Timer/Blocklisten.
+- **Tests**: `tests/phase40_unit.py`; Live-Prüfung auf VM (Kategorie `ET CNC`
+  Drop-Roundtrip, lokale Test-Blockliste inkl. nftables-Sets/Regeln,
+  Deaktivieren/Löschen, State-Restore).

@@ -152,12 +152,12 @@ check(
 # ---------------------------------------------------------------- IDS template
 ids = (repo / "webgui" / "app" / "templates" / "ids.html").read_text(encoding="utf-8")
 check(
-    "IDS page has separate tabs for status, rules, SIDs and alerts",
+    "IDS page has separate tabs for status, rules, categories, SIDs and alerts",
     "data-ids-tabs" in ids
     and [m.group(1) for m in re.finditer(r'data-ids-tab="([^"]+)"', ids)]
-    == ["status", "rules", "sids", "alerts"]
+    == ["status", "rules", "categories", "sids", "alerts"]
     and [m.group(1) for m in re.finditer(r'data-ids-panel="([^"]+)"', ids)]
-    == ["status", "rules", "sids", "alerts"],
+    == ["status", "rules", "categories", "sids", "alerts"],
 )
 check(
     "IDS alerts tab has action/source/destination filter form and SID column",

@@ -34,6 +34,7 @@ from starlette.concurrency import run_in_threadpool
 
 import acme as acmemod
 import automation as autmod
+import blocklists as blmod
 import config as appconfig
 import configbackup as cfgmod
 import ddns as ddnsmod
@@ -5987,7 +5988,7 @@ def ids(request: Request):
     alert_src = request.query_params.get("alert_src", "").strip()
     alert_dst = request.query_params.get("alert_dst", "").strip()
     tab_q = request.query_params.get("tab", "")
-    if tab_q in ("status", "rules", "sids", "alerts"):
+    if tab_q in ("status", "rules", "categories", "sids", "alerts"):
         active_tab = tab_q
     elif edit_rule_id:
         active_tab = "rules"
@@ -6048,6 +6049,40 @@ def ids(request: Request):
     for result in sid_results:
         result["managed_disabled"] = int(result["sid"]) in disabled_set
     iface_options = interface_choices(interfaces)
+    try:
+        cat_resp = json_call("suricata-categories", timeout=30)
+        base_categories = cat_resp.get("categories") or []
+        categories_error = ""
+    except HelperError as exc:
+        base_categories = []
+        categories_error = str(exc)
+    selected_categories = set(sur_cfg.get("drop_categories") or [])
+    category_rows: list[dict] = []
+    seen_categories: set[str] = set()
+    for item in base_categories:
+        name = str(item.get("name") or "")
+        if not name or name in seen_categories:
+            continue
+        seen_categories.add(name)
+        category_rows.append(
+            {
+                "name": name,
+                "count": int(item.get("count") or 0),
+                "dropped": int(item.get("dropped") or 0),
+                "selected": name in selected_categories,
+                "hint": surmod.category_hint(name),
+            }
+        )
+    for name in sorted(selected_categories - seen_categories):
+        category_rows.append(
+            {
+                "name": name,
+                "count": 0,
+                "dropped": 0,
+                "selected": True,
+                "hint": surmod.category_hint(name),
+            }
+        )
     return page(
         request,
         "ids.html",
@@ -6061,6 +6096,9 @@ def ids(request: Request):
         alert_src=alert_src,
         alert_dst=alert_dst,
         alert_actions=alert_actions,
+        categories=category_rows,
+        categories_error=categories_error,
+        selected_drop_count=len(selected_categories),
         status=status,
         sur_cfg=sur_cfg,
         sur_errors=sur_errors,
@@ -6306,6 +6344,41 @@ async def ids_sid_enable(request: Request):
     if error:
         return error
     return back("/ids?tab=sids", ok=f"SID {sid} wieder aktiviert und Regelwerk neu geladen")
+
+
+@app.post("/ids/categories")
+async def ids_categories(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/ids?tab=categories", err="CSRF-Token ungueltig")
+    before, names, _ = suricata_load()
+    selected = sorted(
+        {
+            str(value).strip()
+            for value in form.getlist("drop_categories")
+            if str(value).strip()
+        }
+    )
+    candidate = copy.deepcopy(before)
+    candidate["drop_categories"] = selected
+    normalized, error = await _suricata_commit(
+        before, candidate, names, "/ids?tab=categories"
+    )
+    if error:
+        return error
+    values = normalized.get("drop_categories") or []
+    _audit_action(
+        request,
+        "ids.drop_categories",
+        f"count={len(values)} categories={','.join(values)[:160]}",
+    )
+    return back(
+        "/ids?tab=categories",
+        ok=(
+            f"{len(values)} Drop-Kategorie(n) gespeichert - "
+            "Basissatz neu erzeugt und Suricata angewendet"
+        ),
+    )
 
 
 @app.post("/ids/update")
@@ -7225,6 +7298,175 @@ async def dhcp_interface_update(request: Request):
     return back(
         "/dhcp?tab=v4",
         ok=f"DHCP-Server für {name} gespeichert - jetzt anwenden",
+    )
+
+
+# --------------------------------------------------------------------------
+# Phase 40: IP blocklists (fetched feeds -> nftables drop sets)
+# --------------------------------------------------------------------------
+def _blocklists_load() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(blmod.STATE_FILE, blmod.default_state())
+        return blmod.normalize_state(copy.deepcopy(raw)), errors
+    except (store.StateError, blmod.BlocklistError) as exc:
+        errors.append(str(exc))
+        return blmod.default_state(), errors
+
+
+async def _blocklists_commit(
+    before: dict, candidate: dict, error_url: str = "/blocklists"
+):
+    try:
+        normalized = blmod.normalize_state(candidate)
+    except blmod.BlocklistError as exc:
+        return None, back(error_url, err=str(exc))
+    store.save(blmod.STATE_FILE, normalized)
+    try:
+        result = await run_in_threadpool(json_call, "firewall-apply", timeout=120)
+        if not isinstance(result, dict) or not result.get("ok", True):
+            raise HelperError(str((result or {}).get("error") or "Firewall-Apply fehlgeschlagen"))
+    except HelperError as exc:
+        store.save(blmod.STATE_FILE, before)
+        try:
+            await run_in_threadpool(json_call, "firewall-apply", timeout=120)
+        except HelperError:
+            pass
+        return None, back(error_url, err=f"Blocklisten: {exc}")
+    return normalized, None
+
+
+@app.get("/blocklists", response_class=HTMLResponse)
+def blocklists_page(request: Request):
+    bl_state, bl_errors = _blocklists_load()
+    return page(
+        request,
+        "blocklists.html",
+        "Blocklisten",
+        "blocklists",
+        bl_state=bl_state,
+        bl_errors=bl_errors,
+        bl_summary=blmod.summary(bl_state),
+        presets=blmod.PRESETS,
+    )
+
+
+@app.post("/blocklists/add")
+async def blocklists_add(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/blocklists", err="CSRF-Token ungueltig")
+    before, errors = _blocklists_load()
+    if errors:
+        return back("/blocklists", err=f"Blocklisten-State ungueltig: {errors[0]}")
+    source = {
+        "id": uuid.uuid4().hex[:12],
+        "name": str(form.get("name", "")),
+        "description": str(form.get("description", "")),
+        "url": str(form.get("url", "")),
+        "family": str(form.get("family", "ipv4")),
+        "enabled": form.get("enabled") == "on",
+        "updated_at": 0,
+        "error": "",
+        "skipped": 0,
+        "truncated": False,
+        "entries": [],
+    }
+    candidate = copy.deepcopy(before)
+    candidate.setdefault("lists", []).append(source)
+    normalized, error = await _blocklists_commit(before, candidate)
+    if error:
+        return error
+    item = next((entry for entry in normalized["lists"] if entry["id"] == source["id"]), source)
+    _audit_action(
+        request,
+        "blocklists.add",
+        f"id={item['id']} name={item['name'][:60]} family={item['family']}",
+    )
+    return back(
+        "/blocklists",
+        ok=f"Blockliste {item['name']} angelegt - mit 'Quellen aktualisieren' laden",
+    )
+
+
+@app.post("/blocklists/toggle")
+async def blocklists_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/blocklists", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    before, errors = _blocklists_load()
+    if errors:
+        return back("/blocklists", err=f"Blocklisten-State ungueltig: {errors[0]}")
+    existing = next((entry for entry in before.get("lists", []) if entry.get("id") == ident), None)
+    if existing is None:
+        return back("/blocklists", err="Blockliste nicht gefunden")
+    candidate = copy.deepcopy(before)
+    for entry in candidate["lists"]:
+        if entry.get("id") == ident:
+            entry["enabled"] = not entry.get("enabled", True)
+            new_enabled = entry["enabled"]
+            break
+    normalized, error = await _blocklists_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "blocklists.toggle", f"id={ident} enabled={int(new_enabled)}")
+    return back(
+        "/blocklists",
+        ok=f"Blockliste {'aktiviert' if new_enabled else 'deaktiviert'}",
+    )
+
+
+@app.post("/blocklists/delete")
+async def blocklists_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/blocklists", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    before, errors = _blocklists_load()
+    if errors:
+        return back("/blocklists", err=f"Blocklisten-State ungueltig: {errors[0]}")
+    remaining = [entry for entry in before.get("lists", []) if entry.get("id") != ident]
+    if len(remaining) == len(before.get("lists", [])):
+        return back("/blocklists", err="Blockliste nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["lists"] = remaining
+    normalized, error = await _blocklists_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(request, "blocklists.delete", f"id={ident}")
+    return back("/blocklists", ok="Blockliste geloescht")
+
+
+@app.post("/blocklists/update")
+async def blocklists_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/blocklists", err="CSRF-Token ungueltig")
+    before, errors = _blocklists_load()
+    if errors:
+        return back("/blocklists", err=f"Blocklisten-State ungueltig: {errors[0]}")
+    targets = [entry for entry in before.get("lists", []) if entry.get("enabled", True)]
+    if not targets:
+        return back("/blocklists", err="Keine aktiven Blocklisten zum Aktualisieren")
+    try:
+        result = await run_in_threadpool(json_call, "blocklist-update", timeout=600)
+    except HelperError as exc:
+        return back("/blocklists", err=f"Blocklisten aktualisieren: {exc}")
+    if not isinstance(result, dict) or not result.get("ok"):
+        detail = str((result or {}).get("error") or "fehlgeschlagen")[:200]
+        return back("/blocklists", err=f"Blocklisten aktualisieren: {detail}")
+    _audit_action(
+        request,
+        "blocklists.update",
+        f"updated={result.get('updated', 0)} failed={result.get('failed', 0)}",
+    )
+    return back(
+        "/blocklists",
+        ok=(
+            f"Blocklisten aktualisiert: {result.get('updated', 0)} Quelle(n) geladen, "
+            f"{result.get('failed', 0)} Fehler"
+        ),
     )
 
 

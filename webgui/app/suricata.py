@@ -25,9 +25,10 @@ SURICATA_RULES_BASE = "/var/lib/suricata/rules/suricata.rules"
 DISABLE_CONF_FILE = "/etc/suricata/disable.conf"
 CUSTOM_RULES_FILE = "/etc/suricata/rules/scutarius-custom.rules"
 OVERRIDE_FILE = "/etc/systemd/system/suricata.service.d/override.conf"
+DROP_CONF_FILE = "/etc/suricata/drop.conf"
 SURICATA_BIN = "/usr/bin/suricata"
 
-STATE_VERSION = 2
+STATE_VERSION = 3
 SID_MIN = 1000000
 SID_MAX = 1999999
 MAX_RULES = 500
@@ -69,6 +70,8 @@ PROTOS = (
 IFACE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,14}$")
 RULE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
 OPTION_FORBIDDEN_RE = re.compile(r"(?i)(?:^|;)\s*(?:sid|rev|msg)\s*:")
+CATEGORY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _+.,()/-]{0,63}$")
+MSG_RE = re.compile(r'msg:"([^"]*)"')
 
 
 class SuricataError(ValueError):
@@ -121,7 +124,17 @@ def default_state(ids_interface: str = "wan0") -> dict:
         "ids_interface": iface,
         "rules": [],
         "disabled_sids": [],
+        "drop_categories": [],
     }
+
+
+def normalize_category(value: object) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not text:
+        raise SuricataError("Drop-Kategorie darf nicht leer sein")
+    if not CATEGORY_RE.fullmatch(text):
+        raise SuricataError(f"Ungueltige Drop-Kategorie {value!r}")
+    return text
 
 
 def normalize_network(value: object, what: str) -> str:
@@ -322,12 +335,25 @@ def normalize_state(raw: object, interface_names: list[str] | None = None) -> di
         disabled_seen.add(entry["sid"])
         disabled.append(entry)
     disabled.sort(key=lambda item: item["sid"])
+    raw_drop = raw.get("drop_categories") or []
+    if not isinstance(raw_drop, list):
+        raise SuricataError("drop_categories muss eine Liste sein")
+    if len(raw_drop) > 200:
+        raise SuricataError("Hoechstens 200 Drop-Kategorien erlaubt")
+    drop_categories: list[str] = []
+    for item in raw_drop:
+        category = normalize_category(item)
+        if category in drop_categories:
+            raise SuricataError(f"Doppelte Drop-Kategorie {category!r}")
+        drop_categories.append(category)
+    drop_categories.sort()
     return {
         "version": STATE_VERSION,
         "mode": mode,
         "ids_interface": iface_raw,
         "rules": rules,
         "disabled_sids": disabled,
+        "drop_categories": drop_categories,
     }
 
 
@@ -601,6 +627,137 @@ def search_base_rules(
         if len(results) >= limit:
             break
     return results
+
+
+# ---------------------------------------------------------------------------
+# Rule category management (suricata-update drop.conf)
+# ---------------------------------------------------------------------------
+HIGH_CONFIDENCE_DROP_CATEGORIES = frozenset({
+    "ET MALWARE",
+    "ET CNC",
+    "ET EXPLOIT",
+    "ET EXPLOIT_KIT",
+    "ET ATTACK_RESPONSE",
+    "ET WEB_SERVER",
+    "ET SHELLCODE",
+    "ET WORM",
+    "ET COINMINER",
+})
+CAUTION_DROP_CATEGORIES = frozenset({
+    "ET POLICY",
+    "ET INFO",
+    "ET SCAN",
+    "ET HUNTING",
+    "ET ADWARE_PUP",
+    "ET GAMES",
+    "ET CHAT",
+    "ET P2P",
+    "ET USER_AGENTS",
+    "ET DYN_DNS",
+    "ET TOR",
+    "ET FILE_SHARING",
+    "ET WEB_SPECIFIC_APPS",
+    "ET MOBILE_MALWARE",
+    "ET CURRENT_EVENTS",
+    "ET COMPROMISED",
+    "ET PHISHING",
+    "ET DNS",
+})
+
+
+def category_hint(name: str) -> str:
+    category = str(name or "").strip()
+    if category in HIGH_CONFIDENCE_DROP_CATEGORIES:
+        return "recommended"
+    if category in CAUTION_DROP_CATEGORIES or category.startswith(("GPL ", "SURICATA ")):
+        return "caution"
+    return ""
+
+
+def category_from_message(message: str) -> str:
+    words = str(message or "").split()
+    if not words:
+        return ""
+    if len(words) >= 2 and words[0].upper() in ("ET", "GPL", "SURICATA"):
+        return f"{words[0]} {words[1]}"
+    return words[0]
+
+
+def _text_lines(text: str | bytes) -> list[str]:
+    if isinstance(text, bytes):
+        return text.decode("utf-8", "replace").splitlines()
+    return str(text or "").splitlines()
+
+
+def list_base_categories(base_text: str | bytes) -> list[dict]:
+    """Return active base rule categories with rule and drop counts."""
+    counts: dict[str, int] = {}
+    drops: dict[str, int] = {}
+    for line in _text_lines(base_text):
+        match = re.match(r"^(alert|drop|reject|pass)\s", line)
+        if not match:
+            continue
+        msg = MSG_RE.search(line)
+        if not msg:
+            continue
+        category = category_from_message(msg.group(1))
+        if not category:
+            continue
+        counts[category] = counts.get(category, 0) + 1
+        if match.group(1) == "drop":
+            drops[category] = drops.get(category, 0) + 1
+    result = [
+        {"name": name, "count": count, "dropped": drops.get(name, 0)}
+        for name, count in counts.items()
+    ]
+    result.sort(key=lambda item: (-item["count"], item["name"]))
+    return result
+
+
+def categories_still_alert(base_text: str | bytes, categories: set[str] | list[str]) -> list[str]:
+    wanted = {str(item) for item in (categories or [])}
+    if not wanted:
+        return []
+    still: set[str] = set()
+    for line in _text_lines(base_text):
+        if not re.match(r"^alert\s", line):
+            continue
+        msg = MSG_RE.search(line)
+        if not msg:
+            continue
+        category = category_from_message(msg.group(1))
+        if category in wanted:
+            still.add(category)
+    return sorted(still)
+
+
+def render_drop_conf(state: dict) -> str:
+    lines = [
+        "# ============================================================================",
+        "# /etc/suricata/drop.conf - GENERATED by scutarius (rule category drop overrides)",
+        "# Source: /etc/scutarius/suricata.json - manual edits are overwritten.",
+        "# Format: Suricata-Update drop-conf (category message-prefix regexes).",
+        "# ============================================================================",
+    ]
+    categories = sorted({normalize_category(item) for item in (state.get("drop_categories") or [])})
+    if not categories:
+        lines.append("# (keine Drop-Kategorien)")
+    for category in categories:
+        lines.append(f"# Kategorie: {category}")
+        lines.append(f're:msg:"{re.escape(category)}(?:\\s|")')
+    return "\n".join(lines) + "\n"
+
+
+def parse_drop_conf_categories(text: object) -> set[str]:
+    categories: set[str] = set()
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("# Kategorie: "):
+            try:
+                categories.add(normalize_category(line[len("# Kategorie: ") :]))
+            except SuricataError:
+                continue
+    return categories
 
 
 # --------------------------------------------------------------------------

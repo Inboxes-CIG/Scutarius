@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block content %}
+{% for e in bl_errors %}<div class="flash err">Blocklisten-State: {{ e }}</div>{% endfor %}
+
+<div class="grid two">
+  <section class="card">
+    <div class="card-head">
+      <h2>IP-Blocklisten</h2>
+      <form method="post" action="/blocklists/update" class="inline"
+            data-confirm="Alle aktiven Blocklisten jetzt herunterladen und die Firewall neu anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn primary" type="submit" {% if not bl_summary.enabled %}disabled{% endif %}>Quellen aktualisieren</button>
+      </form>
+    </div>
+    <dl class="kv">
+      <dt>Blocklisten</dt><dd>{{ bl_summary.lists }} gesamt, {{ bl_summary.enabled }} aktiv</dd>
+      <dt>Wirksame Einträge</dt>
+      <dd><strong>{{ bl_summary.entries_ipv4 }}</strong> IPv4-Netze, <strong>{{ bl_summary.entries_ipv6 }}</strong> IPv6-Netze
+        <span class="muted small">(zusammengefasst; Rohliste: {{ bl_summary.entries_raw }})</span></dd>
+      <dt>Fehler</dt><dd>{% if bl_summary.errors %}<span class="badge warn">{{ bl_summary.errors }} Quelle(n)</span>{% else %}-{% endif %}</dd>
+      <dt>Letzte Aktualisierung</dt><dd>{% if bl_summary.last_update %}{{ bl_summary.last_update|ts }}{% else %}-{% endif %}</dd>
+    </dl>
+    <p class="muted small">
+      Aktive Blocklisten werden als nftables-Sets <code>bl_ipv4</code>/<code>bl_ipv6</code> erzeugt und in den Chains
+      <code>input</code> (Quelle), <code>forward</code> (Quelle und Ziel) sowie <code>output</code> (Ziel) automatisch
+      verworfen. Private, Loopback-, Link-Local- und Multicast-Netze werden immer ignoriert, damit die eigene
+      LAN-/Management-Verbindung nicht gesperrt werden kann. Der Timer <code>scutarius-blocklists.timer</code> aktualisiert
+      aktive Listen täglich; Änderungen an Listen werden sofort auf die Firewall angewendet.
+      Domain-Blocklisten für DNS finden sich unter <a href="/dns?tab=filter">DNS → DNS-Filter</a>.
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>Hinweise zu Quellen</h2>
+    <p class="muted small">
+      Unterstützt werden einfache IP-/CIDR-Listen (eine Adresse bzw. ein Netz pro Zeile), Zeilen mit
+      <code>#</code>- oder <code>;</code>-Kommentaren (z. B. Spamhaus DROP) sowie Hosts-formatierte Listen;
+      maximal {{ 20000 }} Einträge pro Liste und 4 MB Downloadgröße. Fehlerhafte Quellen behalten ihre zuletzt
+      geladenen Einträge. Beim Aktualisieren wird nur bei erfolgreichem Download die Liste ersetzt.
+    </p>
+    <p class="muted small">
+      Empfehlungen: <strong>Spamhaus DROP/EDROP</strong> (bekannte gekaperte Netze), <strong>FireHOL Level 1</strong>
+      (hochsichere IPv4-Liste) und <strong>abuse.ch Feodo Tracker</strong> (C2-IPs; ggf. Auth-Key nötig). Vor dem
+      Aktivieren eigener Netze/Provider-Ranges prüfen; Quellen können sich ändern.
+    </p>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Konfigurierte Blocklisten</h2>
+  {% if bl_state.lists %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Name</th><th>URL</th><th>Familie</th><th>Status</th><th class="right">Einträge</th><th>Aktualisiert</th><th>Fehler</th><th class="right">Aktion</th></tr></thead>
+    <tbody>
+    {% for s in bl_state.lists %}
+      <tr>
+        <td><strong>{{ s.name }}</strong>{% if s.description %}<br><span class="muted small">{{ s.description }}</span>{% endif %}<br><code class="small">{{ s.id }}</code></td>
+        <td class="small"><code style="word-break: break-all;">{{ s.url }}</code></td>
+        <td><span class="badge {{ 'ok' if s.family == 'ipv4' else 'sev3' }}">{{ s.family }}</span></td>
+        <td><span class="badge {{ 'ok' if s.enabled else 'bad' }}">{{ 'aktiv' if s.enabled else 'aus' }}</span></td>
+        <td class="right">{{ s.entries|length }}{% if s.skipped %}<br><span class="muted small">{{ s.skipped }} ignoriert</span>{% endif %}{% if s.truncated %}<br><span class="badge warn">gekürzt</span>{% endif %}</td>
+        <td class="small">{% if s.updated_at %}{{ s.updated_at|ts }}{% else %}-{% endif %}</td>
+        <td class="small">{% if s.error %}<span class="badge warn">Fehler</span> {{ s.error }}{% else %}-{% endif %}</td>
+        <td class="right nowrap">
+          <form method="post" action="/blocklists/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ s.id }}">
+            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if s.enabled else 'Aktivieren' }}</button>
+          </form>
+          <form method="post" action="/blocklists/delete" class="inline" data-confirm="Blockliste {{ s.name }} wirklich löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ s.id }}">
+            <button class="btn tiny danger" type="submit">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="muted">Noch keine Blocklisten konfiguriert.</p>
+  {% endif %}
+
+  <details class="add-rule">
+    <summary class="btn primary">+ Hinzufügen</summary>
+    <form method="post" action="/blocklists/add" class="form-grid" data-blocklist-form
+          data-confirm="Blockliste anlegen?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="span2">Vorlage (optional)
+        <select data-blocklist-preset>
+          <option value="">-- eigene Blockliste --</option>
+          {% for p in presets %}
+            <option value="{{ p.key }}" data-name="{{ p.name }}" data-url="{{ p.url }}" data-family="{{ p.family }}" data-description="{{ p.description }}">{{ p.name }} ({{ p.family }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Name
+        <input name="name" maxlength="64" placeholder="z. B. Spamhaus DROP" required>
+      </label>
+      <label>Familie
+        <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select>
+      </label>
+      <label class="span2">URL (http/https, max. 500 Zeichen)
+        <input name="url" type="url" maxlength="500" placeholder="https://example.org/blocklist.txt" required>
+      </label>
+      <label class="span2">Beschreibung (optional)
+        <input name="description" maxlength="160">
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" checked> Liste aktiv (beim Aktualisieren laden und auf Firewall anwenden)</label>
+      <div class="span2 right"><button class="btn primary" type="submit">Blockliste anlegen</button></div>
+    </form>
+  </details>
+</section>
+{% endblock %}

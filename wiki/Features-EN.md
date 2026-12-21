@@ -12,7 +12,7 @@ LAN/management network, never directly from the WAN.
 
 | Area | Brief overview |
 |---|---|
-| Firewall / NAT | nftables, zones, filter chains/rules, address lists, source/destination NAT, IPv4/IPv6 |
+| Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** with automatic drop and daily update timer, source/destination NAT, IPv4/IPv6 |
 | Interfaces / L2 | Physical interfaces, VLANs, bridges, bonds/LACP, VXLAN, VRRP, MTU, MAC override |
 | IP addresses / DHCP / services | Static addresses, DHCPv4/v6, SLAAC; dedicated **DHCP** menu (DHCPv4 server, IPv6/SLAAC, static and current leases via dnsmasq/Kea), **DNS** with DNS server per interface |
 | Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes |
@@ -20,7 +20,7 @@ LAN/management network, never directly from the WAN.
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |
 | OpenConnect | TLS/DTLS VPN, groups with IPv4/optional IPv6 pools, IPv6 routes/DNS/filters, NAT66, LDAP/AD, RADIUS, TOTP, no default users |
-| IDS/IPS & PKI | Suricata, internal CA, certificates, ACME/Let's Encrypt |
+| IDS/IPS & PKI | Suricata with custom rules, alerts tab and **rule category drop overrides**; internal CA, certificates, ACME/Let's Encrypt |
 | System | Roles (`admin`/`operator`/`readonly`), audit log, NTP, backups with timer/retention |
 
 ## Important defaults on a fresh installation

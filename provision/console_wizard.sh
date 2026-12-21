@@ -605,6 +605,8 @@ create_preinstall_backup() {
         etc/systemd/system/scutarius-acme-renew.service
         etc/systemd/system/scutarius-acme-renew.timer
         etc/systemd/system/scutarius-pbr.service
+        etc/systemd/system/scutarius-blocklists.service
+        etc/systemd/system/scutarius-blocklists.timer
         etc/systemd/system/scutarius-ddns.service
         etc/systemd/system/scutarius-ddns.timer
         etc/systemd/system/frr.service.d

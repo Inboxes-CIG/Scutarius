@@ -137,8 +137,9 @@ SUR_MODE=$(jq -r '.mode // "ips"' "$SUR_STATE" 2>/dev/null || echo ips)
 SUR_IFACE=$(jq -r '.ids_interface // "wan0"' "$SUR_STATE" 2>/dev/null || echo wan0)
 SUR_CUSTOM=$(jq -r '.rules | length' "$SUR_STATE" 2>/dev/null || echo 0)
 SUR_DISABLED=$(jq -r '.disabled_sids | length' "$SUR_STATE" 2>/dev/null || echo 0)
-if [[ -f $SUR_STATE ]] && jq -e '.version == 2 and (.mode == "ips" or .mode == "ids") and (.ids_interface | type == "string") and (.rules | type == "array") and (.disabled_sids | type == "array")' "$SUR_STATE" >/dev/null 2>&1; then
-    pass "Suricata-State gueltig (Modus ${SUR_MODE}, IDS-Interface ${SUR_IFACE}, ${SUR_CUSTOM} Custom-Regeln, ${SUR_DISABLED} deaktivierte SIDs)"
+SUR_DROPCATS=$(jq -r '.drop_categories | length' "$SUR_STATE" 2>/dev/null || echo 0)
+if [[ -f $SUR_STATE ]] && jq -e '.version >= 3 and (.mode == "ips" or .mode == "ids") and (.ids_interface | type == "string") and (.rules | type == "array") and (.disabled_sids | type == "array") and (.drop_categories | type == "array")' "$SUR_STATE" >/dev/null 2>&1; then
+    pass "Suricata-State gueltig (Modus ${SUR_MODE}, IDS-Interface ${SUR_IFACE}, ${SUR_CUSTOM} Custom-Regeln, ${SUR_DISABLED} deaktivierte SIDs, ${SUR_DROPCATS} Drop-Kategorien)"
 else
     fail "Suricata-State suricata.json fehlt/ungueltig"
 fi
@@ -152,6 +153,23 @@ if [[ -f /etc/suricata/disable.conf ]] \
     pass "disable.conf synchron (${SUR_DISABLED} deaktivierte SIDs)"
 else
     fail "disable.conf fehlt oder nicht synchron zu suricata.json"
+fi
+if [[ -f /etc/suricata/drop.conf ]] && /opt/scutarius/venv/bin/python - "$SUR_STATE" /etc/suricata/drop.conf <<'PY'
+import json, sys
+sys.path.insert(0, "/opt/scutarius/app")
+import suricata
+try:
+    state = suricata.normalize_state(json.load(open(sys.argv[1], encoding="utf-8")))
+    expected = suricata.render_drop_conf(state)
+    actual = open(sys.argv[2], encoding="utf-8").read()
+except Exception:
+    sys.exit(1)
+sys.exit(0 if expected == actual else 1)
+PY
+then
+    pass "drop.conf synchron (${SUR_DROPCATS} Drop-Kategorien)"
+else
+    fail "drop.conf fehlt oder nicht synchron zu suricata.json"
 fi
 if /usr/bin/python3 - "$SUR_STATE" "$RULE_DIR/suricata.rules" <<'PY'
 import json, re, sys
@@ -1093,6 +1111,31 @@ if [[ -f /etc/systemd/system/dnsmasq.service.d/10-scutarius-startlimit.conf ]] \
     pass "dnsmasq Start-Limit deaktiviert (Drop-in)"
 else
     fail "dnsmasq Start-Limit Drop-in fehlt"
+fi
+
+section "IP-Blocklisten (Phase 40)"
+BL_STATE=/etc/scutarius/blocklists.json
+if [[ -f $BL_STATE ]] && jq -e '.version == 1 and (.lists | type == "array")' "$BL_STATE" >/dev/null 2>&1; then
+    pass "Blocklisten-State gueltig ($(jq -r '.lists | length' "$BL_STATE") Listen, $(jq -r '.lists | map(.enabled) | map(select(. == true)) | length' "$BL_STATE") aktiv)"
+else
+    fail "Blocklisten-State blocklists.json fehlt/ungueltig"
+fi
+if systemctl is-enabled --quiet scutarius-blocklists.timer 2>/dev/null; then
+    pass "Blocklisten-Update-Timer aktiviert (scutarius-blocklists.timer)"
+else
+    fail "Blocklisten-Update-Timer scutarius-blocklists.timer fehlt/deaktiviert"
+fi
+if [[ -f /etc/systemd/system/scutarius-blocklists.service ]] && [[ -f /etc/systemd/system/scutarius-blocklists.timer ]]; then
+    pass "Blocklisten-systemd-Units vorhanden"
+else
+    fail "Blocklisten-systemd-Units fehlen"
+fi
+if jq -e '[.lists[]? | select(.enabled == true) | .entries[]?] | length > 0' "$BL_STATE" >/dev/null 2>&1; then
+    if grep -qE '^[[:space:]]*set bl_ipv' /etc/nftables.conf 2>/dev/null; then
+        pass "Blocklisten-Sets bl_ipv4/bl_ipv6 im nftables-Regelsatz vorhanden"
+    else
+        fail "Blocklisten-Eintraege aktiv, aber keine bl_-Sets in /etc/nftables.conf"
+    fi
 fi
 
 section "Diagnose / Skripte / Netwatch (Phase 7)"

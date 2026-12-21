@@ -11,6 +11,7 @@
 <div class="tabs" data-ids-tabs data-initial-tab="{{ active_tab or 'status' }}">
   <button class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" type="button" data-ids-tab="status">Status &amp; Modus</button>
   <button class="tab {{ 'active' if active_tab == 'rules' }}" type="button" data-ids-tab="rules">Custom-Regeln ({{ sur_cfg.rules|length }})</button>
+  <button class="tab {{ 'active' if active_tab == 'categories' }}" type="button" data-ids-tab="categories">Regelkategorien ({{ selected_drop_count }})</button>
   <button class="tab {{ 'active' if active_tab == 'sids' }}" type="button" data-ids-tab="sids">SID-Deaktivierung</button>
   <button class="tab {{ 'active' if active_tab == 'alerts' }}" type="button" data-ids-tab="alerts">Alerts</button>
 </div>
@@ -34,6 +35,8 @@
         <dd>{{ sur_cfg.rules|length }} gesamt, {{ status.suricata.custom_enabled if status.suricata.custom_enabled is defined else sur_cfg.rules|selectattr('enabled')|list|length }} aktiv</dd>
         <dt>Deaktivierte SIDs</dt>
         <dd>{{ sur_cfg.disabled_sids|length }} <span class="muted small">(Basissatz, <code>/etc/suricata/disable.conf</code>)</span></dd>
+        <dt>Drop-Kategorien</dt>
+        <dd>{{ sur_cfg.drop_categories|length }} <span class="muted small">(Basissatz, <code>/etc/suricata/drop.conf</code>)</span></dd>
         <dt>Regelstand</dt><dd>{{ status.suricata.rules_mtime|ts }}</dd>
         <dt>Version</dt><dd class="small">{{ status.suricata.version }}</dd>
       </dl>
@@ -240,6 +243,51 @@
       <div class="span2 right"><button class="btn primary" type="submit">Regel anlegen und anwenden</button></div>
     </form>
   </details>
+</section>
+</div>
+
+<div data-ids-panel="categories" {{ 'hidden' if active_tab != 'categories' }}>
+<section class="card" id="ids-categories">
+  <h2>Regelkategorien &amp; Drop-Overrides</h2>
+  <p class="muted small">
+    W?hlt Basis-Regelkategorien aus, deren Regeln per <code>suricata-update --drop-conf</code> von
+    <code>alert</code> in <code>drop</code> umgewandelt werden. Drop-Regeln blockieren nur im
+    <strong>IPS-Modus</strong> (NFQUEUE 0). ?nderungen erzeugen den Basissatz offline neu und starten
+    Suricata neu (ca. 15?20 s); Regeln mit <code>noalert</code> werden nicht umgestellt. Bitte zuerst im
+    Alert-Modus beobachten und nur hochsichere Kategorien ausw?hlen.
+  </p>
+  {% if categories_error %}<div class="flash err">Kategorien nicht verf?gbar: {{ categories_error }}</div>{% endif %}
+  {% if categories %}
+  <form method="post" action="/ids/categories"
+        data-confirm="Drop-Kategorien speichern? Basissatz wird offline neu erzeugt und Suricata neu gestartet (ca. 15?20 s).">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Drop</th><th>Kategorie</th><th class="right">Regeln</th><th>Hinweis</th></tr></thead>
+      <tbody>
+      {% for c in categories %}
+        <tr>
+          <td><input type="checkbox" name="drop_categories" value="{{ c.name }}" {{ 'checked' if c.selected }} aria-label="Drop f?r {{ c.name }}"></td>
+          <td><code>{{ c.name }}</code>{% if c.dropped %}<br><span class="muted small">{{ c.dropped }} bereits drop</span>{% endif %}</td>
+          <td class="right">{{ c.count }}</td>
+          <td class="small">
+            {% if c.hint == 'recommended' %}<span class="badge ok">eher geeignet</span>
+            {% elif c.hint == 'caution' %}<span class="badge warn">Vorsicht / Fehlalarme</span>
+            {% else %}<span class="muted small">nach Pr?fung</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="inline-row" style="margin-top: 12px;">
+      <button class="btn primary" type="submit">Drop-Kategorien speichern &amp; anwenden</button>
+      <span class="muted small">Ausgew?hlt: {{ selected_drop_count }} Kategorie(n)</span>
+    </div>
+  </form>
+  {% else %}
+    <p class="muted">Keine Basiskategorien verf?gbar (Basissatz fehlt oder ist nicht lesbar).</p>
+  {% endif %}
 </section>
 </div>
 

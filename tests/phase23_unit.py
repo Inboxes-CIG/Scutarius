@@ -140,6 +140,7 @@ expected_markers = {
         "/firewall/nat/srcnat/add", "/firewall/nat/dstnat/add", "/firewall/lists/add",
     ],
     "ids.html": ["/ids/rules/add"],
+    "blocklists.html": ["/blocklists/add"],
     "dhcp_static_panel.html": ["/dhcp/static/add"],
     "interfaces.html": [
         "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add",

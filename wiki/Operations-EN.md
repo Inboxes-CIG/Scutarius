@@ -65,6 +65,27 @@ sudo cat /var/lib/kea/kea-leases6.csv
   (e.g. `wan0` or `lan0` instead of `enp1s0`). Firewall selects also show zone
   and type, e.g. `lan0 (LAN)` or `br0 (DMZ, Bridge)`.
 
+## IP blocklists and Suricata rule categories
+
+- **Blocklists** (`/blocklists`, sidebar **Security → Blocklists**): manage
+  HTTP/HTTPS IP lists (IPv4/IPv6), toggle them and load with **Refresh
+  sources**; templates for FireHOL Level 1, Spamhaus DROP/DROPv6 and abuse.ch
+  Feodo Tracker. Active lists are rendered as nftables sets
+  `bl_ipv4`/`bl_ipv6` with automatic drop rules in `input`/`forward`/`output`;
+  private/loopback/link-local networks are ignored. The timer
+  `scutarius-blocklists.timer` updates daily. Console:
+  ```bash
+  sudo /usr/local/sbin/scutarius-root blocklist-update | jq .
+  sudo cat /etc/scutarius/blocklists.json
+  sudo nft list table inet fw | grep -E 'set bl_|@bl_'
+  ```
+- **Rule categories** (`/ids` → **Rule categories**): select active base
+  categories (e.g. `ET MALWARE`, `ET CNC`, `ET EXPLOIT`); they are written to
+  `/etc/suricata/drop.conf` and applied via `suricata-update --drop-conf`.
+  Only effective in IPS mode; changes regenerate the base offline and restart
+  Suricata (~15–20 s). Treat `ET POLICY`, `ET INFO`, `ET SCAN`, `ET HUNTING`
+  and `ET ADWARE_PUP` with caution due to false positives.
+
 ## Update an existing installation
 
 ```bash

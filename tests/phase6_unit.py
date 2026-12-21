@@ -39,14 +39,15 @@ IFACES = ["wan0", "lan0", "br0", "lan0.20", "vxlan100", "wg0"]
 # ------------------------------------------------------------- defaults/state
 default = sur.default_state()
 check(
-    "default state is IPS on wan0 with no rules/disabled SIDs",
+    "default state is IPS on wan0 with no rules/disabled SIDs/drop categories",
     default
     == {
-        "version": 2,
+        "version": 3,
         "mode": "ips",
         "ids_interface": "wan0",
         "rules": [],
         "disabled_sids": [],
+        "drop_categories": [],
     },
 )
 state = sur.normalize_state(default, IFACES)
@@ -337,7 +338,7 @@ st_disabled = sur.normalize_state(
 )
 check(
     "disabled_sids normalized, sorted and note cleaned",
-    st_disabled["version"] == 2
+    st_disabled["version"] == 3
     and st_disabled["disabled_sids"]
     == [
         {"sid": 2019401, "note": "", "created_at": 0},
@@ -346,9 +347,10 @@ check(
     str(st_disabled["disabled_sids"]),
 )
 check(
-    "old state v1 normalizes to version 2 with empty disabled_sids",
+    "old state v1 normalizes to version 3 with empty disabled_sids/drop categories",
     sur.normalize_state({"version": 1, "mode": "ips", "rules": []}, IFACES)["disabled_sids"] == []
-    and sur.normalize_state({"version": 1}, IFACES)["version"] == 2,
+    and sur.normalize_state({"version": 1}, IFACES)["version"] == 3
+    and sur.normalize_state({"version": 1}, IFACES)["drop_categories"] == [],
 )
 expect_error(
     "duplicate disabled SID rejected",
@@ -473,15 +475,16 @@ with tempfile.TemporaryDirectory(prefix="scutarius-p6-mig-") as tmp:
     mig_schema = json.loads((state_dir / "schema.json").read_text(encoding="utf-8"))
     mig_sur = json.loads((state_dir / "suricata.json").read_text(encoding="utf-8"))
     check(
-        "migration v7 bumps schema and upgrades suricata state v1->v2",
+        "migration v7 bumps schema and upgrades suricata state v1->v3",
         version == migrations.CURRENT_SCHEMA
         and mig_schema["version"] == migrations.CURRENT_SCHEMA
         and version >= 7
-        and mig_sur["version"] == 2
+        and mig_sur["version"] == 3
         and mig_sur["mode"] == "ids"
         and mig_sur["ids_interface"] == "lan0"
         and len(mig_sur["rules"]) == 1
-        and mig_sur["disabled_sids"] == [],
+        and mig_sur["disabled_sids"] == []
+        and mig_sur["drop_categories"] == [],
         str(mig_sur),
     )
     backups = list((state_dir / "migration-backups").glob("schema-before-*"))

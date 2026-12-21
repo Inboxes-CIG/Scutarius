@@ -93,6 +93,7 @@ expected = {
     "/firewall": "Filterregeln",
     "/interfaces": "Interfaces",
     "/dhcp": "DHCPv4-Server pro Interface",
+    "/blocklists": "IP-Blocklisten",
     "/dns": "DNS-Server (dnsmasq)",
     "/routing": "BGP (FRR)",
     "/qos": "QoS pro Interface",

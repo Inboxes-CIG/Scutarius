@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 39 (Release 0.1.0 + IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update)
+Stand: nach Phase 40 (Release 0.1.0 + IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien)
 
 ## Offen
 
@@ -24,7 +24,8 @@ Stand: nach Phase 39 (Release 0.1.0 + IPv6-OpenConnect + Routing-Filter + DHCP/D
 - **Phase 37 - SSH-Fix**: SSH-Härtung lädt nur einen aktiven `ssh.service` neu; bei socket-aktiviertem SSH (`ssh.socket`, Ubuntu 26.04) wird die neue Konfiguration bei der nächsten Verbindung gelesen. `verify.sh` akzeptiert Service oder Socket.
 - **Phase 38 - DHCP/DNS-Umbau**: eigener DHCP-Menüpunkt mit Tabs für DHCPv4, IPv6/SLAAC, statische und aktuelle Leases (dnsmasq + Kea); DNS-Server pro Interface unter DNS; Interface-Editor ohne DHCP/DNS-Konfiguration.
 - **Phase 39 - IDS-Alerts, Interface-Namen und Installer-Update**: eigener Alerts-Tab mit Filter nach Aktion/Quelle/Ziel, SID und Interface-Fallback; optionale Anzeigenamen/Aliase pro Interface plus Firewall-Auswahl mit Zone/Typ; `install.sh --update` aktualisiert bestehende Installationen ohne Abfragen und bewahrt Konfiguration, Benutzer, Zertifikate und States.
+- **Phase 40 - IP-Blocklisten und Regelkategorien**: Blocklisten-Seite mit HTTP/HTTPS-Feeds (Vorlagen FireHOL/Spamhaus/Feodo), automatischem nftables-Drop in Input/Forward/Output und täglichem Update-Timer; Suricata-Regelkategorien mit Drop-Overrides über `suricata-update --drop-conf`.
 
-Die umgesetzten Phasen 0–39 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–40 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

@@ -377,11 +377,11 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 
 ## Suricata IDS/IPS und Regelverwaltung (Phase 6)
 
-- **State** (`suricata.py`): `/etc/scutarius/suricata.json` Version 2 mit `mode`
+- **State** (`suricata.py`): `/etc/scutarius/suricata.json` Version 3 mit `mode`
   (`ips`/`ids`), `ids_interface` (validiert gegen Netzwerk-Interfaces, nicht
-  `lo`), `rules` (max. 500) und `disabled_sids` (max. 5000, je `sid`, `note`
+  `lo`), `rules` (max. 500), `disabled_sids` (max. 5000, je `sid`, `note`
   max. 160, `created_at`; sortiert, eindeutig, kein Konflikt mit
-  Custom-Regel-SIDs). `normalize_state()` prüft Modus, Interface, eindeutige
+  Custom-Regel-SIDs) und `drop_categories` (max. 200 Kategorie-Präfixe). `normalize_state()` prüft Modus, Interface, eindeutige
   Regel-IDs/SIDs und Disable-Einträge; `normalize_rule()` validiert Aktion
   (`alert`/`drop`/`reject`/`pass`), Protokoll, Quelle/Ziel (`any`, CIDR,
   `$HOME_NET`/`$EXTERNAL_NET`), Ports/Ranges, Richtung, Meldung (keine
@@ -415,7 +415,7 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   ET-Open-Cache (~3–4 s) einen neuen Basissatz, prüft `active_rule_sids()`
   gegen die Disable-Liste und ersetzt `/var/lib/suricata/rules/suricata.rules`
   atomar (temporäre Rollback-Kopie). Danach werden Custom-Datei,
-  `disable.conf`, YAML (bei Bedarf) und Override geschrieben,
+  `disable.conf`, `drop.conf`, YAML (bei Bedarf) und Override geschrieben,
   `daemon-reload`, `suricata` enable/restart und über MainPID +
   `/var/log/suricata/suricata.log` auf `Engine started.` gewartet
   (Regel-Ladezeit ~12 s). Reihenfolge: IPS → Restart/Listener zuerst, dann
@@ -433,11 +433,12 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   markiert. `suricata.py` stellt dafür `parse_eve_alerts()`,
   `resolve_alert_interfaces()` und `filter_alerts()` bereit; Root-Helfer
   `suricata-alerts` nutzt sie. Routen `/ids/mode`,
-  `/ids/rules/{add,update,delete,toggle}`, `/ids/sids/{disable,enable}` nutzen
-  CSRF, `normalize_state` und State-Rollback bei Helper-Fehlern; Suche/Lookup
-  laufen über Root-Helfer (`suricata-base-search`, `suricata-base-lookup`).
-  `suricata-update` bleibt für den Basissatz und liest
-  `/etc/suricata/disable.conf` automatisch.
+  `/ids/rules/{add,update,delete,toggle}`, `/ids/sids/{disable,enable}`,
+  `/ids/categories` nutzen CSRF, `normalize_state` und State-Rollback bei
+  Helper-Fehlern; Suche/Lookup laufen über Root-Helfer
+  (`suricata-base-search`, `suricata-base-lookup`, `suricata-categories`).
+  `suricata-update` nutzt `/etc/suricata/disable.conf` und
+  `/etc/suricata/drop.conf` (Kategorie-Drop-Overrides).
 - **Migration/Provisioning**: `CURRENT_SCHEMA = 7`; `_migrate_v6` legt
   `suricata.json` an, `_migrate_v7` hebt Version-1-States auf Version 2
   (`disabled_sids`) (Backup `schema-before-7-*`); `install.sh` seedet den
@@ -1188,6 +1189,40 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## IP-Blocklisten und Regelkategorien (Phase 40)
+
+- **Blocklisten** (`blocklists.py`, `/blocklists`): State
+  `/etc/scutarius/blocklists.json` Version 1 mit max. 20 Quellen (`id`, `name`,
+  `description`, `url` nur http/https ohne Zugangsdaten, `family` ipv4/ipv6,
+  `enabled`, `updated_at`, `error`, `skipped`, `truncated`, `entries`).
+  `parse_blocklist()` liest IP-/CIDR-/Hosts-Zeilen inkl. `#`/`;`-Kommentaren,
+  verwirft nicht-globale/private/reservierte Netze, kollabiert Netze
+  (`collapse_addresses`) und begrenzt auf 20.000 Einträge/Liste (50.000
+  gesamt). Root-Helfer `blocklist-update` lädt aktive Quellen per HTTP/HTTPS
+  (4 MB, 15 s, max. 3 Redirects), behält bei Fehlern die alten Einträge,
+  schreibt den State atomar (0600 `scutarius`) und wendet die Firewall neu an
+  (Rollback bei Apply-Fehler). Timer `scutarius-blocklists.timer` läuft
+  täglich randomisiert; GUI-Routen `/blocklists/{add,toggle,delete,update}`
+  speichern/aktualisieren mit CSRF/Audit.
+- **Firewall** (`rules.py`): `render_firewall(..., blocklists=...)` erzeugt
+  die Sets `bl_ipv4`/`bl_ipv6` (`flags interval`) und automatische
+  Drop-Regeln in `input` (`saddr`), `forward` (`saddr`/`daddr`) und `output`
+  (`daddr`). Root-Helfer `apply_firewall()` und `_render_firewall_for()`
+  übergeben den Blocklisten-State an alle Firewall-Apply-Pfade.
+- **Regelkategorien** (`suricata.py`, `roothelper.py`): `category_from_message()`
+  bildet Kategorien aus dem `msg`-Präfix (`ET <KAT>`, `GPL <KAT>`,
+  `SURICATA <KAT>`); `list_base_categories()` zählt Regeln/Drops;
+  `render_drop_conf()` erzeugt `/etc/suricata/drop.conf` mit
+  `re:msg:"<Kategorie>(?:\s|")`; `parse_drop_conf_categories()` und
+  `categories_still_alert()` erkennen Änderungen/verbliebene Alert-Regeln.
+  `_generate_suricata_base()` ruft `suricata-update --offline --disable-conf
+  <disable> --drop-conf <drop>` und prüft beide Overrides; `suricata-apply`
+  schreibt `disable.conf`/`drop.conf` und nimmt sie in Backup/Rollback auf.
+  Migration Schema 22 legt `blocklists.json` an und hebt `suricata.json` auf
+  Version 3; `verify.sh` prüft State/Drop-conf/Timer/Sets.
+- **Tests**: `tests/phase40_unit.py`; Live-Prüfung auf VM inkl.
+  Kategorie-Drop-Roundtrip, Test-Blockliste, nftables-Sets/Drop-Regeln.
+
 ## Dateien
 
 | Pfad | Inhalt |
@@ -1202,9 +1237,12 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/etc/scutarius/address-lists.json` | benannte IPv4-/IPv6-Adresslisten (nft-Sets) |
 | `/etc/scutarius/routing.json` | Routing-State (FRR: Static, Policies, BGP inkl. Prefix-List-Filter, OSPF/OSPFv3 inkl. Area-Filter) |
 | `/etc/scutarius/qos.json` | QoS-State (tc: Interfaces, Raten, Klassen) |
-| `/etc/scutarius/suricata.json` | Suricata-State Version 2 (Modus ips/ids, IDS-Interface, Custom-Regeln, `disabled_sids`; scutarius 0600) |
+| `/etc/scutarius/suricata.json` | Suricata-State Version 3 (Modus ips/ids, IDS-Interface, Custom-Regeln, `disabled_sids`, `drop_categories`; scutarius 0600) |
 | `/etc/suricata/rules/scutarius-custom.rules` | generierte Custom-Regeln (nur aktive Regeln, root 0644) |
 | `/etc/suricata/disable.conf` | generierte SID-Disable-Liste für `suricata-update` (root 0644) |
+| `/etc/suricata/drop.conf` | generierte Kategorie-Drop-Overrides für `suricata-update` (root 0644) |
+| `/etc/scutarius/blocklists.json` | IP-Blocklisten-State Version 1 inkl. geladener Netze (scutarius 0600) |
+| `/etc/systemd/system/scutarius-blocklists.service`, `.timer` | täglicher Blocklisten-Abgleich (`blocklist-update`) |
 | `/etc/systemd/system/suricata.service.d/override.conf` | generierter Modus-Override (`-q 0` bzw. `--af-packet=<iface>`) |
 | `/etc/scutarius/backups/suricata-*` | Datei-Backups der Suricata-Apply-Vorgänge |
 | `/etc/scutarius/scripts.json` | Skript-/Cron-State Version 1 (`scripts`, `jobs`; scutarius 0600) |

@@ -1004,6 +1004,17 @@ Im Abschnitt **Custom-Regeln** der Seite:
 - **Wichtig**: `drop`/`reject`-Regeln können legitimem Traffic schaden – erst
   mit `alert` testen, `eve.json` beobachten, dann auf `drop` stellen. Im
   IDS-Modus blockieren `drop`/`reject` grundsätzlich nicht.
+- **Regelkategorien / Drop-Overrides**: Tab **Regelkategorien** auf `/ids`
+  listet alle aktiven Basis-Kategorien (aus dem `msg`-Präfix, z. B.
+  `ET MALWARE`, `ET CNC`, `ET EXPLOIT`, `ET POLICY`, `SURICATA STREAM`) mit
+  Regelanzahl und Empfehlungshinweis. Ausgewählte Kategorien werden in
+  `/etc/suricata/drop.conf` als `re:msg:"<Kategorie>(?:\s|")` gerendert und
+  an `suricata-update --drop-conf` übergeben; dadurch werden passende
+  `alert`-Regeln des Basissatzes zu `drop` (nur IPS-Modus wirksam). Die
+  Änderung erzeugt den Basissatz offline neu (~3–4 s) und startet Suricata
+  neu (~15–20 s). Regeln mit `noalert` werden nicht umgestellt. Vorsicht bei
+  `ET POLICY`/`ET INFO`/`ET SCAN`/`ET HUNTING`/`ET ADWARE_PUP` und
+  `SURICATA`-/`GPL`-Kategorien (viele Fehlalarme möglich).
 
 ### SID-Deaktivierung (Basissatz)
 
@@ -2271,6 +2282,32 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
+
+## Phase 40 - IP-Blocklisten und Regel-Kategorieverwaltung
+
+- **IP-Blocklisten** (`/blocklists`, Sidebar **Sicherheit → Blocklisten**):
+  HTTP/HTTPS-Quellen (IPv4/IPv6, maximal 20 Listen, 20.000 Einträge je Liste,
+  50.000 gesamt, 4 MB Download) werden per Root-Helfer geladen, validiert,
+  zusammengefasst und in `/etc/scutarius/blocklists.json` gespeichert.
+  Unterstützt werden einfache IP-/CIDR-Listen, Hosts-Zeilen sowie `#`- und
+  `;`-Kommentare (z. B. Spamhaus DROP). Private, Loopback-, Link-Local-,
+  Multicast- und sonstige nicht-globale Netze werden immer verworfen.
+  Vorlagen: FireHOL Level 1, Spamhaus DROP/DROPv6, abuse.ch Feodo Tracker.
+- **Anwendung**: `rules.render_firewall(..., blocklists=...)` erzeugt die
+  nftables-Sets `bl_ipv4`/`bl_ipv6` und automatische Drop-Regeln in
+  `input` (Quelle), `forward` (Quelle und Ziel) und `output` (Ziel). Button
+  **Quellen aktualisieren** lädt aktive Listen und wendet die Firewall neu an;
+  der tägliche Timer `scutarius-blocklists.timer` (`scutarius-root
+  blocklist-update`) aktualisiert automatisch. Fehlerhafte Quellen behalten
+  ihre zuletzt geladenen Einträge; Listen-Toggle/Löschen/Anlegen wird sofort
+  angewendet (Rollback bei Firewall-Fehler).
+- **Regelkategorien**: Tab **Regelkategorien** auf `/ids`, State-Feld
+  `drop_categories` in `suricata.json` v3 (Migration Schema 22), Generierung
+  von `/etc/suricata/drop.conf`, Root-Helfer `suricata-categories` und
+  `--drop-conf` beim Offline-Basissatz sowie beim **Regeln aktualisieren**.
+- **Tests**: `tests/phase40_unit.py`; Live-Prüfung auf VM (Kategorie `ET CNC`
+  auf `drop`/zurück, lokale Test-Blockliste mit `bl_ipv4`-Sets/Drop-Regeln,
+  Deaktivieren/Löschen, State-Restore).
 
 ## Phase 39 - IDS-Alerts, Interface-Anzeigenamen und Installer-Update
 

@@ -142,6 +142,68 @@ def _ensure_list_index(value: object) -> dict[str, dict]:
     return address_lists_index(value)
 
 
+def _blocklist_fragments(
+    blocklists: object,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Render nftables sets and automatic drop rules for active IP blocklists."""
+    if not blocklists:
+        return [], [], [], []
+    import blocklists as blmod
+
+    try:
+        raw = blocklists if isinstance(blocklists, dict) else {"lists": blocklists}
+        state = blmod.normalize_state(raw)
+    except blmod.BlocklistError as exc:
+        raise RuleError(f"Blocklisten ungueltig: {exc}") from exc
+    v4, v6 = blmod.effective_entries(state)
+    if not v4 and not v6:
+        return [], [], [], []
+    set_lines: list[str] = []
+
+    def add_set(name: str, family: str, entries: list[str]) -> None:
+        set_type = "ipv4_addr" if family == "ipv4" else "ipv6_addr"
+        set_lines.extend(
+            [
+                f"    set {name} {{",
+                f"        type {set_type}",
+                "        flags interval",
+                "        elements = {",
+            ]
+        )
+        for index in range(0, len(entries), 128):
+            chunk = entries[index : index + 128]
+            suffix = "," if index + 128 < len(entries) else ""
+            set_lines.append("            " + ", ".join(chunk) + suffix)
+        set_lines.extend(["        }", "    }"])
+
+    if v4:
+        add_set("bl_ipv4", "ipv4", v4)
+    if v6:
+        add_set("bl_ipv6", "ipv6", v6)
+    input_lines: list[str] = []
+    forward_lines: list[str] = []
+    output_lines: list[str] = []
+    if v4:
+        input_lines.append('        ip saddr @bl_ipv4 drop comment "blocklist ipv4"')
+        forward_lines.extend(
+            [
+                '        ip saddr @bl_ipv4 drop comment "blocklist ipv4"',
+                '        ip daddr @bl_ipv4 drop comment "blocklist ipv4"',
+            ]
+        )
+        output_lines.append('        ip daddr @bl_ipv4 drop comment "blocklist ipv4"')
+    if v6:
+        input_lines.append('        ip6 saddr @bl_ipv6 drop comment "blocklist ipv6"')
+        forward_lines.extend(
+            [
+                '        ip6 saddr @bl_ipv6 drop comment "blocklist ipv6"',
+                '        ip6 daddr @bl_ipv6 drop comment "blocklist ipv6"',
+            ]
+        )
+        output_lines.append('        ip6 daddr @bl_ipv6 drop comment "blocklist ipv6"')
+    return set_lines, input_lines, forward_lines, output_lines
+
+
 def _address_set_lines(
     lists: list[dict], only_family: str | None = None, indent: str = "    "
 ) -> list[str]:
@@ -931,6 +993,10 @@ def _render(
     forward_accepts: str = "",
     address_set_lines: list[str] | None = None,
     nat_set_lines: list[str] | None = None,
+    blocklist_set_lines: list[str] | None = None,
+    blocklist_input_lines: list[str] | None = None,
+    blocklist_forward_lines: list[str] | None = None,
+    blocklist_output_lines: list[str] | None = None,
     suricata_ips: bool = True,
     nat6_lines: str = "",
 ) -> str:
@@ -981,11 +1047,13 @@ delete table ip nat
 {nat6_flush}
 table inet fw {{
 {block(address_set_lines or ["    # no address lists"])}
+{block(blocklist_set_lines or [])}
 
     chain input {{
         type filter hook input priority filter; policy drop;
         iifname "lo" accept
         ct state invalid drop
+{block(blocklist_input_lines or [])}
 
         # --- user filter rules (chain input). They run before the built-in
         # services so they can accept or block everything. ---
@@ -1026,6 +1094,7 @@ table inet fw {{
     chain forward {{
         type filter hook forward priority filter; policy drop;
         ct state invalid drop
+{block(blocklist_forward_lines or [])}
 
         # --- user filter rules (chain forward) ---
 {user_forward}
@@ -1058,6 +1127,7 @@ table inet fw {{
 
     chain output {{
         type filter hook output priority filter; policy accept;
+{block(blocklist_output_lines or [])}
 {user_output}
     }}
 
@@ -1125,12 +1195,14 @@ def _render_legacy(
     ntp: dict | None = None,
     address_set_lines: list[str] | None = None,
     nat_set_lines: list[str] | None = None,
+    blocklist_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
+    bl_set, bl_in, bl_fwd, bl_out = blocklist_fragments or ([], [], [], [])
     wan = cfg.get("wan_if", "wan0")
     lan = cfg.get("lan_if", "lan0")
     lan_net = cfg.get("lan_net", "192.168.56.0/24")
@@ -1248,6 +1320,10 @@ def _render_legacy(
         forward_accepts=nat.get("forward", ""),
         address_set_lines=address_set_lines,
         nat_set_lines=nat_set_lines,
+        blocklist_set_lines=bl_set,
+        blocklist_input_lines=bl_in,
+        blocklist_forward_lines=bl_fwd,
+        blocklist_output_lines=bl_out,
         suricata_ips=suricata_ips,
         nat6_lines=nat6_line,
     )
@@ -1265,12 +1341,14 @@ def _render_zones(
     ntp: dict | None = None,
     address_set_lines: list[str] | None = None,
     nat_set_lines: list[str] | None = None,
+    blocklist_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
+    bl_set, bl_in, bl_fwd, bl_out = blocklist_fragments or ([], [], [], [])
     zones = state.get("zones") or {}
     interfaces = state.get("interfaces") or []
     wan_if = next((i for i in interfaces if i.get("zone") == "wan"), None)
@@ -1461,6 +1539,10 @@ def _render_zones(
         forward_accepts=nat.get("forward", ""),
         address_set_lines=address_set_lines,
         nat_set_lines=nat_set_lines,
+        blocklist_set_lines=bl_set,
+        blocklist_input_lines=bl_in,
+        blocklist_forward_lines=bl_fwd,
+        blocklist_output_lines=bl_out,
         suricata_ips=suricata_ips,
         nat6_lines=nat6_line,
     )
@@ -1490,6 +1572,7 @@ def render_firewall(
     vpn_groups: list[dict] | None = None,
     ntp: dict | None = None,
     address_lists: object = None,
+    blocklists: object = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: object = None,
@@ -1501,6 +1584,7 @@ def render_firewall(
     list_index = {entry["name"]: entry for entry in norm_lists}
     address_set_lines = _address_set_lines(norm_lists)
     nat_set_lines = _address_set_lines(norm_lists, only_family="ipv4")
+    blocklist_fragments = _blocklist_fragments(blocklists)
     rules = [normalize_filter_rule(r, chains, list_index) for r in (filter_rules or [])]
     user = render_filter_rules(rules, chains, list_index)
 
@@ -1518,6 +1602,7 @@ def render_firewall(
             cfg, state, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
             address_set_lines=address_set_lines,
             nat_set_lines=nat_set_lines,
+            blocklist_fragments=blocklist_fragments,
             suricata_ips=suricata_ips,
             monitoring=monitoring,
             ipsec_policy_nets=policy_nets,
@@ -1526,6 +1611,7 @@ def render_firewall(
         cfg, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
         address_set_lines=address_set_lines,
         nat_set_lines=nat_set_lines,
+        blocklist_fragments=blocklist_fragments,
         suricata_ips=suricata_ips,
         monitoring=monitoring,
         ipsec_policy_nets=policy_nets,

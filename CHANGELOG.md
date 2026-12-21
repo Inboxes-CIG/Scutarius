@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### IP-Blocklisten und Suricata-Regelkategorieverwaltung
+
+- Neue Seite **Sicherheit → Blocklisten** (`/blocklists`): HTTP/HTTPS-Quellen
+  für IPv4-/IPv6-IP-Blocklisten (Vorlagen FireHOL Level 1, Spamhaus
+  DROP/DROPv6, abuse.ch Feodo Tracker), Toggle/Löschen/Anlegen und manuelles
+  **Quellen aktualisieren**. Geladene Netze werden zusammengefasst und als
+  nftables-Sets `bl_ipv4`/`bl_ipv6` mit automatischen Drop-Regeln in
+  `input`, `forward` und `output` angewendet; private/reservierte Netze werden
+  immer ignoriert. Täglicher Update-Timer `scutarius-blocklists.timer`.
+- `/ids` hat den neuen Tab **Regelkategorien**: aktive Basiskategorien
+  (ET/GPL/SURICATA) mit Regelanzahl und Empfehlungshinweis; ausgewählte
+  Kategorien werden als `/etc/suricata/drop.conf` gerendert und über
+  `suricata-update --drop-conf` in Drop-Regeln umgewandelt (nur IPS-Modus).
+  State `suricata.json` v3 + Schema-Migration 22; Backup/Restore und
+  `verify.sh` berücksichtigen Blocklisten, `drop.conf` und Timer.
+- **Tests**: `tests/phase40_unit.py`; Live-Prüfung auf VM inkl.
+  Kategorie-Drop-Roundtrip und lokaler Test-Blockliste.
+
 ### IDS-Alerts-Tab, Interface-Anzeigenamen und Installer-Update
 
 - **IDS**: Alerts sind jetzt ein eigener Tab auf `/ids` (neben Status & Modus,

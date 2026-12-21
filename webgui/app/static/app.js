@@ -337,6 +337,21 @@
     });
   }
 
+  // Blocklist preset chooser: fills name/url/family/description.
+  var blPreset = document.querySelector("[data-blocklist-preset]");
+  if (blPreset) {
+    var blForm = blPreset.closest("form");
+    blPreset.addEventListener("change", function () {
+      var opt = blPreset.options[blPreset.selectedIndex];
+      if (!blForm || !opt || !opt.value) return;
+      ["name", "url", "family", "description"].forEach(function (field) {
+        var input = blForm.querySelector('[name="' + field + '"]');
+        var value = opt.getAttribute("data-" + field);
+        if (input && value !== null) input.value = value;
+      });
+    });
+  }
+
   // IDS tabs (Status & Modus / Custom-Regeln / SID-Deaktivierung / Alerts)
   var idsRoot = document.querySelector("[data-ids-tabs]");
   if (idsRoot) {

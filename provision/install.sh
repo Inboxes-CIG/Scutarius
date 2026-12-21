@@ -533,6 +533,7 @@ import ddns as _ddns
 import kernelroutes as _kernelroutes
 import wireguard as _wireguard
 import configbackup as _configbackup
+import blocklists as _blocklists
 _wg_default = _wireguard.default_state(cfg)
 for _iface in _wg_default.get("interfaces", []):
     _iface["enabled"] = False
@@ -583,6 +584,7 @@ if _sur_state_path.exists():
 write_if_missing("scripts.json", json.dumps(_automation.default_scripts_state(), indent=2) + "\n")
 write_if_missing("netwatch.json", json.dumps(_automation.default_netwatch_state(), indent=2) + "\n")
 write_if_missing("dns-filter.json", json.dumps(_dnsfilter.default_state(), indent=2) + "\n")
+write_if_missing("blocklists.json", json.dumps(_blocklists.default_state(), indent=2) + "\n")
 write_if_missing("monitoring.json", json.dumps(_monitoring.default_state(), indent=2) + "\n")
 write_if_missing("multiwan.json", json.dumps(_multiwan.default_state(), indent=2) + "\n")
 write_if_missing("acme.json", json.dumps(_acme.default_state(), indent=2) + "\n")
@@ -914,15 +916,20 @@ if state_path.exists():
         state = suricata.default_state()
 disable_path = Path(suricata.DISABLE_CONF_FILE)
 disable_path.write_text(suricata.render_disable_conf(state), encoding="utf-8")
+drop_path = Path(suricata.DROP_CONF_FILE)
+drop_path.write_text(suricata.render_drop_conf(state), encoding="utf-8")
 PY
-chown root:root "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata/disable.conf
-chmod 0644 "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata/disable.conf
+chown root:root "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata/disable.conf /etc/suricata/drop.conf
+chmod 0644 "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata/disable.conf /etc/suricata/drop.conf
 
 install -D -m 0644 "$SRC/provision/systemd/suricata-override.conf" \
     /etc/systemd/system/suricata.service.d/override.conf
 systemctl daemon-reload
 
-if suricata-update >/tmp/suricata-update.log 2>&1; then
+SURI_UPDATE_ARGS=()
+[[ -f /etc/suricata/disable.conf ]] && SURI_UPDATE_ARGS+=(--disable-conf /etc/suricata/disable.conf)
+[[ -f /etc/suricata/drop.conf ]] && SURI_UPDATE_ARGS+=(--drop-conf /etc/suricata/drop.conf)
+if suricata-update "${SURI_UPDATE_ARGS[@]}" >/tmp/suricata-update.log 2>&1; then
     ok "Regelsatz aktualisiert ($(grep -c '' /var/lib/suricata/rules/suricata.rules 2>/dev/null || echo '?') Regeln)"
 else
     warn "suricata-update fehlgeschlagen - siehe /tmp/suricata-update.log"
@@ -1071,6 +1078,20 @@ if ! /usr/local/sbin/scutarius-root multiwan-apply | tee /tmp/multiwan-apply.jso
     die "Multi-WAN konnte nicht angewendet werden"
 fi
 ok "Multi-WAN bereit (Modus $(jq -r '.mode' /tmp/multiwan-apply.json), Provider aktiv: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))"
+
+# ---------------------------------------------------------------------------
+step "IP-Blocklisten (Phase 40)"
+install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.service" \
+    /etc/systemd/system/scutarius-blocklists.service
+install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.timer" \
+    /etc/systemd/system/scutarius-blocklists.timer
+systemctl daemon-reload
+systemctl enable --now scutarius-blocklists.timer >/dev/null 2>&1 || true
+if [[ -f /etc/scutarius/blocklists.json ]]; then
+    jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json >/dev/null 2>&1 \
+        || die "blocklists.json ungueltig"
+fi
+ok "Blocklisten-State bereit, taeglicher Update-Timer scutarius-blocklists.timer aktiv"
 
 # ---------------------------------------------------------------------------
 step "Lets Encrypt / ACME (Phase 14)"
@@ -1250,6 +1271,9 @@ check "NTP/chrony aktiv"        systemctl is-active --quiet chrony
 check "State-Schema migriert"   bash -c "jq -e '.version >= 21' /etc/scutarius/schema.json"
 check "DNS-Filter-State"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json
 check "DNS-Filter-Drop-in"       bash -c "test -f /etc/dnsmasq.d/scutarius-filter.conf && dnsmasq --test -C /etc/dnsmasq.d/scutarius-filter.conf"
+check "Blocklisten-State"        jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json
+check "Blocklisten-Update-Timer" systemctl is-enabled --quiet scutarius-blocklists.timer
+check "Suricata-Drop-conf"       test -f /etc/suricata/drop.conf
 check "Monitoring-State"         jq -e '.version == 1 and (.snmp | type == "object") and (.syslog | type == "object") and (.webhook | type == "object")' /etc/scutarius/monitoring.json
 check "Monitoring-Status"        bash -c "/usr/local/sbin/scutarius-root monitoring-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
 check "MultiWAN-State"           jq -e '.version == 1 and (.mode == "failover" or .mode == "balance") and (.providers | type == "array")' /etc/scutarius/multiwan.json

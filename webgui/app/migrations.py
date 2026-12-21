@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 21
+CURRENT_SCHEMA = 22
 SCHEMA_FILE = "schema.json"
 
 
@@ -60,6 +60,7 @@ def _backup(state: Path) -> Path:
         "openconnect-radius.json",
         "openconnect-totp.json",
         "suricata.json",
+        "blocklists.json",
         "scripts.json",
         "netwatch.json",
         "dns-filter.json",
@@ -432,6 +433,32 @@ def _migrate_v21(state: Path) -> None:
         _write_json(path, normalized)
 
 
+def _migrate_v22(state: Path) -> None:
+    """Phase 40: IP blocklists state and Suricata drop categories."""
+    import blocklists as blmod
+
+    path = state / blmod.STATE_FILE
+    if not path.exists():
+        _write_json(path, blmod.default_state())
+    sur_path = state / "suricata.json"
+    raw = _read_json(sur_path, None)
+    if not isinstance(raw, dict):
+        return
+    changed = False
+    if "drop_categories" not in raw:
+        raw["drop_categories"] = []
+        changed = True
+    try:
+        version = int(raw.get("version", 0))
+    except (TypeError, ValueError):
+        version = 0
+    if version < 3:
+        raw["version"] = 3
+        changed = True
+    if changed:
+        _write_json(sur_path, raw)
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -482,6 +509,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v20(state)
     if version < 21:
         _migrate_v21(state)
+    if version < 22:
+        _migrate_v22(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

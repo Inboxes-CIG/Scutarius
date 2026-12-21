@@ -49,6 +49,7 @@ import multiwan as mwmod  # noqa: E402
 import pbr as pbrmod  # noqa: E402
 import pki as pkimod  # noqa: E402
 import s2s as s2smod  # noqa: E402
+import blocklists as blmod  # noqa: E402  (local module next to this file)
 import interfaces as ifaces  # noqa: E402  (local module next to this file)
 import leases as leasemod  # noqa: E402  (local module next to this file)
 import openconnect as ocmod  # noqa: E402  (local module next to this file)
@@ -75,6 +76,7 @@ SURICATA_FILE = STATE / "suricata.json"
 SURICATA_YAML = Path(surmod.SURICATA_YAML)
 SURICATA_CUSTOM_RULES = Path(surmod.CUSTOM_RULES_FILE)
 SURICATA_DISABLE_CONF = Path(surmod.DISABLE_CONF_FILE)
+SURICATA_DROP_CONF = Path(surmod.DROP_CONF_FILE)
 SURICATA_CANDIDATE_RULES = Path("/etc/suricata/rules/scutarius-candidate.rules")
 SURICATA_OVERRIDE = Path(surmod.OVERRIDE_FILE)
 SCRIPTS_FILE = STATE / "scripts.json"
@@ -88,6 +90,7 @@ NETWATCH_TIMER = "scutarius-netwatch.timer"
 SCRIPT_PREFIX = "scutarius-script-"
 DNS_FILTER_FILE = STATE / "dns-filter.json"
 DNS_FILTER_CONF = Path(dnsfmod.FILTER_CONF_FILE)
+BLOCKLISTS_FILE = STATE / "blocklists.json"
 MONITORING_FILE = STATE / "monitoring.json"
 SNMP_CONF = Path(monmod.SNMP_CONF_FILE)
 SYSLOG_CONF = Path(monmod.SYSLOG_CONF_FILE)
@@ -501,6 +504,14 @@ def _load_address_lists() -> list[dict]:
         raise HelperError(f"address-lists.json ungueltig: {exc}") from exc
 
 
+def _load_blocklists_state() -> dict:
+    raw = read_json(BLOCKLISTS_FILE, blmod.default_state())
+    try:
+        return blmod.normalize_state(raw)
+    except blmod.BlocklistError as exc:
+        raise HelperError(f"blocklists.json ungueltig: {exc}") from exc
+
+
 def _load_suricata_state() -> dict:
     raw = read_json(SURICATA_FILE, None)
     if raw is None:
@@ -577,6 +588,7 @@ def apply_firewall(
         groups_state = _load_groups_state(ocserv_state)
         ntp_state = _load_ntp_state()
         address_lists = _load_address_lists()
+        blocklists_state = _load_blocklists_state()
         ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
         if monitoring_state is None:
             monitoring_state = _load_monitoring_state()
@@ -597,6 +609,7 @@ def apply_firewall(
             vpn_groups=groups_state["groups"],
             ntp=ntp_state,
             address_lists=address_lists,
+            blocklists=blocklists_state,
             suricata_ips=(mode == "ips"),
             monitoring=monitoring_state,
             ipsec_policy_nets=ipsec_policy_nets,
@@ -2048,7 +2061,12 @@ def suricata_alerts(limit: int = 100) -> list[dict]:
 
 
 def suricata_update() -> dict:
-    proc = run(["suricata-update"], timeout=600)
+    update_cmd = ["suricata-update"]
+    if SURICATA_DISABLE_CONF.exists():
+        update_cmd += ["--disable-conf", str(SURICATA_DISABLE_CONF)]
+    if SURICATA_DROP_CONF.exists():
+        update_cmd += ["--drop-conf", str(SURICATA_DROP_CONF)]
+    proc = run(update_cmd, timeout=600)
     if proc.returncode != 0:
         return {"ok": False, "error": (proc.stderr or proc.stdout).strip()[-2000:]}
     try:
@@ -2081,11 +2099,27 @@ def suricata_base_lookup() -> dict:
     return {"ok": True, "rules": {str(sid): rule for sid, rule in rules.items()}}
 
 
+def suricata_categories() -> dict:
+    if not SURICATA_RULES.exists():
+        return {"ok": True, "categories": [], "base_rules": 0}
+    try:
+        data = SURICATA_RULES.read_bytes()
+    except OSError as exc:
+        return {"ok": False, "error": f"Basissatz nicht lesbar: {exc}"}
+    categories = surmod.list_base_categories(data)
+    return {
+        "ok": True,
+        "categories": categories,
+        "base_rules": sum(int(item.get("count", 0)) for item in categories),
+    }
+
+
 def _snapshot_suricata_files() -> dict[Path, tuple[bytes, int, int, int] | None]:
     files = [
         SURICATA_YAML,
         SURICATA_CUSTOM_RULES,
         SURICATA_DISABLE_CONF,
+        SURICATA_DROP_CONF,
         SURICATA_OVERRIDE,
     ]
     snap: dict[Path, tuple[bytes, int, int, int] | None] = {}
@@ -2185,11 +2219,17 @@ def _atomic_copy_file(src: Path, dst: Path, mode: int = 0o644) -> None:
 
 
 def _generate_suricata_base(
-    candidate_dir: Path, disable_text: str, new_disabled: set[int]
+    candidate_dir: Path,
+    disable_text: str,
+    drop_text: str,
+    new_disabled: set[int],
+    new_drop_categories: set[str],
 ) -> tuple[Path | None, Path | None, str]:
     try:
         cand_conf = candidate_dir / "disable.conf"
+        cand_drop = candidate_dir / "drop.conf"
         write_file(cand_conf, disable_text, 0o600)
+        write_file(cand_drop, drop_text, 0o600)
         out_dir = candidate_dir / "out"
         out_dir.mkdir(mode=0o700)
         proc = run(
@@ -2198,6 +2238,8 @@ def _generate_suricata_base(
                 "--offline",
                 "--disable-conf",
                 str(cand_conf),
+                "--drop-conf",
+                str(cand_drop),
                 "--no-test",
                 "--no-reload",
                 "-o",
@@ -2223,6 +2265,16 @@ def _generate_suricata_base(
                 None,
                 "SID(s) konnten nicht deaktiviert werden: "
                 + ", ".join(str(sid) for sid in still_active),
+            )
+        still_alert = surmod.categories_still_alert(
+            cand_rules.read_bytes(), new_drop_categories
+        )
+        if still_alert:
+            return (
+                None,
+                None,
+                "Drop-Kategorien konnten nicht umgestellt werden: "
+                + ", ".join(still_alert[:10]),
             )
         cand_classification = out_dir / "classification.config"
         return (
@@ -2317,12 +2369,28 @@ def suricata_apply() -> dict:
             if SURICATA_DISABLE_CONF.exists()
             else ""
         )
+        drop_old = (
+            SURICATA_DROP_CONF.read_text(encoding="utf-8")
+            if SURICATA_DROP_CONF.exists()
+            else ""
+        )
     except OSError as exc:
-        return {"ok": False, "error": f"disable.conf nicht lesbar: {exc}"}
+        return {"ok": False, "error": f"disable.conf/drop.conf nicht lesbar: {exc}"}
     old_disabled = surmod.parse_disable_sids(disable_old)
     new_disabled = {int(entry["sid"]) for entry in state["disabled_sids"]}
     active_in_base = surmod.active_rule_sids(base_bytes) if new_disabled and base_bytes else set()
-    need_base_regen = old_disabled != new_disabled or bool(active_in_base & new_disabled)
+    drop_text = surmod.render_drop_conf(state)
+    new_drop = set(state.get("drop_categories") or [])
+    old_drop = surmod.parse_drop_conf_categories(drop_old)
+    drop_still_alert = bool(
+        base_bytes and surmod.categories_still_alert(base_bytes, new_drop)
+    )
+    need_base_regen = (
+        old_disabled != new_disabled
+        or bool(active_in_base & new_disabled)
+        or old_drop != new_drop
+        or drop_still_alert
+    )
 
     candidate_dir: Path | None = None
     cand_rules: Path | None = None
@@ -2336,7 +2404,7 @@ def suricata_apply() -> dict:
         except OSError as exc:
             return {"ok": False, "error": f"Kandidatenverzeichnis nicht anlegbar: {exc}"}
         cand_rules, cand_classification, error = _generate_suricata_base(
-            candidate_dir, disable_text, new_disabled
+            candidate_dir, disable_text, drop_text, new_disabled, new_drop
         )
         if error:
             shutil.rmtree(candidate_dir, ignore_errors=True)
@@ -2402,6 +2470,7 @@ def suricata_apply() -> dict:
                 _atomic_copy_file(cand_classification, classification_live, 0o644)
             base_replaced = True
         write_file(SURICATA_DISABLE_CONF, disable_text, 0o644)
+        write_file(SURICATA_DROP_CONF, drop_text, 0o644)
         if yaml_new != yaml_old:
             write_file(SURICATA_YAML, yaml_new, 0o644)
         write_file(SURICATA_CUSTOM_RULES, custom_text, 0o644)
@@ -2435,6 +2504,7 @@ def suricata_apply() -> dict:
                 1 for rule in state["rules"] if rule.get("enabled", True)
             ),
             "disabled_sids": len(state["disabled_sids"]),
+            "drop_categories": len(state.get("drop_categories") or []),
             "base_rules_regenerated": need_base_regen,
             "service": service_state("suricata"),
         }
@@ -2880,6 +2950,7 @@ def _render_firewall_for(
     groups_state = _load_groups_state(ocserv_state)
     ntp_state = _load_ntp_state()
     address_lists = _load_address_lists()
+    blocklists_state = _load_blocklists_state()
     if monitoring_state is None:
         monitoring_state = _load_monitoring_state()
     mode = suricata_mode
@@ -2901,6 +2972,7 @@ def _render_firewall_for(
         vpn_groups=groups_state["groups"],
         ntp=ntp_state,
         address_lists=address_lists,
+        blocklists=blocklists_state,
         suricata_ips=(mode == "ips"),
         monitoring=monitoring_state,
         ipsec_policy_nets=ipsec_policy_nets,
@@ -5398,6 +5470,131 @@ def dns_filter_fetch(payload: str) -> dict:
         except Exception as exc:  # noqa: BLE001 - one broken source must not abort others
             results[sid] = {"ok": False, "error": str(exc)[:200]}
     return {"ok": True, "results": results}
+
+
+# --------------------------------------------------------------------------
+# Phase 40: IP blocklists (fetched feeds -> nftables drop sets)
+# --------------------------------------------------------------------------
+def _fetch_blocklist_text(url: str) -> tuple[str | None, str]:
+    try:
+        url = blmod.normalize_url(url)
+    except blmod.BlocklistError as exc:
+        return None, str(exc)[:200]
+    opener = urllib.request.build_opener(_LimitedRedirectHandler())
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "scutarius-blocklist/1.0",
+                "Accept": "text/plain,*/*",
+            },
+        )
+        with opener.open(req, timeout=15) as response:
+            data = response.read(blmod.MAX_BLOCKLIST_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        return None, f"HTTP {exc.code}: {exc.reason}"[:200]
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return None, f"Abruf fehlgeschlagen: {reason}"[:200]
+    if len(data) > blmod.MAX_BLOCKLIST_BYTES:
+        return None, f"Antwort zu gross (max. {blmod.MAX_BLOCKLIST_BYTES} Bytes)"
+    return data.decode("utf-8", "replace"), ""
+
+
+def blocklist_update() -> dict:
+    """Fetch all enabled blocklists, persist state and re-apply nftables."""
+    old_text: str | None = None
+    try:
+        if BLOCKLISTS_FILE.exists():
+            old_text = BLOCKLISTS_FILE.read_text(encoding="utf-8")
+        raw = read_json(BLOCKLISTS_FILE, blmod.default_state())
+        state = blmod.normalize_state(raw)
+    except (OSError, HelperError, blmod.BlocklistError) as exc:
+        return {"ok": False, "error": f"blocklists.json ungueltig: {exc}"}
+    now = int(time.time())
+    results: list[dict] = []
+    updated = 0
+    failed = 0
+    for item in state["lists"]:
+        entry = {
+            "id": item["id"],
+            "name": item["name"],
+            "ok": True,
+            "entries": len(item.get("entries") or []),
+            "error": "",
+        }
+        if not item.get("enabled", True):
+            entry["ok"] = False
+            entry["error"] = "deaktiviert"
+            results.append(entry)
+            continue
+        text, error = _fetch_blocklist_text(item["url"])
+        if error or text is None:
+            item["error"] = error[:240]
+            failed += 1
+            entry["ok"] = False
+            entry["error"] = item["error"]
+            results.append(entry)
+            continue
+        try:
+            parsed = blmod.parse_blocklist(text, item["family"])
+        except blmod.BlocklistError as exc:
+            item["error"] = str(exc)[:240]
+            failed += 1
+            entry["ok"] = False
+            entry["error"] = item["error"]
+            results.append(entry)
+            continue
+        item["entries"] = parsed["entries"]
+        item["skipped"] = parsed["skipped"]
+        item["truncated"] = parsed["truncated"]
+        item["error"] = ""
+        item["updated_at"] = now
+        updated += 1
+        entry["entries"] = len(item["entries"])
+        entry["skipped"] = parsed["skipped"]
+        entry["truncated"] = parsed["truncated"]
+        results.append(entry)
+    try:
+        normalized = blmod.normalize_state(state)
+    except blmod.BlocklistError as exc:
+        return {"ok": False, "error": f"Blocklisten-State ungueltig: {exc}"}
+    try:
+        write_file(
+            BLOCKLISTS_FILE,
+            json.dumps(normalized, indent=2, ensure_ascii=False) + "\n",
+            0o600,
+        )
+        _chown_scutarius(BLOCKLISTS_FILE)
+    except OSError as exc:
+        return {"ok": False, "error": f"blocklists.json schreiben: {exc}"}
+
+    def restore_state() -> None:
+        try:
+            if old_text is None:
+                BLOCKLISTS_FILE.unlink(missing_ok=True)
+            else:
+                write_file(BLOCKLISTS_FILE, old_text, 0o600)
+                _chown_scutarius(BLOCKLISTS_FILE)
+        except OSError as exc:
+            _log_net(f"BLOCKLIST rollback state failed: {exc}")
+
+    result = apply_firewall()
+    if not result.get("ok"):
+        restore_state()
+        try:
+            apply_firewall()
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"BLOCKLIST rollback firewall failed: {exc}")
+        return {"ok": False, "error": str(result.get("error") or "Firewall-Apply fehlgeschlagen")}
+    return {
+        "ok": True,
+        "updated": updated,
+        "failed": failed,
+        "summary": blmod.summary(normalized),
+        "results": results,
+        "firewall": result,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -8206,6 +8403,8 @@ def main(argv: list[str]) -> int:
             result = interfaces_rollback_timer(args[0] if args else "")
         elif action == "suricata-alerts":
             result = suricata_alerts(int(args[0]) if args else 100)
+        elif action == "suricata-categories":
+            result = suricata_categories()
         elif action == "suricata-update":
             result = suricata_update()
         elif action == "suricata-apply":
@@ -8246,6 +8445,8 @@ def main(argv: list[str]) -> int:
             result = dns_filter_fetch(sys.stdin.read())
         elif action == "dns-filter-status":
             result = dns_filter_status()
+        elif action == "blocklist-update":
+            result = blocklist_update()
         elif action == "monitoring-apply":
             result = monitoring_apply(sys.stdin.read())
         elif action == "monitoring-status":
