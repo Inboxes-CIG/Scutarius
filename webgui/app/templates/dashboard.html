@@ -66,7 +66,8 @@
         {% set n = telemetry.net.get(i.name, {}) if telemetry else {} %}
         <tr>
           <td>
-            <strong>{{ i.name }}</strong><br>
+            <strong>{{ i.label or i.name }}</strong>
+            {% if i.label %}<span class="muted small">({{ i.name }})</span>{% endif %}<br>
             <span class="muted small">{{ i.addr }}</span>
           </td>
           <td>

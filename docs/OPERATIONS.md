@@ -1722,6 +1722,12 @@ Der Button öffnet eine Typauswahl:
 - **Physisch**: unbenutzte NIC, Name (z. B. `dmz0`), Zone, IPv4/IPv6,
   DHCPv4/DHCPv6/SLAAC, MTU, ARP, MAC-Override, Ethernet-Optionen.
   Netplan nutzt MAC-Match + `set-name`.
+- **Anzeigename (optional)**: pro Interface (alle Typen) kann im Editor ein
+  Alias wie `wan0`/`lan0` vergeben werden (max. 32 Zeichen, z. B. für
+  `enp1s0`). Der Alias wird in Listen, Dashboard, DHCP/DNS, IDS und in den
+  Firewall-Interface-Auswahlen angezeigt; der tatsächliche Interface-Name
+  bleibt für Netplan/nftables/FRR erhalten. Firewall-Auswahlen zeigen
+  zusätzlich Zone und Typ, z. B. `lan0 (LAN)` oder `br0 (DMZ, Bridge)`.
 - **VLAN**: Parent (physische NIC, Bridge, Bond oder VXLAN), VLAN-ID 1–4094,
   Zone, IPv4/IPv6, DHCP-Optionen. Name automatisch `<parent>.<id>` (`lan0.20`).
 - **Bridge**: Name, Mitglieder (vorhandene Interfaces: physisch/VLAN/Bond/
@@ -2115,8 +2121,14 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Interaktivität**: `provision/install.sh` startet bei Terminal-Eingabe
   (`-t 0` und `-t 1`, `SCUTARIUS_INTERACTIVE=auto`) automatisch den Assistenten
   aus `provision/console_wizard.sh`; `--interactive`/`--non-interactive`
-  erzwingen den Modus. `--help`, `--dry-run` und `--backup-only` stehen zur
-  Verfügung. Nicht-interaktiv bleiben Umgebungsvariablen und Defaults aktiv.
+  erzwingen den Modus. `--help`, `--dry-run`, `--backup-only` und `--update`
+  stehen zur Verfügung. Nicht-interaktiv bleiben Umgebungsvariablen und
+  Defaults aktiv. `--update` erkennt eine bestehende Installation an
+  `/etc/scutarius/config.json` und `users.json`, liest die gespeicherten Werte
+  ohne Abfragen, erstellt ein Pre-Installations-Backup und aktualisiert
+  Pakete/Code/Helfer/Units/Dienste; Konfiguration, Benutzer, Zertifikate,
+  States und die bestehende venv bleiben erhalten. Ein belegter APT-/DPKG-Lock
+  wird bis 180 s abgewartet.
 - **Abfragen**: erkannte Interfaces (Nummer/Name, Status, MAC, IPv4,
   Default-Route), Hostname/FQDN, WAN/LAN, LAN-IP/-Netz, optional Bootstrap-
   Netplan (WAN DHCP oder statisch mit Gateway/DNS; sichert bestehende
@@ -2259,6 +2271,38 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
+
+## Phase 39 - IDS-Alerts, Interface-Anzeigenamen und Installer-Update
+
+- **IDS-Alerts**: `/ids` ist in die Tabs **Status & Modus**, **Custom-Regeln**,
+  **SID-Deaktivierung** und **Alerts** gegliedert. Der Alerts-Tab lädt bis zu
+  500 Ereignisse und filtert serverseitig nach **Aktion**, **Quelle** (IP, CIDR
+  oder Text) und **Ziel**; die Tabelle zeigt Zeit, Schwere, **SID/Regelnummer**
+  (inkl. rev), Aktion, Signatur, Quelle/Ziel getrennt nach IP/Port, Proto und
+  Interface. Suricata-EVE-Ereignisse im NFQUEUE-/IPS-Modus enthalten oft kein
+  `in_iface`; der Root-Helfer leitet das Interface dann aus dem Quell- (dann
+  Ziel-) Subnetz der konfigurierten Interfaces ab (in der GUI mit `*` markiert).
+  Die EVE-Auswertung liegt testbar in `suricata.py` (`parse_eve_alerts`,
+  `resolve_alert_interfaces`, `filter_alerts`), der Root-Helfer nutzt sie in
+  `suricata-alerts`.
+- **Interface-Anzeigenamen**: `interfaces.json` akzeptiert pro Interface ein
+  optionales `label` (Alias, max. 32 Zeichen); `interface_choice()`/`interface_choices()`
+  in `main.py` erzeugen Auswahltexte mit Alias, Zone und Typ (z. B.
+  `enp1s0 (WAN)`, `br0 (DMZ, Bridge)`, `wg0 (VPN, WireGuard)`). Das
+  Interface-Formular hat ein Feld **Anzeigename**; Listen/Dashboard/DHCP/DNS/
+  IDS nutzen ihn. Kein State-/Schema-Bump (Feld ist optional).
+- **Installer-Update**: `provision/install.sh --update` erkennt eine bestehende
+  Installation an `/etc/scutarius/config.json` und `users.json`,
+  `load_existing_config()` liest die gespeicherten Werte (überschreibt
+  widersprüchliche Umgebungsvariablen), `wiz_print_update_summary()` zeigt die
+  Update-Zusammenfassung, Bootstrap-Netzplan und LAN-IP-Zwang entfallen im
+  Update-Modus. Pakete/Code/Helfer/Units werden aktualisiert und Dienste neu
+  angewendet; bestehende venv, Konfiguration, Benutzer, Zertifikate und States
+  bleiben erhalten. `wait_apt_lock()` wartet bis 180 s auf laufende
+  APT-/DPKG-Transaktionen. `--update --dry-run` prüft nur und ändert nichts.
+- **Tests**: `tests/phase39_unit.py`; Live-Prüfung auf der VM inkl.
+  vollständigem `--update`-Lauf (alle Dienstprüfungen grün, State-Hashes
+  unverändert).
 
 ## Updates
 

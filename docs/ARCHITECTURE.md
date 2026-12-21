@@ -422,18 +422,22 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   Firewall-Queue; IDS → Firewall ohne Queue zuerst, dann AF_PACKET-Restart.
   Rollback bei Fehler: Dateien inkl. Basissatz/Kopie wiederherstellen,
   Firewall im alten Modus anwenden, Dienst im alten Modus neu starten.
-- **Status/GUI** (`main.py`, `ids.html`): `/ids` zeigt Status inkl.
-  Modus/Interface/Custom-/Disabled-Zählern, Modusformular, Custom-Regel-
-  Tabelle mit Bearbeiten/Aktivieren/Deaktivieren/Löschen, Regelformular mit
-  Vorschau, SID-Deaktivierungs-Karte (Tabelle, SID+Notiz-Formular,
-  Basissatz-Suche mit Ergebnisliste) und Alert-Tabelle (Aktion/Interface).
-  Routen `/ids/mode`, `/ids/rules/{add,update,delete,toggle}`,
-  `/ids/sids/{disable,enable}` nutzen CSRF, `normalize_state` und
-  State-Rollback bei Helper-Fehlern. Suche/Lookup laufen über Root-Helfer
-  (`suricata-base-search`, `suricata-base-lookup`; Basissatz ist nur für root
-  lesbar); `status()` liefert Modus-/Custom-/Disabled-Felder,
-  `suricata-alerts` zusätzlich `in_iface`. `suricata-update` bleibt für den
-  Basissatz und liest `/etc/suricata/disable.conf` automatisch.
+- **Status/GUI** (`main.py`, `ids.html`): `/ids` zeigt seit Phase 39 die
+  Tabs **Status & Modus**, **Custom-Regeln**, **SID-Deaktivierung** und
+  **Alerts** (`data-ids-tabs` in `app.js`). Custom-Regeln, Modusformular und
+  SID-Deaktivierung (inkl. Basissatz-Suche) sind unverändert; der Alerts-Tab
+  lädt bis zu 500 EVE-Alerts und filtert serverseitig nach Aktion, Quelle
+  (IP/CIDR/Text) und Ziel. Die Tabelle zeigt SID/rev, Aktion, getrennte
+  IP/Ports und Interface; fehlt `in_iface` (typisch bei NFQUEUE/IPS), wird es
+  aus dem Quell- (dann Ziel-) Interface-Subnetz abgeleitet und mit `*`
+  markiert. `suricata.py` stellt dafür `parse_eve_alerts()`,
+  `resolve_alert_interfaces()` und `filter_alerts()` bereit; Root-Helfer
+  `suricata-alerts` nutzt sie. Routen `/ids/mode`,
+  `/ids/rules/{add,update,delete,toggle}`, `/ids/sids/{disable,enable}` nutzen
+  CSRF, `normalize_state` und State-Rollback bei Helper-Fehlern; Suche/Lookup
+  laufen über Root-Helfer (`suricata-base-search`, `suricata-base-lookup`).
+  `suricata-update` bleibt für den Basissatz und liest
+  `/etc/suricata/disable.conf` automatisch.
 - **Migration/Provisioning**: `CURRENT_SCHEMA = 7`; `_migrate_v6` legt
   `suricata.json` an, `_migrate_v7` hebt Version-1-States auf Version 2
   (`disabled_sids`) (Backup `schema-before-7-*`); `install.sh` seedet den
@@ -1024,12 +1028,18 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   (WAN DHCP/statisch, LAN statisch), prüft `netplan generate`/`apply` und
   stellt die alten Dateien bei Fehlern wieder her.
 - **Kommandozeile**: `usage()`/Argumente `--interactive`, `--non-interactive`,
-  `--dry-run`, `--backup-only`, `--help`; `SCUTARIUS_INTERACTIVE=auto|1|0`;
-  Auto-Erkennung über `[[ -t 0 && -t 1 ]]`. Nicht-interaktiv validiert
-  `wiz_validate_all()` Umgebung/Defaults vor jeder Änderung; interaktiv zeigt
-  `wiz_print_summary()`, prüft SSH-Keys (`wiz_check_ssh_key`) und bestätigt vor
-  Start. `--dry-run` beendet nach Validierung/Zusammenfassung ohne Backup oder
-  Installation.
+  `--dry-run`, `--backup-only`, `--update`, `--help`;
+  `SCUTARIUS_INTERACTIVE=auto|1|0`; Auto-Erkennung über `[[ -t 0 && -t 1 ]]`.
+  Nicht-interaktiv validiert `wiz_validate_all()` Umgebung/Defaults vor jeder
+  Änderung; interaktiv zeigt `wiz_print_summary()`, prüft SSH-Keys
+  (`wiz_check_ssh_key`) und bestätigt vor Start. `--dry-run` beendet nach
+  Validierung/Zusammenfassung ohne Backup oder Installation. `--update`
+  erkennt `/etc/scutarius/config.json` + `users.json`, lädt mit
+  `load_existing_config()` die gespeicherten Werte (überschreibt Env),
+  erzwingt den Update-Modus ohne Assistent/Bootstrap, zeigt
+  `wiz_print_update_summary()`, aktualisiert Pakete/Code/Helfer/Units und
+  wendet die Dienste neu an; die bestehende venv bleibt erhalten.
+  `wait_apt_lock()` wartet bis 180 s auf unattended-upgrades/apt.
 - **Pre-Installations-Backup**: `create_preinstall_backup()` erstellt vor
   jeder Installation ein `0600 root:root`-`.tar.gz` in
   `/var/backups/scutarius/preinstall-<ts>.tar.gz` mit State, PKI/TLS,
@@ -1148,6 +1158,35 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   Fehlende Lease-Dateien sind kein Fehler (leere Liste + `exists=false`).
 - **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`.
+
+## IDS-Alerts, Interface-Anzeigenamen und Installer-Update (Phase 39)
+
+- **EVE-Alerts** (`suricata.py`, `roothelper.py`): `parse_eve_alerts()` liest
+  Alert-Zeilen (neueste zuerst, max. 500) inkl. `sid`/`rev`/`gid`, Aktion,
+  getrennten IPs/Ports und `in_iface`. `resolve_alert_interfaces()` erhält
+  vorhandenes `in_iface` oder matcht Quell-, dann Ziel-IP gegen die
+  Interface-Subnetze aus `interfaces.json` (`iface_source` = `event`,
+  `subnet-src`, `subnet-dst`). `filter_alerts()` filtert Aktion, Quelle und
+  Ziel (IP, CIDR, Substring). `main.ids()` lädt 500 Alerts, wendet Filter an,
+  liefert `alert_actions`/Interface-Labels und `ids.html` zeigt die vier Tabs
+  sowie die Filter-/SID-Tabelle.
+- **Interface-Anzeigenamen** (`interfaces.py`, `main.py`, Templates):
+  `_valid_iface_label()` validiert optionales `label` (max. 32 Zeichen) pro
+  Interface ohne State-Bump. `interface_choice()`/`interface_choices()` bauen
+  Auswahltexte aus Alias, tatsächlichem Namen, Zone und Typ (`Ethernet`,
+  `VLAN`, `Bridge`, `Bond`, `VXLAN`; `wg*`/`vpns*` als VPN). Firewall-
+  Dropdowns nutzen `interface_options`; Listen/Dashboard/DHCP/DNS/IDS zeigen
+  den Alias (mit tatsächlichem Namen als Zusatz/Tooltip).
+- **Installer-Update** (`install.sh`, `console_wizard.sh`):
+  `--update` setzt `UPDATE_MODE=1`, prüft `config.json`/`users.json`,
+  `load_existing_config()` setzt WAN/LAN/Adresse/Hostname/Ports aus der
+  gespeicherten Konfiguration, `INTERACTIVE_MODE=0`; `wiz_validate_all()` +
+  `wiz_print_update_summary()`. Kein Bootstrap-Netzplan, kein LAN-IP-Abbruch
+  (nur Warnung), `wait_apt_lock()` vor APT, bestehende venv wird
+  wiederverwendet (`pip install -r`), Code/Helper/Units/Dienste werden
+  aktualisiert; bestehende States/Benutzer/Zertifikate bleiben unverändert.
+- **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
+  vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
 ## Dateien
 

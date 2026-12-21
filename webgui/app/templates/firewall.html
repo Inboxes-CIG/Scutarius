@@ -93,8 +93,8 @@
           </td>
           <td class="small"><code>{{ r.get('dport') or '-' }}</code></td>
           <td class="small">
-            {% if r.get('iif') %}<span class="badge">in {{ r.iif }}</span>{% endif %}
-            {% if r.get('oif') %}<span class="badge">out {{ r.oif }}</span>{% endif %}
+            {% if r.get('iif') %}<span class="badge" title="{{ r.iif }}">in {{ interface_labels.get(r.iif, r.iif) }}</span>{% endif %}
+            {% if r.get('oif') %}<span class="badge" title="{{ r.oif }}">out {{ interface_labels.get(r.oif, r.oif) }}</span>{% endif %}
             {% if cts %}<span class="badge">ct: {{ cts|join(', ') }}</span>{% endif %}
             {% if not (r.get('iif') or r.get('oif') or cts) %}<span class="muted">-</span>{% endif %}
           </td>
@@ -173,13 +173,13 @@
         <label>Eingangsinterface (optional)
           <select name="iif">
             <option value="">any</option>
-            {% for iface in bridge_interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
+            {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
           </select>
         </label>
         <label>Ausgangsinterface (optional)
           <select name="oif">
             <option value="">any</option>
-            {% for iface in bridge_interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
+            {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
           </select>
         </label>
         <label>Port/Range (nur TCP/UDP)
@@ -258,13 +258,13 @@
       <label>Eingangsinterface (optional)
         <select name="iif">
           <option value="">any</option>
-          {% for iface in bridge_interfaces %}<option value="{{ iface }}" {{ 'selected' if edit_rule.get('iif') == iface }}>{{ iface }}</option>{% endfor %}
+          {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('iif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
         </select>
       </label>
       <label>Ausgangsinterface (optional)
         <select name="oif">
           <option value="">any</option>
-          {% for iface in bridge_interfaces %}<option value="{{ iface }}" {{ 'selected' if edit_rule.get('oif') == iface }}>{{ iface }}</option>{% endfor %}
+          {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('oif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
         </select>
       </label>
       <label>Port/Range (nur TCP/UDP)

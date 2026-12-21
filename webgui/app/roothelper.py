@@ -2038,32 +2038,13 @@ def suricata_alerts(limit: int = 100) -> list[dict]:
         size = handle.tell()
         handle.seek(max(0, size - 4_000_000))
         raw = handle.read().decode("utf-8", "replace")
-    events: list[dict] = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if event.get("event_type") != "alert":
-            continue
-        alert = event.get("alert", {})
-        events.append(
-            {
-                "time": event.get("timestamp", ""),
-                "signature": alert.get("signature", ""),
-                "severity": alert.get("severity", 3),
-                "action": alert.get("action", ""),
-                "category": alert.get("category", ""),
-                "in_iface": event.get("in_iface", ""),
-                "src": f"{event.get('src_ip', '')}:{event.get('src_port', '')}",
-                "dst": f"{event.get('dest_ip', '')}:{event.get('dest_port', '')}",
-                "proto": event.get("proto", ""),
-            }
-        )
-    return events[-limit:][::-1]
+    events = surmod.parse_eve_alerts(raw, limit)
+    try:
+        raw_state = read_json(INTERFACES_FILE, {})
+    except HelperError:
+        raw_state = {}
+    interfaces = raw_state.get("interfaces", []) if isinstance(raw_state, dict) else []
+    return surmod.resolve_alert_interfaces(events, interfaces)
 
 
 def suricata_update() -> dict:

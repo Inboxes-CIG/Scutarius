@@ -125,7 +125,8 @@
           {% set kind_label = {'physical':'Ethernet','vlan':'VLAN','bridge':'Bridge','bond':'Bond','vxlan':'VXLAN'}.get(i.kind, i.kind) %}
           <tr>
             <td>
-              <strong>{{ i.name }}</strong>
+              <strong>{{ i.label or i.name }}</strong>
+              {% if i.label %}<br><span class="muted small">{{ i.name }}</span>{% endif %}
               {% if ns.bridge_of.get(i.name) %}<br><span class="badge">Port &rarr; {{ ns.bridge_of.get(i.name) }}</span>{% endif %}
               {% if ns.bond_of.get(i.name) %}<br><span class="badge">Slave &rarr; {{ ns.bond_of.get(i.name) }}</span>{% endif %}
             </td>
@@ -204,6 +205,9 @@
       <form method="post" action="/interfaces/update" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="name" value="{{ edit.name }}">
+        <label>Anzeigename (optional, z. B. wan0)
+          <input name="label" value="{{ edit.label or '' }}" maxlength="32" placeholder="{{ edit.name }}">
+        </label>
         <label>Zone
           <select name="zone">
             {% for zid, z in status.zones.items() %}

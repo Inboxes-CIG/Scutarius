@@ -277,6 +277,7 @@ def addresses_from_form(form) -> list[str]:
 
 def interface_common_from_form(form) -> dict:
     return {
+        "label": str(form.get("label", "")).strip(),
         "zone": str(form.get("zone", "lan")),
         "addresses": addresses_from_form(form),
         "dhcp4": form.get("dhcp4") == "on",
@@ -878,6 +879,99 @@ def firewall_interfaces() -> list[str]:
     return sorted(set(names))
 
 
+INTERFACE_KIND_LABELS = {
+    "physical": "Ethernet",
+    "vlan": "VLAN",
+    "bridge": "Bridge",
+    "bond": "Bond",
+    "vxlan": "VXLAN",
+}
+
+
+def _interface_catalog() -> dict[str, dict]:
+    net = store.load("interfaces.json", {})
+    if not isinstance(net, dict):
+        return {}
+    zones = net.get("zones") if isinstance(net.get("zones"), dict) else {}
+    catalog: dict[str, dict] = {}
+    for item in net.get("interfaces") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip().lower()
+        if not name:
+            continue
+        zone_id = str(item.get("zone") or "").strip().lower()
+        zone_label = str((zones.get(zone_id) or {}).get("label") or zone_id.upper())
+        kind = str(item.get("kind") or "").strip().lower()
+        catalog[name] = {
+            "name": name,
+            "alias": str(item.get("label") or "").strip(),
+            "zone": zone_id,
+            "zone_label": zone_label,
+            "kind": kind,
+            "kind_label": INTERFACE_KIND_LABELS.get(kind, kind.title()),
+        }
+    return catalog
+
+
+def interface_choice(name: str, catalog: dict[str, dict] | None = None) -> dict:
+    raw_name = str(name or "").strip()
+    key = raw_name.lower()
+    info = (catalog or {}).get(key)
+    if info is None:
+        if key.startswith("wg") or key == "wg0":
+            extra = ("VPN", "WireGuard")
+        elif key == "vpns*":
+            extra = ("VPN", "OpenConnect")
+        else:
+            extra = ()
+        display = raw_name + (f" ({', '.join(extra)})" if extra else "")
+        return {
+            "name": raw_name,
+            "label": raw_name,
+            "display": display,
+            "alias": "",
+            "zone": "",
+            "zone_label": "",
+            "kind": "",
+            "kind_label": "",
+            "extra": ", ".join(extra),
+        }
+    alias = info["alias"]
+    primary = alias or info["name"]
+    parts: list[str] = []
+    if alias and alias != info["name"]:
+        parts.append(info["name"])
+    zone_label = info["zone_label"]
+    if zone_label and primary.casefold() != zone_label.casefold():
+        parts.append(zone_label)
+    kind_label = info["kind_label"]
+    if (
+        kind_label
+        and info["kind"] not in ("", "physical")
+        and primary.casefold() != kind_label.casefold()
+        and zone_label.casefold() != kind_label.casefold()
+    ):
+        parts.append(kind_label)
+    display = primary + (f" ({', '.join(parts)})" if parts else "")
+    return {
+        "name": info["name"],
+        "label": primary,
+        "display": display,
+        "alias": alias,
+        "zone": info["zone"],
+        "zone_label": zone_label,
+        "kind": info["kind"],
+        "kind_label": kind_label,
+        "extra": ", ".join(parts),
+    }
+
+
+def interface_choices(names: list[str]) -> list[dict]:
+    catalog = _interface_catalog()
+    return [interface_choice(name, catalog) for name in names]
+
+
 def filter_rule_from_form(form, existing: dict | None = None) -> dict:
     ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex
     return {
@@ -998,6 +1092,8 @@ def firewall(request: Request):
     edit_dstnat = next(
         (entry for entry in nat["dstnat"] if entry.get("id") == edit_dstnat_id), None
     )
+    fw_ifaces = firewall_interfaces()
+    iface_options = interface_choices(fw_ifaces)
     return page(
         request,
         "firewall.html",
@@ -1008,7 +1104,10 @@ def firewall(request: Request):
         nat=nat,
         wan=_wan_name(),
         address_lists=address_lists,
-        bridge_interfaces=firewall_interfaces(),
+        bridge_interfaces=fw_ifaces,
+        interface_options=iface_options,
+        interface_labels={entry["name"]: entry["label"] for entry in iface_options},
+        interface_display={entry["name"]: entry["display"] for entry in iface_options},
         edit_rule=edit_rule,
         edit_list=edit_list,
         edit_srcnat=edit_srcnat,
@@ -5883,12 +5982,33 @@ def ids(request: Request):
     sur_cfg, interfaces, sur_errors = suricata_load()
     edit_rule_id = request.query_params.get("edit_rule", "")
     edit_rule = next((r for r in sur_cfg["rules"] if r["id"] == edit_rule_id), None)
+    sid_q = request.query_params.get("sid_q", "").strip()
+    alert_action = request.query_params.get("alert_action", "").strip()
+    alert_src = request.query_params.get("alert_src", "").strip()
+    alert_dst = request.query_params.get("alert_dst", "").strip()
+    tab_q = request.query_params.get("tab", "")
+    if tab_q in ("status", "rules", "sids", "alerts"):
+        active_tab = tab_q
+    elif edit_rule_id:
+        active_tab = "rules"
+    elif sid_q:
+        active_tab = "sids"
+    elif alert_action or alert_src or alert_dst:
+        active_tab = "alerts"
+    else:
+        active_tab = "status"
     try:
-        alerts = json_call("suricata-alerts", "100", timeout=30)
+        all_alerts = json_call("suricata-alerts", "500", timeout=30)
         alerts_error = ""
     except HelperError as exc:
-        alerts = []
+        all_alerts = []
         alerts_error = str(exc)
+    alert_actions = sorted(
+        {str(item.get("action") or "").strip() for item in all_alerts if item.get("action")}
+    )
+    if alert_action and alert_action not in alert_actions:
+        alert_actions.append(alert_action)
+    alerts = surmod.filter_alerts(all_alerts, alert_action, alert_src, alert_dst)
     try:
         status = get_status()
     except HelperError as exc:
@@ -5916,7 +6036,6 @@ def ids(request: Request):
         }
         for entry in disabled_entries
     ]
-    sid_q = request.query_params.get("sid_q", "").strip()
     sid_results: list[dict] = []
     sid_search_error = ""
     if sid_q:
@@ -5928,17 +6047,26 @@ def ids(request: Request):
     disabled_set = {int(entry["sid"]) for entry in disabled_entries}
     for result in sid_results:
         result["managed_disabled"] = int(result["sid"]) in disabled_set
+    iface_options = interface_choices(interfaces)
     return page(
         request,
         "ids.html",
         "IDS / IPS",
         "ids",
+        active_tab=active_tab,
         alerts=alerts,
+        alerts_total=len(all_alerts),
         alerts_error=alerts_error,
+        alert_action=alert_action,
+        alert_src=alert_src,
+        alert_dst=alert_dst,
+        alert_actions=alert_actions,
         status=status,
         sur_cfg=sur_cfg,
         sur_errors=sur_errors,
         interfaces=interfaces,
+        interface_options=iface_options,
+        interface_labels={entry["name"]: entry["label"] for entry in iface_options},
         edit_rule=edit_rule,
         edit_preview=surmod.render_rule_line(edit_rule) if edit_rule else "",
         suggested_sid=surmod.suggest_sid(sur_cfg),
@@ -5948,7 +6076,6 @@ def ids(request: Request):
         sid_results=sid_results,
         sid_search_error=sid_search_error,
     )
-
 
 def suricata_interface_names() -> list[str]:
     names = set(network_interface_names())
@@ -6041,79 +6168,79 @@ async def ids_mode(request: Request):
 async def ids_rule_add(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids", err="CSRF-Token ungueltig")
+        return back("/ids?tab=rules", err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     candidate = copy.deepcopy(before)
     rule = _suricata_rule_from_form(form)
     candidate["rules"].append(rule)
-    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids?tab=rules")
     if error:
         return error
     created = next((r for r in normalized["rules"] if r["id"] == rule["id"]), None)
     sid = created["sid"] if created else rule.get("sid", "")
-    return back("/ids", ok=f"Custom-Regel SID {sid} angelegt und geladen")
+    return back("/ids?tab=rules", ok=f"Custom-Regel SID {sid} angelegt und geladen")
 
 
 @app.post("/ids/rules/update")
 async def ids_rule_update(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids", err="CSRF-Token ungueltig")
+        return back("/ids?tab=rules", err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     ident = str(form.get("id", "")).strip()
     existing = next((r for r in before["rules"] if r["id"] == ident), None)
     if existing is None:
-        return back("/ids", err="Custom-Regel nicht gefunden")
+        return back("/ids?tab=rules", err="Custom-Regel nicht gefunden")
     candidate = copy.deepcopy(before)
     updated = _suricata_rule_from_form(form, existing)
     updated["id"] = ident
     candidate["rules"] = [updated if r["id"] == ident else r for r in candidate["rules"]]
-    edit_url = f"/ids?edit_rule={urllib.parse.quote(ident)}"
+    edit_url = f"/ids?tab=rules&edit_rule={urllib.parse.quote(ident)}"
     _, error = await _suricata_commit(before, candidate, names, edit_url)
     if error:
         return error
-    return back("/ids", ok=f"Custom-Regel SID {updated.get('sid', '')} gespeichert und geladen")
+    return back("/ids?tab=rules", ok=f"Custom-Regel SID {updated.get('sid', '')} gespeichert und geladen")
 
 
 @app.post("/ids/rules/delete")
 async def ids_rule_delete(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids", err="CSRF-Token ungueltig")
+        return back("/ids?tab=rules", err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     ident = str(form.get("id", "")).strip()
     rules = [r for r in before["rules"] if r["id"] != ident]
     if len(rules) == len(before["rules"]):
-        return back("/ids", err="Custom-Regel nicht gefunden")
+        return back("/ids?tab=rules", err="Custom-Regel nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["rules"] = rules
-    _, error = await _suricata_commit(before, candidate, names, "/ids")
+    _, error = await _suricata_commit(before, candidate, names, "/ids?tab=rules")
     if error:
         return error
-    return back("/ids", ok="Custom-Regel geloescht und Regelwerk neu geladen")
+    return back("/ids?tab=rules", ok="Custom-Regel geloescht und Regelwerk neu geladen")
 
 
 @app.post("/ids/rules/toggle")
 async def ids_rule_toggle(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids", err="CSRF-Token ungueltig")
+        return back("/ids?tab=rules", err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     ident = str(form.get("id", "")).strip()
     existing = next((r for r in before["rules"] if r["id"] == ident), None)
     if existing is None:
-        return back("/ids", err="Custom-Regel nicht gefunden")
+        return back("/ids?tab=rules", err="Custom-Regel nicht gefunden")
     candidate = copy.deepcopy(before)
     for rule in candidate["rules"]:
         if rule["id"] == ident:
             rule["enabled"] = not bool(rule.get("enabled", True))
             new_enabled = rule["enabled"]
             break
-    _, error = await _suricata_commit(before, candidate, names, "/ids")
+    _, error = await _suricata_commit(before, candidate, names, "/ids?tab=rules")
     if error:
         return error
     return back(
-        "/ids",
+        "/ids?tab=rules",
         ok=f"Custom-Regel SID {existing['sid']} {'aktiviert' if new_enabled else 'deaktiviert'}",
     )
 
@@ -6122,22 +6249,22 @@ async def ids_rule_toggle(request: Request):
 async def ids_sid_disable(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids", err="CSRF-Token ungueltig")
+        return back("/ids?tab=sids", err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     raw_sid = str(form.get("sid", "")).strip()
     note = str(form.get("note", ""))
     if not raw_sid.isdigit():
-        return back("/ids", err="SID muss eine positive Zahl sein")
+        return back("/ids?tab=sids", err="SID muss eine positive Zahl sein")
     sid = int(raw_sid)
     if sid < 1 or sid > 4294967295:
-        return back("/ids", err="SID ausserhalb 1-4294967295")
+        return back("/ids?tab=sids", err="SID ausserhalb 1-4294967295")
     if any(rule["sid"] == sid for rule in before["rules"]):
         return back(
-            "/ids",
+            "/ids?tab=sids",
             err=f"SID {sid} ist eine Custom-Regel und wird ueber deren Aktiv-Schalter gesteuert",
         )
     if any(int(entry["sid"]) == sid for entry in before["disabled_sids"]):
-        return back("/ids", err=f"SID {sid} ist bereits deaktiviert")
+        return back("/ids?tab=sids", err=f"SID {sid} ist bereits deaktiviert")
     found = False
     try:
         lookup_resp = await run_in_threadpool(
@@ -6145,40 +6272,40 @@ async def ids_sid_disable(request: Request):
         )
         found = any(int(item["sid"]) == sid for item in lookup_resp.get("results") or [])
     except HelperError as exc:
-        return back("/ids", err=f"Basissatz-Suche fehlgeschlagen: {exc}")
+        return back("/ids?tab=sids", err=f"Basissatz-Suche fehlgeschlagen: {exc}")
     if not found:
-        return back("/ids", err=f"SID {sid} wurde im Basissatz nicht gefunden")
+        return back("/ids?tab=sids", err=f"SID {sid} wurde im Basissatz nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["disabled_sids"].append(
         {"sid": sid, "note": note, "created_at": int(time.time())}
     )
-    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids?tab=sids")
     if error:
         return error
-    return back("/ids", ok=f"SID {sid} deaktiviert und Regelwerk neu geladen")
+    return back("/ids?tab=sids", ok=f"SID {sid} deaktiviert und Regelwerk neu geladen")
 
 
 @app.post("/ids/sids/enable")
 async def ids_sid_enable(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids", err="CSRF-Token ungueltig")
+        return back("/ids?tab=sids", err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     raw_sid = str(form.get("sid", "")).strip()
     if not raw_sid.isdigit():
-        return back("/ids", err="SID muss eine positive Zahl sein")
+        return back("/ids?tab=sids", err="SID muss eine positive Zahl sein")
     sid = int(raw_sid)
     entries = [
         entry for entry in before["disabled_sids"] if int(entry["sid"]) != sid
     ]
     if len(entries) == len(before["disabled_sids"]):
-        return back("/ids", err=f"SID {sid} ist nicht deaktiviert")
+        return back("/ids?tab=sids", err=f"SID {sid} ist nicht deaktiviert")
     candidate = copy.deepcopy(before)
     candidate["disabled_sids"] = entries
-    normalized, error = await _suricata_commit(before, candidate, names, "/ids")
+    normalized, error = await _suricata_commit(before, candidate, names, "/ids?tab=sids")
     if error:
         return error
-    return back("/ids", ok=f"SID {sid} wieder aktiviert und Regelwerk neu geladen")
+    return back("/ids?tab=sids", ok=f"SID {sid} wieder aktiviert und Regelwerk neu geladen")
 
 
 @app.post("/ids/update")

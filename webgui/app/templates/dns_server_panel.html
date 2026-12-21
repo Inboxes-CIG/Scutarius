@@ -39,7 +39,7 @@
       {% for i in dns_interfaces %}
         {% set dns = i.dns or {} %}
         <tr>
-          <td><strong>{{ i.name }}</strong></td>
+          <td><strong>{{ i.label or i.name }}</strong>{% if i.label %}<br><span class="muted small">{{ i.name }}</span>{% endif %}</td>
           <td><span class="badge">{{ i.zone }}</span></td>
           <td><code>{{ i.addresses|join(', ') }}</code></td>
           <td>

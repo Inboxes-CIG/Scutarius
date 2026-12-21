@@ -1133,8 +1133,10 @@ vor den Änderungen angelegt.
   (optionales Passwort) ab; keine Abfragen für WireGuard/IPsec (Standard aus);
   Zusammenfassung, Bestätigung und SSH-Key-Warnung.
 - **Optionen**: `--interactive`, `--non-interactive`, `--dry-run`,
-  `--backup-only`, `--help`; Umgebungsvariablen bleiben für Automatisierung
-  erhalten.
+  `--backup-only`, `--update`, `--help`; Umgebungsvariablen bleiben für
+  Automatisierung erhalten. `--update` erkennt bestehende Installationen,
+  lädt gespeicherte Werte, aktualisiert Code/Pakete/Helfer/Units und bewahrt
+  Konfiguration, Benutzer, Zertifikate und States (Details Phase 39).
 - **Backup vor Installation**: automatisches `0600 root:root`-Archiv unter
   `/var/backups/scutarius/preinstall-<zeitstempel>.tar.gz` inkl.
   `preinstall-latest.tar.gz`, mit State/PKI/TLS, Netzwerk-/VPN-/Systemkonfiguration
@@ -1246,3 +1248,24 @@ vor den Änderungen angelegt.
   State-/Schema-Bump.
 - **Tests**: `tests/phase38_unit.py`, aktualisierte Phase-22/23/33- und
   App-Smoke-Tests; Live-Prüfung auf der VM mit State-Restore.
+
+## Phase 39 - IDS-Alerts, Interface-Anzeigenamen und Installer-Update (umgesetzt)
+
+- **IDS-Alerts-Tab**: `/ids` mit Tabs Status & Modus, Custom-Regeln,
+  SID-Deaktivierung und Alerts; Alerts-Tabelle mit SID/rev, getrennten
+  Quelle-/Ziel-IPs+Ports und serverseitigem Filter nach Aktion, Quelle
+  (IP/CIDR/Text) und Ziel. `parse_eve_alerts()`/`resolve_alert_interfaces()`/
+  `filter_alerts()` in `suricata.py`; Root-Helfer `suricata-alerts` löst
+  fehlendes `in_iface` (NFQUEUE/IPS) über Quell-/Ziel-Subnetze auf (`*`).
+- **Anzeigenamen**: optionales `label` pro Interface (max. 32 Zeichen) im
+  Interface-Editor; Anzeige in Listen/Dashboard/DHCP/DNS/IDS und
+  Firewall-Dropdowns mit Zone/Typ (`enp1s0 (WAN)`, `br0 (DMZ, Bridge)`);
+  technische Namen bleiben unverändert.
+- **Installer `--update`**: erkennt bestehende Installation an
+  `config.json`/`users.json`, liest gespeicherte Werte ohne Abfragen und
+  ignoriert widersprüchliche Env-Variablen, erstellt Pre-Backup, aktualisiert
+  Pakete/Code/Helper/Units/Dienste und bewahrt Konfiguration/Benutzer/
+  Zertifikate/States sowie die vorhandene venv; APT-/DPKG-Lock wird bis 180 s
+  abgewartet. `--update --dry-run` prüft nur.
+- **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
+  der VM mit unveränderten State-Hashes und aktiven Diensten.

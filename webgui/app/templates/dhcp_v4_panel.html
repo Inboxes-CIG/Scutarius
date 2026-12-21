@@ -21,7 +21,8 @@
       {% set dhcp = i.dhcp_server or {} %}
       <section class="card">
         <div class="card-head">
-          <h2>{{ i.name }} <span class="badge">{{ i.zone }}</span></h2>
+          <h2>{{ i.label or i.name }} <span class="badge">{{ i.zone }}</span></h2>
+          {% if i.label %}<span class="muted small">{{ i.name }}</span>{% endif %}
           <span class="badge {{ 'ok' if dhcp.enabled else '' }}">{{ 'aktiv' if dhcp.enabled else 'aus' }}</span>
         </div>
         <p class="muted small">

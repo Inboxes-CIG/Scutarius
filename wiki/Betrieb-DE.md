@@ -53,6 +53,30 @@ sudo cat /var/lib/misc/dnsmasq.leases
 sudo cat /var/lib/kea/kea-leases6.csv
 ```
 
+## IDS-Alerts und sprechende Interface-Namen
+
+- Auf `/ids` bündelt der Tab **Alerts** die Suricata-Ereignisse; Filter nach
+  **Aktion**, **Quelle** und **Ziel** (IP, CIDR oder Text) sind in der Seite
+  enthalten. Die Tabelle zeigt die **SID/Regelnummer** (inkl. Revision),
+  Aktion, Signatur, getrennte IP/Ports und Interface.
+- Suricata liefert im NFQUEUE-/IPS-Modus oft kein `in_iface` im EVE-Event.
+  Scutarius leitet das Interface dann aus dem Quell- (sonst Ziel-) Subnetz der
+  konfigurierten Interfaces ab; ein `*` kennzeichnet diese Ableitung.
+- Im Interface-Editor kann pro Interface ein **Anzeigename** (z. B. `wan0`
+  oder `lan0` statt `enp1s0`) vergeben werden. Firewall-Auswahlen zeigen
+  zusätzlich Zone und Typ, z. B. `lan0 (LAN)` oder `br0 (DMZ, Bridge)`.
+
+## Bestehende Installation aktualisieren
+
+```bash
+sudo bash provision/install.sh --update           # aktualisiert Pakete/Code/Helfer/Dienste
+sudo bash provision/install.sh --update --dry-run # nur prüfen, nichts ändern
+```
+
+`--update` erkennt die bestehende Installation, liest die gespeicherte
+Konfiguration (keine Abfragen), erstellt ein Backup und bewahrt Konfiguration,
+Benutzer, Zertifikate und States.
+
 ## Häufige Probleme
 
 ### Aktuelle Leases bleiben leer

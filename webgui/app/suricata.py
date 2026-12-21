@@ -14,6 +14,7 @@ selected mode and coordinates nftables (NFQUEUE chain only in IPS mode).
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import uuid
 from pathlib import Path
@@ -600,3 +601,172 @@ def search_base_rules(
         if len(results) >= limit:
             break
     return results
+
+
+# --------------------------------------------------------------------------
+# EVE alert parsing/filtering for the WebGUI
+# --------------------------------------------------------------------------
+def _alert_endpoint(ip: str, port: object) -> str:
+    if port is None or str(port).strip() == "":
+        return ip
+    return f"{ip}:{port}"
+
+
+def parse_eve_alerts(text: str, limit: int = 100) -> list[dict]:
+    """Parse the newest Suricata EVE alert events (newest first)."""
+    try:
+        count = max(1, min(int(limit), 500))
+    except (TypeError, ValueError):
+        count = 100
+    events: list[dict] = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("event_type") != "alert":
+            continue
+        alert = event.get("alert") if isinstance(event.get("alert"), dict) else {}
+        src_ip = str(event.get("src_ip") or "")
+        dst_ip = str(event.get("dest_ip") or "")
+        src_port = event.get("src_port")
+        dst_port = event.get("dest_port")
+        raw_severity = alert.get("severity", 3)
+        try:
+            severity = int(raw_severity)
+        except (TypeError, ValueError):
+            severity = 3
+        sid = alert.get("signature_id", alert.get("sid", ""))
+        if sid is None:
+            sid = ""
+        events.append(
+            {
+                "time": event.get("timestamp", ""),
+                "signature": alert.get("signature", ""),
+                "sid": sid,
+                "rev": alert.get("rev", ""),
+                "gid": alert.get("gid", ""),
+                "severity": severity,
+                "action": str(alert.get("action", "") or ""),
+                "category": alert.get("category", ""),
+                "in_iface": str(event.get("in_iface") or event.get("interface") or ""),
+                "iface_source": "event" if (event.get("in_iface") or event.get("interface")) else "",
+                "src_ip": src_ip,
+                "src_port": src_port,
+                "dst_ip": dst_ip,
+                "dst_port": dst_port,
+                "src": _alert_endpoint(src_ip, src_port),
+                "dst": _alert_endpoint(dst_ip, dst_port),
+                "proto": event.get("proto", ""),
+                "app_proto": event.get("app_proto", ""),
+                "direction": event.get("direction", ""),
+                "pkt_src": event.get("pkt_src", ""),
+            }
+        )
+    return events[-count:][::-1]
+
+
+def resolve_alert_interfaces(alerts: list[dict], interfaces: list[dict] | None) -> list[dict]:
+    """Fill a best-effort interface name when EVE has no ``in_iface``.
+
+    NFQUEUE/IPS alerts in Suricata's EVE JSON often omit ``in_iface``. In that
+    case match the source IP first (incoming side), then the destination IP,
+    against the configured interface subnets. Existing EVE values win.
+    """
+    networks: list[tuple[int, ipaddress.IPv4Network | ipaddress.IPv6Network, str]] = []
+    for item in interfaces or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip().lower()
+        if not name:
+            continue
+        for address in item.get("addresses") or []:
+            try:
+                iface = ipaddress.ip_interface(str(address))
+            except ValueError:
+                continue
+            networks.append((iface.version, iface.network, name))
+
+    def match(ip_text: str) -> str:
+        try:
+            address = ipaddress.ip_address(str(ip_text or "").strip())
+        except ValueError:
+            return ""
+        for version, network, name in networks:
+            if version == address.version and address in network:
+                return name
+        return ""
+
+    resolved: list[dict] = []
+    for entry in alerts or []:
+        if not isinstance(entry, dict):
+            continue
+        alert = dict(entry)
+        raw = str(alert.get("in_iface") or "").strip().lower()
+        if raw:
+            alert["in_iface"] = raw
+            alert["iface_source"] = "event"
+        else:
+            src_match = match(str(alert.get("src_ip") or ""))
+            dst_match = match(str(alert.get("dst_ip") or ""))
+            if src_match:
+                alert["in_iface"] = src_match
+                alert["iface_source"] = "subnet-src"
+            elif dst_match:
+                alert["in_iface"] = dst_match
+                alert["iface_source"] = "subnet-dst"
+            else:
+                alert["in_iface"] = ""
+                alert["iface_source"] = ""
+        resolved.append(alert)
+    return resolved
+
+
+def _match_alert_ip(query: str, ip_text: str, combined: str) -> bool:
+    query = str(query or "").strip()
+    if not query:
+        return True
+    if "/" in query:
+        try:
+            network = ipaddress.ip_network(query, strict=False)
+            return ipaddress.ip_address(ip_text) in network
+        except ValueError:
+            return False
+    try:
+        wanted = ipaddress.ip_address(query)
+    except ValueError:
+        pass
+    else:
+        try:
+            return ipaddress.ip_address(ip_text) == wanted
+        except ValueError:
+            return False
+    needle = query.casefold()
+    return needle in str(ip_text or "").casefold() or needle in str(combined or "").casefold()
+
+
+def filter_alerts(
+    alerts: list[dict],
+    action: str = "",
+    src: str = "",
+    dst: str = "",
+) -> list[dict]:
+    """Filter parsed alerts by action, source (IP/CIDR/text) and destination."""
+    action_q = str(action or "").strip().casefold()
+    result: list[dict] = []
+    for alert in alerts or []:
+        if not isinstance(alert, dict):
+            continue
+        if action_q and str(alert.get("action") or "").strip().casefold() != action_q:
+            continue
+        src_ip = str(alert.get("src_ip") or "")
+        dst_ip = str(alert.get("dst_ip") or "")
+        if not _match_alert_ip(src, src_ip, str(alert.get("src") or "")):
+            continue
+        if not _match_alert_ip(dst, dst_ip, str(alert.get("dst") or "")):
+            continue
+        result.append(alert)
+    return result

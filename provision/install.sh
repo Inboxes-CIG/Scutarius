@@ -50,6 +50,33 @@ wait_active() {
 }
 trap 'die "Abbruch in Zeile $LINENO: $BASH_COMMAND"' ERR
 
+apt_lock_busy() {
+    local lock
+    for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
+        [[ -e "$lock" ]] || continue
+        if ! flock -n "$lock" true 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+wait_apt_lock() {
+    local limit="${1:-180}" waited=0
+    while apt_lock_busy; do
+        if (( waited >= limit )); then
+            warn "APT-/DPKG-Lock ist seit ${limit}s belegt - bitte laufende Paket-Updates abwarten"
+            return 1
+        fi
+        if (( waited % 15 == 0 )); then
+            warn "Warte auf laufende APT-/DPKG-Transaktion (${waited}s)..."
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    return 0
+}
+
 random_secret() {
     openssl rand -hex 24
 }
@@ -77,6 +104,9 @@ Optionen:
       --non-interactive   Keine Abfragen; Werte aus Umgebung/Standard verwenden
   -n, --dry-run           Nur Eingaben pruefen und Zusammenfassung anzeigen
       --backup-only       Nur Pre-Installations-Backup der Konfiguration erstellen
+      --update            Bestehende Installation aktualisieren (Konfiguration,
+                          Benutzer, Zertifikate und States bleiben erhalten;
+                          keine interaktiven Abfragen)
   -h, --help              Diese Hilfe anzeigen
 
 Wichtige Umgebungsvariablen:
@@ -93,12 +123,15 @@ EOF
 INTERACTIVE_MODE="${SCUTARIUS_INTERACTIVE:-auto}"
 DRY_RUN=0
 BACKUP_ONLY=0
+UPDATE_MODE=0
+MGMT_IP=""
 for arg in "$@"; do
     case "$arg" in
         -i|--interactive) INTERACTIVE_MODE=1 ;;
         --non-interactive|--auto|-y) INTERACTIVE_MODE=0 ;;
         -n|--dry-run) DRY_RUN=1 ;;
         --backup-only) BACKUP_ONLY=1 ;;
+        --update) UPDATE_MODE=1 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unbekannte Option: $arg (siehe --help)" ;;
     esac
@@ -109,6 +142,15 @@ done
 [[ -f "$SCRIPT_DIR/console_wizard.sh" ]] || die "provision/console_wizard.sh fehlt neben install.sh"
 # shellcheck source=provision/console_wizard.sh
 source "$SCRIPT_DIR/console_wizard.sh"
+
+if [[ $UPDATE_MODE -eq 1 ]]; then
+    if [[ ! -s /etc/scutarius/config.json || ! -s /etc/scutarius/users.json ]]; then
+        die "Keine bestehende Scutarius-Installation gefunden (/etc/scutarius/config.json und users.json erforderlich) - ohne --update installieren."
+    fi
+    load_existing_config
+    INTERACTIVE_MODE=0
+    printf '\n%sUpdate-Modus: bestehende Scutarius-Installation erkannt.%s\n' "$C_STEP" "$C_OFF"
+fi
 
 case "${INTERACTIVE_MODE,,}" in
     1|yes|true|on) WIZARD=1 ;;
@@ -131,25 +173,40 @@ else
     if ! wiz_validate_all; then
         die "Konfiguration ungueltig (Details oben)."
     fi
-    wiz_print_summary
+    if [[ $UPDATE_MODE -eq 1 ]]; then
+        wiz_print_update_summary
+    else
+        wiz_print_summary
+    fi
 fi
+GUI_IP="${MGMT_IP:-$LAN_IP}"
 
 if [[ $DRY_RUN -eq 1 ]]; then
-    printf 'Dry-Run: keine Pakete installiert und keine Dateien geaendert.\n'
+    if [[ $UPDATE_MODE -eq 1 ]]; then
+        printf 'Dry-Run (Update): keine Pakete installiert und keine Dateien geaendert.\n'
+    else
+        printf 'Dry-Run: keine Pakete installiert und keine Dateien geaendert.\n'
+    fi
     exit 0
 fi
 
 create_preinstall_backup
-if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
+if [[ $UPDATE_MODE -eq 0 && "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
     wizard_apply_bootstrap_netplan
 fi
-if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
-    if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
-        sleep 2
+if [[ $UPDATE_MODE -eq 0 ]]; then
+    if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
+        if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
+            sleep 2
+        fi
     fi
-fi
-if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
-    die "LAN-IP $LAN_IP ist auf $LAN_IF nicht aktiv - bitte Netzwerk konfigurieren (z. B. Bootstrap-Netzplan) und Installer erneut starten."
+    if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
+        die "LAN-IP $LAN_IP ist auf $LAN_IF nicht aktiv - bitte Netzwerk konfigurieren (z. B. Bootstrap-Netzplan) und Installer erneut starten."
+    fi
+else
+    if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
+        warn "LAN-IP $LAN_IP ist auf $LAN_IF derzeit nicht aktiv - Update wird fortgesetzt"
+    fi
 fi
 
 USERS_EXISTED=0
@@ -163,6 +220,7 @@ fi
 
 # ---------------------------------------------------------------------------
 step "Pakete installieren (nftables, Suricata, strongSwan, WireGuard, OpenConnect, Python)"
+wait_apt_lock 180 || die "APT-/DPKG-Lock belegt - bitte unattended-upgrades/apt abwarten und Installer erneut starten"
 apt-get update -qq
 # Suricata/fail2ban live in "universe". Make sure it is enabled (deb822).
 if ! apt-cache show suricata >/dev/null 2>&1; then
@@ -379,18 +437,32 @@ ok "Benutzer scutarius angelegt (NSS extrausers fuer VPN-Gruppen aktiv)"
 
 # ---------------------------------------------------------------------------
 step "WebGUI installieren"
-rm -rf /opt/scutarius/app /opt/scutarius/venv
-cp -a "$SRC/webgui/app" /opt/scutarius/app
-cp -a "$SRC/webgui/requirements.txt" /opt/scutarius/requirements.txt
-python3 -m venv /opt/scutarius/venv
-if ! /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
-        -r /opt/scutarius/requirements.txt; then
-    warn "Vollinstallation fehlgeschlagen - installiere Kernpakete ohne QR-Support"
-    /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
-        "fastapi>=0.115,<1.0" "uvicorn>=0.30,<1.0" "jinja2>=3.1,<4.0" "python-multipart>=0.0.9,<1.0" \
-        || die "WebGUI-Abhaengigkeiten konnten nicht installiert werden"
+if [[ $UPDATE_MODE -eq 1 && -x /opt/scutarius/venv/bin/pip ]]; then
+    rm -rf /opt/scutarius/app
+    cp -a "$SRC/webgui/app" /opt/scutarius/app
+    cp -a "$SRC/webgui/requirements.txt" /opt/scutarius/requirements.txt
+    if ! /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
+            -r /opt/scutarius/requirements.txt; then
+        warn "Abhaengigkeits-Update fehlgeschlagen - pruefe Kernpakete ohne QR-Support"
+        /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
+            "fastapi>=0.115,<1.0" "uvicorn>=0.30,<1.0" "jinja2>=3.1,<4.0" "python-multipart>=0.0.9,<1.0" \
+            || die "WebGUI-Abhaengigkeiten konnten nicht installiert werden"
+    fi
+    ok "WebGUI-Code aktualisiert und Python-Abhaengigkeiten geprueft (bestehende venv beibehalten)"
+else
+    rm -rf /opt/scutarius/app /opt/scutarius/venv
+    cp -a "$SRC/webgui/app" /opt/scutarius/app
+    cp -a "$SRC/webgui/requirements.txt" /opt/scutarius/requirements.txt
+    python3 -m venv /opt/scutarius/venv
+    if ! /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
+            -r /opt/scutarius/requirements.txt; then
+        warn "Vollinstallation fehlgeschlagen - installiere Kernpakete ohne QR-Support"
+        /opt/scutarius/venv/bin/pip install --quiet --disable-pip-version-check --no-cache-dir \
+            "fastapi>=0.115,<1.0" "uvicorn>=0.30,<1.0" "jinja2>=3.1,<4.0" "python-multipart>=0.0.9,<1.0" \
+            || die "WebGUI-Abhaengigkeiten konnten nicht installiert werden"
+    fi
+    ok "Python-Abhaengigkeiten installiert"
 fi
-ok "Python-Abhaengigkeiten installiert"
 
 # --- initial state (root, then chown) --------------------------------------
 LAN_IF="$LAN_IF" WAN_IF="$WAN_IF" LAN_IP="$LAN_IP" LAN_NET="$LAN_NET" \
@@ -1068,7 +1140,7 @@ wait_active scutarius 40 || {
     journalctl -u scutarius -n 30 --no-pager || true
     die "scutarius startet nicht"
 }
-ok "WebGUI laeuft auf https://${LAN_IP}:${GUI_PORT}"
+ok "WebGUI laeuft auf https://${GUI_IP}:${GUI_PORT}"
 
 # ---------------------------------------------------------------------------
 step "SSH haerten, fail2ban, Logs und Updates"
@@ -1160,7 +1232,7 @@ else
 fi
 check "WebGUI aktiv"          systemctl is-active --quiet scutarius
 check "IP-Forwarding"         test "$(cat /proc/sys/net/ipv4/ip_forward)" = "1"
-check "GUI HTTPS antwortet"   curl -ksf --max-time 10 "https://${LAN_IP}:${GUI_PORT}/healthz"
+check "GUI HTTPS antwortet"   curl -ksf --max-time 10 "https://${GUI_IP}:${GUI_PORT}/healthz"
 SUR_MODE_INSTALL=$(jq -r '.mode // "ips"' /etc/scutarius/suricata.json 2>/dev/null || echo ips)
 if [[ "$SUR_MODE_INSTALL" = "ids" ]]; then
     check "nftables ohne Queue (IDS)" bash -c "! nft list ruleset | grep -q 'queue flags bypass to 0'"
@@ -1218,7 +1290,7 @@ cat >/etc/motd <<EOF
 
   fw01 - Firewall / Router / VPN Gateway
   ---------------------------------------
-  WebGUI : https://${LAN_IP}:${GUI_PORT}
+  WebGUI : https://${GUI_IP}:${GUI_PORT}
   GUI    : ${ADMIN_USER}
   SSH    : fwadmin
   LAN    : ${LAN_IF} ${LAN_IP} (${LAN_NET})
@@ -1229,12 +1301,18 @@ cat >/etc/motd <<EOF
 EOF
 
 printf '\n'
-if [[ $FAILED -eq 0 ]]; then
+if [[ $UPDATE_MODE -eq 1 ]]; then
+    if [[ $FAILED -eq 0 ]]; then
+        printf '%sUpdate erfolgreich.%s\n\n' "$C_OK" "$C_OFF"
+    else
+        printf '%sUpdate mit Warnungen beendet - siehe oben.%s\n\n' "$C_WARN" "$C_OFF"
+    fi
+elif [[ $FAILED -eq 0 ]]; then
     printf '%sProvisioning erfolgreich.%s\n\n' "$C_OK" "$C_OFF"
 else
     printf '%sProvisioning mit Warnungen beendet - siehe oben.%s\n\n' "$C_WARN" "$C_OFF"
 fi
-printf '  WebGUI : https://%s:%s  (Benutzer: %s' "$LAN_IP" "$GUI_PORT" "$ADMIN_USER"
+printf '  WebGUI : https://%s:%s  (Benutzer: %s' "$GUI_IP" "$GUI_PORT" "$ADMIN_USER"
 if [[ $SHOW_ADMIN_PASS -eq 1 ]]; then
     printf ' / generiertes Passwort: %s' "$ADMIN_PASS"
 fi

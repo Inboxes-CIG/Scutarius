@@ -18,6 +18,57 @@ wiz_trim() {
     printf '%s' "$value"
 }
 
+load_existing_config() {
+    local output="" values=()
+    if ! output="$(python3 - <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path("/etc/scutarius/config.json")
+try:
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+except Exception as exc:
+    print(f"config.json nicht lesbar: {exc}", file=sys.stderr)
+    sys.exit(1)
+if not isinstance(cfg, dict):
+    print("config.json enthaelt kein JSON-Objekt", file=sys.stderr)
+    sys.exit(1)
+hostname = str(cfg.get("hostname") or cfg.get("site_name") or "fw01").strip()
+values = [
+    cfg.get("wan_if") or "wan0",
+    cfg.get("lan_if") or "lan0",
+    cfg.get("lan_ip") or "192.168.56.10",
+    cfg.get("lan_net") or "192.168.56.0/24",
+    hostname,
+    cfg.get("fqdn") or f"{hostname}.lan",
+    cfg.get("gui_port") or 8443,
+    cfg.get("wg_net") or "10.10.0.0/24",
+    cfg.get("wg_port") or 51820,
+    cfg.get("ipsec_pool") or "10.20.0.0/24",
+    cfg.get("management_ip") or cfg.get("lan_ip") or "192.168.56.10",
+]
+for value in values:
+    print(str(value).replace("\n", " ").strip())
+PY
+)"; then
+        die "Bestehende Konfiguration /etc/scutarius/config.json konnte nicht gelesen werden"
+    fi
+    mapfile -t values <<<"$output"
+    (( ${#values[@]} >= 11 )) || die "Bestehende Konfiguration /etc/scutarius/config.json ist unvollstaendig"
+    WAN_IF="${values[0]}"
+    LAN_IF="${values[1]}"
+    LAN_IP="${values[2]}"
+    LAN_NET="${values[3]}"
+    SITE_HOSTNAME="${values[4]}"
+    SITE_FQDN="${values[5]}"
+    GUI_PORT="${values[6]}"
+    WG_NET="${values[7]}"
+    WG_PORT="${values[8]}"
+    IPSEC_POOL="${values[9]}"
+    MGMT_IP="${values[10]:-${values[2]}}"
+}
+
 wiz_iface_names() {
     ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' \
         | grep -vE '^(lo|ip_vti0|wg[0-9]{1,3}|vti-.+|vpns[0-9]*)$' | sort -u
@@ -283,6 +334,22 @@ wiz_print_summary() {
     else
         printf '  Netzwerk-Bootstrap    : nicht noetig (LAN-IP ist bereits aktiv)\n'
     fi
+    printf '  %s\n' "============================================================"
+}
+
+wiz_print_update_summary() {
+    printf '\n'
+    printf '  %s\n' "============================================================"
+    printf '  %s\n' " Scutarius - Update bestehende Installation"
+    printf '  %s\n' "============================================================"
+    printf '  Modus                 : Update (bestehende Konfiguration, Benutzer, Zertifikate und States bleiben erhalten)\n'
+    printf '  Hostname / FQDN       : %s / %s\n' "$SITE_HOSTNAME" "$SITE_FQDN"
+    printf '  WAN-Interface         : %s\n' "$WAN_IF"
+    printf '  LAN-Interface         : %s\n' "$LAN_IF"
+    printf '  LAN-IP / Netz         : %s / %s\n' "$LAN_IP" "$LAN_NET"
+    printf '  WebGUI                : https://%s:%s\n' "${MGMT_IP:-$LAN_IP}" "$GUI_PORT"
+    printf '  Quelle                : %s\n' "${SRC:-?}"
+    printf '  Pre-Installations-Backup: wird vor Updatebeginn automatisch erstellt\n'
     printf '  %s\n' "============================================================"
 }
 

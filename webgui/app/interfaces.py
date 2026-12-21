@@ -202,6 +202,18 @@ def _valid_zone_id(value: Any) -> str:
     return zid
 
 
+def _valid_iface_label(value: Any) -> str:
+    """Optional display alias for an interface (e.g. wan0/lan0)."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) > 32:
+        raise InterfaceError("Anzeigename darf hoechstens 32 Zeichen lang sein")
+    if any(ord(char) < 32 or ord(char) == 127 for char in text):
+        raise InterfaceError("Anzeigename darf keine Steuerzeichen enthalten")
+    return text
+
+
 def _valid_label(value: Any, fallback: str) -> str:
     text = str(value or fallback).strip()[:24]
     if not text:
@@ -581,6 +593,7 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
 
     item: dict[str, Any] = {
         "name": name,
+        "label": _valid_iface_label(raw.get("label")),
         "kind": kind,
         "zone": zone,
         "addresses": addresses,
@@ -1199,6 +1212,7 @@ def normalize_state(
                 extra_raw.append(
                     {
                         "name": member,
+                        "label": "",
                         "kind": "physical",
                         "mac": mac,
                         "zone": raw.get("zone", "lan"),
@@ -1241,6 +1255,7 @@ def normalize_state(
                 extra_raw.append(
                     {
                         "name": slave,
+                        "label": "",
                         "kind": "physical",
                         "mac": mac,
                         "zone": raw.get("zone", "lan"),
@@ -2343,6 +2358,7 @@ def state_from_netplan(inv: list[dict] | None = None) -> dict:
         gateway, gateway6 = gateways(cfg)
         return {
             "name": name,
+            "label": "",
             "kind": kind,
             "zone": zone_for(name),
             "addresses": [str(a) for a in (cfg.get("addresses") or [])],

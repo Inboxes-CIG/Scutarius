@@ -111,8 +111,16 @@ Weitere Optionen:
 ```bash
 sudo bash provision/install.sh --dry-run       # nur prüfen + Zusammenfassung
 sudo bash provision/install.sh --interactive   # Assistent erzwingen
+sudo bash provision/install.sh --update        # bestehende Installation aktualisieren
 sudo bash provision/install.sh --help          # Hilfe
 ```
+
+`--update` erkennt eine bestehende Installation an `/etc/scutarius/config.json`
+und `users.json`, übernimmt die gespeicherten Netzwerk-/Hostwerte ohne
+Abfragen, erstellt ein Pre-Installations-Backup und aktualisiert Pakete,
+WebGUI-Code, Helfer und Dienste. Konfiguration, Benutzer, Zertifikate und
+States bleiben erhalten; die bestehende venv wird wiederverwendet. Ohne
+Installation bricht `--update` mit einem Hinweis ab.
 
 Das Provisioning dauert etwa 5–15 Minuten. Bei späteren Läufen bleiben
 bestehende Benutzer, Konfigurationen und Geheimnisse erhalten.

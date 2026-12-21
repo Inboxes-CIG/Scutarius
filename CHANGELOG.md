@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### IDS-Alerts-Tab, Interface-Anzeigenamen und Installer-Update
+
+- **IDS**: Alerts sind jetzt ein eigener Tab auf `/ids` (neben Status & Modus,
+  Custom-Regeln und SID-Deaktivierung), filterbar nach Aktion, Quelle und Ziel
+  (IP/CIDR/Text). Die Tabelle zeigt die Regelnummer (SID inkl. Revision),
+  Aktion, Signatur, Quelle/Ziel mit Ports und Interface. Fehlt `in_iface` im
+  EVE-Event (typisch im NFQUEUE-/IPS-Modus), wird das Interface aus dem
+  Quell-/Ziel-Subnetz abgeleitet und mit `*` markiert.
+- **Interfaces**: optionaler Anzeigename/Alias pro Interface (z. B. `wan0`
+  oder `lan0` für `enp1s0`) im Interface-Editor; Anzeige in Listen, Dashboard,
+  DHCP/DNS, IDS und Firewall-Auswahlen. Firewall-Dropdowns zeigen zusätzlich
+  Zone und Typ (`lan0 (LAN)`, `br0 (DMZ, Bridge)`).
+- **Installer**: neues `sudo bash provision/install.sh --update` erkennt eine
+  bestehende Installation, übernimmt die gespeicherte Konfiguration ohne
+  Abfragen, erstellt ein Pre-Installations-Backup und aktualisiert Pakete,
+  WebGUI-Code, Helfer und Dienste. Konfiguration, Benutzer, Zertifikate,
+  States und die bestehende Python-venv bleiben erhalten; belegte
+  APT-/DPKG-Locks werden abgewartet. Ohne Installation bricht `--update` mit
+  Hinweis ab.
+- **Tests**: `tests/phase39_unit.py`; Live-Prüfung auf der VM inkl.
+  vollständigem `--update`-Lauf mit unveränderten State-Hashes.
+
 ### Eigener DHCP-Menüpunkt, aktuelle Leases und DNS pro Interface
 
 - Neuer Sidebar-Punkt **DHCP** (`/dhcp`) mit den Tabs **DHCPv4-Server**,

@@ -337,6 +337,26 @@
     });
   }
 
+  // IDS tabs (Status & Modus / Custom-Regeln / SID-Deaktivierung / Alerts)
+  var idsRoot = document.querySelector("[data-ids-tabs]");
+  if (idsRoot) {
+    var idsButtons = idsRoot.querySelectorAll("[data-ids-tab]");
+    var idsPanels = document.querySelectorAll("[data-ids-panel]");
+    var activateIds = function (name) {
+      idsButtons.forEach(function (button) {
+        button.classList.toggle("active", button.getAttribute("data-ids-tab") === name);
+      });
+      idsPanels.forEach(function (panel) {
+        panel.hidden = panel.getAttribute("data-ids-panel") !== name;
+      });
+    };
+    idsButtons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        activateIds(button.getAttribute("data-ids-tab"));
+      });
+    });
+  }
+
   // WireGuard: show split-tunnel network/DNS fields only when not full tunnel
   document.querySelectorAll("[data-wg-peer-form]").forEach(function (form) {
     var full = form.querySelector("[data-wg-full]");

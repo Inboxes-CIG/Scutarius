@@ -8,6 +8,14 @@
 {% block content %}
 {% for e in sur_errors %}<div class="flash err">Suricata-State: {{ e }}</div>{% endfor %}
 
+<div class="tabs" data-ids-tabs data-initial-tab="{{ active_tab or 'status' }}">
+  <button class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" type="button" data-ids-tab="status">Status &amp; Modus</button>
+  <button class="tab {{ 'active' if active_tab == 'rules' }}" type="button" data-ids-tab="rules">Custom-Regeln ({{ sur_cfg.rules|length }})</button>
+  <button class="tab {{ 'active' if active_tab == 'sids' }}" type="button" data-ids-tab="sids">SID-Deaktivierung</button>
+  <button class="tab {{ 'active' if active_tab == 'alerts' }}" type="button" data-ids-tab="alerts">Alerts</button>
+</div>
+
+<div data-ids-panel="status" {{ 'hidden' if active_tab and active_tab != 'status' }}>
 <div class="grid two">
   <section class="card">
     <h2>IDS/IPS-Status</h2>
@@ -40,7 +48,7 @@
         Suricata analysiert den Traffic auf <code>{{ sur_cfg.ids_interface }}</code> per AF_PACKET und erzeugt nur Alerts.
         Es gibt keine NFQUEUE-Regel; <code>drop</code>/<code>reject</code>-Regeln blockieren im IDS-Modus nicht.
       {% endif %}
-      Alerts stehen in <code>/var/log/suricata/eve.json</code> und im Logs-Bereich.
+      Alerts stehen in <code>/var/log/suricata/eve.json</code> und im Tab <strong>Alerts</strong>.
     </p>
   </section>
 
@@ -56,8 +64,8 @@
       </label>
       <label>IDS-Capture-Interface (nur im Modus IDS)
         <select name="ids_interface">
-          {% for iface in interfaces %}
-            <option value="{{ iface }}" {% if sur_cfg.ids_interface == iface %}selected{% endif %}>{{ iface }}</option>
+          {% for opt in interface_options %}
+            <option value="{{ opt.name }}" {% if sur_cfg.ids_interface == opt.name %}selected{% endif %}>{{ opt.display }}</option>
           {% endfor %}
         </select>
       </label>
@@ -71,7 +79,9 @@
     </form>
   </section>
 </div>
+</div>
 
+<div data-ids-panel="rules" {{ 'hidden' if active_tab != 'rules' }}>
 <section class="card">
   <h2>Custom-Regeln ({{ sur_cfg.rules|length }})</h2>
   <p class="muted small">
@@ -97,7 +107,7 @@
         <td class="small"><code>{{ r.options or '-' }}</code></td>
         <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
         <td class="right nowrap">
-          <a class="btn tiny" href="/ids?edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
+          <a class="btn tiny" href="/ids?tab=rules&amp;edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
           <form method="post" action="/ids/rules/toggle" class="inline">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="id" value="{{ r.id }}">
@@ -172,7 +182,7 @@
         <pre class="code">{{ edit_preview }}</pre>
       </div>
       <div class="span2 right">
-        <a class="btn" href="/ids">Abbrechen</a>
+        <a class="btn" href="/ids?tab=rules">Abbrechen</a>
         <button class="btn primary" type="submit">Regel speichern und anwenden</button>
       </div>
     </form>
@@ -231,7 +241,9 @@
     </form>
   </details>
 </section>
+</div>
 
+<div data-ids-panel="sids" {{ 'hidden' if active_tab != 'sids' }}>
 <section class="card" id="sid-disable">
   <h2>SID-Deaktivierung (Basissatz)</h2>
   <p class="muted small">
@@ -294,12 +306,13 @@
   </form>
 
   <h3>Basissatz durchsuchen</h3>
-  <form method="get" action="/ids#sid-disable" class="inline-row">
+  <form method="get" action="/ids" class="inline-row">
+    <input type="hidden" name="tab" value="sids">
     <label class="check">SID oder Text in der Signatur
       <input name="sid_q" value="{{ sid_q }}" placeholder="z. B. 2260000 oder Applayer Mismatch" style="min-width: 280px;">
     </label>
     <button class="btn" type="submit">Suchen</button>
-    {% if sid_q %}<a class="btn" href="/ids#sid-disable">Zurücksetzen</a>{% endif %}
+    {% if sid_q %}<a class="btn" href="/ids?tab=sids#sid-disable">Zurücksetzen</a>{% endif %}
   </form>
   {% if sid_search_error %}<div class="flash err">Basissatz-Suche: {{ sid_search_error }}</div>{% endif %}
   {% if sid_q %}
@@ -346,32 +359,72 @@
     {% endif %}
   {% endif %}
 </section>
+</div>
 
-<section class="card">
-  <h2>Letzte Alerts</h2>
+<div data-ids-panel="alerts" {{ 'hidden' if active_tab != 'alerts' }}>
+<section class="card" id="ids-alerts">
+  <div class="card-head">
+    <h2>Letzte Alerts</h2>
+    <span class="muted small">{{ alerts|length }} von {{ alerts_total }} Alerts (max. 500)</span>
+  </div>
   {% if alerts_error %}<div class="flash err">{{ alerts_error }}</div>{% endif %}
+  <form method="get" action="/ids" class="form-grid alert-filters">
+    <input type="hidden" name="tab" value="alerts">
+    <label>Aktion
+      <select name="alert_action">
+        <option value="">alle Aktionen</option>
+        {% for action in alert_actions %}
+          <option value="{{ action }}" {{ 'selected' if alert_action == action }}>{{ action }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Quelle (IP, CIDR oder Text)
+      <input name="alert_src" value="{{ alert_src }}" placeholder="z. B. 192.168.56.20">
+    </label>
+    <label>Ziel (IP, CIDR oder Text)
+      <input name="alert_dst" value="{{ alert_dst }}" placeholder="z. B. 1.1.1.1">
+    </label>
+    <div class="inline-row">
+      <button class="btn primary" type="submit">Filtern</button>
+      {% if alert_action or alert_src or alert_dst %}
+      <a class="btn" href="/ids?tab=alerts">Zurücksetzen</a>
+      {% endif %}
+    </div>
+  </form>
   {% if alerts %}
   <div class="table-scroll">
   <table class="table alerts">
-    <thead><tr><th>Zeit</th><th>Schwere</th><th>Signatur</th><th>Aktion</th><th>Quelle</th><th>Ziel</th><th>Proto</th><th>Interface</th></tr></thead>
+    <thead><tr><th>Zeit</th><th>Schwere</th><th>SID</th><th>Aktion</th><th>Signatur</th><th>Quelle</th><th>Ziel</th><th>Proto</th><th>Interface</th></tr></thead>
     <tbody>
     {% for a in alerts %}
       <tr>
         <td class="nowrap small">{{ a.time }}</td>
         <td><span class="badge sev{{ a.severity }}">S{{ a.severity }}</span></td>
-        <td>{{ a.signature }}</td>
-        <td><span class="badge {{ 'bad' if a.action == 'blocked' else 'ok' }}">{{ a.action or '-' }}</span></td>
-        <td class="small"><code>{{ a.src }}</code></td>
-        <td class="small"><code>{{ a.dst }}</code></td>
+        <td class="small"><code>{{ a.sid if a.sid is not none and a.sid != '' else '-' }}</code>{% if a.rev %}<br><span class="muted">rev {{ a.rev }}</span>{% endif %}</td>
+        <td><span class="badge {{ 'bad' if a.action in ('blocked', 'drop', 'reject') else 'ok' }}">{{ a.action or '-' }}</span></td>
+        <td>{{ a.signature or '-' }}</td>
+        <td class="small"><code>{{ a.src_ip or a.src or '-' }}</code>{% if a.src_port %}<span class="muted">:{{ a.src_port }}</span>{% endif %}</td>
+        <td class="small"><code>{{ a.dst_ip or a.dst or '-' }}</code>{% if a.dst_port %}<span class="muted">:{{ a.dst_port }}</span>{% endif %}</td>
         <td class="small">{{ a.proto }}</td>
-        <td class="small"><code>{{ a.in_iface or '-' }}</code></td>
+        <td class="small">
+          {% set iface_name = a.in_iface or '' %}
+          {% if iface_name %}
+            <code title="{{ iface_name }}">{{ interface_labels.get(iface_name, iface_name) }}</code>{% if a.iface_source in ('subnet-src', 'subnet-dst') %}<span class="muted" title="Kein in_iface im EVE-Event; aus Quell-/Ziel-Subnetz abgeleitet">*</span>{% endif %}
+          {% else %}
+            <span class="muted">-</span>
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
+  <p class="muted small">* Interface aus Quell-/Ziel-Subnetz abgeleitet (Suricata-EVE enthält im NFQUEUE-/IPS-Modus kein <code>in_iface</code>).</p>
+  {% elif alerts_total %}
+    <p class="muted">Keine Alerts passen zu den aktuellen Filtern.</p>
   {% else %}
     <p class="muted">Keine Alerts in den letzten Logzeilen.</p>
   {% endif %}
 </section>
+</div>
 {% endblock %}

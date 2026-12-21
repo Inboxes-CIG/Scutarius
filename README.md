@@ -30,14 +30,14 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 | Bereich | Umfang |
 |---|---|
 | **Firewall / NAT** | nftables mit Zonen (`wan`, `lan`, `dmz`, `mgmt` und eigene), Filter-Chains und Regeln (Interface, Quell-/Zielnetz, Protokoll, Port, Connection-State, Logging, Adresslisten), eigene Chains mit Jump-Zielen, Adresslisten (IPv4/IPv6), Source-NAT/Masquerade und Destination-NAT/Portfreigaben, IPv4 und IPv6, Default-DROP am WAN |
-| **Interfaces / L2** | Physische Interfaces, VLANs, Bridges (STP/RSTP, Priorität, VLAN-Filtering, PVID/Ethertype), Bonds (LACP, Monitoring, Hash-Policy), VXLAN, VRRP (keepalived), Geschwindigkeit/Duplex/Autonegotiation, Pause, MTU, MAC-Override, ARP-Modi, Loop-Protect |
+| **Interfaces / L2** | Physische Interfaces, VLANs, Bridges (STP/RSTP, Priorität, VLAN-Filtering, PVID/Ethertype), Bonds (LACP, Monitoring, Hash-Policy), VXLAN, VRRP (keepalived), Geschwindigkeit/Duplex/Autonegotiation, Pause, MTU, MAC-Override, ARP-Modi, Loop-Protect, optionaler Anzeigename/Alias pro Interface (z. B. `wan0`/`lan0`) |
 | **IP-Adressen / DHCP / Dienste** | Statische IPv4-/IPv6-Adressen, DHCPv4-Client, DHCPv6, SLAAC, Gateways und DNS pro Interface, eigener Menüpunkt **DHCP** mit Tabs für DHCPv4-Server pro Interface, IPv6-Server (SLAAC/DHCPv6, radvd/Kea), statische DHCP-Leases und aktuelle Leases (dnsmasq/Kea), DNS-Weiterleitung und DNS-Server pro Interface unter **DNS**, statische DNS-Einträge (A/AAAA/CNAME) |
 | **Routing** | FRR mit BGP (IPv4/IPv6, Nachbarn, Netzwerke, Redistribution, Prefix-Listen direkt eingehend/ausgehend pro Nachbar), OSPFv2/OSPFv3 (inkl. Area-Filter per Prefix-Liste in/out), statischen Routen, Prefix- und Community-Listen, Route-Maps, Policy-Based Routing (Regeln mit Interface/Quelle/Ziel/Port auf Provider- oder Gateway-Tabellen), Kernel-Routen in der `main`-Tabelle inkl. Default-Routen |
 | **Multi-WAN / QoS** | Bis zu acht WAN-Provider mit Priorität/Gewicht, Failover und Lastverteilung, Health-Checks (Ping/TCP/Link), Provider-Tabellen und Connmark-Policy-Routing, NAT je Ausgang; QoS mit HTB-Egress-Shaping, Klassen/Prioritäten/Ceil, Flower-Filtern und Ingress-Rate-Limits |
 | **WireGuard** | Mehrere WireGuard-Interfaces (`wg0` bis `wg999`, Netz, Port, Endpoint, DNS, optionale MTU 576-65535), Public/Private-Key-Verwaltung pro Interface, Schlüsselrotation per Button (Interface und Peer), JSON-Import/Export der gesamten Konfiguration, Read-only-Ansicht ohne Schlüssel/Konfigurationen, Peers mit AllowedIPs, Full- oder Split-Tunnel, eigenen DNS-Servern, Preshared Key, optionalem Peer-Key-Paar, Client-Konfiguration und QR-Code |
 | **IPsec (strongSwan)** | Ausschließlich Site-to-Site-/LAN-to-LAN-Tunnel (kein Roadwarrior, keine vorgefertigten Verbindungen); pro Verbindung wählbar **VTI (route-based)** mit eigenem VTI-Interface, Mark und automatischen Routen oder **Policy-based** über Traffic-Selector; PSK oder Zertifikate aus der PKI, IKEv1/IKEv2, wiederverwendbare IKE-/ESP-Proposals und Verbindungsprofile, Live-Status inkl. VTI |
 | **OpenConnect (ocserv)** | AnyConnect-kompatibler TLS/DTLS-VPN-Server, lokale Benutzer mit Gruppen (inkl. Umbenennen; keine vorgefertigten Standard-Benutzer), RADIUS-Client mit Filter-Id/Class- und Gruppenmapping, LDAP/Active Directory, LDAP-/AD- und RADIUS-Zuordnungen sowie TOTP-Einträge bearbeitbar, TOTP als zweiter Faktor pro Gruppe (QR/otpauth), Split-Tunnel-/DNS-/Filter-Policies pro VPN-Gruppe für IPv4 und optional IPv6 (ULA-Pools, automatische /64 pro Gruppe, /128 pro Client, IPv6-Routen/DNS/Filter inkl. ICMPv6 und NAT66 ins WAN), aktive Sitzungen und Serverstatus |
-| **IDS / IPS** | Suricata inline per NFQUEUE 0 (IPS, Drop-Regeln) oder AF_PACKET/Alert-only (IDS), umschaltbar in der GUI, Custom-Regeln mit Syntax- und Kollisionsprüfung, Regelupdate, Deaktivierung von Basis-SIDs inkl. Suche/Notizen |
+| **IDS / IPS** | Suricata inline per NFQUEUE 0 (IPS, Drop-Regeln) oder AF_PACKET/Alert-only (IDS), umschaltbar in der GUI, Custom-Regeln mit Syntax- und Kollisionsprüfung, Regelupdate, Deaktivierung von Basis-SIDs inkl. Suche/Notizen, eigener **Alerts**-Tab mit Filter nach Aktion/Quelle/Ziel, SID/Regelnummer und Interface-Anzeige (bei NFQUEUE aus Quell-/Ziel-Subnetz abgeleitet) |
 | **DNS / Dynamic DNS** | Gemeinsamer Menüpunkt **DNS** mit DNS-Server (globale Upstreams, DNS-Server pro Interface, statische Einträge), DNS-Filter (Blocklisten mit Null-IP/NXDOMAIN, Quellen, Allowlist-Override) und Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, Custom-URL mit Auth) |
 | **Diagnose / Automatisierung** | Allowlist-basiertes Diagnose-Terminal (Ping, MTR, DNS, Routen, Interfaces, nftables, WireGuard, Conntrack, journalctl), nmap-Scan, Packet Capture, Torch/Conntrack-Flows, verwaltete Skripte, Cron-Jobs und Netwatch-Monitore mit Up/Down-Triggern |
 | **Überwachung** | Read-only SNMP-Agent (v2c, erlaubte Netze, automatische Firewall-Freigabe), Remote-Syslog (UDP/TCP), Webhook-Alarme mit optionalem Secret-Header auf Netwatch- und Skript-Ereignisse |
@@ -135,8 +135,17 @@ sudo bash provision/install.sh --backup-only       # nur Backup erstellen, nicht
 sudo bash provision/install.sh --dry-run           # Eingaben prüfen + Zusammenfassung, keine Änderungen
 sudo bash provision/install.sh --interactive       # Assistent erzwingen
 sudo bash provision/install.sh --non-interactive   # keine Abfragen (Umgebung/Defaults)
+sudo bash provision/install.sh --update            # bestehende Installation aktualisieren
 sudo bash provision/install.sh --help              # Hilfe
 ```
+
+`--update` erkennt eine vorhandene Installation an `/etc/scutarius/config.json`
+und `users.json`, liest Hostname, Interfaces und Adressen aus der gespeicherten
+Konfiguration (keine Abfragen, widersprüchliche Umgebungsvariablen werden
+ignoriert), erstellt ein Pre-Installations-Backup und aktualisiert Pakete,
+WebGUI-Code, Helfer und systemd-Dienste. Konfiguration, Benutzer, Zertifikate
+und States bleiben erhalten; die bestehende Python-venv wird beibehalten.
+Ohne bestehende Installation bricht `--update` mit einem Hinweis ab.
 
 Das Provisioning dauert etwa 5–15 Minuten, installiert alle Pakete und
 konfiguriert Dienste, Firewall, VPNs, WebGUI, SSH-Härtung, fail2ban und Updates.
