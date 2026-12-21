@@ -1105,6 +1105,21 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
   Redistributionen werden weiterhin über Route-Maps gefiltert.
 - **Tests**: `tests/phase35_unit.py`, `tests/phase35_live.py`.
 
+## Fresh-Install Suricata-Interface (Phase 36)
+
+- `suricata.default_state(ids_interface="wan0")` erlaubt das Setzen des
+  tatsächlichen WAN-Interfaces; `install.sh` nutzt
+  `existing/cfg["wan_if"]` beim Seed und repariert vorhandene IPS-Zustände
+  per `normalize_state(raw, known_interfaces)`.
+- `normalize_state()` validiert `ids_interface` im IDS-Modus weiterhin streng;
+  im IPS-Modus (Interface inaktiv) fällt ein nicht konfigurierter/alter Wert
+  auf ein bekanntes Interface zurück.
+- `roothelper._known_network_interfaces()` priorisiert `wan_if`/`lan_if` aus
+  `config.json`, ergänzt `interfaces.json` bzw. `interfaces.inventory()` und
+  `wg0`, damit Firewall-/Routing-Apply bereits vor der ersten Netzwerk-
+  Übernahme funktioniert.
+- **Tests**: `tests/phase36_unit.py`.
+
 ## Dateien
 
 | Pfad | Inhalt |

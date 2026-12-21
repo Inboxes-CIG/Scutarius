@@ -53,6 +53,14 @@ sudo systemctl status wg-quick@wg0
 sudo journalctl -u wg-quick@wg0 -n 50 --no-pager
 ```
 
+### Installer stops with "IDS-Interface 'wan0' is not configured"
+
+This error occurred on older installers when the real NIC names (e.g.
+`enp1s0`) differ from `wan0`. The installer now seeds `suricata.json` with the
+configured WAN interface and repairs existing IPS state on the next run; in IPS
+mode the IDS capture interface is inactive anyway. Update the repository and
+re-run `sudo bash provision/install.sh`.
+
 ### strongSwan is inactive
 
 Normal after a fresh installation. Save a global PSK in the GUI or create a

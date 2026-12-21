@@ -428,8 +428,11 @@ def write_if_missing(name, text):
 # Never overwrite existing rules/peers/keys when re-provisioning.
 write_if_missing("config.json", json.dumps(cfg, indent=2) + "\n")
 # Fill management keys introduced with the Interfaces feature.
+existing = {}
 try:
     existing = json.loads((state / "config.json").read_text())
+    if not isinstance(existing, dict):
+        existing = {}
     existing.setdefault("management_ip", os.environ["LAN_IP"])
     existing.setdefault("management_interface", os.environ["LAN_IF"])
     existing.setdefault("gui_port", int(os.environ.get("GUI_PORT") or 8443))
@@ -445,6 +448,7 @@ _sys.path.insert(0, "/opt/scutarius/app")
 import routing as _routing
 import qos as _qos
 import openconnect as _openconnect
+import interfaces as _interfaces
 import suricata as _suricata
 import automation as _automation
 import dnsfilter as _dnsfilter
@@ -466,7 +470,44 @@ write_if_missing("routing.json", json.dumps(_routing.default_routing(), indent=2
 write_if_missing("qos.json", json.dumps(_qos.default_qos(), indent=2) + "\n")
 write_if_missing("openconnect-radius.json", json.dumps(_openconnect.default_radius_settings(), indent=2) + "\n")
 write_if_missing("openconnect-totp.json", json.dumps(_openconnect.default_totp_state(), indent=2) + "\n")
-write_if_missing("suricata.json", json.dumps(_suricata.default_state(), indent=2) + "\n")
+# Seed Suricata with the actually configured WAN interface (real NIC names
+# like enp1s0 differ from the legacy "wan0" default on fresh installs), then
+# repair an existing IPS state that still carries a non-configured/default IDS
+# interface so firewall-apply cannot fail during provisioning.
+_wan_if_sur = str(existing.get("wan_if") or cfg.get("wan_if") or "wan0").strip().lower()
+write_if_missing(
+    "suricata.json",
+    json.dumps(_suricata.default_state(_wan_if_sur), indent=2) + "\n",
+)
+_known_sur_ifaces = []
+for _name in (
+    existing.get("wan_if"),
+    existing.get("lan_if"),
+    cfg.get("wan_if"),
+    cfg.get("lan_if"),
+):
+    _n = str(_name or "").strip().lower()
+    if _n and _n != "lo" and _n not in _known_sur_ifaces:
+        _known_sur_ifaces.append(_n)
+try:
+    for _item in _interfaces.inventory():
+        if _item.get("kind") == "loopback":
+            continue
+        _n = str(_item.get("name") or "").strip().lower()
+        if _n and _n not in _known_sur_ifaces:
+            _known_sur_ifaces.append(_n)
+except Exception:
+    pass
+_sur_state_path = state / "suricata.json"
+if _sur_state_path.exists():
+    try:
+        _sur_raw = json.loads(_sur_state_path.read_text())
+        _sur_norm = _suricata.normalize_state(_sur_raw, _known_sur_ifaces)
+    except Exception:
+        pass
+    else:
+        if _sur_norm != _sur_raw:
+            _sur_state_path.write_text(json.dumps(_sur_norm, indent=2) + "\n")
 write_if_missing("scripts.json", json.dumps(_automation.default_scripts_state(), indent=2) + "\n")
 write_if_missing("netwatch.json", json.dumps(_automation.default_netwatch_state(), indent=2) + "\n")
 write_if_missing("dns-filter.json", json.dumps(_dnsfilter.default_state(), indent=2) + "\n")

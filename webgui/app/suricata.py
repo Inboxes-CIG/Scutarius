@@ -110,11 +110,14 @@ def _int(
     return number
 
 
-def default_state() -> dict:
+def default_state(ids_interface: str = "wan0") -> dict:
+    iface = str(ids_interface or "wan0").strip().lower()
+    if not IFACE_RE.fullmatch(iface) or iface == "lo":
+        iface = "wan0"
     return {
         "version": STATE_VERSION,
         "mode": "ips",
-        "ids_interface": "wan0",
+        "ids_interface": iface,
         "rules": [],
         "disabled_sids": [],
     }
@@ -270,7 +273,19 @@ def normalize_state(raw: object, interface_names: list[str] | None = None) -> di
     if not IFACE_RE.fullmatch(iface_raw) or iface_raw == "lo":
         raise SuricataError(f"Ungueltiges IDS-Interface {iface_raw!r}")
     if allowed is not None and iface_raw not in allowed:
-        raise SuricataError(f"IDS-Interface {iface_raw!r} ist nicht konfiguriert")
+        if mode == "ids":
+            raise SuricataError(
+                f"IDS-Interface {iface_raw!r} ist nicht konfiguriert"
+            )
+        # The IDS capture interface is inactive in IPS mode. Fresh-install
+        # states written with the legacy default "wan0" (or an interface that
+        # was renamed later) must not block firewall/Suricata apply in IPS
+        # mode: fall back to a known interface, preferring wan0 if present.
+        iface_raw = (
+            "wan0"
+            if "wan0" in (allowed or [])
+            else (allowed[0] if allowed else "wan0")
+        )
     raw_rules = raw.get("rules") or []
     if not isinstance(raw_rules, list):
         raise SuricataError("Suricata-Regeln muessen eine Liste sein")

@@ -4275,27 +4275,37 @@ def nft_ruleset() -> str:
 # --------------------------------------------------------------------------
 def _known_network_interfaces() -> list[str]:
     names: list[str] = []
+
+    def add(value: object) -> None:
+        name = str(value or "").strip().lower()
+        if name and name != "lo" and name not in names:
+            names.append(name)
+
+    cfg = config()
+    # The configured WAN/LAN names are authoritative even on a fresh install
+    # before interfaces.json is adopted; keep WAN first so fallbacks pick it.
+    add(cfg.get("wan_if"))
+    add(cfg.get("lan_if"))
     raw = read_json(INTERFACES_FILE, None)
+    state_names: list[str] = []
     if isinstance(raw, dict):
         for item in raw.get("interfaces") or []:
-            if isinstance(item, dict):
-                name = str(item.get("name") or "").strip().lower()
-                if name and name != "lo" and name not in names:
-                    names.append(name)
-    if not names:
+            if isinstance(item, dict) and item.get("name"):
+                state_names.append(str(item.get("name")))
+    if state_names:
+        for name in state_names:
+            add(name)
+    else:
         try:
             for link in ifaces.inventory():
-                name = str(link.get("name") or "").strip().lower()
-                if name and link.get("kind") != "loopback" and name not in names:
-                    names.append(name)
+                if link.get("kind") == "loopback":
+                    continue
+                add(link.get("name"))
         except Exception:  # noqa: BLE001
             pass
-    for item in config().get("wg_interfaces") or []:
-        name = str(item.get("name") or "").strip().lower()
-        if name and name not in names:
-            names.append(name)
-    if "wg0" not in names:
-        names.append("wg0")
+    for item in cfg.get("wg_interfaces") or []:
+        add(item.get("name"))
+    add("wg0")
     return names
 
 

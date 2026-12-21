@@ -2192,6 +2192,24 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Referenz-/Familienpruefung, FRR-Apply und laufende FRR-Konfiguration,
   Cleanup mit exakter Wiederherstellung von `routing.json` und `frr.conf`).
 
+## Phase 36 - Installer-Fix fuer reale Interface-Namen
+
+- **Ursache**: Auf Neuinstallationen schrieb `install.sh` `suricata.json` mit
+  festem `ids_interface: "wan0"`. Bei realen NIC-Namen (z. B. `enp1s0`,
+  `enp2s0`) lehnte der Root-Helfer den Suricata-Zustand beim ersten
+  `firewall-apply` ab (`IDS-Interface 'wan0' ist nicht konfiguriert`), obwohl
+  Suricata im IPS-Modus lief und das IDS-Interface inaktiv war.
+- **Seed/Reparatur**: `install.sh` seedet `suricata.json` mit dem konfigurierten
+  WAN-Interface (`config.json`/`WAN_IF`). Bestehende IPS-Zustände mit altem
+  oder nicht mehr vorhandenem `ids_interface` werden beim Provisioning auf ein
+  bekanntes Interface (bevorzugt das konfigurierte WAN) normalisiert und
+  zurückgeschrieben; im IDS-Modus bleibt die strenge Prüfung erhalten.
+- **Root-Helfer**: `_known_network_interfaces()` beginnt mit `wan_if`/`lan_if`
+  aus `config.json` und ergänzt Interface-State bzw. Systeminventar sowie
+  `wg0`; der konfigurierte WAN-Name ist damit auch vor der ersten
+  Netzwerk-Übernahme bekannt.
+- **Tests**: `tests/phase36_unit.py`; `tests/phase6_unit.py` unverändert grün.
+
 ## Updates
 
 - Sicherheitsupdates automatisch (unattended-upgrades, kein Auto-Reboot)

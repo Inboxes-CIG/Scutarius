@@ -1194,3 +1194,17 @@ vor den Änderungen angelegt.
   Wiki-Doku (DE/EN) mit Beispielkonfigurationen.
 - **Tests**: `tests/phase35_unit.py`, `tests/phase35_live.py` (WebGUI,
   Familien-/Duplikatprüfung, FRR-Apply/Running-Config, exakter State-Restore).
+
+## Phase 36 - Installer-Fix fuer reale Interface-Namen (umgesetzt)
+
+- **Problem**: Frische Installationen mit realen NIC-Namen (z. B. `enp1s0`)
+  brachen bei `firewall-apply` ab, weil `suricata.json` fest `wan0` als
+  `ids_interface` enthielt und der Root-Helfer dieses Interface gegen das
+  Inventar prüfte.
+- **Fix**: Installer seedet `suricata.json` mit dem konfigurierten WAN-Interface
+  und repariert bestehende IPS-Zustände mit veraltetem/unbekanntem
+  `ids_interface`; `normalize_state()` lässt im IPS-Modus (inaktives
+  IDS-Interface) einen Fallback auf ein bekanntes Interface zu, im IDS-Modus
+  bleibt die strenge Prüfung. `_known_network_interfaces()` berücksichtigt
+  `wan_if`/`lan_if` aus `config.json` vor Inventar/State.
+- **Tests**: `tests/phase36_unit.py`, Regression `tests/phase6_unit.py`.

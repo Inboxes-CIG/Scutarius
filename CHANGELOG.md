@@ -27,6 +27,17 @@
 - Referenzschutz für verwendete Prefix-Listen; GUI-Karten, Validierung,
   Doku/Wiki (DE/EN) und Tests ergänzt.
 
+### Fehlerbehebung: Installer auf Systemen mit realen NIC-Namen
+
+- Der Installer initialisiert `suricata.json` jetzt mit dem tatsächlich
+  konfigurierten WAN-Interface statt fest `wan0`.
+- Bestehende IPS-Zustände mit nicht konfiguriertem/altem `ids_interface`
+  werden beim Provisioning repariert; im IPS-Modus blockiert ein inaktives
+  IDS-Interface nicht mehr `firewall-apply` (im IDS-Modus bleibt die Prüfung
+  streng).
+- Root-Helfer berücksichtigt die konfigurierten WAN-/LAN-Interface-Namen aus
+  `config.json` auch vor der ersten Netzwerk-Übernahme.
+
 ## 0.1.0 - 2026-12-19
 
 Erstes Release von **Scutarius by Inboxes** (Firewall-, Router- und
