@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.1** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.2** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1269,6 +1269,15 @@ vor den Änderungen angelegt.
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 42 - Virtuelle NICs / virtio bei der Ersteinrichtung (umgesetzt)
+
+- **Virtio-Autoneg**: `ethtool_autoneg_supported()` im generierten L2-Helfer
+  prüft die Unterstützung vor `ethtool -s ... autoneg on`; virtuelle NICs
+  (Proxmox/KVM `ens18`) überspringen den Aufruf, statt die Ersteinrichtung
+  abzubrechen. Manuelles Speed/Duplex bleibt bei Nichtunterstützung ein
+  klarer Fehler. Produktversion 0.8.2.
+- **Tests**: `tests/phase42_unit.py`.
 
 ## Phase 41 - Deutsch/Englisch, Umlaut-Fix und Standard-Blocklisten (umgesetzt)
 

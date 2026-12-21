@@ -1189,6 +1189,19 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Virtio-NICs und Autonegotiation (Phase 42)
+
+- **L2-Helfer** (`interfaces.render_l2_script()`): erzeugt die Shell-Funktion
+  `ethtool_autoneg_supported()` (`LC_ALL=C ethtool <dev>` mit Prüfung auf
+  `Supports auto-negotiation: Yes`). Bei `autoneg: true` wird `ethtool -s
+  <dev> autoneg on` nur ausgeführt, wenn die Funktion wahr ist; bei
+  `virtio_net`/virtuellen NICs ohne Autonegotiation wird der Aufruf mit
+  Journal-Hinweis übersprungen. Bei `autoneg: false` bleibt manuelles
+  Speed/Duplex aktiv, mit klarer Fehlermeldung bei nicht unterstützender NIC.
+- **Version**: `config.PRODUCT_VERSION = "0.8.2"`.
+- **Tests**: `tests/phase42_unit.py` (Renderer + Helfer mit simuliertem
+  `ethtool`).
+
 ## Sprachumschaltung, Umlaute und Standard-Blocklisten (Phase 41)
 
 - **WebGUI-i18n** (`i18n.py`, `i18n_catalog.py`): `templates` (Deutsch) und

@@ -93,7 +93,10 @@ sudo cat /var/lib/kea/kea-leases6.csv
   back to English (`sudo bash provision/install.sh --update --de`).
 - **WebGUI**: Use **DE/EN** at the top right or on the login page to switch the
   whole interface; the selection is stored in the browser. German is the default.
-- **Version**: currently **0.8.1**; until further notice only the last digit is
+- **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
+  supports autonegotiation before calling `ethtool -s ... autoneg on` and
+  skips the call on `virtio_net` (e.g. `ens18`).
+- **Version**: currently **0.8.2**; until further notice only the last digit is
   incremented (`0.8.1` → `0.8.2` ...).
 
 ## Update an existing installation

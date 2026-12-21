@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.2 - 2026-12-21
+
+### Virtuelle NICs / virtio bei der Ersteinrichtung
+
+- Der generierte L2-Helfer prüft mit `ethtool_autoneg_supported()`, ob eine
+  physische NIC Autonegotiation unterstützt. Bei `virtio_net` (Proxmox/KVM,
+  z. B. `ens18`) wird `ethtool -s ... autoneg on` übersprungen statt mit
+  „autoneg fuer ens18 fehlgeschlagen“ die Netzwerkübernahme abzubrechen.
+- Manuell erzwungene Geschwindigkeit/Duplex (`autoneg off`) bleibt bei nicht
+  unterstützenden NICs ein klarer Fehler.
+- **Version**: 0.8.2 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase42_unit.py`.
+
 ## 0.8.1 - 2026-12-21
 
 Versionierung: Bis auf weiteres wird nur die letzte Stelle erhöht

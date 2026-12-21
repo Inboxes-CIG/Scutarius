@@ -97,7 +97,10 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **WebGUI**: Oben rechts bzw. auf der Login-Seite schaltet **DE/EN** die
   komplette Oberfläche um; die Auswahl bleibt im Browser gespeichert. Standard
   ist Deutsch.
-- **Version**: aktuell **0.8.1**; bis auf weiteres wird nur die letzte Stelle
+- **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
+  `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
+  überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
+- **Version**: aktuell **0.8.2**; bis auf weiteres wird nur die letzte Stelle
   erhöht (`0.8.1` → `0.8.2` …).
 
 ## Bestehende Installation aktualisieren

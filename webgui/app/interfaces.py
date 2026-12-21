@@ -1777,6 +1777,12 @@ def render_l2_script(state: dict) -> str:
         "",
         'fail() { echo "scutarius-l2: $*" >&2; exit 1; }',
         "",
+        "ethtool_autoneg_supported() {",
+        '    local dev="$1" out',
+        '    out="$(LC_ALL=C ethtool "$dev" 2>/dev/null)" || return 1',
+        "    printf '%s\\n' \"$out\" | grep -qiE 'Supports auto-negotiation:[[:space:]]*Yes'",
+        "}",
+        "",
         "wait_link() {",
         '    local dev="$1" i',
         "    for i in $(seq 1 80); do",
@@ -1832,13 +1838,28 @@ def render_l2_script(state: dict) -> str:
         for item in physicals:
             name = item["name"]
             if item.get("autoneg", True):
+                # virtio_net and other virtual NICs do not support
+                # autonegotiation; default "autoneg on" must not break the
+                # initial network adoption there.
+                lines.append(f'if ethtool_autoneg_supported "{name}"; then')
                 lines.append(
-                    f'ethtool -s "{name}" autoneg on >/dev/null 2>&1 || fail "ethtool autoneg on fuer {name} fehlgeschlagen"'
+                    f'    ethtool -s "{name}" autoneg on >/dev/null 2>&1 || fail "ethtool autoneg on fuer {name} fehlgeschlagen"'
                 )
+                lines.append("else")
+                lines.append(
+                    f'    echo "scutarius-l2: Hinweis: autoneg on fuer {name} nicht unterstuetzt - uebersprungen" >&2'
+                )
+                lines.append("fi")
             else:
+                lines.append(f'if ethtool_autoneg_supported "{name}"; then')
                 lines.append(
-                    f'ethtool -s "{name}" speed {int(item.get("speed", 0))} duplex {item.get("duplex", "full")} autoneg off >/dev/null 2>&1 || fail "ethtool speed/duplex fuer {name} fehlgeschlagen"'
+                    f'    ethtool -s "{name}" speed {int(item.get("speed", 0))} duplex {item.get("duplex", "full")} autoneg off >/dev/null 2>&1 || fail "ethtool speed/duplex fuer {name} fehlgeschlagen"'
                 )
+                lines.append("else")
+                lines.append(
+                    f'    fail "ethtool speed/duplex fuer {name} wird von dieser NIC nicht unterstuetzt"'
+                )
+                lines.append("fi")
             if item.get("pause_mode") == "manual":
                 rx = "on" if item.get("pause_rx") else "off"
                 tx = "on" if item.get("pause_tx") else "off"

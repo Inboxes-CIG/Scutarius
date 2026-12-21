@@ -1146,10 +1146,11 @@ if [[ -f /opt/scutarius/app/i18n.py ]] && [[ -f /opt/scutarius/app/i18n_catalog.
 else
     fail "WebGUI-Sprachumschaltung DE/EN fehlt"
 fi
-if [[ -f /opt/scutarius/app/config.py ]] && grep -q 'PRODUCT_VERSION = "0.8.1"' /opt/scutarius/app/config.py; then
-    pass "Produktversion 0.8.1 aktiv"
+APP_VERSION=$(sed -nE 's/^PRODUCT_VERSION = "([^"]+)"/\1/p' /opt/scutarius/app/config.py 2>/dev/null | head -1)
+if [[ "$APP_VERSION" =~ ^0\.8\.[0-9]+$ ]]; then
+    pass "Produktversion ${APP_VERSION} aktiv"
 else
-    fail "Produktversion 0.8.1 nicht gefunden"
+    fail "Produktversion 0.8.x nicht gefunden (${APP_VERSION:-unbekannt})"
 fi
 if jq -e '.version == 1 and (.lists | length) >= 4 and ([.lists[] | select(.enabled == true)] | length) == 0' "$BL_STATE" >/dev/null 2>&1; then
     pass "Standard-Blocklisten deaktiviert vorkonfiguriert ($(jq -r '.lists | length' "$BL_STATE") Vorlagen)"

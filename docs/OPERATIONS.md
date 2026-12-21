@@ -2283,6 +2283,21 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 42 - Virtuelle NICs (virtio) und Autonegotiation
+
+- **Problem**: Bei Proxmox/KVM mit `virtio_net` (z. B. `ens18`) unterstützt
+  die NIC keine Autonegotiation. Der L2-Helfer rief bei der ersten
+  Netzwerkübernahme `ethtool -s ens18 autoneg on` auf und brach mit
+  „autoneg fuer ens18 fehlgeschlagen“ ab.
+- **Fix**: `render_l2_script()` erzeugt die Hilfsfunktion
+  `ethtool_autoneg_supported()` (prüft `ethtool <dev>` auf
+  `Supports auto-negotiation: Yes`). Nur dann wird `autoneg on` gesetzt;
+  andernfalls wird der Aufruf mit Hinweis übersprungen. Explizites
+  `autoneg off` mit Geschwindigkeit/Duplex bleibt ein Fehler, wenn die NIC es
+  nicht unterstützt.
+- **Version**: 0.8.2.
+- **Tests**: `tests/phase42_unit.py`.
+
 ## Phase 41 - Sprachumschaltung, Umlaut-Fix und Standard-Blocklisten
 
 - **Installer**: Standardsprache ist jetzt **Englisch**; `--de` (bzw. `--deutsch`)
