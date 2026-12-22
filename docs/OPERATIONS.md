@@ -2288,6 +2288,34 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 47 - systemd-resolved deaktivieren und /etc/resolv.conf verwalten
+
+- **Problem**: Ubuntu verlinkt `/etc/resolv.conf` auf den
+  systemd-resolved-Stub (`127.0.0.53`). Auf der Appliance überschreibt
+  systemd-resolved die lokale Auflösung, obwohl Scutarius DNS selbst über
+  dnsmasq und die konfigurierten Upstreams verwaltet.
+- **Modul** `resolver.py`: `state_nameservers()` nimmt zuerst WAN-`dns_servers`
+  (falls konfiguriert), danach `dns.upstream`, dedupliziert, filtert ungültige
+  IPs, begrenzt auf 3 Nameserver und fällt auf `1.1.1.1, 9.9.9.9` zurück.
+  `render_resolv_conf()` erzeugt eine statische `/etc/resolv.conf` mit
+  `options timeout:2 attempts:2`; `render_tmpfiles_override()` liefert
+  `/etc/tmpfiles.d/systemd-resolve.conf`, das die Symlink-Regel aus
+  `/usr/lib/tmpfiles.d/systemd-resolve.conf` überschreibt.
+- **Root-Helfer**: `_apply_resolver_state()` schreibt den tmpfiles-Override,
+  stoppt/deaktiviert/maskiert `systemd-resolved.service` und
+  `systemd-resolved.socket`, entfernt den `/etc/resolv.conf`-Symlink und
+  schreibt die statische Datei (0644 root). Wird bei jedem Netzwerk-Apply
+  (`_apply_network`) aufgerufen und ist als `resolver-apply` verfügbar.
+  Der systemd-resolved-Paketrest bleibt installiert (Abhängigkeit von
+  `ubuntu-server-minimal`), ist aber vollständig inaktiv/maskiert.
+- **Installer/Verify**: `install.sh` ruft `scutarius-root resolver-apply` nach
+  der Netzwerkkonfiguration auf (auch im `--update`-Modus) und prüft die
+  statische Datei; `verify.sh` prüft statische `/etc/resolv.conf`, inaktive
+  Units, Maskierung und tmpfiles-Override.
+- **Version**: 0.8.7. **Tests**: `tests/phase47_unit.py`; VM-Live: `resolv.conf`
+  statisch, systemd-resolved inaktiv/maskiert, `systemd-tmpfiles --create`
+  erzeugt keinen Symlink, Namensauflösung funktioniert.
+
 ## Phase 46 - Let's Encrypt mit aktivem Port-80-DNAT
 
 - **Problem**: Bei aktiven DNAT-Regeln (Firewall/NAT oder Legacy-Portforward)

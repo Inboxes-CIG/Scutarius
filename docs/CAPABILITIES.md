@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.6** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.7** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,17 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 47 - systemd-resolved deaktivieren und /etc/resolv.conf (umgesetzt)
+
+- **Resolver**: `systemd-resolved.service/.socket` werden gestoppt,
+  deaktiviert und maskiert; `/etc/tmpfiles.d/systemd-resolve.conf` verhindert
+  das Wiederanlegen des Stub-Symlinks; `/etc/resolv.conf` wird statisch aus WAN-
+  DNS bzw. den konfigurierten DNS-Upstreams geschrieben (max. 3 Nameserver).
+- **Installer/Apply/Verify**: `resolver-apply` in `install.sh` (auch
+  `--update`), automatisch bei jedem Netzwerk-Apply, Prüfungen in `verify.sh`.
+- **Version**: 0.8.7. **Tests**: `tests/phase47_unit.py`; VM-Live
+  (`resolv.conf` statisch, tmpfiles-Test, Auflösung).
 
 ## Phase 46 - ACME mit aktivem Port-80-DNAT (umgesetzt)
 

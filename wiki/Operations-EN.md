@@ -108,6 +108,14 @@ sudo cat /var/lib/kea/kea-leases6.csv
   so HTTP-01 reaches the local certbot. Scutarius restores the original
   rules afterwards automatically.
 
+## Appliance DNS resolver
+
+- Scutarius disables and masks `systemd-resolved.service` and
+  `systemd-resolved.socket` and writes `/etc/resolv.conf` statically from the
+  configured DNS upstreams (or WAN DNS servers, max. 3 nameservers). The
+  installer sets this up for fresh installs and `--update`; every network
+  apply refreshes the file. `verify.sh` checks the state.
+
 ## IP blocklists and Suricata rule categories
 
 - **Blocklists** (`/blocklists`, sidebar **Security → Blocklists**): manage
@@ -139,8 +147,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.6**; until further notice only the last digit is
-  incremented (`0.8.5` → `0.8.6` ...).
+- **Version**: currently **0.8.7**; until further notice only the last digit is
+  incremented (`0.8.6` → `0.8.7` ...).
 
 ## Update an existing installation
 

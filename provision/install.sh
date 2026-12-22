@@ -924,6 +924,16 @@ else
     ok "$(t "L2-Helfer wartet auf die erste Uebernahme der Netzwerkkonfiguration in der WebGUI" "L2 helper waits for the first network configuration adoption in the WebGUI")"
 fi
 
+# systemd-resolved auf Appliances nicht verwendet: maskieren und /etc/resolv.conf
+# statisch aus den konfigurierten DNS-Upstreams schreiben.
+step "$(t "systemd-resolved deaktivieren und /etc/resolv.conf schreiben" "Disable systemd-resolved and write /etc/resolv.conf")"
+if ! /usr/local/sbin/scutarius-root resolver-apply | tee /tmp/scutarius-resolver.json | jq -e '.ok == true' >/dev/null; then
+    cat /tmp/scutarius-resolver.json
+    die "$(t "Resolver-Konfiguration (/etc/resolv.conf) fehlgeschlagen" "Resolver configuration (/etc/resolv.conf) failed")"
+fi
+RESOLVER_NS="$(jq -r '.nameservers | join(", ")' /tmp/scutarius-resolver.json)"
+ok "$(t "systemd-resolved deaktiviert/maskiert; /etc/resolv.conf nutzt $RESOLVER_NS" "systemd-resolved disabled/masked; /etc/resolv.conf uses $RESOLVER_NS")"
+
 # ---------------------------------------------------------------------------
 step "$(t "FRR (BGP/OSPF/OSPFv3/staticd) und QoS (tc) initialisieren" "Initialize FRR (BGP/OSPF/OSPFv3/staticd) and QoS (tc)")"
 if [[ -f /etc/frr/daemons ]]; then
@@ -1410,6 +1420,7 @@ check "$(t "WireGuard-State" "WireGuard state")"           jq -e '.version == 2 
 check "$(t "Backup-Zeitplan-State" "Backup schedule state")"      jq -e '.version == 1 and (.enabled | type == "boolean") and (.interval_hours >= 1 and .interval_hours <= 168) and (.retention_keep >= 1 and .retention_keep <= 1000)' /etc/scutarius/backup-schedule.json
 check "$(t "Backup-Zeitplan-Status" "Backup schedule status")"     bash -c "/usr/local/sbin/scutarius-root config-backup-status | jq -e '.ok == true and (.schedule | type == \"object\")' >/dev/null"
 check "$(t "Backup-Timer-Units" "Backup timer units")"         bash -c "test -f /etc/systemd/system/scutarius-config-backup.service && test -f /etc/systemd/system/scutarius-config-backup.timer"
+check "$(t "Resolver (/etc/resolv.conf)" "Resolver (/etc/resolv.conf)")" bash -c "test -f /etc/resolv.conf && ! test -L /etc/resolv.conf && grep -q '^nameserver ' /etc/resolv.conf && ! systemctl is-active --quiet systemd-resolved"
 check "$(t "ACME-State" "ACME state")"               jq -e '.version == 1 and (.domains | type == "array") and (.targets | type == "object")' /etc/scutarius/acme.json
 check "$(t "ACME-Status" "ACME status")"              bash -c "/usr/local/sbin/scutarius-root acme-status | jq -e '.ok == true and (.summary | type == \"object\")' >/dev/null"
 check "$(t "certbot vorhanden" "certbot present")"        command -v certbot

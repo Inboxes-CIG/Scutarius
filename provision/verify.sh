@@ -1304,6 +1304,24 @@ else
     fail "Dashboard-Telemetrie fehlerhaft"
 fi
 
+section "Resolver (Phase 47)"
+if [[ -f /etc/resolv.conf && ! -L /etc/resolv.conf ]] && grep -qE '^nameserver[[:space:]]+' /etc/resolv.conf; then
+    pass "Resolver: /etc/resolv.conf ist statisch ($(grep -cE '^nameserver' /etc/resolv.conf) Nameserver, kein systemd-resolved-Stub)"
+else
+    fail "Resolver: /etc/resolv.conf fehlt, ist ein Symlink oder enthaelt keine Nameserver"
+fi
+if systemctl is-active --quiet systemd-resolved.service 2>/dev/null || systemctl is-active --quiet systemd-resolved.socket 2>/dev/null; then
+    fail "Resolver: systemd-resolved laeuft noch"
+else
+    pass "Resolver: systemd-resolved.service/.socket inaktiv"
+fi
+RESOLVED_ENABLED="$(systemctl is-enabled systemd-resolved.service 2>&1 || true)"
+if [[ -f /etc/tmpfiles.d/systemd-resolve.conf ]] && grep -q "masked" <<<"$RESOLVED_ENABLED"; then
+    pass "Resolver: systemd-resolved.service maskiert + tmpfiles-Override vorhanden"
+else
+    fail "Resolver: systemd-resolved.service nicht maskiert oder tmpfiles-Override fehlt"
+fi
+
 section "WebGUI"
 code=$(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 "https://${MGMT_IP}:${GUI_PORT}/login" || true)
 code=${code:-000}

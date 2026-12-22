@@ -1195,6 +1195,22 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Resolver-Verwaltung (Phase 47)
+
+- **Modul** `resolver.py`: `state_nameservers(state)` (WAN-DNS zuerst, dann
+  `dns.upstream`, max. 3, Fallback 1.1.1.1/9.9.9.9),
+  `render_resolv_conf(state)` (statische Datei mit `options timeout:2
+  attempts:2`), `render_tmpfiles_override()` (überschreibt systemd-resolved-
+  Symlink-Regel).
+- **Root-Helfer**: `_apply_resolver_state()` schreibt den tmpfiles-Override,
+  stoppt/deaktiviert/maskiert `systemd-resolved.service` und `.socket`,
+  entfernt den Symlink `/etc/resolv.conf` und schreibt die statische Datei.
+  Aufruf in `_apply_network()` und als Aktion `resolver-apply`.
+- **Installer/Verify**: `install.sh` ruft `resolver-apply` (frisch und
+  `--update`) auf; `verify.sh` prüft Datei, Units, Maskierung und Override.
+- **Version**: `config.PRODUCT_VERSION = "0.8.7"`.
+- **Tests**: `tests/phase47_unit.py`.
+
 ## ACME Port-80-DNAT-Bypass (Phase 46)
 
 - **Parser** (`acme.py`): `dnat_rule_matches_port()` prüft TCP-DNAT-Regeln auf

@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 46 (Version 0.8.6; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 47 (Version 0.8.7; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -31,7 +31,8 @@ Stand: nach Phase 46 (Version 0.8.6; Patch-Versionierung: nur die letzte Stelle 
 - **Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion**: Default-Firewallregeln sind einzelne, bearbeitbare Regeln in der Filter-Tabelle (Badge Standard, Wiederherstellen-Button, neue Felder ICMP-Typen/Hop-Limit/HIP/@bad_ipv6, feste Hook-Positionen, Schema 25); Geo-IP lädt fehlende Feeds beim Speichern automatisch und zeigt Warnhinweise bei deaktiviertem Filter/fehlenden Netzen. Produktversion 0.8.4.
 - **Phase 45 - Geo-IP-Ländersuche und Suricata-Systemd-Warnung**: Suchfeld filtert nach deutschen/englischen Ländernamen und ISO-Code mit lokalisierten Namen und Leerhinweis; statische Assets mit Versions-Query; lokale Suricata-Unit ohne PIDFile beseitigt die wiederholte /var/run-Warnung bei daemon-reload (Installer, Root-Helfer, Backups). Produktversion 0.8.5.
 - **Phase 46 - Let's Encrypt mit aktivem Port-80-DNAT**: Ausstellung/Erneuerung pausiert passende TCP/80-DNAT-Regeln automatisch in der Live-Firewall, setzt temporär Input-Accept für HTTP-01 und stellt danach den unveränderten Firewall-State wieder her; GUI-Meldungen und PKI-Seite dokumentieren das. Produktversion 0.8.6.
+- **Phase 47 - systemd-resolved deaktivieren und /etc/resolv.conf verwalten**: systemd-resolved.service/.socket werden gestoppt/deaktiviert/maskiert, tmpfiles-Override verhindert den Stub-Symlink, /etc/resolv.conf wird statisch aus WAN-DNS bzw. DNS-Upstreams geschrieben; Installer/Update, Netzwerk-Apply und verify.sh integriert. Produktversion 0.8.7.
 
-Die umgesetzten Phasen 0–46 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–47 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

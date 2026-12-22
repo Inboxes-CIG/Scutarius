@@ -21,7 +21,7 @@ erreichbar, nie direkt am WAN.
 | IPsec | Nur Site-to-Site/LAN-to-LAN, pro Verbindung **VTI** oder **Policy-based** — **standardmäßig deaktiviert** |
 | OpenConnect | TLS/DTLS-VPN, **optionale Bind-IP** (`listen-host`, Port z. B. 443 nur auf einer WAN-IP), Gruppen mit IPv4-/optionalem IPv6-Pool, IPv6-Routen/DNS/Filter, NAT66, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
 | IDS/IPS & PKI | Suricata mit Custom-Regeln, Alerts-Tab und **Regelkategorie-Drop-Overrides**; interne CA, Zertifikate, ACME/Let's Encrypt (pausiert aktive Port-80-DNAT-Regeln automatisch und stellt sie danach wieder her) |
-| System | Rollen (`admin`/`operator`/`readonly`), Audit-Log, NTP, Backups mit Timer/Retention, **WebGUI Deutsch/Englisch** umschaltbar |
+| System | Rollen (`admin`/`operator`/`readonly`), Audit-Log, NTP, Backups mit Timer/Retention, **WebGUI Deutsch/Englisch** umschaltbar; `systemd-resolved` deaktiviert, `/etc/resolv.conf` statisch aus den DNS-Upstreams |
 
 ## Wichtige Standards bei Neuinstallation
 

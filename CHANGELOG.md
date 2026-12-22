@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.7 - 2026-12-22
+
+### systemd-resolved deaktiviert und /etc/resolv.conf statisch verwaltet
+
+- Scutarius stoppt, deaktiviert und maskiert `systemd-resolved.service` und
+  `systemd-resolved.socket`, überschreibt die tmpfiles-Symlink-Regel und
+  schreibt `/etc/resolv.conf` statisch aus den konfigurierten DNS-Upstreams
+  (bzw. WAN-DNS-Servern), maximal 3 Nameserver.
+- Installer (`--update` und Neuinstallation) ruft `resolver-apply` auf; jedes
+  Netzwerk-Apply aktualisiert `/etc/resolv.conf`; `verify.sh` prüft Datei,
+  Units, Maskierung und tmpfiles-Override.
+- **Version**: 0.8.7 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase47_unit.py`; VM-Live (Auflösung, tmpfiles, Verify).
+
 ## 0.8.6 - 2026-12-22
 
 ### Let's Encrypt trotz aktivem Port-80-DNAT

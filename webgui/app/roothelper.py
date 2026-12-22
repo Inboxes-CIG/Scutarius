@@ -49,6 +49,7 @@ import monitoring as monmod  # noqa: E402
 import multiwan as mwmod  # noqa: E402
 import pbr as pbrmod  # noqa: E402
 import pki as pkimod  # noqa: E402
+import resolver as resolvmod  # noqa: E402  (local module next to this file)
 import s2s as s2smod  # noqa: E402
 import blocklists as blmod  # noqa: E402  (local module next to this file)
 import geoip as geomod  # noqa: E402  (local module next to this file)
@@ -3017,6 +3018,46 @@ def _render_firewall_for(
     )
 
 
+def _apply_resolver_state(state: dict | None = None) -> dict:
+    """Disable systemd-resolved and write a static /etc/resolv.conf."""
+    state = state if isinstance(state, dict) else ifaces.default_state()
+    override = Path(resolvmod.TMPFILES_OVERRIDE)
+    try:
+        override.parent.mkdir(parents=True, exist_ok=True)
+        write_file(override, resolvmod.render_tmpfiles_override(), 0o644)
+    except OSError as exc:
+        raise HelperError(f"tmpfiles-Override schreiben: {exc}") from exc
+    for args in (
+        ["stop", "systemd-resolved.socket"],
+        ["stop", "systemd-resolved.service"],
+        ["disable", "systemd-resolved.service", "systemd-resolved.socket"],
+        ["mask", "systemd-resolved.service", "systemd-resolved.socket"],
+    ):
+        try:
+            run(["systemctl", *args], timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"RESOLVER systemctl {' '.join(args)}: {exc}")
+    target = Path(resolvmod.RESOLV_CONF)
+    nameservers = resolvmod.state_nameservers(state)
+    try:
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        write_file(target, resolvmod.render_resolv_conf(state), 0o644)
+    except OSError as exc:
+        raise HelperError(f"/etc/resolv.conf schreiben: {exc}") from exc
+    _log_net(f"RESOLVER applied nameservers={', '.join(nameservers)}")
+    return {"nameservers": nameservers, "path": str(target)}
+
+
+def resolver_apply() -> dict:
+    state = _load_network_state() or ifaces.default_state()
+    try:
+        info = _apply_resolver_state(state)
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, **info}
+
+
 def _apply_network(
     state: dict,
     adopt: bool,
@@ -3237,6 +3278,8 @@ def _apply_network(
         else:
             run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
             KEA_CONF.unlink(missing_ok=True)
+
+        _apply_resolver_state(state)
 
         ip_check = run(["ip", "-o", "-4", "addr", "show"], timeout=15)
         if management["ip"] not in ip_check.stdout:
@@ -8651,6 +8694,8 @@ def main(argv: list[str]) -> int:
             result = system_power(args[0] if args else "")
         elif action == "interfaces-status":
             result = interfaces_status()
+        elif action == "resolver-apply":
+            result = resolver_apply()
         elif action == "dhcp-leases":
             result = dhcp_leases()
         elif action == "installer-plan":

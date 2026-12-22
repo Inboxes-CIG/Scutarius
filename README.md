@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.8.6` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
+- **Version:** `0.8.7` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
@@ -42,7 +42,7 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 | **Diagnose / Automatisierung** | Allowlist-basiertes Diagnose-Terminal (Ping, MTR, DNS, Routen, Interfaces, nftables, WireGuard, Conntrack, journalctl), nmap-Scan, Packet Capture, Torch/Conntrack-Flows, verwaltete Skripte, Cron-Jobs und Netwatch-Monitore mit Up/Down-Triggern |
 | **Überwachung** | Read-only SNMP-Agent (v2c, erlaubte Netze, automatische Firewall-Freigabe), Remote-Syslog (UDP/TCP), Webhook-Alarme mit optionalem Secret-Header auf Netwatch- und Skript-Ereignisse |
 | **Zertifikate / PKI** | Zertifikatsspeicher, interne CA zum Ausstellen/Widerrufen von Zertifikaten (inkl. CSR und CRL), Zuordnung zu WebGUI/OpenConnect, ACME/Let's Encrypt per certbot (HTTP-01, Staging/Production, automatische Erneuerung; aktive Port-80-DNAT-Regeln werden während Ausstellung/Erneuerung automatisch kurz pausiert und danach wiederhergestellt) |
-| **System / Verwaltung** | **Konsolen-Installer** fragt Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge), IPv4/IPv6, **DHCPv4-Server** und **DNS** ab und schreibt den übernommenen Network-State; ein GUI-Ersteinrichtungsassistent ist nicht mehr nötig; **WebGUI zweisprachig Deutsch/Englisch** (DE/EN-Umschalter, Standard Deutsch), Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
+| **System / Verwaltung** | Deaktiviert/maskiert `systemd-resolved` und schreibt `/etc/resolv.conf` statisch aus den konfigurierten DNS-Upstreams; **Konsolen-Installer** fragt Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge), IPv4/IPv6, **DHCPv4-Server** und **DNS** ab und schreibt den übernommenen Network-State; ein GUI-Ersteinrichtungsassistent ist nicht mehr nötig; **WebGUI zweisprachig Deutsch/Englisch** (DE/EN-Umschalter, Standard Deutsch), Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
 | **Sicherheit / Betrieb** | SSH-Härtung (nur Schlüssel, kein Root-Login), fail2ban für SSH und WebGUI, Unattended-Upgrades, Logrotation, gehärtete Systemdienste, Root-Helfer mit fester Allowlist und sudoers-Einschränkung |
 
 Offene Punkte und geplante Erweiterungen stehen in [AGENDA.md](AGENDA.md).

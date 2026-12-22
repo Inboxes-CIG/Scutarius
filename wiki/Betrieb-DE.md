@@ -114,6 +114,14 @@ lädt die Feeds manuell neu.
   automatisch kurz pausiert, damit HTTP-01 den lokalen certbot erreicht.
   Danach stellt Scutarius die ursprünglichen Regeln automatisch wieder her.
 
+## DNS-Resolver der Appliance
+
+- Scutarius deaktiviert und maskiert `systemd-resolved.service` sowie
+  `systemd-resolved.socket` und schreibt `/etc/resolv.conf` statisch aus den
+  konfigurierten DNS-Upstreams (bzw. WAN-DNS-Servern, maximal 3 Nameserver).
+  Der Installer richtet das bei Neuinstallation und `--update` ein; jedes
+  Netzwerk-Apply aktualisiert die Datei. `verify.sh` prüft den Zustand.
+
 ## IP-Blocklisten und Suricata-Regelkategorien
 
 - **Blocklisten** (`/blocklists`, Sidebar **Sicherheit → Blocklisten**):
@@ -148,8 +156,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.6**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.5` → `0.8.6` …).
+- **Version**: aktuell **0.8.7**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.6` → `0.8.7` …).
 
 ## Bestehende Installation aktualisieren
 
