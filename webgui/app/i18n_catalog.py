@@ -11,6 +11,10 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "Whitelist": "Whitelist",
+  "§0§ IP/CIDR-Eintrag/Einträge immer erlaubt": "{0} IP/CIDR always allowed",
+  ": Aufgeführte IPs/CIDRs werden im Blocklist- und Allowlist-Modus niemals durch Geo-IP verworfen (Ausnahme für einzelne Quellen oder Ziele). Private Netze bleiben ohnehin ausgenommen.": ": listed IPs/CIDRs are never dropped by Geo-IP in blocklist or allowlist mode (exception for individual sources or destinations). Private networks remain exempt anyway.",
+  "Whitelist: immer erlaubte IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)": "Whitelist: always-allowed IPs/CIDRs (one per line or comma-separated; IPv4/IPv6; 0.0.0.0/0 and ::/0 are not allowed)",
   "Dienst-Logs": "Service logs",
   "Block-Log": "Block log",
   "Blockierte Verbindungen und Regelereignisse": "Blocked connections and rule events",
@@ -2678,6 +2682,7 @@ TEXT_EN: dict[str, str] = {
 }
 
 RUNTIME_EN: dict[str, str] = {
+  "0.0.0.0/0 und ::/0 sind in der Geo-IP-Whitelist nicht erlaubt": "0.0.0.0/0 and ::/0 are not allowed in the Geo-IP whitelist",
   "Externer GUI-Zugriff aktiv: mindestens eine Quell-IP/CIDR angeben": "External GUI access enabled: specify at least one source IP/CIDR",
   "0.0.0.0/0 und ::/0 sind nicht erlaubt": "0.0.0.0/0 and ::/0 are not allowed",
   "Externer GUI-Zugriff deaktiviert": "External GUI access disabled",
@@ -3417,4 +3422,7 @@ PATTERNS_EN: list[tuple[str, str]] = [
     ("^Standardregel: (.+)$", "Default rule: \\1"),
     ("^Geo-IP-Einstellungen gespeichert \\((\\d+) Laender, (Allowlist|Blocklist), (aktiv|deaktiviert)\\)$", "Geo-IP settings saved (\\1 countries, \\2, \\3)"),
     ("^Externer GUI-Zugriff (aktiv \\((\\d+) Quell-IPs/CIDRs\\)|deaktiviert)( - WebGUI startet in ca\\. 2 s neu)?$", "External GUI access \\1\\3"),
+    ("^Geo-IP-Einstellungen gespeichert \\((\\d+) Laender, Whitelist (\\d+), (Allowlist|Blocklist), (aktiv|deaktiviert)\\)$", "Geo-IP settings saved (\\1 countries, whitelist \\2, \\3, \\4)"),
+    ("^Hoechstens (\\d+) Whitelist-Eintraege erlaubt$", "At most \\1 whitelist entries allowed"),
+    ("^Ungueltige Whitelist-IP/CIDR: (.+)$", "Invalid whitelist IP/CIDR: \\1"),
 ]

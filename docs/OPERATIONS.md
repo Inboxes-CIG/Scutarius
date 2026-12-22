@@ -2290,6 +2290,30 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 54 - Geo-IP-Whitelist für einzelne IPs/CIDRs
+
+- **State** (`geoip.json`: `whitelist`): Liste einzelner IPs/CIDRs (IPv4/IPv6,
+  max. 256, dedupliziert/normalisiert; `0.0.0.0/0` und `::/0` sind verboten).
+  Alte `geoip.json` ohne Feld werden mit leerer Whitelist normalisiert.
+- **Wirkung** (`rules._geoip_fragments()`): Whitelist-Einträge werden als
+  nftables-Sets `geo_whitelist_ipv4`/`geo_whitelist_ipv6` gerendert und aus
+  allen Geo-IP-Drop-Bedingungen ausgenommen:
+  - Blocklist: `ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop` usw.
+  - Allowlist: `ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 ip saddr != @geo_whitelist_ipv4 drop` usw.
+  - Gilt für Quelle und Ziel in `input`/`forward`/`output` und damit auch in
+    den Log-Regeln; Whitelist-Einträge werden im Block-Log nie als Geo-IP-Drop
+    geloggt.
+- **GUI** (`/geoip`): Textfeld **Whitelist** (eine IP/CIDR pro Zeile oder
+  kommagetrennt), Status-Zeile mit Anzahl, Erklärung in den Hinweisen;
+  Speichern/Anwenden übernimmt die Whitelist in `geoip.json` und wendet die
+  Firewall an; Audit-Log enthält die Whitelist-Anzahl.
+- **Hinweis**: Die Whitelist gilt nur für Geo-IP, nicht für IP-Blocklisten
+  oder Firewall-Regeln. Private/LAN-/VPN-Netze sind im Allowlist-Modus
+  weiterhin generell ausgenommen.
+- **Version**: 0.8.14. **Tests**: `tests/phase54_unit.py`; VM-Live:
+  Allowlist + Whitelist-IP wird nicht als Geo-IP-Drop geloggt, Nicht-Whitelist-
+  IP schon, nft `-c`.
+
 ## Phase 53 - Externer GUI-Zugriff und Block-Log
 
 - **Externer GUI-Zugriff** (`config.json`: `gui_access_enabled`, `gui_access_ips`;

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.13** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.14** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,16 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 54 - Geo-IP-Whitelist (umgesetzt)
+
+- **Whitelist**: Einzelne IPs/CIDRs (IPv4/IPv6, kein `/0`, max. 256) werden im
+  Geo-IP-Filter immer erlaubt – unabhängig davon, ob Blocklist oder Allowlist
+  aktiv ist, als Quelle und Ziel. Private/LAN-/VPN-Netze bleiben zusätzlich
+  ausgenommen; die Whitelist gilt nur für Geo-IP.
+- **GUI**: Textfeld und Status im Tab **Geo-IP**, Persistenz in `geoip.json`,
+  Firewall-Apply und Audit.
+- **Version**: 0.8.14. **Tests**: `tests/phase54_unit.py`.
 
 ## Phase 53 - Externer GUI-Zugriff und Block-Log (umgesetzt)
 

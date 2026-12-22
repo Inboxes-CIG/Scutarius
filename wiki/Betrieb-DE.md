@@ -59,6 +59,7 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Allowlist**: Nur ausgewählte Länder werden zugelassen; alle anderen
   öffentlichen IPs werden verworfen. Private/LAN-/VPN-/Link-Local-Netze bleiben
   ausgenommen.
+- **Geo-IP-Whitelist**: Einzelne IPs/CIDRs (max. 256, kein `/0`) werden im Blocklist- und Allowlist-Modus nie durch Geo-IP verworfen (Quelle und Ziel); gilt nur für Geo-IP, nicht für IP-Blocklisten.
 - Allowlist-Regeln greifen je IP-Familie erst, wenn Netze geladen sind
   (Fail-open, kein Lockout); fehlende Feeds lädt Scutarius beim Speichern
   automatisch nach. Im Allowlist-Modus müssen auch DNS/NTP/Update-Ziele in
@@ -188,8 +189,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.13**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.13` …).
+- **Version**: aktuell **0.8.14**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.14` …).
 
 ## Bestehende Installation aktualisieren
 

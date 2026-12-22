@@ -7747,11 +7747,16 @@ async def geoip_settings(request: Request):
         mode = geomod.normalize_mode(
             form.get("mode", before.get("mode", geomod.DEFAULT_MODE))
         )
+        if "whitelist" in form:
+            whitelist = geomod.parse_whitelist(form.get("whitelist", ""))
+        else:
+            whitelist = list(before.get("whitelist") or [])
     except geomod.GeoIpError as exc:
         return back("/geoip", err=str(exc))
     candidate = copy.deepcopy(before)
     candidate["enabled"] = form.get("enabled") == "on"
     candidate["mode"] = mode
+    candidate["whitelist"] = whitelist
     candidate["countries"] = sorted(selected)
     if candidate["enabled"] and mode == "allow" and not candidate["countries"]:
         return back("/geoip", err="Allowlist-Modus benoetigt mindestens ein ausgewaehltes Land")
@@ -7766,11 +7771,13 @@ async def geoip_settings(request: Request):
         request,
         "geoip.settings",
         f"enabled={int(normalized['enabled'])} mode={normalized['mode']} "
+        f"whitelist={len(normalized.get('whitelist') or [])} "
         f"countries={','.join(normalized['countries'])[:160]}",
     )
     mode_label = "Allowlist" if normalized["mode"] == "allow" else "Blocklist"
     message = (
         f"Geo-IP-Einstellungen gespeichert ({len(normalized['countries'])} Laender, "
+        f"Whitelist {len(normalized.get('whitelist') or [])}, "
         f"{mode_label}, {'aktiv' if normalized['enabled'] else 'deaktiviert'})"
     )
     if normalized["enabled"] and normalized["countries"]:

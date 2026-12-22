@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.14 - 2026-12-22
+
+### Geo-IP-Whitelist für einzelne IPs/CIDRs
+
+- Unter **Sicherheit → Geo-IP** gibt es jetzt eine **Whitelist** für einzelne
+  IPs/CIDRs (IPv4/IPv6, eine pro Zeile oder kommagetrennt, max. 256;
+  `0.0.0.0/0` und `::/0` sind nicht erlaubt). Diese Einträge werden im
+  Blocklist- **und** Allowlist-Modus niemals durch Geo-IP verworfen – als
+  Quelle und als Ziel.
+- Technisch ergänzen die nftables-Sets `geo_whitelist_ipv4`/`geo_whitelist_ipv6`
+  alle Geo-IP-Drop- und Log-Bedingungen; die Whitelist gilt nur für Geo-IP
+  (nicht für IP-Blocklisten oder Firewall-Regeln). Alte `geoip.json` ohne
+  Whitelist bleiben kompatibel (leere Liste).
+- **Version**: 0.8.14 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase54_unit.py`; VM-Live Allowlist + Whitelist-Drop-Test.
+
 ## 0.8.13 - 2026-12-22
 
 ### Externer GUI-Zugriff und Block-Log

@@ -37,6 +37,7 @@ FALLBACK_DE = {
 MAX_COUNTRIES = 100
 MAX_FEED_ENTRIES = 60000
 MAX_TOTAL_ENTRIES = 120000
+MAX_WHITELIST_IPS = 256
 
 COUNTRY_RE = re.compile(r"^[a-z]{2}$")
 FAMILIES = ("ipv4", "ipv6")
@@ -131,6 +132,50 @@ def normalize_mode(value: object) -> str:
     return mode
 
 
+def normalize_whitelist_entry(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise GeoIpError("Whitelist-IP/CIDR fehlt")
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError as exc:
+        raise GeoIpError(f"Ungueltige Whitelist-IP/CIDR: {value!r}") from exc
+    if network.prefixlen == 0:
+        raise GeoIpError("0.0.0.0/0 und ::/0 sind in der Geo-IP-Whitelist nicht erlaubt")
+    return str(network)
+
+
+def parse_whitelist(value: object) -> list[str]:
+    if value is None:
+        items: list[str] = []
+    elif isinstance(value, (list, tuple)):
+        items = [str(item) for item in value]
+    elif isinstance(value, str):
+        items = re.split(r"[\s,;]+", value.strip())
+    else:
+        raise GeoIpError("Geo-IP-Whitelist muss eine Liste sein")
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        normalized = normalize_whitelist_entry(text)
+        if normalized not in seen:
+            if len(result) >= MAX_WHITELIST_IPS:
+                raise GeoIpError(f"Hoechstens {MAX_WHITELIST_IPS} Whitelist-Eintraege erlaubt")
+            seen.add(normalized)
+            result.append(normalized)
+    result.sort(
+        key=lambda item: (
+            ipaddress.ip_network(item).version,
+            int(ipaddress.ip_network(item).network_address),
+            ipaddress.ip_network(item).prefixlen,
+        )
+    )
+    return result
+
+
 def _fmt_network(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
     max_prefix = 32 if network.version == 4 else 128
     if network.prefixlen == max_prefix:
@@ -212,6 +257,7 @@ def default_state() -> dict:
         "version": 1,
         "enabled": False,
         "mode": DEFAULT_MODE,
+        "whitelist": [],
         "countries": [],
         "feeds": {},
         "updated_at": 0,
@@ -265,10 +311,12 @@ def normalize_state(raw: object) -> dict:
             ),
             "error": error,
         }
+    whitelist = parse_whitelist(raw.get("whitelist"))
     return {
         "version": 1,
         "enabled": _bool(raw.get("enabled"), False),
         "mode": normalize_mode(raw.get("mode")),
+        "whitelist": whitelist,
         "countries": countries,
         "feeds": feeds,
         "updated_at": _int(raw.get("updated_at"), "Aktualisierungszeit", 0, 0, 4294967295),
@@ -301,6 +349,26 @@ def effective_entries(state: dict) -> tuple[list[str], list[str]]:
     return result[0], result[1]
 
 
+def effective_whitelist(state: dict) -> tuple[list[str], list[str]]:
+    by_family: dict[str, set[ipaddress.IPv4Network | ipaddress.IPv6Network]] = {
+        "ipv4": set(),
+        "ipv6": set(),
+    }
+    for entry in state.get("whitelist") or []:
+        try:
+            network = ipaddress.ip_network(str(entry), strict=False)
+        except ValueError:
+            continue
+        family = "ipv4" if network.version == 4 else "ipv6"
+        by_family[family].add(network)
+    result: list[str] = []
+    for family in FAMILIES:
+        collapsed = list(ipaddress.collapse_addresses(by_family[family]))
+        collapsed.sort(key=lambda net: (int(net.network_address), net.prefixlen))
+        result.append([_fmt_network(net) for net in collapsed])
+    return result[0], result[1]
+
+
 def summary(state: dict) -> dict:
     v4, v6 = effective_entries(state)
     feeds = state.get("feeds") or {}
@@ -320,6 +388,7 @@ def summary(state: dict) -> dict:
     return {
         "enabled": bool(state.get("enabled")),
         "mode": state.get("mode", DEFAULT_MODE),
+        "whitelist": len(state.get("whitelist") or []),
         "countries": len(countries),
         "errors": errors,
         "pending": pending,

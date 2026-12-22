@@ -289,6 +289,7 @@ def _geoip_fragments(
     v4, v6 = geomod.effective_entries(state)
     if not v4 and not v6:
         return [], [], [], []
+    w4, w6 = geomod.effective_whitelist(state)
     set_lines: list[str] = []
 
     def add_set(name: str, family: str, entries: list[str]) -> None:
@@ -309,8 +310,12 @@ def _geoip_fragments(
 
     if v4:
         add_set("geo_ipv4", "ipv4", v4)
+        if w4:
+            add_set("geo_whitelist_ipv4", "ipv4", w4)
     if v6:
         add_set("geo_ipv6", "ipv6", v6)
+        if w6:
+            add_set("geo_whitelist_ipv6", "ipv6", w6)
     if mode == "allow":
         if v4:
             add_set("geo_local_ipv4", "ipv4", list(geomod.LOCAL_IPV4_NETWORKS))
@@ -320,9 +325,11 @@ def _geoip_fragments(
     forward_lines: list[str] = []
     output_lines: list[str] = []
     if v4:
+        wl4 = " ip saddr != @geo_whitelist_ipv4" if w4 else ""
+        wl4_dst = " ip daddr != @geo_whitelist_ipv4" if w4 else ""
         if mode == "allow":
-            cond_src = "ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4"
-            cond_dst = "ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4"
+            cond_src = f"ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4{wl4}"
+            cond_dst = f"ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4{wl4_dst}"
             input_lines.append(_block_log_rule(cond_src, "geoip-allow-ipv4-src"))
             input_lines.append(f'        {cond_src} drop comment "geoip allow ipv4 src"')
             forward_lines.extend(
@@ -336,22 +343,26 @@ def _geoip_fragments(
             output_lines.append(_block_log_rule(cond_dst, "geoip-allow-ipv4-dst"))
             output_lines.append(f'        {cond_dst} drop comment "geoip allow ipv4 dst"')
         else:
-            input_lines.append(_block_log_rule("ip saddr @geo_ipv4", "geoip-block-ipv4-src"))
-            input_lines.append('        ip saddr @geo_ipv4 drop comment "geoip ipv4"')
+            cond_src = f"ip saddr @geo_ipv4{wl4}"
+            cond_dst = f"ip daddr @geo_ipv4{wl4_dst}"
+            input_lines.append(_block_log_rule(cond_src, "geoip-block-ipv4-src"))
+            input_lines.append(f'        {cond_src} drop comment "geoip ipv4"')
             forward_lines.extend(
                 [
-                    _block_log_rule("ip saddr @geo_ipv4", "geoip-block-ipv4-src"),
-                    '        ip saddr @geo_ipv4 drop comment "geoip ipv4"',
-                    _block_log_rule("ip daddr @geo_ipv4", "geoip-block-ipv4-dst"),
-                    '        ip daddr @geo_ipv4 drop comment "geoip ipv4"',
+                    _block_log_rule(cond_src, "geoip-block-ipv4-src"),
+                    f'        {cond_src} drop comment "geoip ipv4"',
+                    _block_log_rule(cond_dst, "geoip-block-ipv4-dst"),
+                    f'        {cond_dst} drop comment "geoip ipv4"',
                 ]
             )
-            output_lines.append(_block_log_rule("ip daddr @geo_ipv4", "geoip-block-ipv4-dst"))
-            output_lines.append('        ip daddr @geo_ipv4 drop comment "geoip ipv4"')
+            output_lines.append(_block_log_rule(cond_dst, "geoip-block-ipv4-dst"))
+            output_lines.append(f'        {cond_dst} drop comment "geoip ipv4"')
     if v6:
+        wl6 = " ip6 saddr != @geo_whitelist_ipv6" if w6 else ""
+        wl6_dst = " ip6 daddr != @geo_whitelist_ipv6" if w6 else ""
         if mode == "allow":
-            cond_src = "ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6"
-            cond_dst = "ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6"
+            cond_src = f"ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6{wl6}"
+            cond_dst = f"ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6{wl6_dst}"
             input_lines.append(_block_log_rule(cond_src, "geoip-allow-ipv6-src"))
             input_lines.append(f'        {cond_src} drop comment "geoip allow ipv6 src"')
             forward_lines.extend(
@@ -365,18 +376,20 @@ def _geoip_fragments(
             output_lines.append(_block_log_rule(cond_dst, "geoip-allow-ipv6-dst"))
             output_lines.append(f'        {cond_dst} drop comment "geoip allow ipv6 dst"')
         else:
-            input_lines.append(_block_log_rule("ip6 saddr @geo_ipv6", "geoip-block-ipv6-src"))
-            input_lines.append('        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"')
+            cond_src = f"ip6 saddr @geo_ipv6{wl6}"
+            cond_dst = f"ip6 daddr @geo_ipv6{wl6_dst}"
+            input_lines.append(_block_log_rule(cond_src, "geoip-block-ipv6-src"))
+            input_lines.append(f'        {cond_src} drop comment "geoip ipv6"')
             forward_lines.extend(
                 [
-                    _block_log_rule("ip6 saddr @geo_ipv6", "geoip-block-ipv6-src"),
-                    '        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"',
-                    _block_log_rule("ip6 daddr @geo_ipv6", "geoip-block-ipv6-dst"),
-                    '        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"',
+                    _block_log_rule(cond_src, "geoip-block-ipv6-src"),
+                    f'        {cond_src} drop comment "geoip ipv6"',
+                    _block_log_rule(cond_dst, "geoip-block-ipv6-dst"),
+                    f'        {cond_dst} drop comment "geoip ipv6"',
                 ]
             )
-            output_lines.append(_block_log_rule("ip6 daddr @geo_ipv6", "geoip-block-ipv6-dst"))
-            output_lines.append('        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"')
+            output_lines.append(_block_log_rule(cond_dst, "geoip-block-ipv6-dst"))
+            output_lines.append(f'        {cond_dst} drop comment "geoip ipv6"')
     return set_lines, input_lines, forward_lines, output_lines
 
 

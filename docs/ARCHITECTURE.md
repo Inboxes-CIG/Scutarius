@@ -1195,6 +1195,20 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Geo-IP-Whitelist (Phase 54)
+
+- **State/Logik** (`geoip.py`): `MAX_WHITELIST_IPS = 256`,
+  `normalize_whitelist_entry()`, `parse_whitelist()`, `effective_whitelist()`
+  (collabiert je IP-Familie) und `whitelist` in State/Summary; `/0`-Netze
+  werden abgelehnt.
+- **Firewall** (`rules._geoip_fragments()`): `geo_whitelist_ipv4`/
+  `geo_whitelist_ipv6`-Sets und `!= @geo_whitelist_*`-Ausnahmen in allen
+  Blocklist-/Allowlist-Drop- und Log-Bedingungen für Quelle und Ziel.
+- **GUI** (`geoip.html`, `main.geoip_settings`): Whitelist-Textfeld,
+  Status-Anzeige, Validierung beim Speichern, Audit mit Whitelist-Anzahl.
+- **Version**: `config.PRODUCT_VERSION = "0.8.14"`.
+- **Tests**: `tests/phase54_unit.py`; VM-Live Whitelist-Drop-Test.
+
 ## Externer GUI-Zugriff und Block-Log (Phase 53)
 
 - **GUI-Zugriff** (`guiaccess.py`): Settings `gui_access_enabled` /

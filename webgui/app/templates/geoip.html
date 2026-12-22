@@ -19,6 +19,7 @@
       <dt>Modus</dt>
       <dd>{% if geo_state.mode == 'allow' %}<span class="badge warn">Allowlist</span> nur ausgewählte Länder zulassen{% else %}<span class="badge">Blocklist</span> ausgewählte Länder blockieren{% endif %}</dd>
       <dt>Länder</dt><dd>{{ geo_summary.countries }} ausgewählt</dd>
+      <dt>Whitelist</dt><dd>{{ geo_state.whitelist|length }} IP/CIDR-Eintrag/Einträge immer erlaubt</dd>
       <dt>Wirksame Netze</dt>
       <dd><strong>{{ geo_summary.entries_ipv4 }}</strong> IPv4-Netze, <strong>{{ geo_summary.entries_ipv6 }}</strong> IPv6-Netze
         <span class="muted small">(Rohliste: {{ geo_summary.entries_raw }})</span></dd>
@@ -46,6 +47,10 @@
       (kein Lockout bei fehlenden Feeds).
     </p>
     <p class="muted small">
+      <strong>Whitelist</strong>: Aufgeführte IPs/CIDRs werden im Blocklist- und Allowlist-Modus niemals durch
+      Geo-IP verworfen (Ausnahme für einzelne Quellen oder Ziele). Private Netze bleiben ohnehin ausgenommen.
+    </p>
+    <p class="muted small">
       Geo-IP blockiert ganze Länder und kann legitime Verbindungen (z. B. CDNs, Cloud-Dienste,
       Mail-Relays) beeinträchtigen. Vor dem Aktivieren zuerst beobachten und einzelne Länder testen.
       Quellen: <code>ipdeny.com</code> (aggregierte IPv4-/IPv6-Zonenlisten). Bei Fehlern bleiben die
@@ -66,6 +71,9 @@
         <option value="block" {{ 'selected' if geo_state.mode != 'allow' }}>Ausgewählte Länder blockieren (Blocklist)</option>
         <option value="allow" {{ 'selected' if geo_state.mode == 'allow' }}>Nur ausgewählte Länder zulassen (Allowlist)</option>
       </select>
+    </label>
+    <label>Whitelist: immer erlaubte IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)
+      <textarea name="whitelist" rows="3" placeholder="203.0.113.10&#10;2001:db8::10/128" style="font-family: Consolas, monospace; font-size: 12px;">{{ geo_state.whitelist|join('\n') }}</textarea>
     </label>
     <label>Länder suchen
       <input type="search" data-geoip-filter placeholder="z. B. Deutschland, Germany, CN" autocomplete="off">
