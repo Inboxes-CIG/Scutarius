@@ -2290,6 +2290,20 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 62 - Eigene Beschreibungen für die Standard-Firewallregeln
+
+- **Beschreibungen** (`rules.py`): Die eingebauten Default-Regeln tragen eigene,
+  kürzere Texte ohne `defconf:`-Präfix und ohne MikroTik-Formulierungen; die
+  Regeln, IDs (`defconf-*`), Hooks, Aktionen und Matches bleiben unverändert.
+- **Migration Schema 26** (`migrations._migrate_v26`): `filter-rules.json` wird
+  auf die neuen Beschreibungen aktualisiert, aber nur bei `default: true` und
+  altem `defconf:`-Präfix; benutzerdefinierte Beschreibungen und eigene Regeln
+  bleiben erhalten. `refresh_default_rule_descriptions()` ist idempotent.
+- **Doku/Wiki**: Formulierungen zu „MikroTik-ähnlich“ durch eigene
+  Basis-/Standardregel-Beschreibung ersetzt.
+- **Version**: 0.8.22. **Tests**: `tests/phase62_unit.py`; Phase 41/43/44/55
+  an die neuen Beschreibungen und Schema 26 angepasst.
+
 ## Phase 61 - Optionaler NDP-Proxy für Shared-/64
 
 - **Zweck**: Wenn der WAN-Router nur ein `/64` on-link bereitstellt, können
@@ -2458,8 +2472,9 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   - Keine Ziel-Prüfungen (`ip daddr`) und **keine Geo-IP-Regeln in `output`**;
     ausgehende Verbindungen der Firewall und aus LAN/VPN bleiben unberührt.
   - Antwortpakete/established Verbindungen werden wegen `ct state new` nicht
-    von Geo-IP erfasst und danach wie bisher von
-    `defconf: accept established,related` akzeptiert.
+    von Geo-IP erfasst und danach wie bisher von den Regeln für
+    `Allow established and related input` bzw.
+    `Allow established and related forward` akzeptiert.
   - Allowlist behält die lokalen Ausnahmen (`geo_local_ipv4/6`) für neue
     LAN/VPN-Verbindungen; Whitelist-Einträge befreien weiterhin Quell-IPs.
 - **GUI/Doku**: Texte unter `/geoip` und Übersetzungen beschreiben ausdrücklich
@@ -2734,7 +2749,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 
 ## Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion
 
-- **Default-Firewallregeln**: Die MikroTik-ähnlichen Standardregeln werden als
+- **Default-Firewallregeln**: Die eingebauten Standardregeln werden als
   einzelne, bearbeitbare Einträge in `filter-rules.json` gespeichert (stabile
   IDs `defconf-*`, Felder `default`, `hook`, `stage`) und in der Filter-Tabelle
   mit Badge **Standard** angezeigt. Sie lassen sich aktivieren/deaktivieren,
@@ -2798,7 +2813,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`templates/installer.html`, `/installer/preview`, `/installer/apply`) wurde
   entfernt; `/installer` leitet auf `/interfaces` um, die Sidebar zeigt kein
   **Einrichtung** mehr.
-- **MikroTik-ähnliche Default-Firewall**: Set `bad_ipv6`, `ct state invalid
+- **Eigene Basis-Default-Firewall**: Set `bad_ipv6`, `ct state invalid
   drop`, `established,related` und `untracked` accept, UDP-Traceroute,
   DHCPv6-Client (fe80::/10), ICMPv6/HIP, Drop ungültiger IPv6-Quellen/-Ziele
   im Forward, ICMPv6-Hop-Limit-1-Drop und ein WAN-Drop am Ende der

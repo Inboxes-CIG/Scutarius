@@ -118,7 +118,7 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 
 ## Default firewall rules
 
-- The MikroTik-like default rules (defconf: invalid/established/untracked,
+- The built-in default rules (invalid/established/untracked,
   ICMP/ICMPv6, traceroute, DHCPv6 client, bad-IPv6 drops, hop-limit 1, HIP,
   WAN drop without DSTNAT) are shown as **individual rows with a "Standard"
   badge** in the filter table under **Firewall → Filter**. They can be
@@ -185,8 +185,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.21**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.21` ...).
+- **Version**: currently **0.8.22**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.22` ...).
 
 ## Update an existing installation
 

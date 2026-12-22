@@ -1089,8 +1089,63 @@ def _wg_nat_sources(cfg: dict) -> str:
     )
 
 
+DEFAULT_RULE_DESCRIPTIONS = {
+    "defconf-input-invalid": "Drop invalid input connection state",
+    "defconf-input-icmp": "Allow basic ICMPv4 diagnostics",
+    "defconf-input-icmpv6": "Allow ICMPv6 discovery and diagnostics",
+    "defconf-input-traceroute": "Allow UDP traceroute probes",
+    "defconf-input-dhcpv6-client": "Allow DHCPv6 client replies",
+    "defconf-input-established": "Allow established and related input",
+    "defconf-input-untracked": "Allow untracked input traffic",
+    "defconf-forward-invalid": "Drop invalid forward connection state",
+    "defconf-forward-bad-ipv6-src": "Drop reserved or invalid IPv6 sources",
+    "defconf-forward-bad-ipv6-dst": "Drop reserved or invalid IPv6 destinations",
+    "defconf-forward-hoplimit1": "Drop ICMPv6 with hop limit 1",
+    "defconf-forward-established": "Allow established and related forward",
+    "defconf-forward-untracked": "Allow untracked forwarded traffic",
+    "defconf-forward-icmpv6": "Allow ICMPv6 forwarding",
+    "defconf-forward-hip": "Allow HIP protocol 139",
+}
+DEFAULT_WAN_DROP_DESC = "Block WAN traffic unless explicitly allowed"
+
+
+def default_rule_description(rule_id: str) -> str:
+    rid = str(rule_id or "")
+    if rid.startswith("defconf-forward-wan-drop-"):
+        return DEFAULT_WAN_DROP_DESC
+    return DEFAULT_RULE_DESCRIPTIONS.get(rid, "")
+
+
+def refresh_default_rule_descriptions(rules: object) -> tuple[list, int]:
+    """Replace old built-in descriptions (defconf: prefix) with own wording.
+
+    Custom descriptions and user-defined rules are preserved. Existing stable
+    rule ids stay unchanged so merge/restore and saved rules keep working.
+    """
+    if not isinstance(rules, list):
+        return rules, 0  # type: ignore[return-value]
+    updated: list = []
+    changed = 0
+    for entry in rules:
+        if not isinstance(entry, dict):
+            updated.append(entry)
+            continue
+        desc = str(entry.get("desc") or "")
+        new_desc = ""
+        if entry.get("default") and desc.startswith("defconf:"):
+            new_desc = default_rule_description(str(entry.get("id") or ""))
+        if new_desc and new_desc != desc:
+            rule = dict(entry)
+            rule["desc"] = new_desc
+            updated.append(rule)
+            changed += 1
+        else:
+            updated.append(entry)
+    return updated, changed
+
+
 def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
-    """Return the editable MikroTik-like baseline rules with stable ids."""
+    """Return editable built-in default firewall rules with stable ids."""
     if isinstance(wan_ifaces, str):
         wan_list = [wan_ifaces]
     elif isinstance(wan_ifaces, (list, tuple, set)):
@@ -1112,7 +1167,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "drop",
             "proto": "any",
             "ct_state": ["invalid"],
-            "desc": "defconf: drop invalid",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-invalid"],
             "default": True,
             "hook": "input_pre",
             "stage": "pre",
@@ -1123,7 +1178,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "accept",
             "proto": "icmp",
             "icmp_types": "echo-request, destination-unreachable, time-exceeded, parameter-problem",
-            "desc": "defconf: accept ICMP",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-icmp"],
             "default": True,
             "hook": "input_post",
             "stage": "post",
@@ -1133,7 +1188,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "chain": "input",
             "action": "accept",
             "proto": "icmpv6",
-            "desc": "defconf: accept ICMPv6",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-icmpv6"],
             "default": True,
             "hook": "input_post",
             "stage": "post",
@@ -1144,7 +1199,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "accept",
             "proto": "udp",
             "dport": "33434-33534",
-            "desc": "defconf: accept UDP traceroute",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-traceroute"],
             "default": True,
             "hook": "input_post",
             "stage": "post",
@@ -1156,7 +1211,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "proto": "udp",
             "source": "fe80::/10",
             "dport": "546",
-            "desc": "defconf: accept DHCPv6 client",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-dhcpv6-client"],
             "default": True,
             "hook": "input_post",
             "stage": "post",
@@ -1167,7 +1222,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "accept",
             "proto": "any",
             "ct_state": ["established", "related"],
-            "desc": "defconf: accept established,related",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-established"],
             "default": True,
             "hook": "input_post",
             "stage": "post",
@@ -1178,7 +1233,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "accept",
             "proto": "any",
             "ct_state": ["untracked"],
-            "desc": "defconf: accept untracked",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-untracked"],
             "default": True,
             "hook": "input_post",
             "stage": "post",
@@ -1189,7 +1244,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "drop",
             "proto": "any",
             "ct_state": ["invalid"],
-            "desc": "defconf: drop invalid",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-invalid"],
             "default": True,
             "hook": "forward_pre",
             "stage": "pre",
@@ -1200,7 +1255,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "drop",
             "proto": "any",
             "source": "@bad_ipv6",
-            "desc": "defconf: drop bad ipv6 src",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-bad-ipv6-src"],
             "default": True,
             "hook": "forward_pre",
             "stage": "pre",
@@ -1211,7 +1266,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "drop",
             "proto": "any",
             "dest": "@bad_ipv6",
-            "desc": "defconf: drop bad ipv6 dst",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-bad-ipv6-dst"],
             "default": True,
             "hook": "forward_pre",
             "stage": "pre",
@@ -1222,7 +1277,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "drop",
             "proto": "icmpv6",
             "hoplimit": 1,
-            "desc": "defconf: drop icmpv6 hop-limit 1",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-hoplimit1"],
             "default": True,
             "hook": "forward_pre",
             "stage": "pre",
@@ -1233,7 +1288,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "accept",
             "proto": "any",
             "ct_state": ["established", "related"],
-            "desc": "defconf: accept established,related",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-established"],
             "default": True,
             "hook": "forward_auth",
             "stage": "post",
@@ -1244,7 +1299,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "action": "accept",
             "proto": "any",
             "ct_state": ["untracked"],
-            "desc": "defconf: accept untracked",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-untracked"],
             "default": True,
             "hook": "forward_auth",
             "stage": "post",
@@ -1254,7 +1309,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "chain": "forward",
             "action": "accept",
             "proto": "icmpv6",
-            "desc": "defconf: accept ICMPv6",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-icmpv6"],
             "default": True,
             "hook": "forward_auth",
             "stage": "post",
@@ -1264,7 +1319,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "chain": "forward",
             "action": "accept",
             "proto": "hip",
-            "desc": "defconf: accept HIP",
+            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-hip"],
             "default": True,
             "hook": "forward_auth",
             "stage": "post",
@@ -1279,7 +1334,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
                 "action": "drop",
                 "proto": "any",
                 "iif": wan,
-                "desc": "defconf: drop WAN traffic not DSTNATed",
+                "desc": DEFAULT_WAN_DROP_DESC,
                 "default": True,
                 "hook": "forward_wan_drop",
                 "stage": "post",
@@ -1661,7 +1716,7 @@ table inet fw {{
         # --- legacy port forwards ---
 {managed_fwd_in}
 
-        # defconf: drop WAN traffic not explicitly accepted/DSTNATed
+        # default rule: drop WAN traffic not explicitly accepted/DSTNATed
 {default_forward_wan_drop}
 
         limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:forward-policy "

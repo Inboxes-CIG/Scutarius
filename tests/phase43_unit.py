@@ -1,5 +1,5 @@
 """Phase 43 unit tests: Geo-IP filter, multiple WAN IPs, OpenConnect bind IP,
-console installer topology/DHCP/DNS setup and MikroTik-like default firewall.
+console installer topology/DHCP/DNS setup and built-in default firewall.
 """
 
 from __future__ import annotations
@@ -192,26 +192,26 @@ def main() -> int:
     )
     check("geoip disabled omits geo sets", "set geo_ipv4" not in geo_off)
 
-    # ----------------------------------------------- MikroTik-like defaults
+    # ----------------------------------------------- built-in baseline rules
     check(
         "default firewall has bad_ipv6 set",
         "set bad_ipv6 {" in geo_text and "2001:db8::/32" in geo_text and "fe80::/10" not in geo_text.split("set bad_ipv6", 1)[1].split("}", 1)[0],
     )
     check(
-        "default firewall has defconf baseline rules",
+        "default firewall has built-in baseline rules with own descriptions",
         "ct state { invalid } drop" in geo_text
         and "ct state { established, related } accept" in geo_text
         and "ct state { untracked } accept" in geo_text
-        and 'ip6 saddr @bad_ipv6 drop comment "defconf: drop bad ipv6 src"' in geo_text
-        and 'ip6 daddr @bad_ipv6 drop comment "defconf: drop bad ipv6 dst"' in geo_text
-        and 'ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment "defconf: drop icmpv6 hop-limit 1"' in geo_text
-        and 'udp dport 33434-33534 accept comment "defconf: accept UDP traceroute"' in geo_text
-        and 'ip6 saddr fe80::/10 udp dport 546 accept comment "defconf: accept DHCPv6 client"' in geo_text
-        and 'meta l4proto ipv6-icmp accept comment "defconf: accept ICMPv6"' in geo_text
-        and 'meta l4proto 139 accept comment "defconf: accept HIP"' in geo_text
-        and 'iifname "wan0" drop comment "defconf: drop WAN traffic not DSTNATed"' in geo_text,
+        and 'ip6 saddr @bad_ipv6 drop comment "Drop reserved or invalid IPv6 sources"' in geo_text
+        and 'ip6 daddr @bad_ipv6 drop comment "Drop reserved or invalid IPv6 destinations"' in geo_text
+        and 'ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment "Drop ICMPv6 with hop limit 1"' in geo_text
+        and 'udp dport 33434-33534 accept comment "Allow UDP traceroute probes"' in geo_text
+        and 'ip6 saddr fe80::/10 udp dport 546 accept comment "Allow DHCPv6 client replies"' in geo_text
+        and 'meta l4proto ipv6-icmp accept comment "Allow ICMPv6 forwarding"' in geo_text
+        and 'meta l4proto 139 accept comment "Allow HIP protocol 139"' in geo_text
+        and 'iifname "wan0" drop comment "Block WAN traffic unless explicitly allowed"' in geo_text,
     )
-    wan_drop_index = geo_text.find('iifname "wan0" drop comment "defconf: drop WAN traffic not DSTNATed"')
+    wan_drop_index = geo_text.find('iifname "wan0" drop comment "Block WAN traffic unless explicitly allowed"')
     unmatched_index = geo_text.find('counter comment "unmatched forward"', wan_drop_index)
     check(
         "WAN-not-DSTNAT drop is at the end of forward before unmatched counter",
@@ -494,16 +494,16 @@ def main() -> int:
         and "interfaces-apply-initial" in install_text,
     )
     mig = (APP / "migrations.py").read_text(encoding="utf-8")
-    check("schema 25 migration seeds geoip and default rules", "CURRENT_SCHEMA = 25" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig)
+    check("schema 26 migration keeps geoip/default rules and refreshes descriptions", "CURRENT_SCHEMA = 26" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig)
     backup = (APP / "configbackup.py").read_text(encoding="utf-8")
     check(
         "config backup includes geoip state and systemd units",
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.21",
+        "version bumped to 0.8.22",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.21"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.22"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

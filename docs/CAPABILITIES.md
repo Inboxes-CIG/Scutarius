@@ -8,7 +8,7 @@ vor den Änderungen angelegt.
 
 | Thema | Entscheidung |
 |---|---|
-| Firewall | MikroTik-Stil mit Zonen (Zonen bleiben organisatorische Hülle/Migration; Chains, Adresslisten/Objects, Regeln/NAT) |
+| Firewall | Eigene Firewall-Struktur mit Zonen (Zonen bleiben organisatorische Hülle/Migration; Chains, Adresslisten/Objects, Regeln/NAT) |
 | OpenConnect-Profile | Profil pro Benutzer/Gruppe (Policy-Bundle pro Gruppe, Benutzer zugeordnet) |
 | RADIUS | RADIUS-Client (externer Server, GUI konfiguriert Server/Port/Secret) |
 | TOTP | Pro Profil/Gruppe als zweiter Faktor |
@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.21** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.22** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1273,6 +1273,15 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
 
+## Phase 62 - Eigene Beschreibungen der Standardregeln (umgesetzt)
+
+- Die eingebauten Default-Regeln haben eigene Beschreibungen ohne
+  `defconf:`-Präfix und ohne MikroTik-Formulierungen; stabile IDs bleiben für
+  Kompatibilität/Restore erhalten.
+- Migration Schema 26 aktualisiert bestehende Default-Beschreibungen, eigene
+  Texte und Benutzerregeln bleiben unverändert.
+- **Version**: 0.8.22. **Tests**: `tests/phase62_unit.py`.
+
 ## Phase 61 - Optionaler NDP-Proxy für Shared-/64 (umgesetzt)
 
 - **IPv6-Server**: Option **NDP-Proxy** pro Interface mit WAN-Upstream-Auswahl
@@ -1439,7 +1448,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 
 ## Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion (umgesetzt)
 
-- **Default-Regeln in der GUI**: Die MikroTik-ähnlichen Regeln stehen als
+- **Default-Regeln in der GUI**: Die eingebauten Standardregeln stehen als
   einzelne Zeilen mit Badge **Standard** in der Filter-Tabelle und sind
   bearbeitbar, deaktivierbar und entfernbar; **Standardregeln wiederherstellen**
   ergänzt fehlende Defaults. Neue Filterfelder: `icmp_types`, `hoplimit`,
@@ -1465,7 +1474,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Upstreams; schreibt übernommenen `interfaces.json` und wendet Netplan,
   Firewall und dnsmasq an; GUI-Ersteinrichtungsassistent entfernt (`/installer`
   leitet auf `/interfaces`).
-- **Default-Firewall**: MikroTik-ähnliche Baseline (`bad_ipv6`, invalid,
+- **Default-Firewall**: Eigene Basisregeln (`bad_ipv6`, invalid,
   established/related/untracked, UDP-Traceroute, DHCPv6-Client, ICMPv6, HIP,
   Hop-Limit-1-Drop, bad-IPv6-Forward-Drops, WAN-Drop ohne DSTNAT).
 - **Version**: 0.8.3. **Tests**: `tests/phase43_unit.py`, aktualisierte

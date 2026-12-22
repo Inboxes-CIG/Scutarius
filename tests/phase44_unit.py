@@ -140,15 +140,15 @@ def main() -> int:
         cfg, [], [], state=state, filter_rules=copy.deepcopy(defaults) + [user_rule]
     )
     check(
-        "rendered defaults keep defconf lines and comments",
-        "ct state { invalid } drop comment \"defconf: drop invalid\"" in text
-        and "ip6 saddr @bad_ipv6 drop comment \"defconf: drop bad ipv6 src\"" in text
-        and "ip6 daddr @bad_ipv6 drop comment \"defconf: drop bad ipv6 dst\"" in text
-        and "ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment \"defconf: drop icmpv6 hop-limit 1\"" in text
+        "rendered defaults keep own descriptions and comments",
+        "ct state { invalid } drop comment \"Drop invalid forward connection state\"" in text
+        and "ip6 saddr @bad_ipv6 drop comment \"Drop reserved or invalid IPv6 sources\"" in text
+        and "ip6 daddr @bad_ipv6 drop comment \"Drop reserved or invalid IPv6 destinations\"" in text
+        and "ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment \"Drop ICMPv6 with hop limit 1\"" in text
         and "icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept" in text
-        and "ip6 saddr fe80::/10 udp dport 546 accept comment \"defconf: accept DHCPv6 client\"" in text
-        and "meta l4proto 139 accept comment \"defconf: accept HIP\"" in text
-        and "iifname \"wan0\" drop comment \"defconf: drop WAN traffic not DSTNATed\"" in text,
+        and "ip6 saddr fe80::/10 udp dport 546 accept comment \"Allow DHCPv6 client replies\"" in text
+        and "meta l4proto 139 accept comment \"Allow HIP protocol 139\"" in text
+        and "iifname \"wan0\" drop comment \"Block WAN traffic unless explicitly allowed\"" in text,
     )
     fwd = text.split("chain forward {", 1)[1]
     check(
@@ -158,7 +158,7 @@ def main() -> int:
         < fwd.index("iifname \"lan0\" oifname \"wan0\" tcp dport 443 accept comment \"User HTTPS\"")
         < fwd.index("ct state { established, related } accept")
         < fwd.index("iifname \"lan0\" oifname \"wan0\" accept")
-        < fwd.index("iifname \"wan0\" drop comment \"defconf: drop WAN traffic not DSTNATed\"")
+        < fwd.index("iifname \"wan0\" drop comment \"Block WAN traffic unless explicitly allowed\"")
         < fwd.index("counter comment \"unmatched forward\""),
         fwd[:3000],
     )
@@ -171,8 +171,8 @@ def main() -> int:
     )
     check(
         "disabling a default rule removes only that rule",
-        "defconf: drop invalid" not in text_disabled.split("chain forward {", 1)[1].split("chain output {", 1)[0]
-        and "defconf: accept ICMPv6" in text_disabled,
+        "Drop invalid forward connection state" not in text_disabled.split("chain forward {", 1)[1].split("chain output {", 1)[0]
+        and "Allow ICMPv6 forwarding" in text_disabled,
     )
     edited = copy.deepcopy(defaults)
     for rule in edited:
@@ -183,7 +183,7 @@ def main() -> int:
     check(
         "editing a default rule changes its rendered action",
         "udp dport 33434-33534 drop comment \"Custom traceroute\"" in text_edited
-        and "udp dport 33434-33534 accept comment \"defconf: accept UDP traceroute\"" not in text_edited,
+        and "udp dport 33434-33534 accept comment \"Allow UDP traceroute probes\"" not in text_edited,
     )
 
     # merge/restore
@@ -238,7 +238,7 @@ def main() -> int:
         ids = [r["id"] for r in seeded]
         check(
             "migration v25 seeds defaults with configured WAN interface and keeps user rules",
-            version == migrations.CURRENT_SCHEMA == 25
+            version == migrations.CURRENT_SCHEMA == 26
             and "defconf-forward-wan-drop-enp1s0" in ids
             and "defconf-forward-wan-drop-wan0" not in ids
             and "keep" in ids

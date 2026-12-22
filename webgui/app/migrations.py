@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 25
+CURRENT_SCHEMA = 26
 SCHEMA_FILE = "schema.json"
 
 
@@ -487,7 +487,7 @@ def _migrate_v24(state: Path) -> None:
 
 
 def _migrate_v25(state: Path) -> None:
-    """Phase 44: seed editable MikroTik-like default filter rules."""
+    """Phase 44: seed editable baseline default filter rules."""
     import rules as rulemod
 
     cfg = _read_json(state / "config.json", {})
@@ -506,6 +506,19 @@ def _migrate_v25(state: Path) -> None:
     merged, added = rulemod.merge_default_filter_rules(existing, wan_ifaces)
     if added or not path.exists():
         _write_json(path, merged)
+
+
+def _migrate_v26(state: Path) -> None:
+    """Phase 62: refresh built-in default rule descriptions (own wording)."""
+    import rules as rulemod
+
+    path = state / "filter-rules.json"
+    existing = _read_json(path, None)
+    if not isinstance(existing, list):
+        return
+    updated, changed = rulemod.refresh_default_rule_descriptions(existing)
+    if changed:
+        _write_json(path, updated)
 
 
 def ensure_current(state_dir: Path | None = None) -> int:
@@ -566,6 +579,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v24(state)
     if version < 25:
         _migrate_v25(state)
+    if version < 26:
+        _migrate_v26(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

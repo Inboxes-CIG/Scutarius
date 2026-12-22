@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.22 - 2026-12-22
+
+### Eigene Beschreibungen für die Standard-Firewallregeln
+
+- Die eingebauten Default-Regeln haben eigene, klarere Beschreibungen ohne
+  `defconf:`-Präfix und ohne MikroTik-Formulierungen (z. B. „Drop invalid
+  input connection state“, „Allow ICMPv6 forwarding“, „Block WAN traffic
+  unless explicitly allowed“).
+- **Migration Schema 26**: bestehende `filter-rules.json`-Einträge mit
+  `default: true` und altem `defconf:`-Text werden auf die neuen Beschreibungen
+  aktualisiert; eigene Beschreibungen und Benutzerregeln bleiben unverändert.
+  Interne stabile IDs (`defconf-*`) bleiben für Restore/Kompatibilität erhalten.
+- **Version**: 0.8.22 (nur letzte Stelle erhöht). **Tests**:
+  `tests/phase62_unit.py` sowie angepasste Phase-41/43/44/55-Tests.
+
 ## 0.8.21 - 2026-12-22
 
 ### Optionaler NDP-Proxy für IPv6-Server (Shared-/64)
@@ -332,7 +347,7 @@
   `interfaces.json`-State und wendet Netplan, Firewall und dnsmasq an. Der
   GUI-Ersteinrichtungsassistent wurde entfernt (`/installer` leitet auf
   `/interfaces` um).
-- **Default-Firewall**: MikroTik-ähnliche Baseline (`bad_ipv6`, invalid,
+- **Default-Firewall**: Eigene Basis-Default-Firewall (`bad_ipv6`, invalid,
   established/related/untracked, UDP-Traceroute, DHCPv6-Client, ICMPv6, HIP,
   Hop-Limit-1-Drop, bad-IPv6-Forward-Drops, WAN-Drop ohne DSTNAT).
 - **Version**: 0.8.3 (nur Patch-Stelle erhöht).

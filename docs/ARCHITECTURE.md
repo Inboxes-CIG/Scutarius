@@ -1195,6 +1195,21 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Eigene Standardregel-Beschreibungen (Phase 62)
+
+- **`rules.py`**: `DEFAULT_RULE_DESCRIPTIONS`/`DEFAULT_WAN_DROP_DESC` halten die
+  eigenen Beschreibungen; `default_filter_rules()` nutzt sie. Stabile IDs
+  (`defconf-*`) bleiben intern erhalten, damit Restore/Merge und bestehende
+  `filter-rules.json`-Einträge kompatibel bleiben. `default_rule_description()`
+  und `refresh_default_rule_descriptions()` aktualisieren nur alte
+  `default`-Regeln mit `defconf:`-Präfix und lassen benutzerdefinierte Texte
+  sowie Benutzerregeln unangetastet.
+- **Migration Schema 26** (`migrations._migrate_v26`): aktualisiert bestehende
+  Default-Beschreibungen in `filter-rules.json`; Backup wird wie bei anderen
+  Migrationen erstellt.
+- **Version**: `config.PRODUCT_VERSION = "0.8.22"`.
+- **Tests**: `tests/phase62_unit.py`.
+
 ## Optionaler NDP-Proxy für Shared-/64 (Phase 61)
 
 - **State** (`interfaces.py`): `ipv6_server.ndp_proxy` (bool) und
@@ -1530,8 +1545,8 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `interfaces.json`; `install.sh` wendet es nach Helper-Installation per
   `interfaces-apply-initial` (`_apply_network(..., initial=True)`, ohne
   Rollback-Timer) an. GUI-Wizard entfernt.
-- **Default-Firewall**: `rules._render()` erzeugt `set bad_ipv6`, defconf-
-  Regeln (invalid/established/related/untracked, UDP-Traceroute, DHCPv6-Client,
+- **Default-Firewall**: `rules._render()` erzeugt `set bad_ipv6`, eigene
+  Standardregeln (invalid/established/related/untracked, UDP-Traceroute, DHCPv6-Client,
   ICMPv6, HIP, bad-IPv6-Forward-Drops, ICMPv6-Hop-Limit-1) und einen WAN-Drop
   am Ende der Forward-Chain.
 - **Version**: `config.PRODUCT_VERSION = "0.8.3"`; Schema `CURRENT_SCHEMA = 24`.
