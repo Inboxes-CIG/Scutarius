@@ -5646,7 +5646,7 @@ def monitoring_load() -> tuple[dict, list[str]]:
 @app.get("/system", response_class=HTMLResponse)
 def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
-    if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+    if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control", "audit"):
         tab = "users"
     update_info: dict = {
         "current": appconfig.PRODUCT_VERSION,
@@ -5710,6 +5710,17 @@ def system_page(request: Request):
     except HelperError as exc:
         acme_status = {"summary": acmemod.summary(acmemod.default_state()), "cert_info": {}, "timer": ""}
         acme_error = str(exc)
+    audit_query = str(request.query_params.get("q", ""))[:200].strip()
+    try:
+        audit_limit = int(request.query_params.get("lines", "200"))
+    except ValueError:
+        audit_limit = 200
+    audit_limit = max(50, min(audit_limit, 1000))
+    audit_entries = (
+        security.read_audit_entries(limit=audit_limit, query=audit_query)
+        if tab == "audit"
+        else []
+    )
     return page(
         request,
         "system.html",
@@ -5721,6 +5732,9 @@ def system_page(request: Request):
         gui_access=giamod.load_settings(),
         update_info=update_info,
         update_error=update_error,
+        audit_entries=audit_entries,
+        audit_query=audit_query,
+        audit_limit=audit_limit,
         ntp_state=ntp_state,
         ntp_status=ntp_status_res,
         ntp_error=ntp_error,
@@ -5744,7 +5758,6 @@ def system_page(request: Request):
         pki_cert_types=pkimod.CERT_TYPES,
         certificates=certificates,
         cert_error=cert_error,
-        audit=security.read_audit(80),
     )
 
 
@@ -8421,7 +8434,9 @@ def _render_system_backup(request: Request, **extra):
         pki_cert_types=pkimod.CERT_TYPES,
         certificates=[],
         cert_error="",
-        audit=security.read_audit(80),
+        audit_entries=[],
+        audit_query="",
+        audit_limit=200,
         **extra,
     )
 

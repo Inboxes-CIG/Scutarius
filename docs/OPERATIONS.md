@@ -2290,6 +2290,25 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 59 - Audit-Log als eigener Tab, aufbereitet
+
+- **GUI**: Das Audit-Log ist jetzt ein eigener System-Tab **Audit-Log**
+  (`/system?tab=audit`); der bisherige Tab **Steuerung & Audit** heißt
+  **Steuerung** und enthält nur noch Reboot/Shutdown.
+- **Aufbereitung**: Statt `<pre>`-Rohtext zeigt eine Tabelle die neuesten
+  Einträge (neueste zuerst) mit Zeit, Benutzer, Bereich-Badge, Aktion
+  (Code + lesbares Label für bekannte Aktionen), IP und Details. Suche über
+  Benutzer/Aktion/IP/Detail/Bereich und Zeilenauswahl 100–1000; Datei bleibt
+  `/var/log/scutarius/audit.log`.
+- **Parser** (`security.parse_audit_line()`, `read_audit_entries()`):
+  strukturiertes Parsen des Zeilenformats
+  `Zeit user=… action=… ip=… detail=…`, Fallback für unbekannte Zeilen,
+  Kategorien (Anmeldung/Zugriff, Update, Benutzer, Backup, PKI, System,
+  Firewall/NAT, Netzwerk, VPN, DNS/DHCP, Routing/Sicherheit, IDS/IPS,
+  Automatisierung/Diagnose, Sonstige) inkl. Badge/Severity und Filter.
+- **Version**: 0.8.19. **Tests**: `tests/phase59_unit.py` (phase16/23
+  angepasst); VM-Live: `/system?tab=audit` rendert Tabelle/Einträge.
+
 ## Phase 58 - Benutzer-anlegen-Button direkt an der Tabelle
 
 - **GUI**: Unter **System → Benutzer & Rollen** sitzt der Button **+ Hinzufügen**

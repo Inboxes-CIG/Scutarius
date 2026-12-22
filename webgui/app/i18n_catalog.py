@@ -11,6 +11,15 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "Steuerung": "Control",
+  "Audit-Log": "Audit log",
+  "· Logins, POST-Aktionen und Systemänderungen": "· Logins, POST actions and system changes",
+  "Suche (Benutzer, Aktion, IP, Detail)": "Search (user, action, IP, detail)",
+  "z. B. admin, login.failed, system.update": "e.g. admin, login.failed, system.update",
+  "§0§ Einträge (neueste zuerst). Aktionen werden mit Zeit, Benutzer, Bereich, IP und Details angezeigt.": "{0} entries (newest first). Actions are shown with time, user, area, IP and details.",
+  "Bereich": "Area",
+  "Details": "Details",
+  "Keine Audit-Einträge passen zu den Filtern.": "No audit entries match the filters.",
   ") und Top-Verbindungen aus Conntrack (nach Bytes sortiert; Paket-/Byte-Zähler werden über": ") and top connections from conntrack (sorted by bytes; packet/byte counters are enabled via",
   "nf_conntrack_acct": "nf_conntrack_acct",
   "aktiviert). Nur lesend, keine Konfigurationsänderung.": "). Read-only, no configuration change.",
@@ -2720,6 +2729,26 @@ TEXT_EN: dict[str, str] = {
 }
 
 RUNTIME_EN: dict[str, str] = {
+  "Anmeldung": "Login",
+  "Anmeldung/Zugriff": "Login/Access",
+  "PKI/Zertifikate": "PKI/Certificates",
+  "Firewall/NAT": "Firewall/NAT",
+  "DNS/DHCP": "DNS/DHCP",
+  "Routing/Sicherheit": "Routing/Security",
+  "IDS/IPS": "IDS/IPS",
+  "Automatisierung/Diagnose": "Automation/Diagnostics",
+  "Sonstige": "Other",
+  "Login erfolgreich": "Login successful",
+  "Login fehlgeschlagen": "Login failed",
+  "Zugriff verweigert": "Access denied",
+  "Update-Pruefung": "Update check",
+  "Update-Installation gestartet": "Update installation started",
+  "GUI-Zugriff geaendert": "GUI access changed",
+  "Benutzer angelegt": "User created",
+  "Rolle geaendert": "Role changed",
+  "Passwort zurueckgesetzt": "Password reset",
+  "Reboot/Shutdown": "Reboot/Shutdown",
+  "Standardregeln wiederhergestellt": "Default rules restored",
   "Update laeuft bereits": "Update already running",
   "Ungueltige Versionsnummer": "Invalid version number",
   "Update-Status/Log nicht schreibbar": "Update status/log not writable",

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.19 - 2026-12-22
+
+### Audit-Log als eigener Tab und aufbereitet
+
+- **System → Audit-Log** ist jetzt ein eigener Tab; **Steuerung** enthält nur
+  noch Reboot/Shutdown. Das Audit-Log wird als strukturierte Tabelle mit Zeit,
+  Benutzer, Bereich-Badge, Aktion (Code + lesbares Label), IP und Details
+  angezeigt; Suche über Benutzer/Aktion/IP/Detail/Bereich und Auswahl der
+  Zeilenzahl (100–1000).
+- Neuer Parser in `security.py` für Audit-Zeilen inkl. Kategorien, Badges und
+  Fallback für unbekannte Zeilen; bekannte Aktionen (Login, Zugriff, Update,
+  Benutzer, GUI-Zugriff, Power, Firewall-Defaults) erhalten lesbare Labels.
+- **Version**: 0.8.19 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase59_unit.py`; VM-Live `/system?tab=audit`.
+
 ## 0.8.18 - 2026-12-22
 
 ### Benutzer & Rollen: Hinzufügen-Button an der Tabelle

@@ -9,7 +9,8 @@
   <button class="tab {{ 'active' if active_tab == 'backup' }}" type="button" data-sys-tab="backup">Backup &amp; Restore</button>
   <button class="tab {{ 'active' if active_tab == 'pki' }}" type="button" data-sys-tab="pki">PKI (CA)</button>
   <button class="tab {{ 'active' if active_tab == 'certs' }}" type="button" data-sys-tab="certs">Zertifikate</button>
-  <button class="tab {{ 'active' if active_tab == 'control' }}" type="button" data-sys-tab="control">Steuerung &amp; Audit</button>
+  <button class="tab {{ 'active' if active_tab == 'control' }}" type="button" data-sys-tab="control">Steuerung</button>
+  <button class="tab {{ 'active' if active_tab == 'audit' }}" type="button" data-sys-tab="audit">Audit-Log</button>
 </div>
 
 <div data-sys-panel="users" {% if active_tab != 'users' %}hidden{% endif %}>
@@ -925,30 +926,68 @@
 </div>
 
 <div data-sys-panel="control" {% if active_tab != 'control' %}hidden{% endif %}>
-  <div class="grid two">
-    <section class="card">
-      <h2>Reboot / Shutdown</h2>
-      <p class="muted small">Aktionen werden mit 2 Sekunden Verzögerung über systemd ausgeführt und im Audit-Log protokolliert. Vorher Snapshot/Backup prüfen.</p>
-      <div class="inline-row">
-        <form method="post" action="/system/power" class="inline" data-confirm="VM fw01 wirklich neu starten?">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="action" value="reboot">
-          <button class="btn primary" type="submit">Reboot</button>
-        </form>
-        <form method="post" action="/system/power" class="inline" data-confirm="VM fw01 wirklich herunterfahren? SSH/WebGUI werden getrennt.">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="action" value="poweroff">
-          <button class="btn danger" type="submit">Shutdown</button>
-        </form>
-      </div>
-      <p class="muted small">Alternativ auf der VirtualBox-Konsole/Snapshot verwalten.</p>
-    </section>
+  <section class="card">
+    <h2>Reboot / Shutdown</h2>
+    <p class="muted small">Aktionen werden mit 2 Sekunden Verzögerung über systemd ausgeführt und im Audit-Log protokolliert. Vorher Snapshot/Backup prüfen.</p>
+    <div class="inline-row">
+      <form method="post" action="/system/power" class="inline" data-confirm="VM fw01 wirklich neu starten?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="action" value="reboot">
+        <button class="btn primary" type="submit">Reboot</button>
+      </form>
+      <form method="post" action="/system/power" class="inline" data-confirm="VM fw01 wirklich herunterfahren? SSH/WebGUI werden getrennt.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="action" value="poweroff">
+        <button class="btn danger" type="submit">Shutdown</button>
+      </form>
+    </div>
+    <p class="muted small">Alternativ auf der VirtualBox-Konsole/Snapshot verwalten.</p>
+  </section>
+</div>
 
-    <section class="card">
-      <h2>Audit-Log (letzte 80 Einträge)</h2>
-      <p class="muted small">Datei: <code>/var/log/scutarius/audit.log</code> · Logins, POST-Aktionen und Systemänderungen.</p>
-      <pre class="code tall">{{ audit|join('\n') if audit else 'Noch keine Audit-Einträge.' }}</pre>
-    </section>
-  </div>
+<div data-sys-panel="audit" {% if active_tab != 'audit' %}hidden{% endif %}>
+  <section class="card">
+    <div class="card-head">
+      <h2>Audit-Log</h2>
+      <span class="muted small">Datei: <code>/var/log/scutarius/audit.log</code> · Logins, POST-Aktionen und Systemänderungen</span>
+    </div>
+    <form method="get" action="/system" class="inline-form">
+      <input type="hidden" name="tab" value="audit">
+      <label>Suche (Benutzer, Aktion, IP, Detail)
+        <input type="search" name="q" value="{{ audit_query }}" placeholder="z. B. admin, login.failed, system.update">
+      </label>
+      <label>Zeilen
+        <select name="lines">
+          {% for n in (100, 200, 500, 1000) %}
+            <option value="{{ n }}" {{ 'selected' if n == audit_limit }}>{{ n }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn" type="submit">Anzeigen</button>
+    </form>
+    <p class="muted small">{{ audit_entries|length }} Einträge (neueste zuerst). Aktionen werden mit Zeit, Benutzer, Bereich, IP und Details angezeigt.</p>
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th>Zeit</th><th>Benutzer</th><th>Bereich</th><th>Aktion</th><th>IP</th><th>Details</th></tr></thead>
+      <tbody>
+      {% for e in audit_entries %}
+        <tr>
+          <td class="small nowrap">{{ e.time or '-' }}</td>
+          <td><code>{{ e.user }}</code></td>
+          <td><span class="badge {{ e.badge }}">{{ e.category_label|tr }}</span></td>
+          <td>
+            {% if e.action_label %}<strong>{{ e.action_label|tr }}</strong><br>{% endif %}
+            <code class="small">{{ e.action }}</code>
+          </td>
+          <td class="small"><code>{{ e.ip }}</code></td>
+          <td class="small" style="word-break: break-word;">{{ e.detail or '-' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="muted">Keine Audit-Einträge passen zu den Filtern.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
 </div>
 {% endblock %}

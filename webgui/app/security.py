@@ -323,3 +323,131 @@ def read_audit(limit: int = 100) -> list[str]:
         return [line.rstrip("\n") for line in lines[-limit:]][::-1]
     except OSError:
         return []
+
+
+_AUDIT_LINE_RE = re.compile(
+    r"^(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+"
+    r"user=(?P<user>\S+)\s+action=(?P<action>\S+)\s+"
+    r"ip=(?P<ip>\S+)\s+detail=(?P<detail>.*)$"
+)
+_AUDIT_ACTION_LABELS = {
+    "login.ok": "Login erfolgreich",
+    "login.failed": "Login fehlgeschlagen",
+    "access.denied": "Zugriff verweigert",
+    "system.update.check": "Update-Pruefung",
+    "system.update.install": "Update-Installation gestartet",
+    "system.gui_access": "GUI-Zugriff geaendert",
+    "system.user.add": "Benutzer angelegt",
+    "system.user.role": "Rolle geaendert",
+    "system.user.password": "Passwort zurueckgesetzt",
+    "system.user.delete": "Benutzer geloescht",
+    "system.password.change": "Eigenes Passwort geaendert",
+    "system.power": "Reboot/Shutdown",
+    "firewall.defaults": "Standardregeln wiederhergestellt",
+}
+
+
+def _audit_category(action: str) -> tuple[str, str, str]:
+    name = str(action or "")
+    if name == "login.ok":
+        return ("auth", "Anmeldung", "ok")
+    if name.startswith(("login.", "access.")):
+        return ("auth", "Anmeldung/Zugriff", "bad")
+    if name.startswith("system.update"):
+        return ("update", "Update", "warn" if ".install" in name else "ok")
+    if name.startswith("system.user") or name == "system.password.change":
+        return ("users", "Benutzer", "ok")
+    if name.startswith("system.backup"):
+        return ("backup", "Backup", "ok")
+    if name.startswith(("system.pki", "system.cert", "system.acme")):
+        return ("pki", "PKI/Zertifikate", "ok")
+    if name.startswith("system."):
+        return ("system", "System", "ok")
+    if "firewall" in name or name.startswith(("nat.", "nat_")):
+        return ("firewall", "Firewall/NAT", "ok")
+    if name.startswith(("interfaces", "interface", "vrrp")):
+        return ("network", "Netzwerk", "ok")
+    if name.startswith(("wireguard", "ipsec", "openconnect")):
+        return ("vpn", "VPN", "ok")
+    if name.startswith(("dnsfilter", "dhcp", "dns", "blocklists")):
+        return ("dns", "DNS/DHCP", "ok")
+    if name.startswith(("routing", "multiwan", "pbr", "qos", "geoip", "ddns")):
+        return ("routing", "Routing/Sicherheit", "ok")
+    if name.startswith(("ids", "suricata")):
+        return ("ids", "IDS/IPS", "ok")
+    if name.startswith(("scripts", "diagnose", "netwatch")):
+        return ("automation", "Automatisierung/Diagnose", "ok")
+    return ("other", "Sonstige", "")
+
+
+def parse_audit_line(line: object) -> dict:
+    raw = str(line or "").rstrip("\r\n")
+    match = _AUDIT_LINE_RE.match(raw)
+    if match:
+        time_text = match.group("time")
+        user = match.group("user")
+        action = match.group("action")
+        ip = match.group("ip")
+        detail = match.group("detail").strip()
+    else:
+        time_text = raw[:19] if len(raw) >= 19 and raw[4] == "-" else ""
+        user = "-"
+        action = "unknown"
+        ip = "-"
+        detail = raw[19:].strip() if time_text else raw
+    category, category_label, badge = _audit_category(action)
+    return {
+        "raw": raw,
+        "time": time_text,
+        "user": user,
+        "action": action,
+        "action_label": _AUDIT_ACTION_LABELS.get(action, ""),
+        "ip": ip,
+        "detail": detail,
+        "category": category,
+        "category_label": category_label,
+        "badge": badge,
+    }
+
+
+def audit_entry_matches(entry: dict, query: object) -> bool:
+    needle = str(query or "").strip().casefold()
+    if not needle:
+        return True
+    haystack = " ".join(
+        str(entry.get(key, ""))
+        for key in (
+            "time",
+            "user",
+            "action",
+            "action_label",
+            "ip",
+            "detail",
+            "category",
+            "category_label",
+        )
+    ).casefold()
+    return needle in haystack
+
+
+def read_audit_entries(limit: int = 200, query: object = "") -> list[dict]:
+    try:
+        limit = max(10, min(int(limit), 2000))
+    except (TypeError, ValueError):
+        limit = 200
+    try:
+        with open(_audit_path(), "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+    except OSError:
+        return []
+    entries: list[dict] = []
+    for raw in reversed(lines):
+        entry = parse_audit_line(raw)
+        if not entry["raw"] and not entry["time"]:
+            continue
+        if not audit_entry_matches(entry, query):
+            continue
+        entries.append(entry)
+        if len(entries) >= limit:
+            break
+    return entries

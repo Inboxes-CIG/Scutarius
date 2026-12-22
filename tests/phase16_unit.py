@@ -23,9 +23,9 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 template = (repo / "webgui" / "app" / "templates" / "system.html").read_text(encoding="utf-8")
-panel_expected = ["users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"]
+panel_expected = ["users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control", "audit"]
 starts = [(m.group(1), m.start()) for m in re.finditer(r'<div data-sys-panel="([^"]+)"', template)]
-check("9 System-Panels vorhanden", [name for name, _ in starts] == panel_expected, str([n for n, _ in starts]))
+check("10 System-Panels vorhanden", [name for name, _ in starts] == panel_expected, str([n for n, _ in starts]))
 
 chunks: dict[str, str] = {}
 valid_panels = True

@@ -1195,6 +1195,18 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Audit-Log-Tab und Parser (Phase 59)
+
+- **Parser** (`security.py`): `parse_audit_line()`, `audit_entry_matches()`,
+  `read_audit_entries(limit, query)`; Kategorien/Badges und
+  `_AUDIT_ACTION_LABELS`; `read_audit()` bleibt für bestehende Aufrufer.
+- **GUI** (`system.html`, `main.system_page`): eigener Tab/Panel `audit` mit
+  Suchformular (`q`, `lines`), Tabelle (Zeit, Benutzer, Bereich, Aktion, IP,
+  Details); `Steuerung` ohne Audit-Pre; `_system_render` liefert leere
+  Audit-Defaults.
+- **Version**: `config.PRODUCT_VERSION = "0.8.19"`.
+- **Tests**: `tests/phase59_unit.py`.
+
 ## Benutzer-Add-Panel an der Tabelle (Phase 58)
 
 - `system.html` Panel `users`: `<details class="add-rule">` mit
