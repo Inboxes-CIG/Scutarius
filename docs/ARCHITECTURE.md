@@ -1204,7 +1204,8 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   melden `Suricata nicht bereit nach <n>s`. Timeouts für `suricata -T` (120 s),
   `suricata-update --offline` (300 s), `suricata-update` (1200 s),
   `suricatasc reload-rules` (300 s) und `systemctl restart` (120 s) erhöht.
-- **WebGUI/Installer**: `_suricata_commit` 900 s, `/ids/update` 1560 s,
+- **WebGUI/Installer**: `_suricata_commit` `max(900, ready + 300)` s und reicht
+  `SCUTARIUS_SURICATA_READY_TIMEOUT` als Helfer-Argument weiter, `/ids/update` 1560 s,
   `install.sh` `suricata -T` 900 s.
 - **Version**: `config.PRODUCT_VERSION = "0.8.10"`.
 - **Tests**: `tests/phase50_unit.py`; VM-Live `suricata-apply`.

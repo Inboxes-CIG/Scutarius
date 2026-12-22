@@ -10,8 +10,9 @@
   das Laden von ~54.000 Regeln länger, währenddessen ist 100 % CPU normal.
 - Timeouts angehoben: `suricata -T` 120 s (Installer 900 s),
   `suricata-update --offline` 300 s, `suricata-update` 1200 s,
-  `suricatasc reload-rules` 300 s, Suricata-Restart 120 s, Web-Apply 900 s,
-  Regelupdate 1560 s. Fehlermeldung nennt die Wartezeit.
+  `suricatasc reload-rules` 300 s, Suricata-Restart 120 s, Web-Apply
+  `max(900, Ready-Timeout + 300)` s (Env-Wert wird als Helfer-Argument
+  weitergegeben), Regelupdate 1560 s. Fehlermeldung nennt die Wartezeit.
 - **Version**: 0.8.10 (nur letzte Stelle erhöht).
 - **Tests**: `tests/phase50_unit.py`; VM-Live `suricata-apply`.
 

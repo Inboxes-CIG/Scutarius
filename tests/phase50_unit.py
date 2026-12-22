@@ -37,9 +37,11 @@ def main() -> int:
 
     check(
         "Suricata ready timeout defaults to 300s and is env-configurable/clamped",
-        "def _suricata_ready_timeout() -> int:" in root_py
+        "def _suricata_ready_timeout(raw: object = None) -> int:" in root_py
         and 'os.environ.get("SCUTARIUS_SURICATA_READY_TIMEOUT", "")' in root_py
         and "value = int(str(raw).strip()) if str(raw).strip() else 300" in root_py
+        and "def suricata_apply(ready_timeout: object = None) -> dict:" in root_py
+        and 'result = suricata_apply(args[0] if args else "")' in root_py
         and "return max(30, min(value, 1800))" in root_py,
     )
     check(
@@ -62,7 +64,9 @@ def main() -> int:
     )
     check(
         "WebGUI and installer timeouts match the longer Suricata load time",
-        'await run_in_threadpool(json_call, "suricata-apply", timeout=900)' in main_py
+        'os.environ.get("SCUTARIUS_SURICATA_READY_TIMEOUT", "")' in main_py
+        and 'apply_timeout = max(900, ready_value + 300)' in main_py
+        and 'await run_in_threadpool(json_call, "suricata-apply", *apply_args, timeout=apply_timeout)' in main_py
         and 'await run_in_threadpool(json_call, "suricata-update", timeout=1560)' in main_py
         and 'timeout 900 suricata -T -c "$SURI_YAML"' in install_sh,
     )

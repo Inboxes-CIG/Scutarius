@@ -2277,12 +2277,13 @@ def _restore_suricata_snapshot(snap: dict) -> None:
         os.replace(tmp, path)
 
 
-def _suricata_ready_timeout() -> int:
+def _suricata_ready_timeout(raw: object = None) -> int:
     """Seconds to wait for Suricata rule loading (slow CPUs need much longer)."""
-    raw = os.environ.get("SCUTARIUS_SURICATA_READY_TIMEOUT", "")
+    if raw is None:
+        raw = os.environ.get("SCUTARIUS_SURICATA_READY_TIMEOUT", "")
     try:
         value = int(str(raw).strip()) if str(raw).strip() else 300
-    except ValueError:
+    except (TypeError, ValueError):
         value = 300
     return max(30, min(value, 1800))
 
@@ -2322,7 +2323,7 @@ def _wait_suricata_ready(timeout: int | None = None) -> bool:
 
 
 def _restart_suricata_ready(timeout: int | None = None) -> tuple[bool, str]:
-    wait_timeout = _suricata_ready_timeout() if timeout is None else max(1, int(timeout))
+    wait_timeout = _suricata_ready_timeout(timeout)
     run(["systemctl", "reset-failed", "suricata"], timeout=15)
     proc = run(["systemctl", "restart", "suricata"], timeout=120)
     if proc.returncode != 0:
@@ -2333,15 +2334,7 @@ def _restart_suricata_ready(timeout: int | None = None) -> tuple[bool, str]:
             ["journalctl", "-u", "suricata", "-n", "15", "--no-pager", "-o", "cat"],
             timeout=15,
         ).stdout.strip()
-        log_tail = ""
-        try:
-            log_tail = "\n".join(
-                Path("/var/log/suricata/suricata.log")
-                .read_text(encoding="utf-8", errors="replace")
-                .splitlines()[-8:]
-            )
-        except OSError:
-            pass
+        log_tail = "\n".join(_suricata_log_tail().splitlines()[-8:])
         return (
             False,
             f"Suricata nicht bereit nach {wait_timeout}s: "
@@ -2437,7 +2430,8 @@ def _generate_suricata_base(
         return None, None, f"Basissatz-Neuerzeugung fehlgeschlagen: {exc}"
 
 
-def suricata_apply() -> dict:
+def suricata_apply(ready_timeout: object = None) -> dict:
+    wait_timeout = _suricata_ready_timeout(ready_timeout)
     if not shutil.which("suricata"):
         return {"ok": False, "error": "Suricata ist nicht installiert"}
     try:
@@ -2601,11 +2595,11 @@ def suricata_apply() -> dict:
         run(["systemctl", "daemon-reload"], timeout=30)
         try:
             if old_mode == "ips":
-                _restart_suricata_ready()
+                _restart_suricata_ready(wait_timeout)
                 apply_firewall(suricata_mode="ips")
             else:
                 apply_firewall(suricata_mode="ids")
-                _restart_suricata_ready()
+                _restart_suricata_ready(wait_timeout)
         except Exception as exc:  # noqa: BLE001
             _log_net(f"SURICATA rollback failed: {exc}")
         _log_net(f"SURICATA apply failed: {detail}")
@@ -2634,7 +2628,7 @@ def suricata_apply() -> dict:
         run(["systemctl", "enable", "suricata"], timeout=30)
         if state["mode"] == "ips":
             # Listener must be on NFQUEUE 0 before nftables queues packets.
-            ready, detail = _restart_suricata_ready()
+            ready, detail = _restart_suricata_ready(wait_timeout)
             if not ready:
                 raise HelperError(detail)
             fw = apply_firewall(suricata_mode="ips")
@@ -2645,7 +2639,7 @@ def suricata_apply() -> dict:
             fw = apply_firewall(suricata_mode="ids")
             if not fw.get("ok"):
                 raise HelperError("Firewall: " + str(fw.get("error")))
-            ready, detail = _restart_suricata_ready()
+            ready, detail = _restart_suricata_ready(wait_timeout)
             if not ready:
                 raise HelperError(detail)
         for temp in (prev_rules_temp, prev_class_temp):
@@ -8864,7 +8858,7 @@ def main(argv: list[str]) -> int:
         elif action == "suricata-update":
             result = suricata_update()
         elif action == "suricata-apply":
-            result = suricata_apply()
+            result = suricata_apply(args[0] if args else "")
         elif action == "suricata-base-search":
             result = suricata_base_search(
                 args[0] if args else "", args[1] if len(args) > 1 else "50"

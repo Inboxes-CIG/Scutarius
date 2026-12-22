@@ -2305,8 +2305,9 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   - Fehlermeldung nennt die Wartezeit: `Suricata nicht bereit nach 300s: …`.
   - `systemctl restart suricata` 120 s, `suricata -T` 120 s,
     `suricata-update --offline` 300 s, `suricata-update` 1200 s,
-    `suricatasc reload-rules` 300 s.
-  - `main.py`: `/ids`-Apply-Aufrufe 900 s, Regelupdate 1560 s;
+    `suricatasc reload-rules` 300 s. Der Web-Apply reicht den Env-Wert als
+    Argument an den Helfer weiter; das Web-Timeout ist `max(900, ready + 300)` s.
+  - `main.py`: `/ids`-Apply-Aufrufe mindestens 900 s (dynamisch), Regelupdate 1560 s;
     `install.sh`: `suricata -T` 900 s.
 - **Version**: 0.8.10. **Tests**: `tests/phase50_unit.py`; VM-Live:
   `suricata-apply` erfolgreich, Ready-Timeout-Konfiguration und Log-Tail

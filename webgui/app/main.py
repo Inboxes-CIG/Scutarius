@@ -8,6 +8,7 @@ import hmac
 import io
 import ipaddress
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -6222,7 +6223,15 @@ async def _suricata_commit(
         return None, back(error_redirect, err=str(exc))
     store.save("suricata.json", normalized)
     try:
-        await run_in_threadpool(json_call, "suricata-apply", timeout=900)
+        ready_timeout = str(os.environ.get("SCUTARIUS_SURICATA_READY_TIMEOUT", "")).strip()
+        try:
+            ready_value = int(ready_timeout) if ready_timeout else 300
+        except ValueError:
+            ready_value = 300
+        ready_value = max(30, min(ready_value, 1800))
+        apply_args = (ready_timeout,) if ready_timeout else ()
+        apply_timeout = max(900, ready_value + 300)
+        await run_in_threadpool(json_call, "suricata-apply", *apply_args, timeout=apply_timeout)
     except HelperError as exc:
         store.save("suricata.json", before)
         return None, back(error_redirect, err=f"Suricata: {exc}")
