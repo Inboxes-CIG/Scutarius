@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.17 - 2026-12-22
+
+### Torch/Conntrack: Zähler und leere Top-Verbindungen behoben
+
+- `nf_conntrack_acct` wird jetzt persistent in `/etc/sysctl.d/99-fw01.conf`
+  gesetzt und vom Root-Helfer zur Laufzeit aktiviert; dadurch liefert
+  `conntrack -L -o extended` Paket-/Byte-Zähler und die Top-Verbindungen sind
+  nach Bytes aussagekräftig sortiert.
+- `torch_data` wartet bis zu 20 s auf `conntrack` und fällt bei Fehler/Timeout
+  auf `/proc/net/nf_conntrack` zurück, statt eine leere Liste ohne Hinweis zu
+  liefern; die Antwort enthält `accounting` und `flows_error`.
+- Hinweis in **Diagnose → Torch** zur Aktivierung der Paket-/Byte-Zähler
+  ergänzt.
+- **Version**: 0.8.17 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase57_unit.py`; VM-Live `torch-data`.
+
 ## 0.8.16 - 2026-12-22
 
 ### GUI-Update: Versionsprüfung und Installation

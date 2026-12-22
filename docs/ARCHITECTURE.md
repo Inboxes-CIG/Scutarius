@@ -1195,6 +1195,18 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Torch/Conntrack-Zähler und Fallback (Phase 57)
+
+- **Accounting**: `provision/install.sh` persistiert
+  `net.netfilter.nf_conntrack_acct = 1` in `/etc/sysctl.d/99-fw01.conf`;
+  `roothelper._enable_conntrack_acct()` setzt es zusätzlich zur Laufzeit.
+- **Sammlung**: `torch_data()` nutzt `conntrack -L -o extended` (Timeout 20 s)
+  und fällt bei Fehler/Timeout auf `/proc/net/nf_conntrack` zurück;
+  `diagnostics.parse_conntrack()` parst `packets=`/`bytes=` und sortiert nach
+  Bytes; Antwort enthält `accounting`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.17"`.
+- **Tests**: `tests/phase57_unit.py`; VM-Live `torch-data`.
+
 ## GUI-Update (Phase 56)
 
 - **Modul** (`updater.py`): `parse_version()`, `extract_version_from_config()`,

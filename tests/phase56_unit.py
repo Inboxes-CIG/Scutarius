@@ -50,11 +50,11 @@ def main() -> int:
 
     check(
         "Update version parser validates and compares semver",
-        updater.parse_version("0.8.16") == (0, 8, 16)
+        updater.parse_version("0.8.17") == (0, 8, 17)
         and updater.parse_version("v1.2.3") == (1, 2, 3)
-        and updater.is_newer("0.8.17", "0.8.16")
-        and not updater.is_newer("0.8.16", "0.8.16")
-        and not updater.is_newer("0.8.15", "0.8.16"),
+        and updater.is_newer("0.8.18", "0.8.17")
+        and not updater.is_newer("0.8.17", "0.8.17")
+        and not updater.is_newer("0.8.16", "0.8.17"),
     )
     invalid_version = False
     try:
@@ -75,7 +75,7 @@ def main() -> int:
         old_env = os.environ.get("SCUTARIUS_UPDATE_VERSION_URL")
         os.environ["SCUTARIUS_UPDATE_VERSION_URL"] = remote_cfg.as_uri()
         try:
-            checked = updater.check_for_update("0.8.16")
+            checked = updater.check_for_update("0.8.17")
         finally:
             if old_env is None:
                 os.environ.pop("SCUTARIUS_UPDATE_VERSION_URL", None)
@@ -83,7 +83,7 @@ def main() -> int:
                 os.environ["SCUTARIUS_UPDATE_VERSION_URL"] = old_env
         check(
             "Update check reports a newer remote version",
-            checked["current"] == "0.8.16"
+            checked["current"] == "0.8.17"
             and checked["latest"] == "9.9.9"
             and checked["update_available"] is True
             and checked["error"] == "",
@@ -180,10 +180,10 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Software-Update") == "Software update"
         and i18n_catalog.TEXT_EN.get("Nach Updates suchen") == "Check for updates"
         and i18n_catalog.RUNTIME_EN.get("Update laeuft bereits") == "Update already running"
-        and i18n.translate_runtime("Neue Version verfuegbar: 0.9.0 (installiert: 0.8.16)", "en")
-        == "New version available: 0.9.0 (installed: 0.8.16)",
+        and i18n.translate_runtime("Neue Version verfuegbar: 0.9.0 (installiert: 0.8.17)", "en")
+        == "New version available: 0.9.0 (installed: 0.8.17)",
     )
-    check("product version is 0.8.16", config.PRODUCT_VERSION == "0.8.16", config.PRODUCT_VERSION)
+    check("product version is 0.8.17", config.PRODUCT_VERSION == "0.8.17", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

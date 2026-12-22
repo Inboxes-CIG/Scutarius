@@ -2290,6 +2290,24 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 57 - Torch/Conntrack: Accounting und robuste Top-Verbindungen
+
+- **Ursache**: Ohne `net.netfilter.nf_conntrack_acct = 1` liefert `conntrack -L -o extended`
+  keine Paket-/Byte-Zähler (alle Flows 0 Bytes); außerdem konnte ein fehlendes/zu langsames
+  `conntrack`-Kommando die Flow-Liste leer lassen.
+- **Fix**:
+  - Installer schreibt `net.netfilter.nf_conntrack_acct = 1` in
+    `/etc/sysctl.d/99-fw01.conf` (inkl. `modprobe nf_conntrack` vor `sysctl --system`).
+  - Root-Helfer `torch_data` aktiviert das Accounting zusätzlich zur Laufzeit
+    (`/proc/sys/net/netfilter/nf_conntrack_acct`), nutzt 20 s Timeout für
+    `conntrack -L -o extended` und fällt bei Fehler/Timeout auf
+    `/proc/net/nf_conntrack` zurück; `flows_error`/`accounting` werden
+    zurückgegeben.
+  - Conntrack-Parser verarbeitet Paket-/Byte-Zähler und sortiert weiterhin nach
+    Bytes (max. 40); UI-Hinweis in Diagnose → Torch entsprechend ergänzt.
+- **Version**: 0.8.17. **Tests**: `tests/phase57_unit.py`; VM-Live:
+  `torch-data` mit Zählern, Accounting-Sysctl aktiv, GUI-API.
+
 ## Phase 56 - GUI-Update: Versionsprüfung und Installation
 
 - **System → Update**:

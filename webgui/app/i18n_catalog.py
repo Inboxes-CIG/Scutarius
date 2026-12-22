@@ -11,6 +11,9 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  ") und Top-Verbindungen aus Conntrack (nach Bytes sortiert; Paket-/Byte-Zähler werden über": ") and top connections from conntrack (sorted by bytes; packet/byte counters are enabled via",
+  "nf_conntrack_acct": "nf_conntrack_acct",
+  "aktiviert). Nur lesend, keine Konfigurationsänderung.": "). Read-only, no configuration change.",
   "Update": "Update",
   "Update-Status nicht verfügbar: §0§": "Update status unavailable: {0}",
   "Software-Update": "Software update",

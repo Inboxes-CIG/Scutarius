@@ -499,9 +499,9 @@ def main() -> int:
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.16",
+        "version bumped to 0.8.17",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.16"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.17"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

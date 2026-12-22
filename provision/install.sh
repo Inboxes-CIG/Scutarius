@@ -460,7 +460,9 @@ net.ipv4.conf.all.send_redirects = 0
 net.ipv4.conf.all.accept_source_route = 0
 net.ipv4.conf.all.log_martians = 1
 net.ipv6.conf.all.forwarding = 1
+net.netfilter.nf_conntrack_acct = 1
 EOF
+modprobe nf_conntrack >/dev/null 2>&1 || true
 sysctl --system >/dev/null
 ok "$(t "ip_forward=$(cat /proc/sys/net/ipv4/ip_forward)" "ip_forward=$(cat /proc/sys/net/ipv4/ip_forward)")"
 

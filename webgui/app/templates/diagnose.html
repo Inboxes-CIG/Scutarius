@@ -180,7 +180,7 @@
     <h2>Torch — Live-Traffic &amp; Verbindungen</h2>
     <p class="muted small">
       Live-Ansicht (Aktualisierung alle 2 s): Durchsatz/Paketraten je Interface (aus <code>/sys/class/net/*/statistics</code>) und
-      Top-Verbindungen aus Conntrack (nach Bytes sortiert). Nur lesend, keine Konfigurationsänderung.
+      Top-Verbindungen aus Conntrack (nach Bytes sortiert; Paket-/Byte-Zähler werden über <code>nf_conntrack_acct</code> aktiviert). Nur lesend, keine Konfigurationsänderung.
     </p>
     <div data-torch-root>
       <p class="small">

@@ -5794,6 +5794,17 @@ def capture_run(payload: str) -> dict:
     }
 
 
+def _enable_conntrack_acct() -> bool:
+    path = Path("/proc/sys/net/netfilter/nf_conntrack_acct")
+    try:
+        if path.read_text(encoding="utf-8").strip() == "1":
+            return True
+        path.write_text("1\n", encoding="utf-8")
+        return path.read_text(encoding="utf-8").strip() == "1"
+    except OSError:
+        return False
+
+
 def torch_data() -> dict:
     interfaces: dict[str, dict] = {}
 
@@ -5826,26 +5837,38 @@ def torch_data() -> dict:
         pass
     flows: list[dict] = []
     flows_error = ""
+    accounting = _enable_conntrack_acct()
     conntrack_bin = shutil.which("conntrack") or (
         "/usr/sbin/conntrack" if Path("/usr/sbin/conntrack").exists() else ""
     )
+    errors: list[str] = []
     if conntrack_bin:
         try:
-            proc = run([conntrack_bin, "-L", "-o", "extended"], timeout=12)
+            proc = run([conntrack_bin, "-L", "-o", "extended"], timeout=20)
             if proc.returncode == 0:
                 flows = diagmod.parse_conntrack(proc.stdout, 40)
             else:
-                flows_error = (proc.stderr or proc.stdout).strip()[:300]
+                errors.append((proc.stderr or proc.stdout).strip()[:300] or "conntrack exit != 0")
         except Exception as exc:  # noqa: BLE001
-            flows_error = str(exc)[:300]
+            errors.append(str(exc)[:300])
     else:
-        flows_error = "conntrack ist nicht installiert"
+        errors.append("conntrack ist nicht installiert")
+    if not flows and errors:
+        # Fallback to the kernel proc table if the conntrack binary is missing/fails.
+        try:
+            raw = Path("/proc/net/nf_conntrack").read_text(encoding="utf-8", errors="replace")
+            flows = diagmod.parse_conntrack(raw, 40)
+            errors = []
+        except OSError as exc:
+            errors.append(f"/proc/net/nf_conntrack: {exc}")
+    flows_error = "; ".join(errors)[:300] if errors else ""
     return {
         "ok": True,
         "time": time.time(),
         "interfaces": interfaces,
         "flows": flows,
         "flows_error": flows_error,
+        "accounting": accounting,
     }
 
 
