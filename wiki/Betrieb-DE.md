@@ -69,10 +69,14 @@ sudo cat /var/lib/kea/kea-leases6.csv
 ## Geo-IP-Länderfilter
 
 - **Geo-IP** (`/geoip`, Sidebar **Sicherheit → Geo-IP**): Länder auswählen,
-  **Geo-IP-Einstellungen speichern** und danach **Geo-IP aktualisieren**.
+  **Geo-IP-Einstellungen speichern** – fehlende Länder-Feeds werden dabei
+ya automatisch geladen und die Firewall neu angewendet; **Geo-IP aktualisieren**
+lädt die Feeds manuell neu.
   Der Root-Helfer lädt aggregierte IPv4-/IPv6-Listen von `ipdeny.com`
   und wendet nftables-Sets `geo_ipv4`/`geo_ipv6` mit Drop-Regeln an.
   Der Timer `scutarius-geoip.timer` aktualisiert die Feeds täglich.
+  Ist das Häkchen **Geo-IP-Filter aktiv** nicht gesetzt oder sind noch keine
+  Netze geladen, zeigt die Seite einen deutlichen Warnhinweis.
   Standardmäßig ist Geo-IP deaktiviert; private/reservierte Netze werden
   ignoriert. Änderungen an der Länderauswahl werden beim Speichern auf die
   Firewall angewendet; neue Netze kommen erst durch das Aktualisieren dazu.
@@ -85,6 +89,15 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **OpenConnect-Bind-IP**: unter **OpenConnect → Server** optional eine
   WAN-Adresse wählen, damit ocserv und die Firewall-Freigabe nur diese IP
   nutzen und der Port auf anderen WAN-IPs frei bleibt.
+
+## Standard-Firewallregeln
+
+- Die MikroTik-ähnlichen Default-Regeln (defconf: invalid/established/untracked,
+  ICMP/ICMPv6, Traceroute, DHCPv6-Client, bad-IPv6-Drops, Hop-Limit 1, HIP,
+  WAN-Drop ohne DSTNAT) stehen als **einzelne Regeln mit Badge „Standard“** in
+  der Filter-Tabelle unter **Firewall → Filter**. Sie lassen sich deaktivieren,
+  bearbeiten und entfernen; **Standardregeln wiederherstellen** ergänzt
+  fehlende Regeln, ohne eigene Anpassungen zu überschreiben.
 
 ## IP-Blocklisten und Suricata-Regelkategorien
 
@@ -120,8 +133,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.3**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.2` → `0.8.3` …).
+- **Version**: aktuell **0.8.4**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.3` → `0.8.4` …).
 
 ## Bestehende Installation aktualisieren
 

@@ -346,7 +346,7 @@ fw_text = rules.render_firewall(
     [],
     [],
     STATE,
-    [rule_forward, rule_v6, custom_rule],
+    rules.default_filter_rules(["wan0"]) + [rule_forward, rule_v6, custom_rule],
     chains,
     {"srcnat": [srcnat], "dstnat": [dstnat]},
     {"enabled": False, "port": 443, "network": "10.30.0.0/24"},
@@ -360,7 +360,7 @@ conditional = fw_text.split("chain forward {", 1)[1]
 check(
     "user forward rules run before established accept",
     conditional.index("# --- user filter rules (chain forward) ---")
-    < conditional.index("ct state established,related accept")
+    < conditional.index("ct state { established, related } accept")
     < conditional.index("OpenConnect group filters"),
 )
 nat_table = fw_text.split("table ip nat {", 1)[1]

@@ -5654,8 +5654,12 @@ def blocklist_update() -> dict:
     }
 
 
-def geoip_update() -> dict:
-    """Fetch selected country Geo-IP feeds, persist state and re-apply nftables."""
+def geoip_update(mode: str = "all") -> dict:
+    """Fetch selected country Geo-IP feeds, persist state and re-apply nftables.
+
+    mode == "missing" only downloads selected countries that have no cached
+    networks yet (used when saving Geo-IP settings).
+    """
     old_text: str | None = None
     try:
         if GEOIP_FILE.exists():
@@ -5672,6 +5676,18 @@ def geoip_update() -> dict:
     failed = 0
     for code in state["countries"]:
         feed = state["feeds"].setdefault(code, geomod.new_country_feed())
+        if mode == "missing" and (feed.get("ipv4") or feed.get("ipv6")):
+            results.append(
+                {
+                    "code": code,
+                    "ok": not feed.get("error"),
+                    "ipv4": len(feed.get("ipv4") or []),
+                    "ipv6": len(feed.get("ipv6") or []),
+                    "error": str(feed.get("error") or ""),
+                    "skipped": True,
+                }
+            )
+            continue
         errors: list[str] = []
         for family in geomod.FAMILIES:
             url = geomod.country_feed_url(code, family)
@@ -8597,7 +8613,13 @@ def main(argv: list[str]) -> int:
         elif action == "blocklist-update":
             result = blocklist_update()
         elif action == "geoip-update":
-            result = geoip_update()
+            _geo_mode = ""
+            if not sys.stdin.isatty():
+                try:
+                    _geo_mode = sys.stdin.read().strip()
+                except OSError:
+                    _geo_mode = ""
+            result = geoip_update(_geo_mode or "all")
         elif action == "monitoring-apply":
             result = monitoring_apply(sys.stdin.read())
         elif action == "monitoring-status":

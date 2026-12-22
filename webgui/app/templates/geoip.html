@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% for e in geo_errors %}<div class="flash err">Geo-IP-State: {{ e }}</div>{% endfor %}
+{% for w in geo_warnings %}<div class="flash err">{{ w }}</div>{% endfor %}
 
 <div class="grid two">
   <section class="card">
@@ -23,6 +24,7 @@
       <dt>Letzte Aktualisierung</dt><dd>{% if geo_summary.last_update %}{{ geo_summary.last_update|ts }}{% else %}-{% endif %}</dd>
     </dl>
     <p class="muted small">
+      Beim Speichern mit aktiviertem Filter werden fehlende Länder-Feeds automatisch geladen und die Firewall neu angewendet.
       Die Netze der ausgewählten Länder werden von ipdeny.com geladen und als nftables-Sets
       <code>geo_ipv4</code>/<code>geo_ipv6</code> erzeugt. Aktive Sets werden in den Chains
       <code>input</code> (Quelle), <code>forward</code> (Quelle und Ziel) sowie <code>output</code> (Ziel)

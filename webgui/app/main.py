@@ -908,6 +908,20 @@ def _wan_name() -> str:
     return load_config().get("wan_if", "wan0")
 
 
+def _wan_interfaces() -> list[str]:
+    net = store.load("interfaces.json", {})
+    names: list[str] = []
+    if isinstance(net, dict):
+        for item in net.get("interfaces") or []:
+            if isinstance(item, dict) and item.get("zone") == "wan" and item.get("name"):
+                name = str(item["name"])
+                if name not in names:
+                    names.append(name)
+    if not names:
+        names = [str(load_config().get("wan_if") or "wan0")]
+    return names
+
+
 def wan_address_options() -> list[dict]:
     try:
         state = net_state()
@@ -1048,10 +1062,12 @@ def interface_choices(names: list[str]) -> list[dict]:
 
 
 def filter_rule_from_form(form, existing: dict | None = None) -> dict:
-    ident = str((existing or {}).get("id") or "").strip() or uuid.uuid4().hex
-    return {
+    existing = existing or {}
+    ident = str(existing.get("id") or "").strip() or uuid.uuid4().hex
+    is_default = bool(existing.get("default"))
+    candidate = {
         "id": ident,
-        "chain": str(form.get("chain", "input")),
+        "chain": str(existing.get("chain") if is_default else form.get("chain", "input")),
         "action": str(form.get("action", "accept")),
         "target": str(form.get("target", "")),
         "proto": str(form.get("proto", "any")),
@@ -1063,10 +1079,17 @@ def filter_rule_from_form(form, existing: dict | None = None) -> dict:
         "iif": str(form.get("iif", "")).strip(),
         "oif": str(form.get("oif", "")).strip(),
         "ct_state": [str(value) for value in form.getlist("ct_state")],
+        "icmp_types": str(form.get("icmp_types", "")).strip(),
+        "hoplimit": str(form.get("hoplimit", "")).strip(),
         "log": form.get("log") == "on",
         "desc": str(form.get("desc", "")),
         "enabled": form.get("enabled") == "on",
     }
+    if is_default:
+        candidate["default"] = True
+        candidate["hook"] = str(existing.get("hook") or "")
+        candidate["stage"] = str(existing.get("stage") or "")
+    return candidate
 
 
 def srcnat_from_form(form, existing: dict | None = None) -> dict:
@@ -1362,6 +1385,25 @@ async def firewall_filter_delete(request: Request):
     if error:
         return back("/firewall", err=error)
     return back("/firewall", ok="Filterregel entfernt")
+
+
+@app.post("/firewall/filter/defaults")
+async def firewall_filter_defaults(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/firewall", err="CSRF-Token ungueltig")
+    before = store.load("filter-rules.json", [])
+    if not isinstance(before, list):
+        before = []
+    merged, added = fwrules.merge_default_filter_rules(before, _wan_interfaces())
+    if not added:
+        return back("/firewall", ok="Alle Standardregeln sind bereits vorhanden")
+    store.save("filter-rules.json", merged)
+    error = _apply_firewall_or_revert("filter-rules.json", before, "Standardregeln abgelehnt")
+    if error:
+        return back("/firewall", err=error)
+    _audit_action(request, "firewall.defaults", f"added={added}")
+    return back("/firewall", ok=f"Standardregeln wiederhergestellt ({added} hinzugefuegt)")
 
 
 @app.post("/firewall/chain/add")
@@ -7474,6 +7516,22 @@ async def _geoip_commit(before: dict, candidate: dict):
 def geoip_page(request: Request):
     geo_state, geo_errors = _geoip_load()
     selected = set(geo_state.get("countries") or [])
+    geo_summary = geomod.summary(geo_state)
+    geo_warnings: list[str] = []
+    if geo_state.get("countries") and not geo_state.get("enabled"):
+        geo_warnings.append(
+            "Geo-IP ist deaktiviert: Häkchen 'Geo-IP-Filter aktiv' setzen und speichern, damit die Regeln wirken."
+        )
+    if geo_state.get("enabled") and not geo_state.get("countries"):
+        geo_warnings.append("Geo-IP ist aktiv, aber es sind keine Länder ausgewählt.")
+    if (
+        geo_state.get("enabled")
+        and geo_state.get("countries")
+        and geo_summary.get("entries_ipv4", 0) + geo_summary.get("entries_ipv6", 0) == 0
+    ):
+        geo_warnings.append(
+            "Für die ausgewählten Länder sind noch keine Netze geladen - bitte 'Geo-IP aktualisieren' ausführen."
+        )
     choices = geomod.country_choices()
     known = {item["code"] for item in choices}
     for code in sorted(selected - known):
@@ -7485,8 +7543,9 @@ def geoip_page(request: Request):
         "Geo-IP",
         "geoip",
         geo_state=geo_state,
-        geo_summary=geomod.summary(geo_state),
+        geo_summary=geo_summary,
         geo_errors=geo_errors,
+        geo_warnings=geo_warnings,
         countries=[
             {"code": item["code"], "name": item["name"], "selected": item["code"] in selected}
             for item in choices
@@ -7526,13 +7585,47 @@ async def geoip_settings(request: Request):
         "geoip.settings",
         f"enabled={int(normalized['enabled'])} countries={','.join(normalized['countries'])[:160]}",
     )
-    return back(
-        "/geoip",
-        ok=(
-            f"Geo-IP-Einstellungen gespeichert ({len(normalized['countries'])} Laender, "
-            f"{'aktiv' if normalized['enabled'] else 'deaktiviert'})"
-        ),
+    message = (
+        f"Geo-IP-Einstellungen gespeichert ({len(normalized['countries'])} Laender, "
+        f"{'aktiv' if normalized['enabled'] else 'deaktiviert'})"
     )
+    if normalized["enabled"] and normalized["countries"]:
+        feeds = normalized.get("feeds") if isinstance(normalized.get("feeds"), dict) else {}
+        missing = [
+            code
+            for code in normalized["countries"]
+            if not ((feeds.get(code) or {}).get("ipv4") or (feeds.get(code) or {}).get("ipv6"))
+        ]
+        if missing:
+            try:
+                result = await run_in_threadpool(
+                    json_call, "geoip-update", timeout=600, input_text="missing"
+                )
+            except HelperError as exc:
+                return back(
+                    "/geoip",
+                    err=f"Geo-IP-Einstellungen gespeichert, aber Feed-Aktualisierung fehlgeschlagen: {exc}",
+                )
+            if not isinstance(result, dict) or not result.get("ok"):
+                detail = str((result or {}).get("error") or "fehlgeschlagen")[:200]
+                return back(
+                    "/geoip",
+                    err=f"Geo-IP-Einstellungen gespeichert, aber Feed-Aktualisierung fehlgeschlagen: {detail}",
+                )
+            _audit_action(
+                request,
+                "geoip.update",
+                f"mode=missing updated={result.get('updated', 0)} failed={result.get('failed', 0)}",
+            )
+            message = (
+                f"Geo-IP-Einstellungen gespeichert und {result.get('updated', 0)} Feed(s) geladen"
+            )
+            if result.get("failed"):
+                message += f", {result.get('failed', 0)} Fehler"
+            if not result.get("updated") and result.get("failed"):
+                return back("/geoip", err=message)
+            return back("/geoip", ok=message)
+    return back("/geoip", ok=message)
 
 
 @app.post("/geoip/update")

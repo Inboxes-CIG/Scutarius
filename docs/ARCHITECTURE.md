@@ -1195,6 +1195,31 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Standardregeln in der GUI und Geo-IP-Autosave (Phase 44)
+
+- **Filterregelmodell** (`rules.py`): `normalize_filter_rule()` unterstützt
+  zusätzlich `proto=hip` (`meta l4proto 139`), `icmp_types` (validierte
+  ICMP-/ICMPv6-Typen), `hoplimit` (0-255, `ip6 hoplimit`) und das interne Set
+  `@bad_ipv6` in Quelle/Ziel. Default-Regeln tragen `default`, `hook` und
+  `stage`; `default_filter_rules(wan_ifaces)` erzeugt 16 Basisregeln (plus
+  WAN-Drop je WAN), `merge_default_filter_rules()` ergänzt fehlende IDs.
+- **Renderer**: `_default_rule_blocks()` teilt Default-Regeln auf die Hooks
+  `input_pre`, `input_post`, `forward_pre`, `forward_auth` und
+  `forward_wan_drop`; User-Regeln laufen weiterhin über
+  `render_filter_rules()` dazwischen. `_render()` setzt die Hook-Blöcke an den
+  bisherigen Positionen ein und behält die User-/Zonen-/VPN-Reihenfolge bei.
+- **GUI**: Filter-Tabelle zeigt Default-Regeln mit Badge **Standard**, erlaubt
+  Bearbeiten/Deaktivieren/Entfernen; neue Felder `icmp_types`/`hoplimit`,
+  Protokoll `hip`, Quelle/Ziel `@bad_ipv6`. `POST /firewall/filter/defaults`
+  stellt fehlende Standardregeln wieder her. Migration **25** seedet Defaults
+  aus `interfaces.json`/`config.json` (WAN-Interface) und erhält bestehende
+  Regeln.
+- **Geo-IP**: `POST /geoip/settings` lädt bei aktivem Filter fehlende Feeds
+  automatisch über `geoip-update` (`mode=missing`), zeigt Warnhinweise für
+  deaktiviert/leer/ungeladen und speichert danach mit aktivem Drop-Regelsatz.
+- **Version**: `config.PRODUCT_VERSION = "0.8.4"`; Schema `CURRENT_SCHEMA = 25`.
+- **Tests**: `tests/phase44_unit.py`, aktualisierte Phase-3/41/43-Tests.
+
 ## Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP und Installer (Phase 43)
 
 - **Geo-IP** (`geoip.py`): State `/etc/scutarius/geoip.json` Version 1

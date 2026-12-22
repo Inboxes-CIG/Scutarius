@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.3** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.4** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,19 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion (umgesetzt)
+
+- **Default-Regeln in der GUI**: Die MikroTik-ähnlichen Regeln stehen als
+  einzelne Zeilen mit Badge **Standard** in der Filter-Tabelle und sind
+  bearbeitbar, deaktivierbar und entfernbar; **Standardregeln wiederherstellen**
+  ergänzt fehlende Defaults. Neue Filterfelder: `icmp_types`, `hoplimit`,
+  `proto=hip`, `@bad_ipv6`. Migration Schema 25.
+- **Geo-IP**: Speichern mit aktiviertem Filter lädt fehlende Länder-Feeds
+  automatisch und wendet die Firewall an; klare Warnhinweise bei deaktiviertem
+  Filter, fehlenden Ländern oder fehlenden Netzen.
+- **Version**: 0.8.4. **Tests**: `tests/phase44_unit.py`; VM-Live (GUI-Bearbeitung,
+  Geo-IP-Autosave DE, nft -c, Drop-Test, Schema 25).
 
 ## Phase 43 - Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP und Installer (umgesetzt)
 

@@ -12,7 +12,7 @@ LAN/management network, never directly from the WAN.
 
 | Area | Brief overview |
 |---|---|
-| Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), source/destination NAT (optionally WAN-IP-bound), MikroTik-like default rules, IPv4/IPv6 |
+| Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), source/destination NAT (optionally WAN-IP-bound), **MikroTik-like default rules as individual editable rows in the filter table**, IPv4/IPv6 |
 | Interfaces / L2 | Physical interfaces, VLANs, bridges, bonds/LACP, VXLAN, VRRP, MTU, MAC override, **multiple IPv4/IPv6 addresses per interface** (e.g. several WAN IPs) |
 | IP addresses / DHCP / services | Static addresses, DHCPv4/v6, SLAAC; dedicated **DHCP** menu (DHCPv4 server, IPv6/SLAAC, static and current leases via dnsmasq/Kea), **DNS** with DNS server per interface |
 | Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes |
@@ -36,7 +36,7 @@ LAN/management network, never directly from the WAN.
   Feodo Tracker) are preconfigured disabled and only take effect after enabling
   them and clicking **Refresh sources**.
 - The **console installer** asks for topology incl. IPv4/IPv6, DHCPv4 and DNS and adopts them directly; there is no GUI first-run wizard anymore.
-- **Geo-IP** is disabled by default and only takes effect after selecting countries and clicking **Update Geo-IP**.
+- **Geo-IP** is disabled by default and takes effect after selecting countries, enabling it and clicking **Save Geo-IP settings**; missing feeds are loaded automatically and **Update Geo-IP** refreshes them manually.
 - See [Installation](Installation-EN) for the procedure.
 
 ## Further pages

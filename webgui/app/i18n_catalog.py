@@ -11,6 +11,21 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "Fehlende Standardregeln wiederherstellen?": "Restore missing default rules?",
+  "Standardregeln wiederherstellen": "Restore default rules",
+  "ICMP: §0§": "ICMP: {0}",
+  "hoplimit §0§": "hoplimit {0}",
+  "HIP (IP-Protokoll 139)": "HIP (IP protocol 139)",
+  "Quelle (CIDR/@bad_ipv6, optional)": "Source (CIDR/@bad_ipv6, optional)",
+  "192.168.56.0/24, fd00::/8 oder @bad_ipv6": "192.168.56.0/24, fd00::/8 or @bad_ipv6",
+  "Ziel (CIDR/@bad_ipv6, optional)": "Destination (CIDR/@bad_ipv6, optional)",
+  "192.168.56.50/32 oder @bad_ipv6": "192.168.56.50/32 or @bad_ipv6",
+  "ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)": "ICMP types (ICMP/ICMPv6 only, comma-separated, optional)",
+  "echo-request, time-exceeded": "echo-request, time-exceeded",
+  "IPv6-Hop-Limit (optional, 0-255)": "IPv6 hop limit (optional, 0-255)",
+  "Chain §0§": "Chain {0}",
+  "Standard": "Default",
+  "Beim Speichern mit aktiviertem Filter werden fehlende Länder-Feeds automatisch geladen und die Firewall neu angewendet. Die Netze der ausgewählten Länder werden von ipdeny.com geladen und als nftables-Sets": "When saving with the filter enabled, missing country feeds are loaded automatically and the firewall is reapplied. The networks of the selected countries are downloaded from ipdeny.com and generated as nftables sets",
   "Geo-IP": "Geo-IP",
   "🌍": "🌍",
   "WAN-IP": "WAN IP",
@@ -2598,6 +2613,10 @@ TEXT_EN: dict[str, str] = {
 }
 
 RUNTIME_EN: dict[str, str] = {
+    "Geo-IP ist deaktiviert: Häkchen 'Geo-IP-Filter aktiv' setzen und speichern, damit die Regeln wirken.": "Geo-IP is disabled: tick 'Geo-IP filter enabled' and save so the rules take effect.",
+    "Geo-IP ist aktiv, aber es sind keine Länder ausgewählt.": "Geo-IP is enabled, but no countries are selected.",
+    "Für die ausgewählten Länder sind noch keine Netze geladen - bitte 'Geo-IP aktualisieren' ausführen.": "No networks are loaded for the selected countries yet - please run 'Update Geo-IP'.",
+    "Alle Standardregeln sind bereits vorhanden": "All default rules are already present",
     "Keine Laender fuer den Geo-IP-Filter ausgewaehlt": "No countries selected for the Geo-IP filter",
     "Geo-IP aktualisieren": "Update Geo-IP",
     "Geo-IP-Einstellungen gespeichert": "Geo-IP settings saved",
@@ -3286,5 +3305,9 @@ PATTERNS_EN: list[tuple[str, str]] = [
     (r"^Geo-IP-State ungueltig: (.+)$", r"Invalid Geo-IP state: \1"),
     (r"^Geo-IP aktualisieren: (.+)$", r"Update Geo-IP: \1"),
     (r"^Geo-IP: (.+)$", r"Geo-IP: \1"),
+
+    (r"^Standardregeln wiederhergestellt \((\d+) hinzugefuegt\)$", r"Default rules restored (\1 added)"),
+    (r"^Geo-IP-Einstellungen gespeichert und (\d+) Feed\(s\) geladen(.*)$", r"Geo-IP settings saved and \1 feed(s) loaded\2"),
+    (r"^Geo-IP-Einstellungen gespeichert, aber Feed-Aktualisierung fehlgeschlagen: (.+)$", r"Geo-IP settings saved, but feed update failed: \1"),
 
 ]

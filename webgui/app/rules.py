@@ -17,7 +17,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-DESC_RE = re.compile(r"[^\w .\-]")
+DESC_RE = re.compile(r"[^\w .,:\-]")
 PROTOS = {"tcp", "udp"}
 
 GUI_PORT = 8443
@@ -34,6 +34,29 @@ class RuleError(ValueError):
 ADDRESS_LIST_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 IF_MATCH_RE = re.compile(r"^[a-z0-9][a-z0-9_.*-]{0,14}$")
 CT_STATES = ("new", "established", "related", "invalid", "untracked")
+DEFAULT_RULE_HOOKS = (
+    "input_pre",
+    "input_post",
+    "forward_pre",
+    "forward_auth",
+    "forward_wan_drop",
+)
+ICMP_TYPES = (
+    "echo-request",
+    "echo-reply",
+    "destination-unreachable",
+    "time-exceeded",
+    "parameter-problem",
+    "packet-too-big",
+    "source-quench",
+    "redirect",
+    "router-advertisement",
+    "router-solicitation",
+    "timestamp-request",
+    "timestamp-reply",
+    "address-mask-request",
+    "address-mask-reply",
+)
 MAX_LIST_ENTRIES = 256
 
 
@@ -621,8 +644,8 @@ def normalize_filter_rule(
             raise RuleError("Eine Chain kann nicht auf sich selbst springen")
 
     proto = str(rule.get("proto", "any")).lower()
-    if proto not in ("any", "tcp", "udp", "icmp", "icmpv6", "ospf"):
-        raise RuleError("Protokoll muss any, tcp, udp, icmp, icmpv6 oder ospf sein")
+    if proto not in ("any", "tcp", "udp", "icmp", "icmpv6", "ospf", "hip"):
+        raise RuleError("Protokoll muss any, tcp, udp, icmp, icmpv6, ospf oder hip sein")
 
     source = str(rule.get("source", "")).strip()
     dest = str(rule.get("dest", "")).strip()
@@ -632,11 +655,20 @@ def normalize_filter_rule(
         raise RuleError("Quelle: entweder CIDR oder Adressliste angeben, nicht beides")
     if dest and dest_list:
         raise RuleError("Ziel: entweder CIDR oder Adressliste angeben, nicht beides")
-    source = valid_network_any(source) if source else ""
-    dest = valid_network_any(dest) if dest else ""
+    def _filter_addr_token(value: str, what: str) -> str:
+        if value == "@bad_ipv6":
+            return value
+        if value.startswith("@"):
+            raise RuleError(f"Unbekanntes internes Set {value!r} fuer {what}")
+        return valid_network_any(value)
+
+    source = _filter_addr_token(source, "Quelle") if source else ""
+    dest = _filter_addr_token(dest, "Ziel") if dest else ""
     families: set[int] = set()
     for value in (source, dest):
-        if value:
+        if value == "@bad_ipv6":
+            families.add(6)
+        elif value:
             families.add(ipaddress.ip_network(value).version)
     for label, name in (("Quell", source_list), ("Ziel", dest_list)):
         if not name:
@@ -684,6 +716,50 @@ def normalize_filter_rule(
         ct_seen.add(state)
     ct_states = [state for state in CT_STATES if state in ct_seen]
 
+    raw_types = rule.get("icmp_types")
+    if isinstance(raw_types, (list, tuple, set)):
+        type_tokens = [str(item).strip().lower() for item in raw_types if str(item).strip()]
+    else:
+        type_tokens = [
+            part.strip().lower()
+            for part in re.split(r"[,\s]+", str(raw_types or "").strip())
+            if part.strip()
+        ]
+    icmp_types: list[str] = []
+    for token in type_tokens:
+        if token not in ICMP_TYPES:
+            raise RuleError(f"Ungueltiger ICMP-Typ {token!r}")
+        if token not in icmp_types:
+            icmp_types.append(token)
+    if icmp_types and proto not in ("icmp", "icmpv6"):
+        raise RuleError("ICMP-Typen sind nur bei Protokoll icmp oder icmpv6 erlaubt")
+
+    hoplimit_raw = rule.get("hoplimit")
+    hoplimit: int | None = None
+    if hoplimit_raw is not None and str(hoplimit_raw).strip() != "":
+        if isinstance(hoplimit_raw, bool):
+            raise RuleError("Ungueltige IPv6-Hop-Limit")
+        try:
+            hoplimit = int(str(hoplimit_raw).strip())
+        except (TypeError, ValueError) as exc:
+            raise RuleError(f"Ungueltige IPv6-Hop-Limit: {hoplimit_raw!r}") from exc
+        if not 0 <= hoplimit <= 255:
+            raise RuleError("IPv6-Hop-Limit muss zwischen 0 und 255 liegen")
+
+    is_default = _flag(rule.get("default"), False)
+    hook = str(rule.get("hook", "")).strip().lower()
+    stage = str(rule.get("stage", "")).strip().lower()
+    if hook and hook not in DEFAULT_RULE_HOOKS:
+        raise RuleError(f"Unbekannter Standardregel-Hook {hook!r}")
+    if is_default:
+        if hook not in DEFAULT_RULE_HOOKS:
+            raise RuleError("Standardregel benoetigt einen gueltigen Hook")
+        if stage not in ("pre", "post"):
+            stage = "pre" if hook.endswith("_pre") else "post"
+    else:
+        hook = ""
+        stage = ""
+
     return {
         "id": str(rule.get("id", ""))[:64],
         "chain": chain,
@@ -698,9 +774,14 @@ def normalize_filter_rule(
         "iif": iif,
         "oif": oif,
         "ct_state": ct_states,
+        "icmp_types": ", ".join(icmp_types),
+        "hoplimit": hoplimit,
         "log": _flag(rule.get("log"), False),
         "desc": clean_desc(rule.get("desc"), ""),
         "enabled": _flag(rule.get("enabled"), True),
+        "default": is_default,
+        "hook": hook,
+        "stage": stage,
     }
 
 
@@ -801,18 +882,26 @@ def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
         parts.append(f'iifname "{rule["iif"]}"')
     if rule.get("oif"):
         parts.append(f'oifname "{rule["oif"]}"')
+    if rule.get("hoplimit") is not None:
+        parts.append(f'ip6 hoplimit {int(rule["hoplimit"])}')
     if rule.get("ct_state"):
         parts.append(f'ct state {{ {", ".join(rule["ct_state"])} }}')
     if rule["source"]:
-        family = "ip6" if ipaddress.ip_network(rule["source"]).version == 6 else "ip"
-        parts.append(f'{family} saddr {rule["source"]}')
+        if rule["source"] == "@bad_ipv6":
+            parts.append("ip6 saddr @bad_ipv6")
+        else:
+            family = "ip6" if ipaddress.ip_network(rule["source"]).version == 6 else "ip"
+            parts.append(f'{family} saddr {rule["source"]}')
     elif rule.get("source_list"):
         info = list_index.get(rule["source_list"]) or {"family": "ipv4"}
         family = "ip6" if info["family"] == "ipv6" else "ip"
         parts.append(f'{family} saddr @al_{rule["source_list"]}')
     if rule["dest"]:
-        family = "ip6" if ipaddress.ip_network(rule["dest"]).version == 6 else "ip"
-        parts.append(f'{family} daddr {rule["dest"]}')
+        if rule["dest"] == "@bad_ipv6":
+            parts.append("ip6 daddr @bad_ipv6")
+        else:
+            family = "ip6" if ipaddress.ip_network(rule["dest"]).version == 6 else "ip"
+            parts.append(f'{family} daddr {rule["dest"]}')
     elif rule.get("dest_list"):
         info = list_index.get(rule["dest_list"]) or {"family": "ipv4"}
         family = "ip6" if info["family"] == "ipv6" else "ip"
@@ -823,11 +912,27 @@ def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
         else:
             parts.append(f'meta l4proto {rule["proto"]}')
     elif rule["proto"] == "icmp":
-        parts.append("ip protocol icmp")
+        types = str(rule.get("icmp_types") or "").strip()
+        if types:
+            if "," in types:
+                parts.append(f"icmp type {{ {types} }}")
+            else:
+                parts.append(f"icmp type {types}")
+        else:
+            parts.append("ip protocol icmp")
     elif rule["proto"] == "icmpv6":
-        parts.append("meta l4proto ipv6-icmp")
+        types = str(rule.get("icmp_types") or "").strip()
+        if types:
+            if "," in types:
+                parts.append(f"icmpv6 type {{ {types} }}")
+            else:
+                parts.append(f"icmpv6 type {types}")
+        else:
+            parts.append("meta l4proto ipv6-icmp")
     elif rule["proto"] == "ospf":
         parts.append("meta l4proto 89")
+    elif rule["proto"] == "hip":
+        parts.append("meta l4proto 139")
 
     if rule.get("log"):
         label = rule.get("desc") or rule.get("action", "rule")
@@ -886,6 +991,233 @@ def _wg_nat_sources(cfg: dict) -> str:
         + [item["network"] for item in wgs]
         + [str(cfg.get("ipsec_pool", "10.20.0.0/24"))]
     )
+
+
+def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
+    """Return the editable MikroTik-like baseline rules with stable ids."""
+    if isinstance(wan_ifaces, str):
+        wan_list = [wan_ifaces]
+    elif isinstance(wan_ifaces, (list, tuple, set)):
+        wan_list = [str(item) for item in wan_ifaces]
+    else:
+        wan_list = []
+    checked_wans: list[str] = []
+    for value in wan_list:
+        name = str(value or "").strip().lower()
+        if name and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", name) and name not in checked_wans:
+            checked_wans.append(name)
+    if not checked_wans:
+        checked_wans = ["wan0"]
+
+    raw_rules: list[dict] = [
+        {
+            "id": "defconf-input-invalid",
+            "chain": "input",
+            "action": "drop",
+            "proto": "any",
+            "ct_state": ["invalid"],
+            "desc": "defconf: drop invalid",
+            "default": True,
+            "hook": "input_pre",
+            "stage": "pre",
+        },
+        {
+            "id": "defconf-input-icmp",
+            "chain": "input",
+            "action": "accept",
+            "proto": "icmp",
+            "icmp_types": "echo-request, destination-unreachable, time-exceeded, parameter-problem",
+            "desc": "defconf: accept ICMP",
+            "default": True,
+            "hook": "input_post",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-input-icmpv6",
+            "chain": "input",
+            "action": "accept",
+            "proto": "icmpv6",
+            "desc": "defconf: accept ICMPv6",
+            "default": True,
+            "hook": "input_post",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-input-traceroute",
+            "chain": "input",
+            "action": "accept",
+            "proto": "udp",
+            "dport": "33434-33534",
+            "desc": "defconf: accept UDP traceroute",
+            "default": True,
+            "hook": "input_post",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-input-dhcpv6-client",
+            "chain": "input",
+            "action": "accept",
+            "proto": "udp",
+            "source": "fe80::/10",
+            "dport": "546",
+            "desc": "defconf: accept DHCPv6 client",
+            "default": True,
+            "hook": "input_post",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-input-established",
+            "chain": "input",
+            "action": "accept",
+            "proto": "any",
+            "ct_state": ["established", "related"],
+            "desc": "defconf: accept established,related",
+            "default": True,
+            "hook": "input_post",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-input-untracked",
+            "chain": "input",
+            "action": "accept",
+            "proto": "any",
+            "ct_state": ["untracked"],
+            "desc": "defconf: accept untracked",
+            "default": True,
+            "hook": "input_post",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-forward-invalid",
+            "chain": "forward",
+            "action": "drop",
+            "proto": "any",
+            "ct_state": ["invalid"],
+            "desc": "defconf: drop invalid",
+            "default": True,
+            "hook": "forward_pre",
+            "stage": "pre",
+        },
+        {
+            "id": "defconf-forward-bad-ipv6-src",
+            "chain": "forward",
+            "action": "drop",
+            "proto": "any",
+            "source": "@bad_ipv6",
+            "desc": "defconf: drop bad ipv6 src",
+            "default": True,
+            "hook": "forward_pre",
+            "stage": "pre",
+        },
+        {
+            "id": "defconf-forward-bad-ipv6-dst",
+            "chain": "forward",
+            "action": "drop",
+            "proto": "any",
+            "dest": "@bad_ipv6",
+            "desc": "defconf: drop bad ipv6 dst",
+            "default": True,
+            "hook": "forward_pre",
+            "stage": "pre",
+        },
+        {
+            "id": "defconf-forward-hoplimit1",
+            "chain": "forward",
+            "action": "drop",
+            "proto": "icmpv6",
+            "hoplimit": 1,
+            "desc": "defconf: drop icmpv6 hop-limit 1",
+            "default": True,
+            "hook": "forward_pre",
+            "stage": "pre",
+        },
+        {
+            "id": "defconf-forward-established",
+            "chain": "forward",
+            "action": "accept",
+            "proto": "any",
+            "ct_state": ["established", "related"],
+            "desc": "defconf: accept established,related",
+            "default": True,
+            "hook": "forward_auth",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-forward-untracked",
+            "chain": "forward",
+            "action": "accept",
+            "proto": "any",
+            "ct_state": ["untracked"],
+            "desc": "defconf: accept untracked",
+            "default": True,
+            "hook": "forward_auth",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-forward-icmpv6",
+            "chain": "forward",
+            "action": "accept",
+            "proto": "icmpv6",
+            "desc": "defconf: accept ICMPv6",
+            "default": True,
+            "hook": "forward_auth",
+            "stage": "post",
+        },
+        {
+            "id": "defconf-forward-hip",
+            "chain": "forward",
+            "action": "accept",
+            "proto": "hip",
+            "desc": "defconf: accept HIP",
+            "default": True,
+            "hook": "forward_auth",
+            "stage": "post",
+        },
+    ]
+    for wan in checked_wans:
+        suffix = wan.replace(".", "-")
+        raw_rules.append(
+            {
+                "id": f"defconf-forward-wan-drop-{suffix}",
+                "chain": "forward",
+                "action": "drop",
+                "proto": "any",
+                "iif": wan,
+                "desc": "defconf: drop WAN traffic not DSTNATed",
+                "default": True,
+                "hook": "forward_wan_drop",
+                "stage": "post",
+            }
+        )
+    return [normalize_filter_rule(rule, []) for rule in raw_rules]
+
+
+def merge_default_filter_rules(existing: object, wan_ifaces: object = None) -> tuple[list[dict], int]:
+    """Add missing default rules while preserving user rules and existing defaults."""
+    current = [entry for entry in (existing if isinstance(existing, list) else []) if isinstance(entry, dict)]
+    defaults = default_filter_rules(wan_ifaces)
+    present = {str(entry.get("id") or "") for entry in current}
+    missing = [rule for rule in defaults if rule["id"] not in present]
+    if not missing:
+        return current, 0
+    if not current:
+        return defaults, len(defaults)
+    pre = [rule for rule in missing if rule.get("stage") == "pre"]
+    rest = [rule for rule in missing if rule.get("stage") != "pre"]
+    return pre + current + rest, len(missing)
+
+
+def _default_rule_blocks(
+    rules: list[dict], list_index: dict[str, dict] | None = None
+) -> tuple[str, str, str, str, str]:
+    grouped: dict[str, list[str]] = {hook: [] for hook in DEFAULT_RULE_HOOKS}
+    for rule in rules:
+        if not rule.get("default") or not rule.get("enabled", True):
+            continue
+        hook = rule.get("hook")
+        if hook in grouped:
+            grouped[hook].append("        " + _filter_line(rule, list_index))
+    return tuple("\n".join(grouped[hook]) for hook in DEFAULT_RULE_HOOKS)  # type: ignore[return-value]
 
 
 def render_filter_rules(
@@ -1090,12 +1422,15 @@ def _render(
     blocklist_output_lines: list[str] | None = None,
     suricata_ips: bool = True,
     nat6_lines: str = "",
-    wan_drop_lines: list[str] | None = None,
+    default_rule_blocks: tuple[str, str, str, str, str] | None = None,
     geoip_set_lines: list[str] | None = None,
     geoip_input_lines: list[str] | None = None,
     geoip_forward_lines: list[str] | None = None,
     geoip_output_lines: list[str] | None = None,
 ) -> str:
+    default_input_pre, default_input_post, default_forward_pre, default_forward_auth, default_forward_wan_drop = (
+        default_rule_blocks or ("", "", "", "", "")
+    )
     def block(lines: list[str]) -> str:
         return "\n".join(lines)
 
@@ -1155,7 +1490,7 @@ table inet fw {{
     chain input {{
         type filter hook input priority filter; policy drop;
         iifname "lo" accept
-        ct state invalid drop
+{default_input_pre}
 {block(blocklist_input_lines or [])}
 {block(geoip_input_lines or [])}
 
@@ -1174,14 +1509,7 @@ table inet fw {{
 
 {block(dhcp_client_lines)}
 
-        # basic ICMP (before conntrack: ND/errors may be untracked)
-        icmp type {{ echo-request, destination-unreachable, time-exceeded, parameter-problem }} accept
-        meta l4proto ipv6-icmp accept
-        udp dport 33434-33534 accept comment "defconf: accept UDP traceroute"
-        ip6 saddr fe80::/10 udp dport 546 accept comment "defconf: accept DHCPv6 client"
-
-        ct state established,related accept
-        ct state untracked accept
+{default_input_post}
 
         # management (ports 22 + {gui_port})
 {block(management_lines)}
@@ -1200,20 +1528,13 @@ table inet fw {{
 {ips_block}
     chain forward {{
         type filter hook forward priority filter; policy drop;
-        ct state invalid drop
-        ip6 saddr @bad_ipv6 drop comment "defconf: drop bad ipv6 src"
-        ip6 daddr @bad_ipv6 drop comment "defconf: drop bad ipv6 dst"
-        ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment "defconf: drop icmpv6 hop-limit 1"
+{default_forward_pre}
 {block(blocklist_forward_lines or [])}
 {block(geoip_forward_lines or [])}
 
         # --- user filter rules (chain forward) ---
 {user_forward}
-
-        ct state established,related accept
-        ct state untracked accept
-        meta l4proto ipv6-icmp accept comment "defconf: accept ICMPv6"
-        meta l4proto 139 accept comment "defconf: accept HIP"
+{default_forward_auth}
 
         # OpenConnect group filters (only traffic originating from vpns*)
 {block(group_filter_lines)}
@@ -1237,7 +1558,7 @@ table inet fw {{
 {managed_fwd_in}
 
         # defconf: drop WAN traffic not explicitly accepted/DSTNATed
-{block(wan_drop_lines or [])}
+{default_forward_wan_drop}
 
         counter comment "unmatched forward"
     }}
@@ -1315,6 +1636,7 @@ def _render_legacy(
     nat_set_lines: list[str] | None = None,
     blocklist_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
     geoip_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
+    default_rule_blocks: tuple[str, str, str, str, str] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
@@ -1446,9 +1768,7 @@ def _render_legacy(
         geoip_output_lines=geo_out,
         suricata_ips=suricata_ips,
         nat6_lines=nat6_line,
-        wan_drop_lines=[
-            f'        iifname "{wan}" drop comment "defconf: drop WAN traffic not DSTNATed"'
-        ],
+        default_rule_blocks=default_rule_blocks,
     )
 
 
@@ -1466,6 +1786,7 @@ def _render_zones(
     nat_set_lines: list[str] | None = None,
     blocklist_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
     geoip_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
+    default_rule_blocks: tuple[str, str, str, str, str] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
@@ -1670,10 +1991,7 @@ def _render_zones(
         geoip_output_lines=geo_out,
         suricata_ips=suricata_ips,
         nat6_lines=nat6_line,
-        wan_drop_lines=[
-            f'        iifname "{_wan}" drop comment "defconf: drop WAN traffic not DSTNATed"'
-            for _wan in wan_ifaces
-        ],
+        default_rule_blocks=default_rule_blocks,
     )
 
 
@@ -1717,7 +2035,9 @@ def render_firewall(
     blocklist_fragments = _blocklist_fragments(blocklists)
     geoip_fragments = _geoip_fragments(geoip)
     rules = [normalize_filter_rule(r, chains, list_index) for r in (filter_rules or [])]
-    user = render_filter_rules(rules, chains, list_index)
+    default_rule_blocks = _default_rule_blocks(rules, list_index)
+    user_rules = [rule for rule in rules if not rule.get("default")]
+    user = render_filter_rules(user_rules, chains, list_index)
 
     wan = cfg.get("wan_if", "wan0")
     if state and state.get("adopted"):
@@ -1735,6 +2055,7 @@ def render_firewall(
             nat_set_lines=nat_set_lines,
             blocklist_fragments=blocklist_fragments,
             geoip_fragments=geoip_fragments,
+            default_rule_blocks=default_rule_blocks,
             suricata_ips=suricata_ips,
             monitoring=monitoring,
             ipsec_policy_nets=policy_nets,
@@ -1745,6 +2066,7 @@ def render_firewall(
         nat_set_lines=nat_set_lines,
         blocklist_fragments=blocklist_fragments,
         geoip_fragments=geoip_fragments,
+        default_rule_blocks=default_rule_blocks,
         suricata_ips=suricata_ips,
         monitoring=monitoring,
         ipsec_policy_nets=policy_nets,

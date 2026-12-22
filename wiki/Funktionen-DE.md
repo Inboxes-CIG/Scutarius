@@ -12,7 +12,7 @@ erreichbar, nie direkt am WAN.
 
 | Bereich | Kurzüberblick |
 |---|---|
-| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, **IP-Blocklisten** und **Geo-IP-Länderfilter** mit Auto-Drop und täglichem Update-Timer (übliche Listen deaktiviert vorkonfiguriert), Source-/Destination-NAT (optional WAN-IP-gebunden), MikroTik-ähnliche Default-Regeln, IPv4/IPv6 |
+| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, **IP-Blocklisten** und **Geo-IP-Länderfilter** mit Auto-Drop und täglichem Update-Timer (übliche Listen deaktiviert vorkonfiguriert), Source-/Destination-NAT (optional WAN-IP-gebunden), **MikroTik-ähnliche Default-Regeln als einzelne, bearbeitbare Regeln in der Filter-Tabelle**, IPv4/IPv6 |
 | Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override, **mehrere IPv4-/IPv6-Adressen pro Interface** (z. B. mehrere WAN-IPs) |
 | IP-Adressen / DHCP / Dienste | Statische Adressen, DHCPv4/v6, SLAAC; eigener **DHCP**-Menüpunkt (DHCPv4-Server, IPv6/SLAAC, statische und aktuelle Leases mit dnsmasq/Kea), **DNS** mit DNS-Server pro Interface |
 | Routing | FRR mit BGP (Prefix-Listen in/out pro Neighbor), OSPF/OSPFv3 (Area-Filter in/out), statische Routen, Policy-Routing, Kernel-Routen |
@@ -36,7 +36,7 @@ erreichbar, nie direkt am WAN.
   Feodo Tracker) sind deaktiviert vorkonfiguriert und werden erst nach dem
   Aktivieren und **Quellen aktualisieren** wirksam.
 - Der **Konsolen-Installer** fragt Topologie inkl. IPv4/IPv6 sowie DHCPv4 und DNS ab und übernimmt sie direkt; ein GUI-Ersteinrichtungsassistent existiert nicht mehr.
-- **Geo-IP** ist standardmäßig deaktiviert und wird erst nach Länderauswahl und **Geo-IP aktualisieren** wirksam.
+- **Geo-IP** ist standardmäßig deaktiviert und wird nach Länderauswahl, Aktivieren und **Geo-IP-Einstellungen speichern** wirksam; fehlende Feeds werden automatisch geladen, **Geo-IP aktualisieren** lädt manuell neu.
 - Siehe [Installation](Installation-DE) für den Ablauf.
 
 ## Weiterführende Seiten

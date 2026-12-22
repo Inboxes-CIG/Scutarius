@@ -170,7 +170,12 @@ def main() -> int:
         "management": {"interface": "lan0", "ip": "192.168.56.1"},
     }
     geo_text = rules.render_firewall(
-        cfg, [], [], state=fw_state, geoip=state
+        cfg,
+        [],
+        [],
+        state=fw_state,
+        filter_rules=rules.default_filter_rules(["wan0"]),
+        geoip=state,
     )
     check(
         "firewall includes geoip sets and drop rules",
@@ -192,9 +197,9 @@ def main() -> int:
     )
     check(
         "default firewall has defconf baseline rules",
-        "ct state invalid drop" in geo_text
-        and "ct state established,related accept" in geo_text
-        and "ct state untracked accept" in geo_text
+        "ct state { invalid } drop" in geo_text
+        and "ct state { established, related } accept" in geo_text
+        and "ct state { untracked } accept" in geo_text
         and 'ip6 saddr @bad_ipv6 drop comment "defconf: drop bad ipv6 src"' in geo_text
         and 'ip6 daddr @bad_ipv6 drop comment "defconf: drop bad ipv6 dst"' in geo_text
         and 'ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment "defconf: drop icmpv6 hop-limit 1"' in geo_text
@@ -485,16 +490,16 @@ def main() -> int:
         and "interfaces-apply-initial" in install_text,
     )
     mig = (APP / "migrations.py").read_text(encoding="utf-8")
-    check("schema 24 migration seeds geoip.json", "CURRENT_SCHEMA = 24" in mig and "_migrate_v24" in mig)
+    check("schema 25 migration seeds geoip and default rules", "CURRENT_SCHEMA = 25" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig)
     backup = (APP / "configbackup.py").read_text(encoding="utf-8")
     check(
         "config backup includes geoip state and systemd units",
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.3",
-        'PRODUCT_VERSION = "0.8.2"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.3"' in (APP / "config.py").read_text(encoding="utf-8"),
+        "version bumped to 0.8.4",
+        'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
+        and 'PRODUCT_VERSION = "0.8.4"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

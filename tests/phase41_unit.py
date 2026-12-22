@@ -139,13 +139,13 @@ check(
 )
 
 # --------------------------------------------------------------- product version
-check("product version is 0.8.3", config.PRODUCT_VERSION == "0.8.3", config.PRODUCT_VERSION)
+check("product version is 0.8.4", config.PRODUCT_VERSION == "0.8.4", config.PRODUCT_VERSION)
 readme_de = (repo / "README.md").read_text(encoding="utf-8")
 readme_en = (repo / "README.en.md").read_text(encoding="utf-8")
 check(
-    "README files document version 0.8.3 and patch versioning",
-    "`0.8.3`" in readme_de
-    and "`0.8.3`" in readme_en
+    "README files document version 0.8.4 and patch versioning",
+    "`0.8.4`" in readme_de
+    and "`0.8.4`" in readme_en
     and "letzte Stelle" in readme_de
     and "last digit" in readme_en,
 )
@@ -167,8 +167,9 @@ with tempfile.TemporaryDirectory(prefix="scutarius-p41-mig-") as tmp:
     migrated = json.loads((state / "blocklists.json").read_text(encoding="utf-8"))
     check(
         "migration v23 seeds disabled default blocklists for existing empty state",
-        version == migrations.CURRENT_SCHEMA == 24
+        version == migrations.CURRENT_SCHEMA == 25
         and (state / "geoip.json").is_file()
+        and (state / "filter-rules.json").is_file()
         and len(migrated["lists"]) >= 4
         and all(not item["enabled"] and item["entries"] == [] for item in migrated["lists"]),
         str(migrated)[:300],

@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 24
+CURRENT_SCHEMA = 25
 SCHEMA_FILE = "schema.json"
 
 
@@ -484,6 +484,28 @@ def _migrate_v24(state: Path) -> None:
         _write_json(path, geomod.default_state())
 
 
+def _migrate_v25(state: Path) -> None:
+    """Phase 44: seed editable MikroTik-like default filter rules."""
+    import rules as rulemod
+
+    cfg = _read_json(state / "config.json", {})
+    net = _read_json(state / "interfaces.json", {})
+    wan_ifaces: list[str] = []
+    if isinstance(net, dict):
+        for item in net.get("interfaces") or []:
+            if isinstance(item, dict) and item.get("zone") == "wan" and item.get("name"):
+                name = str(item["name"])
+                if name not in wan_ifaces:
+                    wan_ifaces.append(name)
+    if not wan_ifaces and isinstance(cfg, dict) and cfg.get("wan_if"):
+        wan_ifaces = [str(cfg["wan_if"])]
+    path = state / "filter-rules.json"
+    existing = _read_json(path, [])
+    merged, added = rulemod.merge_default_filter_rules(existing, wan_ifaces)
+    if added or not path.exists():
+        _write_json(path, merged)
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -540,6 +562,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v23(state)
     if version < 24:
         _migrate_v24(state)
+    if version < 25:
+        _migrate_v25(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

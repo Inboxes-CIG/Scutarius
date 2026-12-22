@@ -56,7 +56,14 @@
   </section>
 
   <section class="card">
-    <h2>Filterregeln</h2>
+    <div class="card-head">
+      <h2>Filterregeln</h2>
+      <form method="post" action="/firewall/filter/defaults" class="inline"
+            data-confirm="Fehlende Standardregeln wiederherstellen?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn" type="submit">Standardregeln wiederherstellen</button>
+      </form>
+    </div>
     <p class="muted small reorder-hint">
       Reihenfolge je Chain: Zeile am Griff <span class="drag-handle">⋮⋮</span> ziehen oder
       <span class="drag-btn">▲</span>/<span class="drag-btn">▼</span> verwenden.
@@ -80,6 +87,7 @@
             {% if r.action == 'jump' %}<span class="badge">jump → {{ r.target }}</span>
             {% elif r.action == 'accept' %}<span class="badge ok">accept</span>
             {% else %}<span class="badge bad">{{ r.action }}</span>{% endif %}
+            {% if r.get('default') %}<span class="badge">Standard</span>{% endif %}
             {% if r.get('log') %}<span class="badge sev3">log</span>{% endif %}
             {% if not r.get('enabled', True) %}<span class="badge">aus</span>{% endif %}
           </td>
@@ -99,7 +107,9 @@
             {% if r.get('iif') %}<span class="badge" title="{{ r.iif }}">in {{ interface_labels.get(r.iif, r.iif) }}</span>{% endif %}
             {% if r.get('oif') %}<span class="badge" title="{{ r.oif }}">out {{ interface_labels.get(r.oif, r.oif) }}</span>{% endif %}
             {% if cts %}<span class="badge">ct: {{ cts|join(', ') }}</span>{% endif %}
-            {% if not (r.get('iif') or r.get('oif') or cts) %}<span class="muted">-</span>{% endif %}
+            {% if r.get('icmp_types') %}<span class="badge">ICMP: {{ r.icmp_types }}</span>{% endif %}
+            {% if r.get('hoplimit') is not none %}<span class="badge">hoplimit {{ r.hoplimit }}</span>{% endif %}
+            {% if not (r.get('iif') or r.get('oif') or cts or r.get('icmp_types') or r.get('hoplimit') is not none) %}<span class="muted">-</span>{% endif %}
           </td>
           <td>{{ r.get('desc', '') }}</td>
           <td class="right nowrap">
@@ -153,10 +163,11 @@
             <option value="icmp">ICMP (v4)</option>
             <option value="icmpv6">ICMPv6</option>
             <option value="ospf">OSPF/OSPFv3 (IP-Protokoll 89)</option>
+            <option value="hip">HIP (IP-Protokoll 139)</option>
           </select>
         </label>
-        <label>Quelle (CIDR, optional)
-          <input name="source" list="wan-address-options" placeholder="192.168.56.0/24 oder fd00::/8">
+        <label>Quelle (CIDR/@bad_ipv6, optional)
+          <input name="source" list="wan-address-options" placeholder="192.168.56.0/24, fd00::/8 oder @bad_ipv6">
         </label>
         <label>Quell-Adressliste (optional)
           <select name="source_list">
@@ -164,8 +175,8 @@
             {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
           </select>
         </label>
-        <label>Ziel (CIDR, optional)
-          <input name="dest" list="wan-address-options" placeholder="192.168.56.50/32">
+        <label>Ziel (CIDR/@bad_ipv6, optional)
+          <input name="dest" list="wan-address-options" placeholder="192.168.56.50/32 oder @bad_ipv6">
         </label>
         <label>Ziel-Adressliste (optional)
           <select name="dest_list">
@@ -187,6 +198,12 @@
         </label>
         <label>Port/Range (nur TCP/UDP)
           <input name="dport" placeholder="443 oder 1000-2000">
+        </label>
+        <label>ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)
+          <input name="icmp_types" placeholder="echo-request, time-exceeded">
+        </label>
+        <label>IPv6-Hop-Limit (optional, 0-255)
+          <input name="hoplimit" type="number" min="0" max="255" placeholder="1">
         </label>
         <label>Beschreibung
           <input name="desc" maxlength="48">
@@ -214,11 +231,16 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_rule.id }}">
       <label>Chain
+        {% if edit_rule.get('default') %}
+          <input value="{{ edit_rule.chain }}" readonly>
+          <input type="hidden" name="chain" value="{{ edit_rule.chain }}">
+        {% else %}
         <select name="chain">
           {% for c in ['input', 'forward', 'output'] + chains %}
             <option value="{{ c }}" {{ 'selected' if edit_rule.chain == c }}>{{ c }}</option>
           {% endfor %}
         </select>
+        {% endif %}
       </label>
       <label>Aktion
         <select name="action">
@@ -235,13 +257,13 @@
       </label>
       <label>Protokoll
         <select name="proto">
-          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP'), ('icmp', 'ICMP (v4)'), ('icmpv6', 'ICMPv6'), ('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)')] %}
+          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP'), ('icmp', 'ICMP (v4)'), ('icmpv6', 'ICMPv6'), ('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)'), ('hip', 'HIP (IP-Protokoll 139)')] %}
             <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
-      <label>Quelle (CIDR, optional)
-        <input name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="192.168.56.0/24 oder fd00::/8">
+      <label>Quelle (CIDR/@bad_ipv6, optional)
+        <input name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="192.168.56.0/24, fd00::/8 oder @bad_ipv6">
       </label>
       <label>Quell-Adressliste (optional)
         <select name="source_list">
@@ -249,8 +271,8 @@
           {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('source_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
         </select>
       </label>
-      <label>Ziel (CIDR, optional)
-        <input name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="192.168.56.50/32">
+      <label>Ziel (CIDR/@bad_ipv6, optional)
+        <input name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="192.168.56.50/32 oder @bad_ipv6">
       </label>
       <label>Ziel-Adressliste (optional)
         <select name="dest_list">
@@ -272,6 +294,12 @@
       </label>
       <label>Port/Range (nur TCP/UDP)
         <input name="dport" value="{{ edit_rule.get('dport', '') }}" placeholder="443 oder 1000-2000">
+      </label>
+      <label>ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)
+        <input name="icmp_types" value="{{ edit_rule.get('icmp_types', '') }}" placeholder="echo-request, time-exceeded">
+      </label>
+      <label>IPv6-Hop-Limit (optional, 0-255)
+        <input name="hoplimit" type="number" min="0" max="255" value="{{ '' if edit_rule.get('hoplimit') is none else edit_rule.get('hoplimit') }}" placeholder="1">
       </label>
       <label>Beschreibung
         <input name="desc" value="{{ edit_rule.get('desc', '') }}" maxlength="48">

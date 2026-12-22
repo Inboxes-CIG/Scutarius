@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.4 - 2026-12-22
+
+### Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion
+
+- **Default-Firewallregeln** sind jetzt einzelne, bearbeitbare Regeln in der
+  Filter-Tabelle (Badge **Standard**): deaktivieren, bearbeiten, entfernen und
+  über **Standardregeln wiederherstellen** fehlende Regeln ergänzen. Neue
+  Felder: ICMP-Typen, IPv6-Hop-Limit, Protokoll HIP und `@bad_ipv6` als
+  Quelle/Ziel. Die feste Position je Hook bleibt erhalten (Pre-Checks,
+  Auth/ICMP/HIP, WAN-Drop am Ende). Schema-Migration 25 seedet Default-Regeln
+  je konfiguriertem WAN-Interface, ohne bestehende Regeln zu überschreiben.
+- **Geo-IP**: Beim Speichern mit aktiviertem Filter werden fehlende
+  Länder-Feeds automatisch geladen und die Firewall neu angewendet; die Seite
+  zeigt Warnhinweise bei deaktiviertem Filter, fehlenden Ländern oder noch
+  nicht geladenen Netzen. Damit funktioniert der Filter direkt nach
+  Länderauswahl + Aktivieren + Speichern.
+- **Version**: 0.8.4 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase44_unit.py`, aktualisierte Phase-3/41/43-Tests;
+  VM-Live: Update, GUI-Bearbeitung der Standardregeln, Geo-IP-Autosave mit DE,
+  nft -c und Drop-Test.
+
 ## 0.8.3 - 2026-12-22
 
 ### Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP und Installer

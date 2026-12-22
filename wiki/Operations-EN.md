@@ -67,12 +67,14 @@ sudo cat /var/lib/kea/kea-leases6.csv
 
 ## Geo-IP country filter
 
-- **Geo-IP** (`/geoip`, sidebar **Security → Geo-IP**): select countries,
-  click **Save Geo-IP settings**, then **Update Geo-IP**. The root helper
+- **Geo-IP** (`/geoip`, sidebar **Security → Geo-IP**): select countries and
+  click **Save Geo-IP settings**; missing country feeds are loaded automatically
+  and the firewall is reapplied. **Update Geo-IP** refreshes the feeds manually. The root helper
   downloads aggregated IPv4/IPv6 feeds from `ipdeny.com` and applies nftables
   sets `geo_ipv4`/`geo_ipv6` with drop rules. The timer
   `scutarius-geoip.timer` refreshes feeds daily. Geo-IP is disabled by default;
-  private/reserved networks are ignored. Selection changes are applied to the
+  If the filter is disabled, no countries are selected or no networks are
+  loaded yet, the page shows a clear warning. Private/reserved networks are ignored. Selection changes are applied to the
   firewall on save; new networks are loaded on update.
 - **Multiple WAN IPs** are configured in the interface editor under
   **Interfaces** as additional IPv4/IPv6 addresses (also in addition to DHCP).
@@ -81,6 +83,15 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **OpenConnect bind IP**: optionally select a WAN address under
   **OpenConnect → Server** so ocserv and the firewall allowance only use that
   IP and the port remains free on other WAN IPs.
+
+## Default firewall rules
+
+- The MikroTik-like default rules (defconf: invalid/established/untracked,
+  ICMP/ICMPv6, traceroute, DHCPv6 client, bad-IPv6 drops, hop-limit 1, HIP,
+  WAN drop without DSTNAT) are shown as **individual rows with a "Standard"
+  badge** in the filter table under **Firewall → Filter**. They can be
+  disabled, edited and removed; **Restore default rules** adds missing rules
+  without overwriting custom changes.
 
 ## IP blocklists and Suricata rule categories
 
@@ -113,8 +124,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.3**; until further notice only the last digit is
-  incremented (`0.8.2` → `0.8.3` ...).
+- **Version**: currently **0.8.4**; until further notice only the last digit is
+  incremented (`0.8.3` → `0.8.4` ...).
 
 ## Update an existing installation
 

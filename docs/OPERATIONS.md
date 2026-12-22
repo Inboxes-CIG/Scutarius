@@ -2288,6 +2288,32 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion
+
+- **Default-Firewallregeln**: Die MikroTik-ähnlichen Standardregeln werden als
+  einzelne, bearbeitbare Einträge in `filter-rules.json` gespeichert (stabile
+  IDs `defconf-*`, Felder `default`, `hook`, `stage`) und in der Filter-Tabelle
+  mit Badge **Standard** angezeigt. Sie lassen sich aktivieren/deaktivieren,
+  bearbeiten (inkl. Aktion, Protokoll, Quelle/Ziel, Port, `icmp_types`,
+  `hoplimit`, `@bad_ipv6`, Logging) und entfernen. Die Position bleibt je Hook
+  erhalten (Input: vor/nach User-Regeln; Forward: Pre-Checks, Auth/ICMP/HIP
+  nach User-Regeln, WAN-Drop am Ende). Neues Regelmodell unterstützt
+  `proto=hip`, `icmp_types` (ICMP/ICMPv6-Typen), `hoplimit` (0-255) und
+  `@bad_ipv6` als Quell-/Ziel-Set. **Standardregeln wiederherstellen**
+  (`POST /firewall/filter/defaults`) ergänzt fehlende Default-IDs, ohne
+  bestehende oder angepasste Regeln zu überschreiben. Schema-Migration **25**
+  seedet fehlende Default-Regeln (WAN-Drop je konfiguriertem WAN-Interface).
+- **Geo-IP**: Beim Speichern mit aktiviertem Filter werden fehlende
+  Länder-Feeds automatisch geladen (`geoip-update` mit Modus `missing`) und die
+  Firewall neu angewendet. Die Seite zeigt Warnhinweise, wenn Länder gewählt
+  aber der Filter deaktiviert ist, keine Länder gewählt sind oder noch keine
+  Netze geladen wurden. Grund für "funktioniert nicht" war häufig ein
+  deaktiviertes Häkchen **Geo-IP-Filter aktiv** und ein nicht ausgeführtes
+  Update; beides wird jetzt abgefangen bzw. deutlich angezeigt.
+- **Version**: 0.8.4. **Tests**: `tests/phase44_unit.py`, aktualisierte
+  Phase-3/41/43-Tests; VM-Live: Schema 25, Default-Regeln in GUI bearbeitbar,
+  Geo-IP-Speichern lädt DE-Feeds automatisch, `nft -c` und Drop-Test.
+
 ## Phase 43 - Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP, Installer-Topologie/DHCP/DNS und Default-Firewall
 
 - **Geo-IP-Filter** (`/geoip`, Sidebar **Sicherheit → Geo-IP**): Länderauswahl
