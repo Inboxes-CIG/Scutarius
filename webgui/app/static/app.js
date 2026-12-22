@@ -744,14 +744,32 @@
 (function () {
   var root = document.querySelector("[data-torch-root]");
   if (!root) return;
+  var torchLang = (document.documentElement.getAttribute("lang") || "de").toLowerCase();
+  function tr(de, en) {
+    return torchLang.indexOf("en") === 0 ? en : de;
+  }
   var ifaceBody = root.querySelector("[data-torch-ifaces]");
   var flowBody = root.querySelector("[data-torch-flows]");
   var stateEl = root.querySelector("[data-torch-state]");
   var timeEl = root.querySelector("[data-torch-time]");
   var noteEl = root.querySelector("[data-torch-flows-note]");
+  var filtersEl = root.querySelector("[data-torch-filters]");
   if (!ifaceBody || !flowBody) return;
   var previous = {};
   var lastTime = 0;
+  var torchBusy = false;
+
+  function torchFilterParams() {
+    var params = new URLSearchParams();
+    if (filtersEl) {
+      filtersEl.querySelectorAll("[data-torch-filter]").forEach(function (el) {
+        var key = el.getAttribute("data-torch-filter");
+        var val = String(el.value || "").trim();
+        if (key && val) params.set(key, val);
+      });
+    }
+    return params;
+  }
 
   function fmtBytes(value) {
     var num = Number(value || 0);
@@ -834,29 +852,43 @@
 
     flowBody.textContent = "";
     var flows = data.flows || [];
+    var total = Number(data.flows_total || flows.length);
+    var filtered = Number(data.flows_filtered || flows.length);
+    var activeFilters = data.filters && Object.keys(data.filters).some(function (key) {
+      return key !== "limit" && String(data.filters[key] || "").trim() !== "";
+    });
     if (noteEl) {
       if (data.flows_error) {
         noteEl.textContent = tr("Conntrack nicht verfügbar: ", "Conntrack unavailable: ") + data.flows_error;
       } else if (flows.length) {
-        noteEl.textContent = tr("Top " + flows.length + " Verbindungen nach Bytes (max. 40).", "Top " + flows.length + " connections by bytes (max. 40).");
+        noteEl.textContent = activeFilters
+          ? tr(filtered + " von " + total + " Verbindungen (Filter aktiv, Anzeige max. " + flows.length + ").",
+               filtered + " of " + total + " connections (filter active, showing max. " + flows.length + ").")
+          : tr("Top " + flows.length + " von " + total + " Verbindungen nach Bytes (max. " + (data.filters ? data.filters.limit : 100) + ").",
+               "Top " + flows.length + " of " + total + " connections by bytes (max. " + (data.filters ? data.filters.limit : 100) + ").");
+      } else if (filtered === 0 && total > 0) {
+        noteEl.textContent = tr("Keine Verbindungen passen zu den Filtern (" + total + " insgesamt).",
+                                "No connections match the filters (" + total + " total).");
       } else {
-        noteEl.textContent = tr("Keine Conntrack-Verbindungen vorhanden.", "No conntrack connections present.");
+        noteEl.textContent = tr("Keine Conntrack-Verbindungen vorhanden (Quelle: " + (data.flows_source || "unbekannt") + ").",
+                                "No conntrack connections present (source: " + (data.flows_source || "unknown") + ").");
       }
     }
     if (!flows.length) {
-      emptyRow(flowBody, 6, data.flows_error ? tr("(Conntrack nicht verfügbar)", "(conntrack unavailable)") : tr("(keine Verbindungen)", "(no connections)"));
+      emptyRow(flowBody, 7, data.flows_error ? tr("(Conntrack nicht verfügbar)", "(conntrack unavailable)") : tr("(keine Verbindungen)", "(no connections)"));
     }
     flows.forEach(function (flow) {
-      var tr = document.createElement("tr");
-      tr.appendChild(makeCell(flow.proto || "-"));
+      var row = document.createElement("tr");
+      row.appendChild(makeCell(flow.proto || "-"));
       var tdState = document.createElement("td");
       tdState.appendChild(makeBadge(flow.state || "-", flow.state === "ESTABLISHED" ? "ok" : "warn"));
-      tr.appendChild(tdState);
-      tr.appendChild(makeCell((flow.src || "") + (flow.sport ? ":" + flow.sport : ""), "small"));
-      tr.appendChild(makeCell((flow.dst || "") + (flow.dport ? ":" + flow.dport : ""), "small"));
-      tr.appendChild(makeCell(String(flow.packets || 0), "right"));
-      tr.appendChild(makeCell(fmtBytes(flow.bytes), "right"));
-      flowBody.appendChild(tr);
+      row.appendChild(tdState);
+      row.appendChild(makeCell((flow.src || "") + (flow.sport ? ":" + flow.sport : ""), "small"));
+      row.appendChild(makeCell((flow.dst || "") + (flow.dport ? ":" + flow.dport : ""), "small"));
+      row.appendChild(makeCell(flow.iface || "-", "small"));
+      row.appendChild(makeCell(String(flow.packets || 0), "right"));
+      row.appendChild(makeCell(fmtBytes(flow.bytes), "right"));
+      flowBody.appendChild(row);
     });
     if (timeEl) timeEl.textContent = tr("Stand ", "Updated ") + new Date().toLocaleTimeString();
     if (stateEl) {
@@ -866,20 +898,50 @@
   }
 
   function refreshTorch() {
-    fetch("/api/torch", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+    if (torchBusy) return;
+    torchBusy = true;
+    if (stateEl && stateEl.className.indexOf("badge bad") < 0) {
+      stateEl.textContent = tr("Lade Torch…", "Loading Torch…");
+      stateEl.className = "badge warn";
+    }
+    var params = torchFilterParams();
+    var url = "/api/torch" + (params.toString() ? "?" + params.toString() : "");
+    fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" })
       .then(function (resp) {
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        return resp.json();
+        return resp.json().then(function (data) {
+          if (!resp.ok || !data.ok) throw new Error(data.error || ("HTTP " + resp.status));
+          return data;
+        });
       })
-      .then(render)
+      .then(function (data) {
+        render(data);
+        if (stateEl) {
+          stateEl.textContent = tr("Aktualisierung aktiv", "Live refresh active");
+          stateEl.className = "badge ok";
+        }
+      })
       .catch(function (err) {
         if (stateEl) {
           stateEl.textContent = tr("Torch nicht verfügbar: ", "Torch unavailable: ") + err.message;
           stateEl.className = "badge bad";
         }
-      });
+      })
+      .finally(function () { torchBusy = false; });
   }
 
+  if (filtersEl) {
+    var apply = filtersEl.querySelector("[data-torch-apply]");
+    if (apply) apply.addEventListener("click", refreshTorch);
+    filtersEl.querySelectorAll("select").forEach(function (el) {
+      el.addEventListener("change", refreshTorch);
+    });
+    filtersEl.querySelectorAll("input").forEach(function (el) {
+      el.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") { ev.preventDefault(); refreshTorch(); }
+      });
+      el.addEventListener("change", refreshTorch);
+    });
+  }
   window.setInterval(refreshTorch, 2000);
   refreshTorch();
 })();
@@ -888,4 +950,131 @@
   if (document.querySelector("[data-update-running]")) {
     window.setTimeout(function () { window.location.reload(); }, 5000);
   }
+})();
+
+// ---------------------------------------------------------------------------
+// Logs: loading indicator, filter forms, service logs fetch + follow mode
+// ---------------------------------------------------------------------------
+(function () {
+  function tr(de, en) {
+    var lang = (document.documentElement.lang || "de").toLowerCase();
+    return lang.indexOf("en") === 0 ? en : de;
+  }
+
+  document.querySelectorAll("form[data-log-form]").forEach(function (form) {
+    form.addEventListener("submit", function () {
+      var status = form.querySelector("[data-log-form-status]");
+      if (status) status.hidden = false;
+      var button = form.querySelector("button[type='submit']");
+      if (button) {
+        button.disabled = true;
+        button.textContent = tr("Lade…", "Loading…");
+      }
+    });
+  });
+
+  var form = document.querySelector("[data-logs-form]");
+  if (!form) return;
+  var output = document.querySelector("[data-log-output]");
+  var loading = document.querySelector("[data-logs-loading]");
+  var status = document.querySelector("[data-log-status]");
+  var errorBox = document.querySelector("[data-logs-error]");
+  var meta = document.querySelector("[data-logs-meta]");
+  var button = form.querySelector("[data-logs-submit]");
+  var sourceSelect = form.querySelector("[data-logs-source]");
+  var unitField = form.querySelector("[data-logs-unit-field]");
+  var followBox = form.querySelector("[data-logs-follow]");
+  var timer = null;
+  var busy = false;
+
+  function updateUnitVisibility() {
+    if (!unitField || !sourceSelect) return;
+    unitField.hidden = sourceSelect.value !== "unit";
+  }
+
+  function setLoading(on) {
+    if (loading) loading.hidden = !on;
+    if (status) {
+      status.textContent = on ? tr("Verarbeite Logs…", "Processing logs…") : tr("Bereit", "Ready");
+      status.className = "badge " + (on ? "warn" : "");
+    }
+    if (button) {
+      button.disabled = on;
+      button.textContent = on ? tr("Lade…", "Loading…") : tr("Anzeigen", "Show");
+    }
+  }
+
+  function showError(message) {
+    if (errorBox) {
+      errorBox.textContent = message || "";
+      errorBox.hidden = !message;
+    }
+  }
+
+  function loadLogs() {
+    if (busy) return;
+    busy = true;
+    setLoading(true);
+    var params = new URLSearchParams(new FormData(form));
+    params.delete("follow");
+    params.set("tab", "services");
+    fetch("/api/logs?" + params.toString(), {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin"
+    })
+      .then(function (resp) {
+        return resp.json().then(function (data) {
+          if (!resp.ok || !data.ok) throw new Error(data.error || ("HTTP " + resp.status));
+          return data;
+        });
+      })
+      .then(function (data) {
+        if (output) output.textContent = data.output || tr("Keine Logeinträge.", "No log entries.");
+        showError("");
+        if (meta) {
+          var srcLabel = data.source === "unit"
+            ? tr("Dienst ", "service ") + data.unit
+            : data.source === "journal" ? tr("System-Journal", "system journal") : "/var/log/syslog";
+          meta.textContent = tr("Quelle: ", "Source: ") + srcLabel
+            + (data.query ? " · " + tr("Filter: ", "filter: ") + data.query : "")
+            + (followBox && followBox.checked ? " · " + tr("Follow-Mode aktiv", "follow mode active") : "")
+            + " · " + new Date().toLocaleTimeString();
+        }
+        if (output && followBox && followBox.checked) {
+          output.scrollTop = output.scrollHeight;
+        }
+        try {
+          history.replaceState(null, "", "/logs?" + params.toString()
+            + (followBox && followBox.checked ? "&follow=1" : ""));
+        } catch (err) { /* ignore */ }
+      })
+      .catch(function (err) {
+        showError(tr("Logs konnten nicht geladen werden: ", "Logs could not be loaded: ") + err.message);
+      })
+      .finally(function () {
+        busy = false;
+        setLoading(false);
+      });
+  }
+
+  function scheduleFollow() {
+    if (timer) {
+      window.clearInterval(timer);
+      timer = null;
+    }
+    if (followBox && followBox.checked) {
+      timer = window.setInterval(loadLogs, 2000);
+    }
+  }
+
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    updateUnitVisibility();
+    loadLogs();
+    scheduleFollow();
+  });
+  if (sourceSelect) sourceSelect.addEventListener("change", updateUnitVisibility);
+  if (followBox) followBox.addEventListener("change", scheduleFollow);
+  updateUnitVisibility();
+  if (followBox && followBox.checked) scheduleFollow();
 })();

@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -4556,14 +4557,50 @@ def status() -> dict:
     }
 
 
-def logs(unit: str, lines: int = 200) -> str:
-    if unit not in UNITS:
+def logs(unit: str, lines: int = 200, query: str = "", source: str = "unit") -> str:
+    source = str(source or "unit").strip().lower()
+    if source not in ("unit", "journal", "syslog"):
+        raise HelperError("Unbekannte Log-Quelle")
+    if source == "unit" and unit not in UNITS:
         raise HelperError("Unbekannte Unit")
-    lines = max(10, min(lines, 1000))
-    proc = run(
-        ["journalctl", "-u", unit, "-n", str(lines), "--no-pager", "-o", "short-iso"],
-        timeout=20,
-    )
+    try:
+        lines = int(lines)
+    except (TypeError, ValueError):
+        lines = 200
+    lines = max(10, min(lines, 2000))
+    query = str(query or "").strip()
+    if len(query) > 300:
+        return "Filter-Ausdruck ist zu lang (max. 300 Zeichen)"
+    pattern = None
+    if query:
+        try:
+            pattern = re.compile(query)
+        except re.error as exc:
+            return f"Ungueltiger Filter-Ausdruck: {exc}"
+    if source == "syslog":
+        path = Path("/var/log/syslog")
+        try:
+            with open(path, "rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                size = handle.tell()
+                handle.seek(max(0, size - 4 * 1024 * 1024))
+                text = handle.read().decode("utf-8", "replace")
+        except OSError as exc:
+            return f"Syslog {path} nicht lesbar: {exc}"
+        entries = text.splitlines()
+        if pattern is not None:
+            ci = re.compile(pattern.pattern, re.IGNORECASE)
+            entries = [line for line in entries if ci.search(line)]
+        return "\n".join(entries[-lines:])
+    cmd = ["journalctl"]
+    if source == "unit":
+        cmd += ["-u", unit]
+    cmd += ["-n", str(lines), "--no-pager", "-o", "short-iso"]
+    if query:
+        cmd += [f"--grep={pattern.pattern}", "--case-sensitive=no"]
+    proc = run(cmd, timeout=30)
+    if proc.returncode != 0 and not proc.stdout.strip():
+        return proc.stderr.strip() or "journalctl fehlgeschlagen"
     return proc.stdout or proc.stderr
 
 
@@ -4579,11 +4616,27 @@ def block_log(limit: int = 1000) -> dict:
             "error": proc.stderr.strip() or "journalctl -k fehlgeschlagen",
         }
     entries = blocklogmod.parse_journal(proc.stdout, max_entries=limit)
+    try:
+        raw_events = _eve_tail_events(min(limit, 500), event_type="alert", skip_stats=True)
+        alerts = [
+            record
+            for record in (surmod.eve_alert_record(event) for event in raw_events)
+            if record is not None
+        ]
+        alerts = surmod.resolve_alert_interfaces(alerts, _eve_interfaces())
+        for record in alerts:
+            entry = blocklogmod.suricata_block_entry(record)
+            if entry is not None:
+                entries.append(entry)
+    except Exception:  # noqa: BLE001 - Block-Log must work even without EVE/state
+        pass
+    entries.sort(key=lambda item: str(item.get("time") or ""), reverse=True)
+    entries = entries[:limit]
     return {
         "ok": True,
         "entries": entries,
         "count": len(entries),
-        "source": "journalctl -k",
+        "source": "journalctl -k + suricata eve.json",
     }
 
 
@@ -5750,10 +5803,20 @@ def scan_run(payload: str) -> dict:
         return {"ok": False, "error": str(exc)}
     if not Path(argv[0]).exists():
         return {"ok": False, "error": "nmap ist nicht installiert (Provisioning ausfuehren)"}
+    profile = str(params.get("profile") or "discovery").strip().lower()
     try:
         rc, output, timed_out, duration_ms = _run_capture_argv(argv, timeout + 5)
     except HelperError as exc:
         return {"ok": False, "error": str(exc)}
+    hosts = None
+    if profile == "discovery":
+        hosts = diagmod.parse_nmap_xml_hosts(output)
+        if hosts:
+            def _lookup(host: dict) -> None:
+                if ":" not in host.get("ip", ""):
+                    host["netbios"] = diagmod.query_netbios_name(host["ip"], timeout=0.4)
+            with ThreadPoolExecutor(max_workers=min(16, len(hosts))) as pool:
+                list(pool.map(_lookup, hosts))
     return {
         "ok": True,
         "command": display,
@@ -5761,6 +5824,7 @@ def scan_run(payload: str) -> dict:
         "exit_code": rc,
         "timed_out": timed_out,
         "duration_ms": duration_ms,
+        "hosts": hosts,
     }
 
 
@@ -5805,7 +5869,44 @@ def _enable_conntrack_acct() -> bool:
         return False
 
 
-def torch_data() -> dict:
+def _parse_port_filter(value: str) -> list[tuple[int, int]] | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    ranges: list[tuple[int, int]] = []
+    for part in re.split(r"[\s,;]+", text):
+        if not part:
+            continue
+        if "-" in part:
+            left, _, right = part.partition("-")
+            if not left.isdigit() or not right.isdigit():
+                raise HelperError(f"Ungueltiger Port-Filter: {part!r}")
+            start, end = int(left), int(right)
+        else:
+            if not part.isdigit():
+                raise HelperError(f"Ungueltiger Port-Filter: {part!r}")
+            start = end = int(part)
+        if not (1 <= start <= 65535 and 1 <= end <= 65535) or start > end:
+            raise HelperError(f"Ungueltiger Port-Filter: {part!r}")
+        ranges.append((start, end))
+    return ranges
+
+
+def _flow_port_matches(port_text: object, ranges: list[tuple[int, int]]) -> bool:
+    try:
+        port = int(str(port_text).strip())
+    except (TypeError, ValueError):
+        return False
+    return any(start <= port <= end for start, end in ranges)
+
+
+def torch_data(
+    iface: str = "",
+    ip_filter: str = "",
+    port_filter: str = "",
+    proto_filter: str = "",
+    limit: int = 100,
+) -> dict:
     interfaces: dict[str, dict] = {}
 
     def _stat(path: Path) -> int:
@@ -5835,39 +5936,138 @@ def torch_data() -> dict:
             }
     except OSError:
         pass
+
+    iface_q = str(iface or "").strip().lower()
+    ip_q = str(ip_filter or "").strip()
+    port_q = str(port_filter or "").strip()
+    proto_q = str(proto_filter or "").strip().lower()
+    try:
+        limit_n = max(10, min(int(limit or 100), 500))
+    except (TypeError, ValueError):
+        limit_n = 100
+    ip_network = None
+    ip_address = None
+    if ip_q:
+        try:
+            if "/" in ip_q:
+                ip_network = ipaddress.ip_network(ip_q, strict=False)
+            else:
+                ip_address = ipaddress.ip_address(ip_q)
+        except ValueError as exc:
+            raise HelperError(f"Ungueltiger IP-Filter: {ip_q!r}") from exc
+    port_ranges = _parse_port_filter(port_q)
+    if proto_q and proto_q not in (
+        "tcp", "udp", "icmp", "icmpv6", "sctp", "dccp", "gre", "esp", "ah",
+    ):
+        raise HelperError(f"Ungueltiges Protokoll im Filter: {proto_q!r}")
+    if iface_q and not re.fullmatch(r"[a-z0-9][a-z0-9_.*-]{0,14}", iface_q):
+        raise HelperError(f"Ungueltiges Interface im Filter: {iface_q!r}")
+
     flows: list[dict] = []
-    flows_error = ""
+    flows_source = ""
+    errors: list[str] = []
     accounting = _enable_conntrack_acct()
     conntrack_bin = shutil.which("conntrack") or (
         "/usr/sbin/conntrack" if Path("/usr/sbin/conntrack").exists() else ""
     )
-    errors: list[str] = []
-    if conntrack_bin:
+
+    def try_conntrack(extra_args: list[str], source: str) -> bool:
+        nonlocal flows, flows_source
+        if not conntrack_bin:
+            return False
         try:
-            proc = run([conntrack_bin, "-L", "-o", "extended"], timeout=20)
-            if proc.returncode == 0:
-                flows = diagmod.parse_conntrack(proc.stdout, 40)
-            else:
-                errors.append((proc.stderr or proc.stdout).strip()[:300] or "conntrack exit != 0")
+            proc = run([conntrack_bin, *extra_args], timeout=20)
         except Exception as exc:  # noqa: BLE001
             errors.append(str(exc)[:300])
-    else:
-        errors.append("conntrack ist nicht installiert")
+            return False
+        if proc.returncode == 0:
+            parsed = diagmod.parse_conntrack(proc.stdout, 2000)
+            if parsed or "0 flow entries" in proc.stdout:
+                flows = parsed
+                flows_source = source
+                errors.clear()
+                return True
+            return False
+        errors.append((proc.stderr or proc.stdout).strip()[:300] or "conntrack exit != 0")
+        return False
+
+    tried = try_conntrack(["-L", "-o", "extended"], "conntrack")
+    if not tried and not flows and conntrack_bin:
+        tried = try_conntrack(["-L"], "conntrack-plain")
+    if not flows and (errors or not tried):
+        for proc_path in (Path("/proc/net/nf_conntrack"), Path("/proc/net/ip_conntrack")):
+            try:
+                raw = proc_path.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                if proc_path.name == "nf_conntrack":
+                    errors.append(f"{proc_path}: {exc}")
+                continue
+            flows = diagmod.parse_conntrack(raw, 2000)
+            flows_source = str(proc_path)
+            errors.clear()
+            break
     if not flows and errors:
-        # Fallback to the kernel proc table if the conntrack binary is missing/fails.
+        # Last attempt: some installations had nf_conntrack not loaded yet.
+        modprobe = shutil.which("modprobe") or "/sbin/modprobe"
         try:
-            raw = Path("/proc/net/nf_conntrack").read_text(encoding="utf-8", errors="replace")
-            flows = diagmod.parse_conntrack(raw, 40)
-            errors = []
-        except OSError as exc:
-            errors.append(f"/proc/net/nf_conntrack: {exc}")
-    flows_error = "; ".join(errors)[:300] if errors else ""
+            run([modprobe, "nf_conntrack"], timeout=10)
+            accounting = _enable_conntrack_acct() or accounting
+        except Exception:  # noqa: BLE001
+            pass
+        if try_conntrack(["-L", "-o", "extended"], "conntrack"):
+            errors.clear()
+    flows_error = "; ".join(errors)[:300] if errors and not flows else ""
+
+    resolved = diagmod.resolve_flow_interfaces(flows, _eve_interfaces())
+    filtered: list[dict] = []
+    for flow in resolved:
+        if iface_q:
+            names = {
+                str(flow.get("iface_src") or "").lower(),
+                str(flow.get("iface_dst") or "").lower(),
+            }
+            if iface_q not in names:
+                continue
+        if ip_network is not None or ip_address is not None:
+            matched_ip = False
+            for field in ("src", "dst"):
+                try:
+                    addr = ipaddress.ip_address(str(flow.get(field) or ""))
+                except ValueError:
+                    continue
+                if ip_network is not None and addr in ip_network:
+                    matched_ip = True
+                elif ip_address is not None and addr == ip_address:
+                    matched_ip = True
+                if matched_ip:
+                    break
+            if not matched_ip:
+                continue
+        if port_ranges is not None:
+            if not (
+                _flow_port_matches(flow.get("sport"), port_ranges)
+                or _flow_port_matches(flow.get("dport"), port_ranges)
+            ):
+                continue
+        if proto_q and str(flow.get("proto") or "").lower() != proto_q:
+            continue
+        filtered.append(flow)
     return {
         "ok": True,
         "time": time.time(),
         "interfaces": interfaces,
-        "flows": flows,
+        "flows": filtered[:limit_n],
+        "flows_total": len(resolved),
+        "flows_filtered": len(filtered),
         "flows_error": flows_error,
+        "flows_source": flows_source,
+        "filters": {
+            "iface": iface_q,
+            "ip": ip_q,
+            "port": port_q,
+            "proto": proto_q,
+            "limit": limit_n,
+        },
         "accounting": accounting,
     }
 
@@ -9229,7 +9429,13 @@ def main(argv: list[str]) -> int:
         elif action == "capture-run":
             result = capture_run(sys.stdin.read())
         elif action == "torch-data":
-            result = torch_data()
+            result = torch_data(
+                args[0] if len(args) > 0 else "",
+                args[1] if len(args) > 1 else "",
+                args[2] if len(args) > 2 else "",
+                args[3] if len(args) > 3 else "",
+                int(args[4]) if len(args) > 4 and str(args[4]).strip().isdigit() else 100,
+            )
         elif action == "scripts-apply":
             result = scripts_apply()
         elif action == "script-run":
@@ -9339,7 +9545,12 @@ def main(argv: list[str]) -> int:
         elif action == "service":
             result = service(args[0], args[1])
         elif action == "logs":
-            result = logs(args[0], int(args[1]) if len(args) > 1 else 200)
+            result = logs(
+                args[0],
+                int(args[1]) if len(args) > 1 else 200,
+                args[2] if len(args) > 2 else "",
+                args[3] if len(args) > 3 else "unit",
+            )
         elif action == "block-log":
             result = block_log(int(args[0]) if args else 1000)
         elif action == "gui-restart":

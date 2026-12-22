@@ -190,7 +190,7 @@ def main() -> int:
         and ": Eingehende neue Verbindungen von Quell-IPs aus den ausgewählten Ländern werden blockiert." in i18n_catalog.TEXT_EN
         and ": Eingehende neue Verbindungen sind nur von Quell-IPs aus den ausgewählten Ländern erlaubt; alle anderen öffentlichen Quell-IPs werden verworfen. Ausgehende Verbindungen bleiben unberührt. Private/LAN-/VPN-/Link-Local-Netze bleiben im Allowlist-Modus ausgenommen. Allowlist-Regeln greifen je IP-Familie erst, wenn für die ausgewählten Länder Netze geladen sind (kein Lockout bei fehlenden Feeds)." in i18n_catalog.TEXT_EN,
     )
-    check("product version is 0.8.19", config.PRODUCT_VERSION == "0.8.19", config.PRODUCT_VERSION)
+    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

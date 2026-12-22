@@ -116,6 +116,7 @@ def parse_line(line: str) -> dict | None:
     entry = {
         "timestamp": ts,
         "time": ts[:19].replace("T", " ") if len(ts) >= 19 else ts,
+        "origin": "nftables",
         "action": action,
         "reason": code,
         "reason_label": label,
@@ -131,6 +132,45 @@ def parse_line(line: str) -> dict | None:
         "icmp_code": fields.get("CODE", ""),
     }
     return entry
+
+
+def suricata_block_entry(record: object) -> dict | None:
+    """Convert a blocked/dropped Suricata EVE alert into a Block-Log entry."""
+    if not isinstance(record, dict):
+        return None
+    action_raw = str(record.get("action") or "").strip().lower()
+    if action_raw not in ("blocked", "block", "drop", "dropped", "reject", "rejected"):
+        return None
+    action = (
+        "reject"
+        if action_raw.startswith("reject")
+        else "drop"
+        if action_raw in ("drop", "dropped")
+        else "block"
+    )
+    raw_time = str(record.get("time") or "").strip()
+    time_text = raw_time[:19].replace("T", " ") if raw_time else ""
+    sid = str(record.get("sid") or "").strip()
+    signature = str(record.get("signature") or "").strip() or "Regel"
+    source = str(record.get("in_iface") or "").strip()
+    return {
+        "timestamp": raw_time,
+        "time": time_text,
+        "origin": "suricata",
+        "action": action,
+        "reason": f"suricata-{sid}" if sid else "suricata",
+        "reason_label": f"Suricata: {signature}",
+        "rule_label": "",
+        "src": str(record.get("src_ip") or ""),
+        "dst": str(record.get("dst_ip") or ""),
+        "spt": str(record.get("src_port") if record.get("src_port") is not None else ""),
+        "dpt": str(record.get("dst_port") if record.get("dst_port") is not None else ""),
+        "proto": str(record.get("proto") or "").strip().lower(),
+        "in": source,
+        "out": "",
+        "icmp_type": "",
+        "icmp_code": "",
+    }
 
 
 def parse_journal(text: object, max_entries: int = MAX_DEFAULT_ENTRIES) -> list[dict]:

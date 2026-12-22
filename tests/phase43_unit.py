@@ -395,7 +395,9 @@ def main() -> int:
         "installer builds adopted interface state with DHCP/DNS",
         built["state"]["adopted"] is True
         and lan_item["dhcp_server"] == {"enabled": True, "start": "192.168.56.100",
-                                        "end": "192.168.56.200", "lease": "12h"}
+                                        "end": "192.168.56.200", "lease": "12h",
+                                        "dns_servers": [], "ntp_servers": [],
+                                        "domain": "", "gateway": "", "mtu": 0}
         and lan_item["dns"]["enabled"] is True
         and built["state"]["dns"]["upstream"] == ["1.1.1.1", "9.9.9.9"]
         and wan_item["addresses"] == ["203.0.113.2/24"],
@@ -499,9 +501,9 @@ def main() -> int:
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.19",
+        "version bumped to 0.8.20",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.19"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.20"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

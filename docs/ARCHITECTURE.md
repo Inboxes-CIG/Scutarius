@@ -1195,6 +1195,29 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Theme, DHCP-Optionen, Logs, Torch-Filter und IP-Scan (Phase 60)
+
+- **Theme**: `theme.js` setzt nur Icons (☀/🌙), `base.html` ohne sichtbaren Text.
+- **DHCP**: `interfaces._valid_ip_list()`, erweiterte `dhcp_server`-Felder
+  (`dns_servers`, `ntp_servers`, `domain`, `gateway`, `mtu`), Validierung und
+  dnsmasq-Optionen; `main.dhcp_from_form()` übernimmt die Formularfelder.
+- **Logs**: `roothelper.logs(unit, lines, query, source)` (unit/journal/syslog,
+  Regex-Filter, Follow-API), `main._logs_params`/`/api/logs`,
+  `/logs?tab=audit` (Redirect von `/system?tab=audit`), Loading-/Follow-JS in
+  `app.js`; `blocklog.suricata_block_entry()` und `roothelper.block_log()`
+  mergen Suricata-Block-Events aus EVE mit nftables-Einträgen.
+- **Torch**: eigener `tr()`-Helper im Torch-IIFE (behebt ReferenceError),
+  `roothelper.torch_data(iface, ip, port, proto, limit)` mit
+  `diagnostics.resolve_flow_interfaces()`, Portfilter, Fallbacks
+  (`conntrack -L`, `/proc/net/nf_conntrack`, `modprobe nf_conntrack`);
+  `/api/torch` reicht Filter durch; UI-Filter und Interface-Spalte.
+- **IP-Scan**: `diagnostics.parse_nmap_xml_hosts()`,
+  `nbstat_query_packet()`/`parse_nbstat_names()`/`query_netbios_name()`;
+  `build_scan()` Discovery mit `-oX -`; `scan_run()` parallele NetBIOS-Abfrage
+  und Host-Tabelle.
+- **Version**: `config.PRODUCT_VERSION = "0.8.20"`.
+- **Tests**: `tests/phase60_unit.py`.
+
 ## Audit-Log-Tab und Parser (Phase 59)
 
 - **Parser** (`security.py`): `parse_audit_line()`, `audit_entry_matches()`,

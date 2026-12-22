@@ -37,7 +37,7 @@ def main() -> int:
     i18n_catalog = load("i18n_catalog")
 
     parsed = security.parse_audit_line(
-        "2026-12-22 12:34:56 user=admin action=system.update.install ip=192.168.56.1 detail=from=0.8.18 target=0.8.19 unit=scutarius-update-x"
+        "2026-12-22 12:34:56 user=admin action=system.update.install ip=192.168.56.1 detail=from=0.8.18 target=0.8.20 unit=scutarius-update-x"
     )
     check(
         "Audit parser extracts time/user/action/ip/detail and category",
@@ -45,7 +45,7 @@ def main() -> int:
         and parsed["user"] == "admin"
         and parsed["action"] == "system.update.install"
         and parsed["ip"] == "192.168.56.1"
-        and parsed["detail"] == "from=0.8.18 target=0.8.19 unit=scutarius-update-x"
+        and parsed["detail"] == "from=0.8.18 target=0.8.20 unit=scutarius-update-x"
         and parsed["category"] == "update"
         and parsed["category_label"] == "Update"
         and parsed["badge"] == "warn"
@@ -91,7 +91,7 @@ def main() -> int:
                     "2026-12-22 10:00:00 user=admin action=login.ok ip=192.168.56.1 detail=",
                     "2026-12-22 10:01:00 user=admin action=system.user.add ip=192.168.56.1 detail=user=operator1 role=operator",
                     "2026-12-22 10:02:00 user=ops action=firewall.defaults ip=192.168.56.1 detail=restored=2",
-                    "2026-12-22 10:03:00 user=admin action=system.update.check ip=192.168.56.1 detail=current=0.8.19 latest=0.8.19",
+                    "2026-12-22 10:03:00 user=admin action=system.update.check ip=192.168.56.1 detail=current=0.8.20 latest=0.8.20",
                 ]
             )
             + "\n",
@@ -117,15 +117,15 @@ def main() -> int:
             str([e["action"] for e in all_entries]),
         )
 
-    html = (APP / "templates" / "system.html").read_text(encoding="utf-8")
-    control = html.split('data-sys-panel="control"', 1)[1].split('data-sys-panel="audit"', 1)[0]
-    audit_panel = html.split('data-sys-panel="audit"', 1)[1].split("{% endblock %}", 1)[0]
+    system_html = (APP / "templates" / "system.html").read_text(encoding="utf-8")
+    logs_html = (APP / "templates" / "logs.html").read_text(encoding="utf-8")
+    control = system_html.split('data-sys-panel="control"', 1)[1].split("{% endblock %}", 1)[0]
+    audit_panel = logs_html.split("{% elif tab == 'audit' %}", 1)[1].split("{% else %}", 1)[0]
     check(
-        "Audit-Log has its own System tab and panel with structured table",
-        'data-sys-tab="audit">Audit-Log</button>' in html
-        and 'data-sys-panel="audit"' in html
-        and 'name="tab" value="audit"' in html
-        and 'name="q"' in html
+        "Audit-Log is a Logs tab with structured table",
+        'href="/logs?tab=audit">Audit-Log</a>' in logs_html
+        and 'name="tab" value="audit"' in logs_html
+        and 'name="q"' in logs_html
         and "audit_entries" in audit_panel
         and "<th>Zeit</th><th>Benutzer</th><th>Bereich</th><th>Aktion</th><th>IP</th><th>Details</th>" in audit_panel
         and "e.category_label|tr" in audit_panel
@@ -133,20 +133,20 @@ def main() -> int:
         and "e.detail" in audit_panel,
     )
     check(
-        "Control panel no longer embeds raw audit pre block",
-        "<h2>Audit-Log" not in control
+        "System control panel has no audit tab or raw audit pre block",
+        'data-sys-tab="audit"' not in system_html
+        and 'data-sys-panel="audit"' not in system_html
         and "<pre" not in control
-        and "audit|join" not in control
-        and "{{ audit" not in control,
+        and "audit|join" not in control,
     )
     main_py = (APP / "main.py").read_text(encoding="utf-8")
     check(
-        "System page loads prepared audit entries with search/limit context",
-        'if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control", "audit"):' in main_py
-        and "security.read_audit_entries(limit=audit_limit, query=audit_query)" in main_py
+        "Logs page loads prepared audit entries with search/limit and system redirects",
+        'if tab == "audit":\n        return RedirectResponse("/logs?tab=audit", status_code=303)' in main_py
+        and 'if tab not in ("services", "blocks", "audit"):' in main_py
+        and "security.read_audit_entries(limit=min(lines, 1000), query=query)" in main_py
         and "audit_entries=audit_entries" in main_py
-        and "audit_query=audit_query" in main_py
-        and "audit_limit=audit_limit" in main_py
+        and "audit_query=query" in main_py
         and "audit=security.read_audit(80)" not in main_py,
     )
     check(
@@ -162,7 +162,7 @@ def main() -> int:
         and i18n_catalog.RUNTIME_EN.get("Login fehlgeschlagen") == "Login failed"
         and i18n.translate_runtime("Anmeldung/Zugriff", "en") == "Login/Access",
     )
-    check("product version is 0.8.19", config.PRODUCT_VERSION == "0.8.19", config.PRODUCT_VERSION)
+    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

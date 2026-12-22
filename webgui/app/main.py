@@ -293,6 +293,11 @@ def dhcp_from_form(form) -> dict:
         "start": str(form.get("dhcp_start", "")).strip(),
         "end": str(form.get("dhcp_end", "")).strip(),
         "lease": str(form.get("dhcp_lease", "12h")).strip() or "12h",
+        "dns_servers": _address_list_from_value(form.get("dhcp_dns_servers", "")),
+        "ntp_servers": _address_list_from_value(form.get("dhcp_ntp_servers", "")),
+        "domain": str(form.get("dhcp_domain", "")).strip(),
+        "gateway": str(form.get("dhcp_gateway", "")).strip(),
+        "mtu": str(form.get("dhcp_mtu", "")).strip(),
     }
 
 
@@ -5646,7 +5651,9 @@ def monitoring_load() -> tuple[dict, list[str]]:
 @app.get("/system", response_class=HTMLResponse)
 def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
-    if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control", "audit"):
+    if tab == "audit":
+        return RedirectResponse("/logs?tab=audit", status_code=303)
+    if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
     update_info: dict = {
         "current": appconfig.PRODUCT_VERSION,
@@ -5710,17 +5717,6 @@ def system_page(request: Request):
     except HelperError as exc:
         acme_status = {"summary": acmemod.summary(acmemod.default_state()), "cert_info": {}, "timer": ""}
         acme_error = str(exc)
-    audit_query = str(request.query_params.get("q", ""))[:200].strip()
-    try:
-        audit_limit = int(request.query_params.get("lines", "200"))
-    except ValueError:
-        audit_limit = 200
-    audit_limit = max(50, min(audit_limit, 1000))
-    audit_entries = (
-        security.read_audit_entries(limit=audit_limit, query=audit_query)
-        if tab == "audit"
-        else []
-    )
     return page(
         request,
         "system.html",
@@ -5732,9 +5728,6 @@ def system_page(request: Request):
         gui_access=giamod.load_settings(),
         update_info=update_info,
         update_error=update_error,
-        audit_entries=audit_entries,
-        audit_query=audit_query,
-        audit_limit=audit_limit,
         ntp_state=ntp_state,
         ntp_status=ntp_status_res,
         ntp_error=ntp_error,
@@ -6630,11 +6623,13 @@ async def ids_update(request: Request):
     return back("/ids", ok="Suricata-Regeln aktualisiert")
 
 
-@app.get("/logs", response_class=HTMLResponse)
-def logs(request: Request):
+def _logs_params(request: Request) -> dict:
     tab = request.query_params.get("tab", "services")
-    if tab not in ("services", "blocks"):
+    if tab not in ("services", "blocks", "audit"):
         tab = "services"
+    source = request.query_params.get("source", "unit")
+    if source not in ("unit", "journal", "syslog"):
+        source = "unit"
     unit = request.query_params.get("unit", "suricata")
     if unit not in UNITS:
         unit = "suricata"
@@ -6642,12 +6637,35 @@ def logs(request: Request):
         lines = int(request.query_params.get("lines", "200"))
     except ValueError:
         lines = 200
-    lines = max(50, min(lines, 1000))
+    lines = max(10, min(lines, 2000))
+    query = str(request.query_params.get("q", ""))[:300].strip()
+    follow = str(request.query_params.get("follow", "")).strip().lower() in (
+        "1", "on", "true", "yes",
+    )
+    return {
+        "tab": tab,
+        "source": source,
+        "unit": unit,
+        "lines": lines,
+        "query": query,
+        "follow": follow,
+    }
+
+
+@app.get("/logs", response_class=HTMLResponse)
+def logs(request: Request):
+    params = _logs_params(request)
+    tab = params["tab"]
+    source = params["source"]
+    unit = params["unit"]
+    lines = params["lines"]
+    query = params["query"]
+    follow = params["follow"]
     output = ""
     logs_error = ""
     block_entries: list[dict] = []
     block_error = ""
-    block_query = str(request.query_params.get("q", ""))[:200]
+    audit_entries: list[dict] = []
     if tab == "blocks":
         try:
             result = json_call("block-log", "1000", timeout=30)
@@ -6656,13 +6674,17 @@ def logs(request: Request):
             block_entries = [
                 entry
                 for entry in entries
-                if blocklogmod.matches_query(entry, block_query)
+                if blocklogmod.matches_query(entry, query)
             ][:lines]
         except HelperError as exc:
             block_error = str(exc)
+    elif tab == "audit":
+        audit_entries = security.read_audit_entries(limit=min(lines, 1000), query=query)
     else:
         try:
-            output = text_call("logs", unit, str(lines), timeout=30)
+            output = text_call(
+                "logs", unit, str(lines), query, source, timeout=40
+            )
         except HelperError as exc:
             logs_error = str(exc)
     return page(
@@ -6673,12 +6695,41 @@ def logs(request: Request):
         units=SERVICES,
         unit=unit,
         lines=lines,
+        source=source,
         output=output,
         logs_error=logs_error,
         tab=tab,
+        logs_query=query,
+        follow=follow,
         block_entries=block_entries,
         block_error=block_error,
-        block_query=block_query,
+        block_query=query,
+        audit_entries=audit_entries,
+        audit_query=query,
+    )
+
+
+@app.get("/api/logs")
+def api_logs(request: Request):
+    params = _logs_params(request)
+    source = params["source"]
+    unit = params["unit"]
+    lines = params["lines"]
+    query = params["query"]
+    try:
+        output = text_call("logs", unit, str(lines), query, source, timeout=40)
+    except HelperError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
+    return JSONResponse(
+        {
+            "ok": True,
+            "output": output,
+            "source": source,
+            "unit": unit,
+            "lines": lines,
+            "query": query,
+            "time": time.time(),
+        }
     )
 
 
@@ -6921,9 +6972,22 @@ async def diagnose_capture(request: Request):
 
 
 @app.get("/api/torch")
-def api_torch():
+def api_torch(request: Request):
+    iface = str(request.query_params.get("iface", ""))[:16]
+    ip_filter = str(request.query_params.get("ip", ""))[:64]
+    port_filter = str(request.query_params.get("port", ""))[:128]
+    proto_filter = str(request.query_params.get("proto", ""))[:16]
+    limit = str(request.query_params.get("limit", "100"))[:8]
     try:
-        data = json_call("torch-data", timeout=25)
+        data = json_call(
+            "torch-data",
+            iface,
+            ip_filter,
+            port_filter,
+            proto_filter,
+            limit,
+            timeout=30,
+        )
     except HelperError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
     return JSONResponse(data)
@@ -8434,9 +8498,6 @@ def _render_system_backup(request: Request, **extra):
         pki_cert_types=pkimod.CERT_TYPES,
         certificates=[],
         cert_error="",
-        audit_entries=[],
-        audit_query="",
-        audit_limit=200,
         **extra,
     )
 

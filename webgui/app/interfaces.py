@@ -269,6 +269,30 @@ def _valid_lease(value: Any) -> str:
     return text
 
 
+def _valid_ip_list(
+    value: Any, what: str, version: int = 4, max_items: int = 8
+) -> list[str]:
+    if value is None:
+        items: list[str] = []
+    elif isinstance(value, (list, tuple)):
+        items = [str(item) for item in value]
+    elif isinstance(value, str):
+        items = re.split(r"[\s,;]+", value.strip())
+    else:
+        raise InterfaceError(f"{what} muss eine Liste sein")
+    result: list[str] = []
+    for raw in items:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        address = _valid_ip(text, what, version)
+        if address not in result:
+            result.append(address)
+    if len(result) > max_items:
+        raise InterfaceError(f"{what}: hoechstens {max_items} Eintraege erlaubt")
+    return result
+
+
 def _valid_hostname(value: Any, what: str, allow_empty: bool = False) -> str:
     text = str(value or "").strip().lower().rstrip(".")
     if not text:
@@ -863,12 +887,30 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
     # DHCP server
     dhcp_raw = raw.get("dhcp_server") if isinstance(raw.get("dhcp_server"), dict) else {}
     dhcp_enabled = _bool(dhcp_raw.get("enabled"), False)
+    dhcp_dns = _valid_ip_list(dhcp_raw.get("dns_servers"), "DHCP-DNS-Server", 4)
+    dhcp_ntp = _valid_ip_list(dhcp_raw.get("ntp_servers"), "DHCP-NTP-Server", 4)
+    dhcp_domain = _valid_hostname(dhcp_raw.get("domain"), "DHCP-Domain", allow_empty=True)
+    dhcp_gateway_raw = str(dhcp_raw.get("gateway") or "").strip()
+    dhcp_gateway = (
+        _valid_ip(dhcp_gateway_raw, "DHCP-Gateway", 4) if dhcp_gateway_raw else ""
+    )
+    dhcp_mtu = _int(dhcp_raw.get("mtu") or 0, "DHCP-MTU", 0, 0, 9000)
+    if dhcp_mtu and dhcp_mtu < 576:
+        raise InterfaceError("DHCP-MTU muss leer/0 (aus) oder 576-9000 sein")
+    dhcp_extra = {
+        "dns_servers": dhcp_dns,
+        "ntp_servers": dhcp_ntp,
+        "domain": dhcp_domain,
+        "gateway": dhcp_gateway,
+        "mtu": dhcp_mtu,
+    }
     if dhcp_enabled:
         if zone == "wan":
             raise InterfaceError("DHCP-Server ist im WAN nicht erlaubt")
         if not v4:
             raise InterfaceError("DHCP-Server benoetigt eine statische IPv4-Adresse")
         network = ipaddress.ip_interface(v4[0]).network
+        router_ip = ipaddress.ip_interface(v4[0]).ip
         start = _valid_ip(dhcp_raw.get("start"), "DHCP-Start", 4)
         end = _valid_ip(dhcp_raw.get("end"), "DHCP-Ende", 4)
         start_ip = ipaddress.ip_address(start)
@@ -877,15 +919,22 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
             raise InterfaceError("DHCP-Range liegt nicht im Interface-Subnetz")
         if start_ip >= end_ip:
             raise InterfaceError("DHCP-Start muss vor DHCP-Ende liegen")
-        if start_ip == ipaddress.ip_interface(v4[0]).ip or end_ip == ipaddress.ip_interface(v4[0]).ip:
+        if start_ip == router_ip or end_ip == router_ip:
             raise InterfaceError("DHCP-Range darf die Router-IP nicht enthalten")
         if int(end_ip) - int(start_ip) < 1:
             raise InterfaceError("DHCP-Range ist zu klein")
+        if dhcp_gateway:
+            gateway_ip = ipaddress.ip_address(dhcp_gateway)
+            if gateway_ip not in network:
+                raise InterfaceError("DHCP-Gateway liegt nicht im Interface-Subnetz")
+            if start_ip <= gateway_ip <= end_ip:
+                raise InterfaceError("DHCP-Gateway darf nicht in der DHCP-Range liegen")
         item["dhcp_server"] = {
             "enabled": True,
             "start": start,
             "end": end,
             "lease": _valid_lease(dhcp_raw.get("lease")),
+            **dhcp_extra,
         }
     else:
         item["dhcp_server"] = {
@@ -893,6 +942,7 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
             "start": str(dhcp_raw.get("start") or ""),
             "end": str(dhcp_raw.get("end") or ""),
             "lease": _valid_lease(dhcp_raw.get("lease")),
+            **dhcp_extra,
         }
 
     # DNS server
@@ -2170,12 +2220,22 @@ def render_dnsmasq(state: dict, include_vpn: bool = False) -> tuple[str, int]:
         lines.append(
             f"dhcp-range=set:{tag},{dhcp['start']},{dhcp['end']},{network.netmask},{dhcp['lease']}"
         )
-        lines.append(f"dhcp-option=tag:{tag},option:router,{server}")
-        if item.get("dns", {}).get("enabled"):
+        gateway = str(dhcp.get("gateway") or "").strip() or server
+        lines.append(f"dhcp-option=tag:{tag},option:router,{gateway}")
+        if dhcp.get("dns_servers"):
+            dns_value = ",".join(str(entry) for entry in dhcp["dns_servers"])
+        elif item.get("dns", {}).get("enabled"):
             dns_value = server
         else:
             dns_value = ",".join(state.get("dns", {}).get("upstream", []))
         lines.append(f"dhcp-option=tag:{tag},option:dns-server,{dns_value}")
+        if dhcp.get("ntp_servers"):
+            ntp_value = ",".join(str(entry) for entry in dhcp["ntp_servers"])
+            lines.append(f"dhcp-option=tag:{tag},option:ntp-server,{ntp_value}")
+        if dhcp.get("domain"):
+            lines.append(f"dhcp-option=tag:{tag},option:domain-name,{dhcp['domain']}")
+        if int(dhcp.get("mtu") or 0) > 0:
+            lines.append(f"dhcp-option=tag:{tag},option:interface-mtu,{int(dhcp['mtu'])}")
 
     for lease in dhcp_static:
         host = str(lease.get("hostname") or "").strip()

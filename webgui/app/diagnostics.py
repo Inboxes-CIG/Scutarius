@@ -13,8 +13,10 @@ import math
 import re
 import shlex
 import socket
+import struct
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 
 MAX_OUTPUT = 65536
 HOST_RE = re.compile(r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$")
@@ -272,7 +274,7 @@ def build_scan(params: dict) -> tuple[list[str], str, int]:
     if network.version == 6:
         argv.append("-6")
     if profile == "discovery":
-        argv += ["-sn", "--max-retries", "1", "--host-timeout", "10s"]
+        argv += ["-sn", "-oX", "-", "--max-retries", "1", "--host-timeout", "10s"]
     elif profile == "top":
         argv += [
             "-T4", "-Pn", "-sT", "--top-ports", "100",
@@ -286,6 +288,158 @@ def build_scan(params: dict) -> tuple[list[str], str, int]:
         ]
     argv.append(target)
     return argv, shlex.join(argv), 75
+
+
+def parse_nmap_xml_hosts(text: object) -> list[dict]:
+    """Parse nmap -oX XML into responding hosts sorted by IP address."""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return []
+    hosts: list[dict] = []
+    for host in root.findall("host"):
+        status = host.find("status")
+        if status is not None and status.get("state") != "up":
+            continue
+        ip = ""
+        mac = ""
+        vendor = ""
+        for address in host.findall("address"):
+            addr_type = str(address.get("addrtype") or "").lower()
+            if addr_type in ("ipv4", "ipv6") and not ip:
+                ip = str(address.get("addr") or "")
+            elif addr_type == "mac":
+                mac = str(address.get("addr") or "")
+                vendor = str(address.get("vendor") or "")
+        if not ip:
+            continue
+        hostname = ""
+        for hn in host.findall("hostnames/hostname"):
+            if hn.get("type") == "PTR" or not hostname:
+                hostname = str(hn.get("name") or "")
+                if hn.get("type") == "PTR":
+                    break
+        hosts.append(
+            {
+                "ip": ip,
+                "hostname": hostname,
+                "netbios": "",
+                "mac": mac,
+                "vendor": vendor,
+            }
+        )
+
+    def sort_key(item: dict):
+        try:
+            addr = ipaddress.ip_address(item["ip"])
+            return (addr.version, int(addr))
+        except ValueError:
+            return (9, item["ip"])
+
+    hosts.sort(key=sort_key)
+    return hosts
+
+
+def nbstat_query_packet(transaction_id: int = 0x4242) -> bytes:
+    """Build a NetBIOS node status (NBSTAT) query for the wildcard name."""
+    header = struct.pack("!HHHHHH", transaction_id & 0xFFFF, 0x0000, 1, 0, 0, 0)
+    qname = b"\x20" + b"CK" + (b"AA" * 15) + b"\x00"
+    return header + qname + struct.pack("!HH", 0x0021, 0x0001)
+
+
+def _skip_nb_name(data: bytes, offset: int) -> int:
+    if offset >= len(data):
+        return offset
+    length = data[offset]
+    if length & 0xC0 == 0xC0:
+        return offset + 2
+    offset += 1
+    while length and offset < len(data):
+        offset += length
+        if offset >= len(data):
+            break
+        length = data[offset]
+        offset += 1
+    return offset
+
+
+def parse_nbstat_names(data: object) -> list[str]:
+    """Extract unique NetBIOS names from an NBSTAT response packet."""
+    raw = bytes(data or b"")
+    if len(raw) < 12:
+        return []
+    try:
+        _txid, _flags, qdcount, ancount, _nscount, _arcount = struct.unpack(
+            "!HHHHHH", raw[:12]
+        )
+    except struct.error:
+        return []
+    offset = 12
+    for _ in range(qdcount):
+        offset = _skip_nb_name(raw, offset)
+        offset += 4
+        if offset > len(raw):
+            return []
+    names: list[str] = []
+    preferred: list[str] = []
+    for _ in range(ancount):
+        offset = _skip_nb_name(raw, offset)
+        if offset + 10 > len(raw):
+            break
+        rtype, _rclass, _ttl, rdlen = struct.unpack("!HHIH", raw[offset : offset + 10])
+        offset += 10
+        rdata = raw[offset : offset + rdlen]
+        offset += rdlen
+        if rtype != 0x0021 or not rdata:
+            continue
+        count = rdata[0]
+        pos = 1
+        for _ in range(count):
+            if pos + 18 > len(rdata):
+                break
+            record = rdata[pos : pos + 18]
+            pos += 18
+            flags = struct.unpack("!H", record[16:18])[0]
+            name = record[0:15].decode("ascii", "ignore").strip(" \x00")
+            suffix = record[15]
+            if not name or flags & 0x8000:
+                continue
+            if suffix == 0x00:
+                preferred.append(name)
+            if name not in names:
+                names.append(name)
+    for name in preferred:
+        if name in names:
+            return [name] + [item for item in names if item != name]
+    return names
+
+
+def query_netbios_name(ip: str, timeout: float = 0.4) -> str:
+    try:
+        address = ipaddress.ip_address(str(ip).strip())
+    except ValueError:
+        return ""
+    if address.version != 4:
+        return ""
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(max(0.1, float(timeout)))
+        sock.sendto(nbstat_query_packet(), (str(address), 137))
+        data, _addr = sock.recvfrom(2048)
+        names = parse_nbstat_names(data)
+        return names[0] if names else ""
+    except OSError:
+        return ""
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 def build_capture(
@@ -405,7 +559,56 @@ def parse_conntrack(text: object, limit: int = 40) -> list[dict]:
             }
         )
     flows.sort(key=lambda item: (item["bytes"], item["packets"]), reverse=True)
-    return flows[: max(1, min(int(limit), 200))]
+    return flows[: max(1, min(int(limit), 2000))]
+
+
+def resolve_flow_interfaces(
+    flows: list[dict], interfaces: list[dict] | None
+) -> list[dict]:
+    """Best-effort interface names for conntrack flows from configured subnets."""
+    networks: list[tuple[int, ipaddress.IPv4Network | ipaddress.IPv6Network, str]] = []
+    for item in interfaces or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip().lower()
+        if not name:
+            continue
+        for address in item.get("addresses") or []:
+            try:
+                iface = ipaddress.ip_interface(str(address))
+            except ValueError:
+                continue
+            networks.append((iface.version, iface.network, name))
+
+    def match(ip_text: str) -> str:
+        try:
+            address = ipaddress.ip_address(str(ip_text or "").strip())
+        except ValueError:
+            return ""
+        for version, network, name in networks:
+            if version == address.version and address in network:
+                return name
+        return ""
+
+    resolved: list[dict] = []
+    for flow in flows or []:
+        if not isinstance(flow, dict):
+            continue
+        item = dict(flow)
+        src_if = match(str(item.get("src") or ""))
+        dst_if = match(str(item.get("dst") or ""))
+        item["iface_src"] = src_if
+        item["iface_dst"] = dst_if
+        if src_if and dst_if and src_if != dst_if:
+            item["iface"] = f"{src_if} -> {dst_if}"
+        elif src_if:
+            item["iface"] = src_if
+        elif dst_if:
+            item["iface"] = dst_if
+        else:
+            item["iface"] = ""
+        resolved.append(item)
+    return resolved
 
 
 # --------------------------------------------------------------------------

@@ -31,8 +31,9 @@
     var nodes = document.querySelectorAll("[data-theme-toggle]");
     for (var i = 0; i < nodes.length; i += 1) {
       var node = nodes[i];
-      node.textContent = theme === "light" ? "Dunkelmodus" : "Hellmodus";
+      node.textContent = theme === "light" ? "\ud83c\udf19" : "\u2600";
       node.setAttribute("aria-label", theme === "light" ? "Zum Dunkelmodus wechseln" : "Zum Hellmodus wechseln");
+      node.setAttribute("title", theme === "light" ? "Dunkelmodus" : "Hellmodus");
       node.setAttribute("aria-pressed", theme === "light" ? "true" : "false");
     }
   }

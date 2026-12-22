@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.20 - 2026-12-22
+
+### Theme, DHCP-Optionen, Logs, Torch-Filter und IP-Scan
+
+- **Hell/Dunkelmodus**: Button zeigt wieder nur Sonne/Mond-Symbol (☀/🌙) ohne
+  sichtbare Beschriftung.
+- **DHCPv4 pro Interface**: DNS-Server, NTP-Server, Gateway/Router, Domain und
+  MTU (576–9000) zusätzlich zu Pool/Lease; Validierung und dnsmasq-Optionen;
+  leere Felder behalten Router/DNS-Automatik.
+- **Logs**: Audit-Log jetzt als Tab unter **Logs** (`/logs?tab=audit`, alter
+  System-Link leitet um). Dienst-Logs mit Quelle Dienst/System-Journal/Syslog,
+  grep-ähnlichem Regex-Filter, Follow-Mode (Auto-Refresh alle 2 s über
+  `/api/logs`) und sichtbarer Lade-/Verarbeitungsanzeige. Block-Log zeigt jetzt
+  auch Suricata-Block/Drop/Reject-Events aus `eve.json`.
+- **Torch/Conntrack**: eigener `tr()`-Helper behebt die leere Tabelle
+  (ReferenceError im Browser-JS); zusätzliche Fallbacks für Conntrack-Abruf.
+  Filter nach Interface, IP/CIDR, Port(s), Protokoll und Zeilenlimit über
+  `/api/torch`; neue Spalte Interface und Trefferhinweis.
+- **IP-Scan**: Discovery ermittelt antwortende IPs im Netzbereich als Tabelle
+  inkl. NetBIOS-Name (NBSTAT UDP/137), Hostname, MAC und Hersteller.
+- **Version**: 0.8.20 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase60_unit.py`; VM-Live.
+
 ## 0.8.19 - 2026-12-22
 
 ### Audit-Log als eigener Tab und aufbereitet

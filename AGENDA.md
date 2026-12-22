@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 59 (Version 0.8.19; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 60 (Version 0.8.20; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -44,7 +44,8 @@ Stand: nach Phase 59 (Version 0.8.19; Patch-Versionierung: nur die letzte Stelle
 - **Phase 57 - Torch/Conntrack**: nf_conntrack_acct persistent und zur Laufzeit aktiviert, laengerer conntrack-Timeout und /proc/net/nf_conntrack-Fallback, Parser mit Paket-/Byte-Zaehlern. Produktversion 0.8.17.
 - **Phase 58 - Benutzer-Add-Panel an der Tabelle**: + Hinzufügen-Button bei System/Benutzer & Rollen in die Tabellenkarte oberhalb der Tabelle verschoben, Formular klappt direkt darüber auf; separate Button-Karte entfernt. Produktversion 0.8.18.
 - **Phase 59 - Audit-Log eigener Tab**: Audit-Log als eigener System-Tab mit aufbereiteter Tabelle (Zeit, Benutzer, Bereich, Aktion/Label, IP, Details), Suche/Zeilenauswahl, Parser/Kategorien; Steuerung nur noch Reboot/Shutdown. Produktversion 0.8.19.
+- **Phase 60 - UI-/Diagnose-Verbesserungen**: Sonne/Mond-Theme, DHCPv4-Optionen (DNS/NTP/Gateway/Domain/MTU) pro Interface, Audit-Tab unter Logs, Dienst/Journal/Syslog-Logs mit Regex-Filter/Follow/Ladeanzeige, Suricata-Blocks im Block-Log, Torch-Filter (Interface/IP/Port/Proto/Limit) + JS-Fix, IP-Scan-Tabelle mit NetBIOS-Namen. Produktversion 0.8.20.
 
-Die umgesetzten Phasen 0–59 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–60 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

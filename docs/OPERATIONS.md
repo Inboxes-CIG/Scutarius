@@ -2290,6 +2290,56 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 60 - UI- und Diagnose-Verbesserungen (Theme, DHCP-Optionen, Logs, Torch, IP-Scan)
+
+- **Hell/Dunkelmodus**: Button zeigt wieder nur Sonne/Mond (☀/🌙) ohne sichtbaren
+  Text (Aria-Label/Tooltip bleiben für Barrierefreiheit).
+- **DHCPv4-Optionen pro Interface** (`interfaces.py`, `dhcp_v4_panel.html`,
+  `/dhcp/interface`): zusätzlich zu Start/Ende/Lease jetzt DNS-Server,
+  NTP-Server, Gateway/Router, Domain und MTU (0/leer = aus, 576–9000). Werte
+  werden validiert (IPv4-Listen, Gateway im Subnetz und nicht in der Range,
+  Domain per Hostname-Regeln) und als dnsmasq-Optionen mit Interface-Tag
+  (`option:dns-server`, `option:ntp-server`, `option:router`,
+  `option:domain-name`, `option:interface-mtu`) gerendert; Defaults bleiben
+  automatisches Router/DNS-Verhalten.
+- **Logs**:
+  - **Audit-Log** ist jetzt ein Tab unter **Logs** (`/logs?tab=audit`); der
+    alte `/system?tab=audit` leitet dorthin um; System-Steuerung enthält nur
+    Reboot/Shutdown.
+  - **Dienst-Logs**: Quelle wählbar (**Dienst** `journalctl -u`, **Gesamtes
+    System-Journal** `journalctl`, **Syslog** `/var/log/syslog`), Filter
+    (grep-ähnlich/Regex, journalctl `--grep --case-sensitive=no` bzw.
+    Python-Regex für Syslog), Zeilen 10–2000.
+  - **Follow-Mode**: Checkbox aktiviert automatische Aktualisierung alle 2 s
+    über `/api/logs` (ohne Seitenreload), hält URL/Query aktuell und scrollt
+    ans Ende.
+  - **Verarbeitungsanzeige**: sichtbare Badges „Lade Logs…“/„Verarbeite Logs…“,
+    Button „Lade…“ während Request/Filter/Audit/Block-Log und Torch-Refresh;
+    Fehler werden angezeigt statt still leer zu wirken.
+  - **Block-Log**: zusätzlich zu nftables-Drops werden **Suricata**-Alerts mit
+    blockierender Aktion (`blocked`/`drop`/`reject`) aus `eve.json` als
+    Einträge mit Badge „Suricata“ und Grund `Suricata: <Signatur>` angezeigt
+    (Aktion `allowed` erscheint nicht im Block-Log).
+- **Torch / Conntrack**:
+  - **Ursache leerer Tabelle**: das Torch-JS rief `tr()` auf, das nur in einer
+    anderen IIFE definiert war → `ReferenceError`, sodass Verbindungen nie
+    gerendert wurden. Torch hat jetzt einen eigenen `tr()`-Helper; zusätzlich
+    Fallback auf `conntrack -L`, `/proc/net/nf_conntrack`/`ip_conntrack` und
+    `modprobe nf_conntrack`.
+  - Filter für Interface (per Subnetz-Zuordnung der Endpunkte), IP/CIDR,
+    Port(s) (einzeln/kommagetrennt/Bereiche), Protokoll und max. Zeilen
+    (10–500, Standard 100) über `/api/torch`; Anzeige als „Verbindungen
+    (Conntrack)“ mit Interface-Spalte, Trefferzahl und Quellen-/Fehlerhinweis.
+- **IP-Scan**:
+  - Discovery nutzt `nmap -sn -oX -` und parst antwortende Hosts sortiert nach
+    IP; zusätzlich werden NetBIOS-Namen per NBSTAT-UDP-Abfrage (Port 137,
+    parallel, Timeout 0,4 s) und MAC/Hersteller aus dem Nmap-XML ermittelt.
+  - Ergebnis als Tabelle (IP, NetBIOS-Name, Hostname, MAC, Hersteller) mit
+    Nmap-Rohausgabe im Aufklappbereich; Portprofile bleiben optional.
+- **Version**: 0.8.20. **Tests**: `tests/phase60_unit.py` (phase16/43/53/57/59
+  angepasst); VM-Live: Theme, DHCP-Render, Logs/Filter/Follow/API, Audit unter
+  Logs, Suricata-Block-Log, Torch-Filter, IP-Scan/NetBIOS.
+
 ## Phase 59 - Audit-Log als eigener Tab, aufbereitet
 
 - **GUI**: Das Audit-Log ist jetzt ein eigener System-Tab **Audit-Log**

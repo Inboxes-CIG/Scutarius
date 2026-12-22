@@ -45,6 +45,21 @@
           <label>Lease (z. B. 12h)
             <input name="dhcp_lease" value="{{ dhcp.lease or '12h' }}" placeholder="12h">
           </label>
+          <label>DNS-Server (IPv4, kommagetrennt; leer = automatisch)
+            <input name="dhcp_dns_servers" value="{{ (dhcp.dns_servers or [])|join(', ') }}" placeholder="z. B. 192.168.88.1, 9.9.9.9">
+          </label>
+          <label>NTP-Server (IPv4, kommagetrennt; optional)
+            <input name="dhcp_ntp_servers" value="{{ (dhcp.ntp_servers or [])|join(', ') }}" placeholder="z. B. 192.168.88.1">
+          </label>
+          <label>Gateway/Router (IPv4, optional; leer = Interface-IP)
+            <input name="dhcp_gateway" value="{{ dhcp.gateway or '' }}" placeholder="{{ i.addresses|ipv4 }}">
+          </label>
+          <label>Domain (optional)
+            <input name="dhcp_domain" value="{{ dhcp.domain or '' }}" placeholder="z. B. lan.example.internal" maxlength="253">
+          </label>
+          <label>MTU (optional, 576–9000)
+            <input name="dhcp_mtu" type="number" min="576" max="9000" value="{{ dhcp.mtu or '' }}" placeholder="z. B. 1500">
+          </label>
           <div class="span2 right">
             <button class="btn primary" type="submit">Speichern</button>
           </div>

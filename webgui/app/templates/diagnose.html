@@ -96,8 +96,9 @@
     <section class="card">
       <h2>IP-Scan (nmap)</h2>
       <p class="muted small">
-        Aktive Host-Erkennung oder TCP-Connect-Scan aus Sicht von fw01. Ziel: einzelne IP oder CIDR (IPv4 max. /24, IPv6 max. /120,
-        höchstens 256 Adressen). Kein Roh-SYN-Scan, feste Timeouts, Ausgabe begrenzt.
+        Host-Discovery findet alle antwortenden IPs im Netzbereich und ermittelt, wenn verfügbar, den NetBIOS-Namen.
+        Optional sind TCP-Connect-Portscans für einzelne Ziele/Netze möglich. Ziel: einzelne IP, CIDR
+        (IPv4 max. /24, IPv6 max. /120, höchstens 256 Adressen). Kein Roh-SYN-Scan, feste Timeouts, Ausgabe begrenzt.
       </p>
       <form method="post" action="/diagnose/scan" class="stack" data-confirm="IP-Scan jetzt ausführen?">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -123,8 +124,36 @@
           <span class="badge {{ 'ok' if scan_result.exit_code == 0 and not scan_result.timed_out else 'warn' }}">Exit {{ scan_result.exit_code }}</span>
           <span class="muted small">{{ scan_result.duration_ms }} ms</span>
           {% if scan_result.timed_out %}<span class="badge warn">Timeout</span>{% endif %}
+          {% if scan_result.get('hosts') is not none %}<span class="badge ok">{{ scan_result.get('hosts')|length }} antwortende IP(s)</span>{% endif %}
         </p>
-        <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+        {% if scan_result.get('hosts') is not none %}
+          {% if scan_result.get('hosts') %}
+          <div class="table-scroll">
+          <table class="table">
+            <thead><tr><th>IP-Adresse</th><th>NetBIOS-Name</th><th>Hostname (DNS)</th><th>MAC</th><th>Hersteller</th></tr></thead>
+            <tbody>
+            {% for h in scan_result.get('hosts') %}
+              <tr>
+                <td><code>{{ h.ip }}</code></td>
+                <td>{% if h.netbios %}<strong>{{ h.netbios }}</strong>{% else %}<span class="muted small">-</span>{% endif %}</td>
+                <td class="small">{{ h.hostname or '-' }}</td>
+                <td class="small">{% if h.mac %}<code>{{ h.mac }}</code>{% else %}-{% endif %}</td>
+                <td class="small">{{ h.vendor or '-' }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          </div>
+          {% else %}
+          <p class="muted">Keine antwortenden IPs im Netzbereich gefunden.</p>
+          {% endif %}
+          <details style="margin-top: 10px;">
+            <summary class="btn tiny">Nmap-Rohausgabe</summary>
+            <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+          </details>
+        {% else %}
+          <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+        {% endif %}
       {% endif %}
     </section>
 
@@ -194,12 +223,44 @@
         <tbody data-torch-ifaces><tr><td colspan="8" class="muted">Lade Live-Daten…</td></tr></tbody>
       </table>
       </div>
-      <h3 class="subhead">Top-Verbindungen (Conntrack)</h3>
+      <h3 class="subhead">Verbindungen (Conntrack)</h3>
+      <div class="inline-row" data-torch-filters>
+        <label>Interface
+          <select data-torch-filter="iface">
+            <option value="">alle</option>
+            {% for iface in interfaces %}{% if iface != 'lo' %}<option value="{{ iface }}">{{ iface }}</option>{% endif %}{% endfor %}
+          </select>
+        </label>
+        <label>IP / CIDR
+          <input data-torch-filter="ip" placeholder="z. B. 192.168.56.5">
+        </label>
+        <label>Port(s)
+          <input data-torch-filter="port" placeholder="z. B. 443 oder 80,443">
+        </label>
+        <label>Proto
+          <select data-torch-filter="proto">
+            <option value="">alle</option>
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+            <option value="icmp">ICMP</option>
+            <option value="icmpv6">ICMPv6</option>
+          </select>
+        </label>
+        <label>Max. Zeilen
+          <select data-torch-filter="limit">
+            <option value="50">50</option>
+            <option value="100" selected>100</option>
+            <option value="200">200</option>
+            <option value="500">500</option>
+          </select>
+        </label>
+        <button class="btn" type="button" data-torch-apply>Filtern</button>
+      </div>
       <p class="muted small" data-torch-flows-note></p>
       <div class="table-scroll">
       <table class="table">
-        <thead><tr><th>Proto</th><th>Status</th><th>Quelle</th><th>Ziel</th><th class="right">Pakete</th><th class="right">Bytes</th></tr></thead>
-        <tbody data-torch-flows><tr><td colspan="6" class="muted">Lade Verbindungen…</td></tr></tbody>
+        <thead><tr><th>Proto</th><th>Status</th><th>Quelle</th><th>Ziel</th><th>Interface</th><th class="right">Pakete</th><th class="right">Bytes</th></tr></thead>
+        <tbody data-torch-flows><tr><td colspan="7" class="muted">Lade Verbindungen…</td></tr></tbody>
       </table>
       </div>
     </div>

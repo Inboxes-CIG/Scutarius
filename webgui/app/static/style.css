@@ -269,7 +269,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .lang-switch { display: inline-flex; gap: 4px; align-items: center; }
 .login-lang { position: fixed; top: 18px; left: 18px; z-index: 10; display: flex; gap: 4px; }
-.theme-toggle { font-weight: 600; }
+.theme-toggle { font-weight: 600; font-size: 16px; min-width: 36px; line-height: 1; }
 .login-theme-toggle { position: fixed; top: 18px; right: 18px; z-index: 10; }
 
 .foot { margin-top: 32px; color: var(--foot-text); font-size: 11.5px; text-align: center; }

@@ -82,8 +82,10 @@ def main() -> int:
     )
     check(
         "Torch data uses longer timeout, proc fallback and accounting flag",
-        'run([conntrack_bin, "-L", "-o", "extended"], timeout=20)' in root_py
-        and 'Path("/proc/net/nf_conntrack").read_text' in root_py
+        'proc = run([conntrack_bin, *extra_args], timeout=20)' in root_py
+        and 'try_conntrack(["-L", "-o", "extended"], "conntrack")' in root_py
+        and 'Path("/proc/net/nf_conntrack")' in root_py
+        and 'Path("/proc/net/ip_conntrack")' in root_py
         and '"accounting": accounting' in root_py
         and "accounting = _enable_conntrack_acct()" in root_py,
     )
@@ -106,7 +108,7 @@ def main() -> int:
         )
         and i18n_catalog.TEXT_EN.get("nf_conntrack_acct") == "nf_conntrack_acct",
     )
-    check("product version is 0.8.19", config.PRODUCT_VERSION == "0.8.19", config.PRODUCT_VERSION)
+    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

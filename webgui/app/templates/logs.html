@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="tabs">
-  <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services" style="text-decoration:none">Dienst-Logs</a>
-  <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks" style="text-decoration:none">Block-Log</a>
+  <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services">Dienst-Logs</a>
+  <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks">Block-Log</a>
+  <a class="tab {{ 'active' if tab == 'audit' }}" href="/logs?tab=audit">Audit-Log</a>
 </div>
 
 {% if tab == 'blocks' %}
 <section class="card">
   <h2>Blockierte Verbindungen und Regelereignisse</h2>
-  <form method="get" action="/logs" class="inline-form">
+  <form method="get" action="/logs" class="inline-form" data-log-form>
     <input type="hidden" name="tab" value="blocks">
     <label>Suche (IP, Grund, Interface, Port, Protokoll)
       <input type="search" name="q" value="{{ block_query }}" placeholder="z. B. 203.0.113.10 oder Geo-IP">
@@ -21,11 +22,13 @@
       </select>
     </label>
     <button class="btn" type="submit">Anzeigen</button>
+    <span class="badge warn" data-log-form-status hidden>Lade Logs…</span>
   </form>
   <p class="muted small">
     Quelle: nftables-Logmeldungen aus dem Kernel-Journal (<code>scutarius:BLOCK:…</code> für automatische
-    Drops, <code>scutarius:RULE:…</code> für Filterregeln mit aktivierter Logging-Option).
-    Automatische Drops werden pro Regel auf 60 Einträge/Minute (Burst 120) begrenzt, damit ein
+    Drops, <code>scutarius:RULE:…</code> für Filterregeln mit aktivierter Logging-Option) sowie
+    Suricata-Block/Drop/Reject-Events aus <code>eve.json</code> (Alerts mit blockierender Aktion).
+    Automatische nftables-Drops werden pro Regel auf 60 Einträge/Minute (Burst 120) begrenzt, damit ein
     Paketsturm das Journal nicht flutet. Angezeigt werden die neuesten Ereignisse seit dem letzten Boot.
   </p>
   {% if block_error %}<div class="flash err">{{ block_error }}</div>{% endif %}
@@ -35,10 +38,10 @@
     <tbody>
     {% for e in block_entries %}
       <tr>
-        <td class="small nowrap">{{ e.time }}</td>
+        <td class="small nowrap">{{ e.time or '-' }}</td>
         <td><span class="badge {{ 'bad' if e.action in ('block', 'drop', 'reject') else 'ok' }}">{{ e.action }}</span></td>
         <td>
-          {{ e.reason_label|tr }}
+          {% if e.get('origin') == 'suricata' %}<span class="badge warn">Suricata</span> {% endif %}{{ e.reason_label|tr }}
           {% if e.reason and not e.rule_label %}<br><code class="small">{{ e.reason }}</code>{% endif %}
         </td>
         <td class="small"><code>{{ e.src or '-' }}</code>{% if e.spt %}:{{ e.spt }}{% endif %}</td>
@@ -55,16 +58,16 @@
   </table>
   </div>
 </section>
-{% else %}
+{% elif tab == 'audit' %}
 <section class="card">
-  <form method="get" action="/logs" class="inline-form">
-    <input type="hidden" name="tab" value="services">
-    <label>Dienst
-      <select name="unit">
-        {% for u, label in units.items() %}
-          <option value="{{ u }}" {{ 'selected' if u == unit }}>{{ label }}</option>
-        {% endfor %}
-      </select>
+  <div class="card-head">
+    <h2>Audit-Log</h2>
+    <span class="muted small">Datei: <code>/var/log/scutarius/audit.log</code> · Logins, POST-Aktionen und Systemänderungen</span>
+  </div>
+  <form method="get" action="/logs" class="inline-form" data-log-form>
+    <input type="hidden" name="tab" value="audit">
+    <label>Suche (Benutzer, Aktion, IP, Detail)
+      <input type="search" name="q" value="{{ audit_query }}" placeholder="z. B. admin, login.failed, system.update">
     </label>
     <label>Zeilen
       <select name="lines">
@@ -74,9 +77,71 @@
       </select>
     </label>
     <button class="btn" type="submit">Anzeigen</button>
+    <span class="badge warn" data-log-form-status hidden>Lade Logs…</span>
   </form>
-  {% if logs_error %}<div class="flash err">{{ logs_error }}</div>{% endif %}
-  <pre class="code tall">{{ output or 'Keine Logeinträge.' }}</pre>
+  <p class="muted small">{{ audit_entries|length }} Einträge (neueste zuerst). Aktionen werden mit Zeit, Benutzer, Bereich, IP und Details angezeigt.</p>
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Zeit</th><th>Benutzer</th><th>Bereich</th><th>Aktion</th><th>IP</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for e in audit_entries %}
+      <tr>
+        <td class="small nowrap">{{ e.time or '-' }}</td>
+        <td><code>{{ e.user }}</code></td>
+        <td><span class="badge {{ e.badge }}">{{ e.category_label|tr }}</span></td>
+        <td>
+          {% if e.action_label %}<strong>{{ e.action_label|tr }}</strong><br>{% endif %}
+          <code class="small">{{ e.action }}</code>
+        </td>
+        <td class="small"><code>{{ e.ip }}</code></td>
+        <td class="small" style="word-break: break-word;">{{ e.detail or '-' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">Keine Audit-Einträge passen zu den Filtern.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% else %}
+<section class="card">
+  <div class="card-head">
+    <h2>Dienst- und System-Logs</h2>
+    <span class="badge" data-log-status>Bereit</span>
+  </div>
+  <form method="get" action="/logs" class="inline-form" data-logs-form>
+    <input type="hidden" name="tab" value="services">
+    <label>Quelle
+      <select name="source" data-logs-source>
+        <option value="unit" {{ 'selected' if source == 'unit' }}>Dienst (journalctl -u)</option>
+        <option value="journal" {{ 'selected' if source == 'journal' }}>Gesamtes System-Journal (journalctl)</option>
+        <option value="syslog" {{ 'selected' if source == 'syslog' }}>Syslog (/var/log/syslog)</option>
+      </select>
+    </label>
+    <label data-logs-unit-field>Dienst
+      <select name="unit">
+        {% for u, label in units.items() %}
+          <option value="{{ u }}" {{ 'selected' if u == unit }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Filter (grep-ähnlich, Regex)
+      <input type="search" name="q" value="{{ logs_query }}" placeholder="z. B. error|failed oder login">
+    </label>
+    <label>Zeilen
+      <select name="lines">
+        {% for n in (100, 200, 500, 1000, 2000) %}
+          <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="follow" value="1" {{ 'checked' if follow }} data-logs-follow> Follow-Mode (automatisch aktualisieren)</label>
+    <button class="btn" type="submit" data-logs-submit>Anzeigen</button>
+    <span class="badge warn" data-logs-loading hidden>Verarbeite Logs…</span>
+  </form>
+  {% if logs_error %}<div class="flash err" data-logs-error>{{ logs_error }}</div>{% else %}<div class="flash err" data-logs-error hidden></div>{% endif %}
+  <pre class="code tall" data-log-output>{{ output or 'Keine Logeinträge.' }}</pre>
+  <p class="muted small" data-logs-meta>Quelle: {% if source == 'unit' %}Dienst {{ unit }}{% elif source == 'journal' %}System-Journal{% else %}/var/log/syslog{% endif %}{% if logs_query %} · Filter: <code>{{ logs_query }}</code>{% endif %}{% if follow %} · Follow-Mode aktiv{% endif %}</p>
 </section>
 {% endif %}
 {% endblock %}
