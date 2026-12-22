@@ -2290,6 +2290,37 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 61 - Optionaler NDP-Proxy für Shared-/64
+
+- **Zweck**: Wenn der WAN-Router nur ein `/64` on-link bereitstellt, können
+  LAN-Clients dennoch Adressen aus diesem `/64` per SLAAC/DHCPv6 erhalten.
+  `ndppd` beantwortet NDP-Anfragen (Neighbor Solicitation) auf dem WAN für
+  die LAN-Clients und leitet sie ins LAN weiter (RFC-4389-Proxy).
+- **Konfiguration** (`/etc/scutarius/interfaces.json`): pro IPv6-Server am
+  Interface `ipv6_server.ndp_proxy: true` und optional
+  `ipv6_server.ndp_upstream: "<wan-iface>"` (leer = automatisch das WAN mit
+  gleichem `/64` bzw. dynamischem IPv6). GUI: **DHCP → IPv6-Server**,
+  Checkbox **NDP-Proxy aktiv (Shared-/64, WAN → LAN)** und WAN-Auswahl.
+- **Validierung** (`interfaces.py`): aktiver IPv6-Server, LAN-`/64`-Präfix,
+  WAN-Zone, nicht gleiches Interface, WAN mit passendem IPv6-Netz oder
+  `dhcp6`/`accept_ra`. Die normale Subnetz-Überlappungsprüfung erlaubt ein
+  gemeinsames `/64` ausschließlich für das aufgelöste LAN→WAN-Paar.
+- **Netplan** (`interfaces.render_netplan`): Bei Shared-/64 werden die
+  betroffenen IPv6-Adressen auf WAN und LAN als `/128` gerendert und Routen
+  ergänzt: LAN-`/64` `scope: link`, Metrik 100; WAN-Gateway `/128`
+  `scope: link`, Metrik 50; Default-Route bleibt über `gateway6`. Ohne
+  NDP-Proxy bleibt die Ausgabe unverändert.
+- **ndppd** (`interfaces.render_ndppd`): `/etc/ndppd.conf` mit `proxy <wan>`
+  (`router no`, timeout 500, ttl 30000) und `rule <lan-prefix> { iface <lan> }`.
+  Paket `ndppd` in `provision/install.sh`; Unit
+  `/etc/systemd/system/scutarius-ndppd.service` wird vom Root-Helfer
+  geschrieben, vor Apply getestet (`timeout 1 ndppd -c ...`), bei Bedarf
+  enabled/neu gestartet und sonst disabled/entfernt. Backup, Restore und
+  Rollback umfassen `/etc/ndppd.conf`, Unit und Enabled-Status.
+- **Status/Tests**: `dhcp-leases` liefert `services.ndppd`; DHCP-Seite zeigt
+  den Dienststatus. `tests/phase61_unit.py`, Phase-12-Defaults erweitert;
+  VM-Live-Test mit Shared-/64, aktivem ndppd und NDP-Antwort/Forwarding.
+
 ## Phase 60 - UI- und Diagnose-Verbesserungen (Theme, DHCP-Optionen, Logs, Torch, IP-Scan)
 
 - **Hell/Dunkelmodus**: Button zeigt wieder nur Sonne/Mond (☀/🌙) ohne sichtbaren

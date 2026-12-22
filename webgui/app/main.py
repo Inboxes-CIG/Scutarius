@@ -7558,9 +7558,15 @@ def dhcp_page(request: Request):
     dhcp_config_interfaces: list[dict] = []
     dhcp_server_interfaces: list[dict] = []
     ipv6_server_interfaces: list[dict] = []
+    wan_interfaces: list[dict] = []
     if isinstance(status, dict):
         interfaces_list = status.get("interfaces", [])
         enslaved = membership_context({"interfaces": interfaces_list})["enslaved"]
+        wan_interfaces = [
+            item
+            for item in interfaces_list
+            if item.get("zone") == "wan" and item.get("name") not in enslaved
+        ]
         dhcp_static = list(status.get("dhcp_static", []))
         edit_lease = next(
             (entry for entry in dhcp_static if entry.get("id") == edit_lease_id), None
@@ -7596,6 +7602,7 @@ def dhcp_page(request: Request):
         dhcp_config_interfaces=dhcp_config_interfaces,
         dhcp_server_interfaces=dhcp_server_interfaces,
         ipv6_server_interfaces=ipv6_server_interfaces,
+        wan_interfaces=wan_interfaces,
         leases_status=leases_status,
         leases_error=leases_error,
     )
@@ -9838,6 +9845,8 @@ async def interfaces_ipv6_server(request: Request):
         "router_lifetime_s": str(form.get("router_lifetime_s", "1800") or "1800"),
         "pool_start": str(form.get("pool_start", "")),
         "pool_end": str(form.get("pool_end", "")),
+        "ndp_proxy": form.get("ndp_proxy") == "on",
+        "ndp_upstream": str(form.get("ndp_upstream", "") or "").strip(),
     }
     error = net_save(candidate)
     if error:
@@ -9850,7 +9859,7 @@ async def interfaces_ipv6_server(request: Request):
     security.audit_log(
         str(session.get("u", "-")),
         "interfaces.ipv6_server",
-        f"iface={name} enabled={int(form.get('enabled') == 'on')} mode={form.get('mode', 'slaac')}",
+        f"iface={name} enabled={int(form.get('enabled') == 'on')} mode={form.get('mode', 'slaac')} ndp_proxy={int(form.get('ndp_proxy') == 'on')} ndp_upstream={form.get('ndp_upstream', '')}",
         ip=request.client.host if request.client else "",
     )
     pending = result.get("pending") or {}

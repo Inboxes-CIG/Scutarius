@@ -108,7 +108,7 @@ def main() -> int:
         )
         and i18n_catalog.TEXT_EN.get("nf_conntrack_acct") == "nf_conntrack_acct",
     )
-    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
+    check("product version is 0.8.21", config.PRODUCT_VERSION == "0.8.21", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

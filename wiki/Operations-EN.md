@@ -36,6 +36,8 @@ the corresponding VPN port rules are absent.
 
 - **DHCP** is a dedicated menu (`/dhcp`) with the tabs **DHCPv4 server**,
   **IPv6 server (SLAAC/DHCPv6)**, **Static leases** and **Current leases**.
+  The IPv6 server optionally supports an **NDP proxy (shared /64)** with a WAN
+  upstream selection when the WAN router provides the /64 on-link.
 - The **Current leases** tab shows active IPv4 leases from
   `/var/lib/misc/dnsmasq.leases` and IPv6 leases from
   `/var/lib/kea/kea-leases6.csv` including interface, hostname, expiry and
@@ -183,8 +185,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.20**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.20` ...).
+- **Version**: currently **0.8.21**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.21` ...).
 
 ## Update an existing installation
 

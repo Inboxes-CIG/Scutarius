@@ -206,7 +206,7 @@ def main() -> int:
         )
         == "Allowlist mode requires at least one selected country",
     )
-    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
+    check("product version is 0.8.21", config.PRODUCT_VERSION == "0.8.21", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

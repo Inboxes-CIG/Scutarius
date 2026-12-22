@@ -299,7 +299,7 @@ apt-get install -y -qq --no-install-recommends \
     jq curl rsync fail2ban iptables unattended-upgrades chrony openssl \
     ca-certificates logrotate keepalived ethtool frr \
     bind9-dnsutils nmap conntrack tcpdump mtr-tiny iputils-ping \
-    snmpd snmp radvd kea-dhcp6-server isc-dhcp-client certbot >/dev/null
+    snmpd snmp radvd kea-dhcp6-server ndppd isc-dhcp-client certbot >/dev/null
 ok "$(t "Pakete installiert" "Packages installed")"
 # mstpd provides RSTP (mstpd/mstpctl/bridge-stp) for Linux bridges. The small
 # pinned Ubuntu package is bundled because it is not in the resolute index.

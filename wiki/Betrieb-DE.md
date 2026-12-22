@@ -36,7 +36,9 @@ VPN-Portregeln fehlen entsprechend.
 
 - **DHCP** ist ein eigener Menüpunkt (`/dhcp`) mit den Tabs
   **DHCPv4-Server**, **IPv6-Server (SLAAC/DHCPv6)**, **Statische Leases**
-  und **Aktuelle Leases**.
+  und **Aktuelle Leases**. Der IPv6-Server unterstützt optional einen
+  **NDP-Proxy (Shared-/64)** mit WAN-Upstream-Auswahl, wenn der WAN-Router
+  das /64 on-link bereitstellt.
 - Der Tab **Aktuelle Leases** zeigt aktive IPv4-Leases aus
   `/var/lib/misc/dnsmasq.leases` und IPv6-Leases aus
   `/var/lib/kea/kea-leases6.csv` inkl. Interface, Hostname, Ablauf und
@@ -193,8 +195,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.20**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.20` …).
+- **Version**: aktuell **0.8.21**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.21` …).
 
 ## Bestehende Installation aktualisieren
 

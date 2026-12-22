@@ -340,7 +340,7 @@ def main() -> int:
         and i18n_catalog.RUNTIME_EN.get("Externer GUI-Zugriff aktiv: mindestens eine Quell-IP/CIDR angeben")
         == "External GUI access enabled: specify at least one source IP/CIDR",
     )
-    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
+    check("product version is 0.8.21", config.PRODUCT_VERSION == "0.8.21", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

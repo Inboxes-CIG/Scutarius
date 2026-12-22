@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.21 - 2026-12-22
+
+### Optionaler NDP-Proxy für IPv6-Server (Shared-/64)
+
+- **IPv6-Server → NDP-Proxy**: Pro Interface mit statischer IPv6-Adresse
+  optional aktivierbar (`ndp_proxy`) inkl. Auswahl des WAN-Upstream-Interfaces
+  (leer = automatisch das WAN mit passendem `/64`). Voraussetzung ist ein
+  `/64` am LAN-Interface und ein WAN-Interface mit IPv6-Konfiguration aus
+  demselben Präfix.
+- **ndppd** wird als Paket installiert und über die verwaltete Unit
+  `scutarius-ndppd.service` mit `/etc/ndppd.conf` betrieben (Konfigtest,
+  Backup/Restore, Rollback, Statusanzeige im IPv6-Tab).
+- **Netplan**: Bei Shared-/64 erhalten WAN- und LAN-Adressen `/128` plus
+  explizite Routen (LAN-`/64` link-scope mit Metrik 100, WAN-Gateway `/128`
+  link-scope mit Metrik 50); ohne NDP-Proxy bleibt die bestehende
+  Netplan-Ausgabe unverändert.
+- **Validierung**: NDP-Proxy verlangt aktiven IPv6-Server, `/64`-LAN-Netz,
+  WAN-Upstream und erlaubt die Überlappung von WAN- und LAN-`/64` nur für
+  genau dieses Proxy-Paar.
+- **Version**: 0.8.21 (nur letzte Stelle erhöht). **Tests**:
+  `tests/phase61_unit.py`, Phase-12-Defaults angepasst; VM-Live-Test von
+  Netplan, `ndppd` und NDP-Antworten.
+
 ## 0.8.20 - 2026-12-22
 
 ### Theme, DHCP-Optionen, Logs, Torch-Filter und IP-Scan

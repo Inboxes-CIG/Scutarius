@@ -1195,6 +1195,27 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Optionaler NDP-Proxy für Shared-/64 (Phase 61)
+
+- **State** (`interfaces.py`): `ipv6_server.ndp_proxy` (bool) und
+  `ipv6_server.ndp_upstream` (WAN-Name oder leer = automatisch);
+  `ndp_proxy_rules()` löst LAN→WAN-Paare samt gemeinsamen `/64` auf.
+- **Validierung**: `normalize_state()` ruft `ndp_proxy_rules()` auf; die
+  strikte Subnetz-Überlappungsprüfung erlaubt ein gemeinsames `/64` nur für
+  das aufgelöste Proxy-Paar. `default_ipv6_server()` enthält beide Felder
+  mit Defaults `false`/`""`.
+- **Netplan**: `_apply_l3()` wandelt betroffene IPv6-Adressen in `/128` und
+  ergänzt Link-Scope-Routen (LAN-`/64` Metrik 100, WAN-Gateway `/128`
+  Metrik 50); `render_ndppd()` erzeugt `/etc/ndppd.conf`.
+- **Root-Helfer**: `NDPPD_CONF`, `NDPPD_UNIT`/`NDPPD_UNIT_TEXT`
+  (`/etc/systemd/system/scutarius-ndppd.service`), `_check_ndppd_requirements()`,
+  `_ndppd_test()`, Backup/Restore, Apply/Disable, `dhcp-leases.services.ndppd`.
+- **GUI**: `dhcp_ipv6_panel.html` mit Checkbox und WAN-Select; `main.py`
+  übergibt `wan_interfaces` und speichert `ndp_proxy`/`ndp_upstream` inkl.
+  Audit-Feld. Paket `ndppd` in `provision/install.sh`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.21"`.
+- **Tests**: `tests/phase61_unit.py`; Phase-12-Defaults erweitert.
+
 ## Theme, DHCP-Optionen, Logs, Torch-Filter und IP-Scan (Phase 60)
 
 - **Theme**: `theme.js` setzt nur Icons (☀/🌙), `base.html` ohne sichtbaren Text.

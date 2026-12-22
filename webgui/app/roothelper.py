@@ -313,6 +313,24 @@ DNSMASQ_CONF = Path("/etc/dnsmasq.d/scutarius.conf")
 DNSMASQ_TEST = Path("/run/scutarius-dnsmasq-test.conf")
 RADVD_CONF = Path("/etc/radvd.conf")
 KEA_CONF = Path("/etc/kea/kea-dhcp6.conf")
+NDPPD_CONF = Path("/etc/ndppd.conf")
+NDPPD_UNIT = Path("/etc/systemd/system/scutarius-ndppd.service")
+NDPPD_UNIT_NAME = "scutarius-ndppd.service"
+NDPPD_UNIT_TEXT = """[Unit]
+Description=scutarius NDP proxy daemon (Shared /64)
+Wants=network-online.target
+After=network-online.target systemd-networkd-wait-online.service
+ConditionPathExists=/etc/ndppd.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/ndppd -c /etc/ndppd.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+"""
 NETROLLBACK = "/usr/local/sbin/scutarius-netrollback"
 KEEPALIVED_DIR = Path("/etc/keepalived")
 KEEPALIVED_CONF = KEEPALIVED_DIR / "keepalived.conf"
@@ -2872,6 +2890,10 @@ def _backup_network() -> Path:
         shutil.copy2(RADVD_CONF, backup / "radvd.conf")
     if KEA_CONF.exists():
         shutil.copy2(KEA_CONF, backup / "kea-dhcp6.conf")
+    if NDPPD_CONF.exists():
+        shutil.copy2(NDPPD_CONF, backup / "ndppd.conf")
+    if NDPPD_UNIT.exists():
+        shutil.copy2(NDPPD_UNIT, backup / "scutarius-ndppd.service")
     for src, fname in (
         (KEEPALIVED_CONF, "keepalived.conf"),
         (MSTP_CONF, "bridge-stp.conf"),
@@ -2885,6 +2907,7 @@ def _backup_network() -> Path:
         ("keepalived", "keepalived.enabled"),
         ("radvd", "radvd.enabled"),
         ("kea-dhcp6-server", "kea.enabled"),
+        (NDPPD_UNIT_NAME, "ndppd.enabled"),
         (L2_UNIT_NAME, "l2.enabled"),
     ):
         enabled = run(["systemctl", "is-enabled", unit], timeout=15).stdout.strip() or "disabled"
@@ -2941,6 +2964,8 @@ def _restore_files(backup: Path) -> None:
     for dest, fname, mode in (
         (RADVD_CONF, "radvd.conf", 0o644),
         (KEA_CONF, "kea-dhcp6.conf", 0o644),
+        (NDPPD_CONF, "ndppd.conf", 0o644),
+        (NDPPD_UNIT, "scutarius-ndppd.service", 0o644),
     ):
         src = backup / fname
         if src.exists():
@@ -3036,6 +3061,7 @@ def _restore_network(backup: Path) -> None:
     for unit, fname, conf in (
         ("radvd", "radvd.enabled", RADVD_CONF),
         ("kea-dhcp6-server", "kea.enabled", KEA_CONF),
+        (NDPPD_UNIT_NAME, "ndppd.enabled", NDPPD_CONF),
     ):
         flag = backup / fname
         unit_enabled = flag.read_text(encoding="utf-8").strip() if flag.exists() else "disabled"
@@ -3082,6 +3108,23 @@ def _kea_test(text: str) -> None:
     if proc.returncode != 0:
         raise HelperError(
             "kea-dhcp6 -t: " + ((proc.stderr or "") + (proc.stdout or "")).strip()[-1200:]
+        )
+
+
+def _check_ndppd_requirements() -> None:
+    if not (shutil.which("ndppd") or Path("/usr/sbin/ndppd").exists()):
+        raise HelperError("NDP-Proxy benoetigt das Paket ndppd")
+
+
+def _ndppd_test(text: str) -> None:
+    _check_ndppd_requirements()
+    candidate = Path("/run/scutarius-ndppd-test.conf")
+    write_file(candidate, text, 0o600)
+    binary = shutil.which("ndppd") or "/usr/sbin/ndppd"
+    proc = run(["timeout", "1", binary, "-c", str(candidate)], timeout=5)
+    if proc.returncode not in (0, 124):
+        raise HelperError(
+            "ndppd configtest: " + (proc.stderr.strip() or proc.stdout.strip())[-800:]
         )
 
 
@@ -3223,6 +3266,7 @@ def _apply_network(
         )
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
+        ndppd_text, ndppd_count = ifaces.render_ndppd(state)
         firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
         keepalived_text = ifaces.render_keepalived(state)
         stp_conf_text = ifaces.render_bridge_stp_conf(state)
@@ -3232,6 +3276,8 @@ def _apply_network(
             _radvd_test(radvd_text)
         if kea_count:
             _kea_test(kea_text)
+        if ndppd_count:
+            _ndppd_test(ndppd_text)
         _validate_l2_script_syntax(l2_text)
         if state.get("vrrp"):
             _validate_keepalived_text(keepalived_text)
@@ -3310,6 +3356,8 @@ def _apply_network(
         write_file(L2_SCRIPT, l2_text, 0o755)
         L2_UNIT.parent.mkdir(parents=True, exist_ok=True)
         write_file(L2_UNIT, L2_UNIT_TEXT, 0o644)
+        NDPPD_UNIT.parent.mkdir(parents=True, exist_ok=True)
+        write_file(NDPPD_UNIT, NDPPD_UNIT_TEXT, 0o644)
         run(["systemctl", "daemon-reload"], timeout=30)
         enable_l2 = run(["systemctl", "enable", L2_UNIT_NAME], timeout=30)
         if enable_l2.returncode != 0:
@@ -3412,6 +3460,19 @@ def _apply_network(
         else:
             run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
             KEA_CONF.unlink(missing_ok=True)
+        if ndppd_count:
+            write_file(NDPPD_CONF, ndppd_text, 0o644)
+            run(["systemctl", "enable", NDPPD_UNIT_NAME], timeout=30)
+            run(["systemctl", "restart", NDPPD_UNIT_NAME], timeout=60)
+            if not _wait_unit(NDPPD_UNIT_NAME, 20):
+                detail = run(
+                    ["journalctl", "-u", NDPPD_UNIT_NAME, "-n", "30", "--no-pager"],
+                    timeout=15,
+                ).stdout
+                raise HelperError("ndppd startet nicht: " + detail.strip()[-1200:])
+        else:
+            run(["systemctl", "disable", "--now", NDPPD_UNIT_NAME], timeout=60)
+            NDPPD_CONF.unlink(missing_ok=True)
 
         _apply_resolver_state(state)
 
@@ -3472,6 +3533,7 @@ def dhcp_leases() -> dict:
     data["services"] = {
         "dnsmasq": service_state("dnsmasq"),
         "kea_dhcp6": service_state("kea-dhcp6-server"),
+        "ndppd": service_state(NDPPD_UNIT_NAME),
     }
     return {"ok": True, **data}
 
@@ -3573,6 +3635,7 @@ def installer_plan(raw_text: str) -> dict:
         dns_text, _dns_active = ifaces.render_dnsmasq(state, include_vpn=_dnsmasq_include_vpn())
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
+        ndppd_text, ndppd_count = ifaces.render_ndppd(state)
         firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
         keepalived_text = ifaces.render_keepalived(state)
         l2_text = ifaces.render_l2_script(state)
@@ -3581,6 +3644,8 @@ def installer_plan(raw_text: str) -> dict:
             _radvd_test(radvd_text)
         if kea_count:
             _kea_test(kea_text)
+        if ndppd_count:
+            _ndppd_test(ndppd_text)
         _validate_l2_script_syntax(l2_text)
         if state.get("vrrp"):
             _validate_keepalived_text(keepalived_text)
@@ -3627,6 +3692,7 @@ def interfaces_plan() -> dict:
         )
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
+        ndppd_text, ndppd_count = ifaces.render_ndppd(state)
         firewall_text = _render_firewall_for(state)
         keepalived_text = ifaces.render_keepalived(state)
         stp_conf_text = ifaces.render_bridge_stp_conf(state)
@@ -3636,6 +3702,8 @@ def interfaces_plan() -> dict:
             _radvd_test(radvd_text)
         if kea_count:
             _kea_test(kea_text)
+        if ndppd_count:
+            _ndppd_test(ndppd_text)
         _validate_l2_script_syntax(l2_text)
         if state.get("vrrp"):
             _validate_keepalived_text(keepalived_text)
@@ -3648,6 +3716,8 @@ def interfaces_plan() -> dict:
         "dnsmasq": dns_text,
         "radvd": radvd_text,
         "kea_dhcp6": kea_text,
+        "ndppd": ndppd_text,
+        "ndppd_count": ndppd_count,
         "firewall": firewall_text,
         "keepalived": keepalived_text,
         "bridge_stp": stp_conf_text,

@@ -14,7 +14,7 @@ erreichbar, nie direkt am WAN.
 |---|---|
 | Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, **IP-Blocklisten** und **Geo-IP-Länderfilter** mit Auto-Drop und täglichem Update-Timer (übliche Listen deaktiviert vorkonfiguriert), Source-/Destination-NAT (optional WAN-IP-gebunden), **MikroTik-ähnliche Default-Regeln als einzelne, bearbeitbare Regeln in der Filter-Tabelle**, IPv4/IPv6 |
 | Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override, **mehrere IPv4-/IPv6-Adressen pro Interface** (z. B. mehrere WAN-IPs) |
-| IP-Adressen / DHCP / Dienste | Statische Adressen, DHCPv4/v6, SLAAC; eigener **DHCP**-Menüpunkt (DHCPv4-Server, IPv6/SLAAC, statische und aktuelle Leases mit dnsmasq/Kea), **DNS** mit DNS-Server pro Interface |
+| IP-Adressen / DHCP / Dienste | Statische Adressen, DHCPv4/v6, SLAAC; eigener **DHCP**-Menüpunkt (DHCPv4-Server, IPv6/SLAAC inkl. optionalem NDP-Proxy für Shared-/64, statische und aktuelle Leases mit dnsmasq/Kea), **DNS** mit DNS-Server pro Interface |
 | Routing | FRR mit BGP (Prefix-Listen in/out pro Neighbor), OSPF/OSPFv3 (Area-Filter in/out), statische Routen, Policy-Routing, Kernel-Routen |
 | Multi-WAN / QoS | Bis zu acht Provider, Failover/Balance, Health-Checks, HTB-QoS |
 | WireGuard | Mehrere Interfaces, Peers, Schlüsselrotation, Import/Export — **standardmäßig deaktiviert** |

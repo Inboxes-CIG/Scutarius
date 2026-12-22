@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.20** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.21** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,17 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 61 - Optionaler NDP-Proxy für Shared-/64 (umgesetzt)
+
+- **IPv6-Server**: Option **NDP-Proxy** pro Interface mit WAN-Upstream-Auswahl
+  (oder automatisch). Erlaubt LAN-Clients im selben `/64` wie das WAN
+  (Provider-Router teilt das Präfix on-link aus), inkl. Validierung, Netplan-
+  `/128`-Adressen und expliziten Link-Scope-Routen.
+- **ndppd**: Managed Service `scutarius-ndppd.service`, `/etc/ndppd.conf`,
+  Konfigtest, Backup/Restore/Rollback, Dienststatus im DHCP-Tab; Paket in
+  Installer.
+- **Version**: 0.8.21. **Tests**: `tests/phase61_unit.py`.
 
 ## Phase 60 - UI-/Diagnose-Verbesserungen (umgesetzt)
 

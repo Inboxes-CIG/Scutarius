@@ -438,6 +438,8 @@ def default_ipv6_server() -> dict:
         "router_lifetime_s": 1800,
         "pool_start": "",
         "pool_end": "",
+        "ndp_proxy": False,
+        "ndp_upstream": "",
     }
 
 
@@ -472,6 +474,12 @@ def _normalize_ipv6_server(raw: object, v6_addresses: list[str], zone: str) -> d
     )
     pool_start = str(raw.get("pool_start") or "").strip()
     pool_end = str(raw.get("pool_end") or "").strip()
+    ndp_proxy = _bool(raw.get("ndp_proxy"), False)
+    ndp_upstream = str(raw.get("ndp_upstream") or "").strip().lower()
+    if ndp_upstream:
+        ndp_upstream = _valid_name(ndp_upstream)
+    if ndp_proxy and not enabled:
+        raise InterfaceError("NDP-Proxy benoetigt einen aktiven IPv6-Server")
     if enabled:
         if zone == "wan":
             raise InterfaceError("IPv6-Server ist nur in LAN/DMZ/MGMT-Zonen erlaubt")
@@ -481,6 +489,10 @@ def _normalize_ipv6_server(raw: object, v6_addresses: list[str], zone: str) -> d
             )
         network = ipaddress.ip_interface(v6_addresses[0]).network
         router_ip = ipaddress.ip_interface(v6_addresses[0]).ip
+        if ndp_proxy and network.prefixlen != 64:
+            raise InterfaceError(
+                f"NDP-Proxy benoetigt ein /64-Interface-Netz (aktuell {network})"
+            )
         if bool(pool_start) != bool(pool_end):
             raise InterfaceError("DHCPv6-Pool braucht Start- und Endadresse")
         if pool_start and pool_end:
@@ -518,6 +530,8 @@ def _normalize_ipv6_server(raw: object, v6_addresses: list[str], zone: str) -> d
         "router_lifetime_s": router_lifetime_s,
         "pool_start": pool_start,
         "pool_end": pool_end,
+        "ndp_proxy": ndp_proxy,
+        "ndp_upstream": ndp_upstream,
     }
 
 
@@ -1404,6 +1418,13 @@ def normalize_state(
         )
     enslaved = set(bridge_of) | set(bond_of)
 
+    # Resolve Shared-/64 NDP-Proxy interfaces early (also validates WAN upstream).
+    ndp_rules = ndp_proxy_rules({"interfaces": interfaces})
+    shared_prefix_pairs = {
+        (rule["lan"]["name"], rule["upstream"]["name"], str(rule["prefix"]))
+        for rule in ndp_rules
+    }
+
     for name in sorted(enslaved):
         if _has_l3_config(by_name[name]):
             raise InterfaceError(
@@ -1514,6 +1535,15 @@ def normalize_state(
                     continue
                 for other, onet in nets:
                     if net.overlaps(onet):
+                        shared_pair = (
+                            (item["name"], other, str(net)) in shared_prefix_pairs
+                            and net == onet
+                        ) or (
+                            (other, item["name"], str(net)) in shared_prefix_pairs
+                            and net == onet
+                        )
+                        if shared_pair:
+                            continue
                         raise InterfaceError(
                             f"Subnetz {net} von {item['name']} ueberlappt mit {other} ({onet})"
                         )
@@ -1690,14 +1720,36 @@ def _nameservers(item: dict) -> dict | None:
     return {"addresses": list(item["dns_servers"])}
 
 
-def _apply_l3(cfg: dict, item: dict) -> None:
+def _apply_l3(
+    cfg: dict,
+    item: dict,
+    shared_lan: list[ipaddress.IPv6Network] | None = None,
+    shared_wan: list[ipaddress.IPv6Network] | None = None,
+) -> None:
     if item.get("dhcp6"):
         cfg["dhcp6"] = True
     if item.get("accept_ra"):
         cfg["accept-ra"] = True
+    shared = set(shared_lan or []) | set(shared_wan or [])
     if item.get("addresses"):
-        cfg["addresses"] = list(item["addresses"])
-    routes = _routes(item)
+        addresses: list[str] = []
+        for raw_address in item["addresses"]:
+            try:
+                parsed = ipaddress.ip_interface(str(raw_address))
+            except ValueError:
+                addresses.append(str(raw_address))
+                continue
+            if parsed.version == 6 and parsed.network in shared:
+                addresses.append(f"{parsed.ip}/128")
+            else:
+                addresses.append(str(raw_address))
+        cfg["addresses"] = addresses
+    routes = list(_routes(item) or [])
+    for prefix in sorted(set(shared_lan or []), key=str):
+        routes.append({"to": str(prefix), "scope": "link", "metric": 100})
+    if shared_wan and item.get("gateway6"):
+        gateway = ipaddress.ip_address(str(item["gateway6"]))
+        routes.append({"to": f"{gateway}/128", "scope": "link", "metric": 50})
     if routes:
         cfg["routes"] = routes
     nameservers = _nameservers(item)
@@ -1729,9 +1781,23 @@ def render_netplan(state: dict) -> str:
     bridges: dict[str, dict] = {}
     bonds: dict[str, dict] = {}
     tunnels: dict[str, dict] = {}
+    lan_shared: dict[str, list[ipaddress.IPv6Network]] = {}
+    wan_shared: dict[str, list[ipaddress.IPv6Network]] = {}
+    for rule in ndp_proxy_rules(state):
+        lan_name = rule["lan"]["name"]
+        wan_name = rule["upstream"]["name"]
+        prefix = rule["prefix"]
+        lan_shared.setdefault(lan_name, [])
+        wan_shared.setdefault(wan_name, [])
+        if prefix not in lan_shared[lan_name]:
+            lan_shared[lan_name].append(prefix)
+        if prefix not in wan_shared[wan_name]:
+            wan_shared[wan_name].append(prefix)
 
     for item in state["interfaces"]:
         kind = item["kind"]
+        shared_lan = lan_shared.get(item["name"])
+        shared_wan = wan_shared.get(item["name"])
         if kind == "physical":
             cfg: dict[str, Any] = {
                 "match": {"macaddress": item["mac"]},
@@ -1742,7 +1808,7 @@ def render_netplan(state: dict) -> str:
             }
             if item.get("mac_override"):
                 cfg["macaddress"] = item["mac_override"]
-            _apply_l3(cfg, item)
+            _apply_l3(cfg, item, shared_lan, shared_wan)
             ethernets[item["name"]] = cfg
 
         elif kind == "vlan":
@@ -1755,7 +1821,7 @@ def render_netplan(state: dict) -> str:
             }
             if item.get("mac"):
                 cfg["macaddress"] = item["mac"]
-            _apply_l3(cfg, item)
+            _apply_l3(cfg, item, shared_lan, shared_wan)
             vlans[item["name"]] = cfg
 
         elif kind == "bridge":
@@ -1771,7 +1837,7 @@ def render_netplan(state: dict) -> str:
             }
             if item.get("mac"):
                 cfg["macaddress"] = item["mac"]
-            _apply_l3(cfg, item)
+            _apply_l3(cfg, item, shared_lan, shared_wan)
             bridges[item["name"]] = cfg
 
         elif kind == "bond":
@@ -1784,7 +1850,7 @@ def render_netplan(state: dict) -> str:
             }
             if item.get("mac"):
                 cfg["macaddress"] = item["mac"]
-            _apply_l3(cfg, item)
+            _apply_l3(cfg, item, shared_lan, shared_wan)
             bonds[item["name"]] = cfg
 
         elif kind == "vxlan":
@@ -1801,7 +1867,7 @@ def render_netplan(state: dict) -> str:
             }
             if item.get("mac"):
                 cfg["macaddress"] = item["mac"]
-            _apply_l3(cfg, item)
+            _apply_l3(cfg, item, shared_lan, shared_wan)
             tunnels[item["name"]] = cfg
 
     network: dict[str, Any] = {"version": 2, "renderer": "networkd"}
@@ -2276,6 +2342,143 @@ def ipv6_server_ifaces(state: dict) -> list[dict]:
         if server.get("enabled") and _subnet(item, 6) is not None:
             result.append(item)
     return result
+
+
+def _iface_v6_networks(item: dict) -> list[ipaddress.IPv6Network]:
+    networks: list[ipaddress.IPv6Network] = []
+    for address in item.get("addresses") or []:
+        try:
+            parsed = ipaddress.ip_interface(str(address))
+        except ValueError:
+            continue
+        if parsed.version == 6 and parsed.network not in networks:
+            networks.append(parsed.network)
+    return networks
+
+
+def ndp_proxy_rules(state: dict) -> list[dict]:
+    """Resolve enabled Shared-/64 NDP-Proxy LAN interfaces to WAN upstreams.
+
+    Returns deterministic entries {"lan": iface, "upstream": iface, "prefix": network}.
+    """
+    interfaces = state.get("interfaces") or []
+    enslaved = enslaved_names(interfaces)
+    by_name = {
+        str(item.get("name")): item
+        for item in interfaces
+        if isinstance(item, dict) and item.get("name")
+    }
+    wan_candidates = [
+        item
+        for item in interfaces
+        if isinstance(item, dict)
+        and item.get("zone") == "wan"
+        and item.get("name") not in enslaved
+    ]
+    rules: list[dict] = []
+    for item in interfaces:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        server = item.get("ipv6_server") or {}
+        if (
+            not name
+            or name in enslaved
+            or not server.get("enabled")
+            or not server.get("ndp_proxy")
+        ):
+            continue
+        prefix = _subnet(item, 6)
+        if prefix is None:
+            raise InterfaceError(f"NDP-Proxy auf {name} benoetigt eine statische IPv6-Adresse")
+        if prefix.prefixlen != 64:
+            raise InterfaceError(
+                f"NDP-Proxy auf {name} benoetigt ein /64-Netz (aktuell {prefix})"
+            )
+        upstream_name = str(server.get("ndp_upstream") or "").strip().lower()
+        if upstream_name:
+            upstream = by_name.get(upstream_name)
+            if upstream is None:
+                raise InterfaceError(
+                    f"NDP-Proxy: Upstream-Interface {upstream_name} ist nicht konfiguriert"
+                )
+            if upstream.get("zone") != "wan":
+                raise InterfaceError(
+                    f"NDP-Proxy: Upstream-Interface {upstream_name} muss in der Zone WAN sein"
+                )
+            if upstream_name == name:
+                raise InterfaceError("NDP-Proxy: Upstream-Interface darf nicht das LAN-Interface sein")
+            if upstream_name in enslaved:
+                raise InterfaceError(
+                    f"NDP-Proxy: Upstream-Interface {upstream_name} ist Bridge-Port/Bond-Slave"
+                )
+        else:
+            matching: list[dict] = []
+            dynamic: list[dict] = []
+            for wan in wan_candidates:
+                if wan["name"] == name:
+                    continue
+                wan_nets = _iface_v6_networks(wan)
+                if prefix in wan_nets:
+                    matching.append(wan)
+                elif not wan_nets and (wan.get("dhcp6") or wan.get("accept_ra")):
+                    dynamic.append(wan)
+            if matching:
+                upstream = matching[0]
+            elif dynamic:
+                upstream = dynamic[0]
+            else:
+                raise InterfaceError(
+                    f"NDP-Proxy auf {name}: kein WAN-Interface mit passender "
+                    f"IPv6-Konfiguration ({prefix}) gefunden"
+                )
+        wan_nets = _iface_v6_networks(upstream)
+        if wan_nets:
+            if prefix not in wan_nets:
+                raise InterfaceError(
+                    f"NDP-Proxy: WAN-Interface {upstream['name']} liegt nicht im "
+                    f"LAN-Prefix {prefix}"
+                )
+        elif not (upstream.get("dhcp6") or upstream.get("accept_ra")):
+            raise InterfaceError(
+                f"NDP-Proxy: WAN-Interface {upstream['name']} hat keine IPv6-Konfiguration"
+            )
+        rules.append({"lan": item, "upstream": upstream, "prefix": prefix})
+    return rules
+
+
+def render_ndppd(state: dict) -> tuple[str, int]:
+    rules = ndp_proxy_rules(state)
+    lines = [
+        "# ============================================================================",
+        "# fw01 ndppd - GENERATED by scutarius (interfaces.py)",
+        "# Manual edits are overwritten on the next Interfaces apply.",
+        "# ============================================================================",
+    ]
+    if not rules:
+        lines.append("# no NDP proxy interfaces enabled")
+        return "\n".join(lines) + "\n", 0
+    grouped: dict[str, list[dict]] = {}
+    for rule in rules:
+        grouped.setdefault(rule["upstream"]["name"], []).append(rule)
+    lines.append("route-ttl 30000")
+    for upstream_name in sorted(grouped):
+        lines += [
+            "",
+            f"# Shared /64 NDP proxy on {upstream_name}",
+            f"proxy {upstream_name} {{",
+            "    router no",
+            "    timeout 500",
+            "    ttl 30000",
+        ]
+        for rule in sorted(grouped[upstream_name], key=lambda entry: entry["lan"]["name"]):
+            lines += [
+                f"    rule {rule['prefix']} {{",
+                f"        iface {rule['lan']['name']}",
+                "    }",
+            ]
+        lines.append("}")
+    return "\n".join(lines) + "\n", len(rules)
 
 
 def _ra_flags(mode: str) -> tuple[bool, bool, bool]:

@@ -8,6 +8,18 @@
     IPv6-Adresse. Das Anwenden nutzt den bestehenden Netzwerk-Bestätigungsfluss (120 s, sonst Rollback). Die Firewall lässt
     DHCPv6 (UDP 547) auf diesen Interfaces zu. Ohne DNS-Server im Formular werden bei aktivem DNS die Router-Adresse verwendet.
   </p>
+  <p class="muted small">
+    <strong>NDP-Proxy (Shared-/64):</strong> Wenn WAN und LAN dasselbe /64 nutzen (Provider-Router teilt das Präfix on-link aus),
+    beantwortet <code>ndppd</code> NDP-Anfragen auf dem WAN für die LAN-Clients und leitet sie ins LAN. Dafür erhält das
+    LAN-Interface eine Adresse aus dem WAN-/64 und der WAN-Router muss das gesamte /64 auf dem WAN-Link on-link bereitstellen.
+    Routen für LAN-Prefix und WAN-Gateway werden automatisch gesetzt. Nur aktivieren, wenn der Upstream-Router NDP-Antworten
+    für Client-Adressen über den Scutarius zulässt.
+  </p>
+  {% if leases_status and leases_status.services %}
+    <p class="small">
+      <span class="badge {{ 'ok' if leases_status.services.ndppd == 'active' else '' }}">NDP-Proxy (ndppd) {{ leases_status.services.ndppd or 'unbekannt' }}</span>
+    </p>
+  {% endif %}
   {% if ipv6_server_interfaces %}
     {% for i in ipv6_server_interfaces %}
       {% set srv = i.ipv6_server or {} %}
@@ -40,6 +52,15 @@
         </label>
         <label>Pool-Ende (IPv6)
           <input name="pool_end" value="{{ srv.pool_end or '' }}" placeholder="fd00:88::c8">
+        </label>
+        <label class="check"><input type="checkbox" name="ndp_proxy" {% if srv.ndp_proxy %}checked{% endif %}> NDP-Proxy aktiv (Shared-/64, WAN &rarr; LAN)</label>
+        <label>Upstream-Interface (WAN) für NDP-Proxy
+          <select name="ndp_upstream">
+            <option value="">Automatisch (WAN mit gleichem /64)</option>
+            {% for w in wan_interfaces or [] %}
+              <option value="{{ w.name }}" {% if srv.ndp_upstream == w.name %}selected{% endif %}>{{ w.label or w.name }} ({{ w.name }}){% if w.addresses %} – {{ w.addresses|join(', ') }}{% endif %}</option>
+            {% endfor %}
+          </select>
         </label>
         <div class="span2 right"><button class="btn primary" type="submit">IPv6-Server für {{ i.label or i.name }} speichern &amp; anwenden</button></div>
       </form>

@@ -11,6 +11,18 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "NDP-Proxy (Shared-/64):": "NDP proxy (shared /64):",
+  "Wenn WAN und LAN dasselbe /64 nutzen (Provider-Router teilt das Präfix on-link aus), beantwortet": "If WAN and LAN use the same /64 (provider router shares the prefix on-link),",
+  "ndppd": "ndppd",
+  "NDP-Anfragen auf dem WAN für die LAN-Clients und leitet sie ins LAN. Dafür erhält das LAN-Interface eine Adresse aus dem WAN-/64 und der WAN-Router muss das gesamte /64 auf dem WAN-Link on-link bereitstellen. Routen für LAN-Prefix und WAN-Gateway werden automatisch gesetzt. Nur aktivieren, wenn der Upstream-Router NDP-Antworten für Client-Adressen über den Scutarius zulässt.": "answers NDP solicitations on WAN for LAN clients and relays them into LAN. The LAN interface receives an address from the WAN /64 and the WAN router must provide the entire /64 on-link on the WAN link. Routes for the LAN prefix and WAN gateway are configured automatically. Only enable if the upstream router allows NDP responses for client addresses via Scutarius.",
+  "NDP-Proxy (ndppd) §0§": "NDP proxy (ndppd) {0}",
+  "NDP-Proxy aktiv (Shared-/64, WAN &rarr; LAN)": "NDP proxy active (shared /64, WAN &rarr; LAN)",
+  "Upstream-Interface (WAN) für NDP-Proxy": "Upstream interface (WAN) for NDP proxy",
+  "Automatisch (WAN mit gleichem /64)": "Automatic (WAN with same /64)",
+  "§0§ (§1§)§2§ – §3§§4§": "{0} ({1}){2} – {3}{4}",
+  "NDP-Proxy benoetigt das Paket ndppd": "NDP proxy requires the ndppd package",
+  "NDP-Proxy benoetigt einen aktiven IPv6-Server": "NDP proxy requires an active IPv6 server",
+  "NDP-Proxy benoetigt ein /64-Interface-Netz (aktuell §0§)": "NDP proxy requires a /64 interface network (currently {0})",
   "Host-Discovery findet alle antwortenden IPs im Netzbereich und ermittelt, wenn verfügbar, den NetBIOS-Namen. Optional sind TCP-Connect-Portscans für einzelne Ziele/Netze möglich. Ziel: einzelne IP, CIDR (IPv4 max. /24, IPv6 max. /120, höchstens 256 Adressen). Kein Roh-SYN-Scan, feste Timeouts, Ausgabe begrenzt.": "Host discovery finds all responding IPs in the network range and resolves the NetBIOS name when available. Optional TCP connect port scans for individual targets/networks are available. Target: single IP, CIDR (IPv4 max. /24, IPv6 max. /120, at most 256 addresses). No raw SYN scan, fixed timeouts, output limited.",
   "§0§ antwortende IP(s)": "{0} responding IP(s)",
   "NetBIOS-Name": "NetBIOS name",

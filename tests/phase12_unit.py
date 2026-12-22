@@ -97,6 +97,8 @@ check(
         "router_lifetime_s": 1800,
         "pool_start": "",
         "pool_end": "",
+        "ndp_proxy": False,
+        "ndp_upstream": "",
     },
 )
 state = norm([make_iface(name="lan0", kind="physical", zone="lan", v6="192.168.56.10/24")])

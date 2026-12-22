@@ -14,7 +14,7 @@ LAN/management network, never directly from the WAN.
 |---|---|
 | Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), source/destination NAT (optionally WAN-IP-bound), **MikroTik-like default rules as individual editable rows in the filter table**, IPv4/IPv6 |
 | Interfaces / L2 | Physical interfaces, VLANs, bridges, bonds/LACP, VXLAN, VRRP, MTU, MAC override, **multiple IPv4/IPv6 addresses per interface** (e.g. several WAN IPs) |
-| IP addresses / DHCP / services | Static addresses, DHCPv4/v6, SLAAC; dedicated **DHCP** menu (DHCPv4 server, IPv6/SLAAC, static and current leases via dnsmasq/Kea), **DNS** with DNS server per interface |
+| IP addresses / DHCP / services | Static addresses, DHCPv4/v6, SLAAC; dedicated **DHCP** menu (DHCPv4 server, IPv6/SLAAC incl. optional NDP proxy for shared /64, static and current leases via dnsmasq/Kea), **DNS** with DNS server per interface |
 | Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes |
 | Multi-WAN / QoS | Up to eight providers, failover/balance, health checks, HTB QoS |
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |

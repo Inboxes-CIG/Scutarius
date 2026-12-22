@@ -320,6 +320,8 @@ def _migrate_v13(state: Path) -> None:
         "router_lifetime_s": 1800,
         "pool_start": "",
         "pool_end": "",
+        "ndp_proxy": False,
+        "ndp_upstream": "",
     }
     for item in raw.get("interfaces") or []:
         if isinstance(item, dict) and "ipv6_server" not in item:

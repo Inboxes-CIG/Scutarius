@@ -70,7 +70,7 @@ def main() -> int:
             for key in i18n.extract_template_keys(template.read_text(encoding="utf-8"))
         ),
     )
-    check("product version is 0.8.20", config.PRODUCT_VERSION == "0.8.20", config.PRODUCT_VERSION)
+    check("product version is 0.8.21", config.PRODUCT_VERSION == "0.8.21", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:
