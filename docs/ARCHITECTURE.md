@@ -1195,6 +1195,22 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## ACME Port-80-DNAT-Bypass (Phase 46)
+
+- **Parser** (`acme.py`): `dnat_rule_matches_port()` prüft TCP-DNAT-Regeln auf
+  Port 80 (auch Bereiche/Sets); `parse_dnat_rules_for_port()` extrahiert
+  Handle und Regeltext aus `nft -a list chain ip nat prerouting`.
+- **Root-Helfer**: `_acme_port80_rule()` entfernt passende DNAT-Handles live,
+  fügt `tcp dport 80 accept comment "acme-http01"` per `nft insert rule` am
+  Anfang von `inet fw input` ein und stellt im `finally` mit `apply_firewall()`
+  den unveränderten State wieder her (Fallback: temporäre Input-Regel löschen,
+  gespeicherte DNAT-Regeln wieder einfügen). `_acme_run_certbot()` liefert
+  `port80_suspended`/`port80_restored`; `acme_issue`/`acme_renew` geben sie
+  weiter, `main.py` zeigt den Hinweis in der Erfolgsmeldung, `system.html`
+  dokumentiert die Automatik.
+- **Version**: `config.PRODUCT_VERSION = "0.8.6"`.
+- **Tests**: `tests/phase46_unit.py`; VM-Live Context-Roundtrip.
+
 ## Geo-IP-Ländersuche und lokale Suricata-Unit (Phase 45)
 
 - **Geo-IP-Suche** (`geoip.country_choices(lang)`): Lokalisierte Anzeigenamen

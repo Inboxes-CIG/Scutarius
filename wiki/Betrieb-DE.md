@@ -107,6 +107,13 @@ lädt die Feeds manuell neu.
   Ubuntu-Paket-Unit und vermeidet deren wiederholte systemd-Warnung zu
   `PIDFile= ... /var/run/...` bei jedem `daemon-reload`.
 
+## Let's Encrypt und aktive Port-80-NAT-Regeln
+
+- Bei Ausstellung oder Erneuerung eines Let's-Encrypt-Zertifikats werden
+  aktive DNAT-Regeln für TCP-Port 80 (Firewall/NAT oder Portforwards)
+  automatisch kurz pausiert, damit HTTP-01 den lokalen certbot erreicht.
+  Danach stellt Scutarius die ursprünglichen Regeln automatisch wieder her.
+
 ## IP-Blocklisten und Suricata-Regelkategorien
 
 - **Blocklisten** (`/blocklists`, Sidebar **Sicherheit → Blocklisten**):
@@ -141,8 +148,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.5**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.4` → `0.8.5` …).
+- **Version**: aktuell **0.8.6**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.5` → `0.8.6` …).
 
 ## Bestehende Installation aktualisieren
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "Bei aktiven Port-80-DNAT-Regeln (Firewall/NAT) werden diese während Ausstellung und Erneuerung automatisch kurz pausiert, damit HTTP-01 den lokalen certbot erreicht, und danach wiederhergestellt.": "With active port-80 DNAT rules (Firewall/NAT), they are briefly suspended automatically during issuance and renewal so HTTP-01 reaches the local certbot, and restored afterwards.",
   "z. B. Deutschland, Germany, CN": "e.g. Germany, Deutschland, CN",
   "Keine Länder gefunden.": "No countries found.",
   "Fehlende Standardregeln wiederherstellen?": "Restore missing default rules?",
@@ -3311,5 +3312,10 @@ PATTERNS_EN: list[tuple[str, str]] = [
     (r"^Standardregeln wiederhergestellt \((\d+) hinzugefuegt\)$", r"Default rules restored (\1 added)"),
     (r"^Geo-IP-Einstellungen gespeichert und (\d+) Feed\(s\) geladen(.*)$", r"Geo-IP settings saved and \1 feed(s) loaded\2"),
     (r"^Geo-IP-Einstellungen gespeichert, aber Feed-Aktualisierung fehlgeschlagen: (.+)$", r"Geo-IP settings saved, but feed update failed: \1"),
+
+    (r"^Let's-Encrypt-Zertifikat ausgestellt \((\d+) Port-80-NAT-Regel\(n\) temporär pausiert und wiederhergestellt\)$", r"Let's Encrypt certificate issued (\1 port-80 NAT rule(s) temporarily suspended and restored)"),
+    (r"^Let's-Encrypt-Zertifikat ausgestellt \(bereitgestellt: (.+)\) \((\d+) Port-80-NAT-Regel\(n\) temporär pausiert und wiederhergestellt\)$", r"Let's Encrypt certificate issued (deployed: \1) (\2 port-80 NAT rule(s) temporarily suspended and restored)"),
+    (r"^Erneuerung erfolgreich \((\d+) Port-80-NAT-Regel\(n\) temporär pausiert und wiederhergestellt\)$", r"Renewal successful (\1 port-80 NAT rule(s) temporarily suspended and restored)"),
+    (r"^Trockenlauf erfolgreich \((\d+) Port-80-NAT-Regel\(n\) temporär pausiert und wiederhergestellt\)$", r"Dry run successful (\1 port-80 NAT rule(s) temporarily suspended and restored)"),
 
 ]

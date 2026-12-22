@@ -101,6 +101,13 @@ sudo cat /var/lib/kea/kea-leases6.csv
   vendor unit and avoids its repeated systemd warning about
   `PIDFile= ... /var/run/...` on every `daemon-reload`.
 
+## Let's Encrypt and active port-80 NAT rules
+
+- During certificate issuance or renewal, active DNAT rules for TCP port 80
+  (firewall/NAT or legacy port forwards) are briefly suspended automatically
+  so HTTP-01 reaches the local certbot. Scutarius restores the original
+  rules afterwards automatically.
+
 ## IP blocklists and Suricata rule categories
 
 - **Blocklists** (`/blocklists`, sidebar **Security → Blocklists**): manage
@@ -132,8 +139,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.5**; until further notice only the last digit is
-  incremented (`0.8.4` → `0.8.5` ...).
+- **Version**: currently **0.8.6**; until further notice only the last digit is
+  incremented (`0.8.5` → `0.8.6` ...).
 
 ## Update an existing installation
 

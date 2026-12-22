@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 45 (Version 0.8.5; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 46 (Version 0.8.6; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -30,7 +30,8 @@ Stand: nach Phase 45 (Version 0.8.5; Patch-Versionierung: nur die letzte Stelle 
 - **Phase 43 - Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP, Installer-Topologie/DHCP/DNS und Default-Firewall**: Geo-IP-Länderfilter mit ipdeny-Feeds, nftables-Sets und täglichem Timer; mehrere IPv4-/IPv6-Adressen pro Interface inkl. DHCP-Kombination und Auswahl `name: IP` in Firewall/NAT (DNAT optional mit `ext_ip`); OpenConnect wahlweise an eine WAN-IP gebunden (`listen-host`, Port auf anderen WAN-IPs frei); der Konsolen-Installer fragt die komplette Erststart-Topologie plus DHCPv4 und DNS ab, übernimmt `interfaces.json` und wendet Netplan/Firewall/dnsmasq an (GUI-Ersteinrichtungsassistent entfernt); MikroTik-ähnliche Default-Firewall; Produktversion 0.8.3.
 - **Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion**: Default-Firewallregeln sind einzelne, bearbeitbare Regeln in der Filter-Tabelle (Badge Standard, Wiederherstellen-Button, neue Felder ICMP-Typen/Hop-Limit/HIP/@bad_ipv6, feste Hook-Positionen, Schema 25); Geo-IP lädt fehlende Feeds beim Speichern automatisch und zeigt Warnhinweise bei deaktiviertem Filter/fehlenden Netzen. Produktversion 0.8.4.
 - **Phase 45 - Geo-IP-Ländersuche und Suricata-Systemd-Warnung**: Suchfeld filtert nach deutschen/englischen Ländernamen und ISO-Code mit lokalisierten Namen und Leerhinweis; statische Assets mit Versions-Query; lokale Suricata-Unit ohne PIDFile beseitigt die wiederholte /var/run-Warnung bei daemon-reload (Installer, Root-Helfer, Backups). Produktversion 0.8.5.
+- **Phase 46 - Let's Encrypt mit aktivem Port-80-DNAT**: Ausstellung/Erneuerung pausiert passende TCP/80-DNAT-Regeln automatisch in der Live-Firewall, setzt temporär Input-Accept für HTTP-01 und stellt danach den unveränderten Firewall-State wieder her; GUI-Meldungen und PKI-Seite dokumentieren das. Produktversion 0.8.6.
 
-Die umgesetzten Phasen 0–45 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–46 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

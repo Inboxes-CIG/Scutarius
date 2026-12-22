@@ -19,6 +19,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import secrets
 import shutil
 import socket
@@ -7888,39 +7889,126 @@ def _acme_ensure_units() -> None:
         raise HelperError("ACME-Renewal-Timer nicht aktivierbar: " + (proc.stderr.strip() or proc.stdout.strip())[:300])
 
 
+def _acme_input_http01_handles() -> list[str]:
+    listing = run(["nft", "-a", "list", "chain", "inet", "fw", "input"], timeout=20)
+    handles: list[str] = []
+    for line in (listing.stdout or "").splitlines():
+        if "acme-http01" in line:
+            match = re.search(r"handle\s+(\d+)", line)
+            if match:
+                handles.append(match.group(1))
+    return handles
+
+
+def _acme_delete_input_http01_rules() -> None:
+    for handle in _acme_input_http01_handles():
+        run(["nft", "delete", "rule", "inet", "fw", "input", "handle", handle], timeout=20)
+
+
 @contextmanager
 def _acme_port80_rule():
-    proc = run(
-        ["nft", "--handle", "add", "rule", "inet", "fw", "input", "tcp", "dport", "80", "accept", 'comment "acme-http01"'],
+    """Route TCP/80 to local certbot for HTTP-01 and restore previous state.
+
+    Active DNAT rules matching TCP port 80 (user dstnat and legacy port
+    forwards) are temporarily removed from the live `ip nat prerouting` chain
+    and an accept rule for TCP/80 is inserted at the top of `inet fw input`.
+    On exit the persistent firewall state is re-applied, which restores the
+    original NAT rules exactly; no state files are modified.
+    """
+    info: dict = {
+        "suspended": [],
+        "suspended_count": 0,
+        "input_rule": False,
+        "restored": False,
+        "restore_error": "",
+    }
+    listing = run(["nft", "-a", "list", "chain", "ip", "nat", "prerouting"], timeout=20)
+    conflicts = (
+        acmemod.parse_dnat_rules_for_port(listing.stdout or "", 80)
+        if listing.returncode == 0
+        else []
+    )
+    for entry in conflicts:
+        proc = run(
+            ["nft", "delete", "rule", "ip", "nat", "prerouting", "handle", entry["handle"]],
+            timeout=20,
+        )
+        if proc.returncode == 0:
+            info["suspended"].append(entry)
+    info["suspended_count"] = len(info["suspended"])
+    insert = run(
+        [
+            "nft", "insert", "rule", "inet", "fw", "input",
+            "tcp", "dport", "80", "accept", 'comment "acme-http01"',
+        ],
         timeout=20,
     )
-    handle = None
-    if proc.returncode == 0:
-        listing = run(["nft", "--handle", "list", "chain", "inet", "fw", "input"], timeout=20)
-        for line in (listing.stdout or "").splitlines():
-            if "acme-http01" in line:
-                match = re.search(r"handle\s+(\d+)", line)
-                if match:
-                    handle = match.group(1)
-                    break
+    info["input_rule"] = insert.returncode == 0
+    if info["suspended_count"]:
+        _log_net(
+            f"ACME HTTP-01: {info['suspended_count']} Port-80-DNAT-Regel(n) temporaer pausiert"
+        )
     try:
-        yield handle
+        yield info
     finally:
-        if handle:
-            run(["nft", "delete", "rule", "inet", "fw", "input", "handle", handle], timeout=20)
+        restored = False
+        restore_error = ""
+        try:
+            result = apply_firewall()
+            if isinstance(result, dict) and result.get("ok"):
+                restored = True
+            else:
+                restore_error = str((result or {}).get("error") or "firewall-apply fehlgeschlagen")
+        except Exception as exc:  # noqa: BLE001
+            restore_error = str(exc)
+        if not restored:
+            # Fallback: remove the temporary accept rule and re-add saved DNAT rules.
+            try:
+                _acme_delete_input_http01_rules()
+            except Exception as exc:  # noqa: BLE001
+                restore_error += f"; input-cleanup: {exc}"
+            for entry in reversed(info["suspended"]):
+                add = run(
+                    ["nft", "add", "rule", "ip", "nat", "prerouting"]
+                    + shlex.split(entry["rule"]),
+                    timeout=20,
+                )
+                if add.returncode != 0:
+                    restore_error += "; dnat-restore: " + (add.stderr.strip() or add.stdout.strip())[:200]
+            if info["input_rule"]:
+                restored = not _acme_input_http01_handles()
+        info["restored"] = restored
+        info["restore_error"] = restore_error
+        if info["suspended_count"]:
+            _log_net(
+                f"ACME HTTP-01: Port-80-DNAT restored={restored} "
+                f"suspended={info['suspended_count']} error={restore_error[:200]}"
+            )
+        if restore_error and not restored:
+            raise HelperError(f"Port-80-NAT-Wiederherstellung fehlgeschlagen: {restore_error[:500]}")
 
 
 def _acme_run_certbot(args: list[str], label: str) -> dict:
     if shutil.which("certbot") is None and not Path("/usr/bin/certbot").exists():
         raise HelperError("certbot ist nicht installiert (Provisioning ausfuehren)")
-    with _acme_port80_rule():
+    with _acme_port80_rule() as port80_info:
         proc = run(args, timeout=900)
     output = ((proc.stderr or "") + (proc.stdout or "")).strip()
+    suspended = int(port80_info.get("suspended_count") or 0)
     if proc.returncode != 0:
         detail = output[-1200:]
+        if suspended:
+            detail += (
+                f"\n(Hinweis: {suspended} Port-80-NAT-Regel(n) wurden waehrend der "
+                "Pruefung pausiert und danach wiederhergestellt.)"
+            )
         _acme_update_runtime(last_run=int(time.time()), last_error=f"{label}: {detail}"[:400])
         raise HelperError(f"{label} fehlgeschlagen: {detail}")
-    return {"output": output[-2000:]}
+    return {
+        "output": output[-2000:],
+        "port80_suspended": suspended,
+        "port80_restored": bool(port80_info.get("restored")),
+    }
 
 
 def _acme_deploy_internal() -> dict:
@@ -8004,7 +8092,13 @@ def acme_issue() -> dict:
         deploy_note = deployed.get("deployed") or deployed.get("skipped") or []
     except HelperError as exc:
         return {"ok": False, "error": f"Zertifikat ausgestellt, Deploy fehlgeschlagen: {exc}"}
-    return {"ok": True, "output": result.get("output", ""), "deployed": deploy_note}
+    return {
+        "ok": True,
+        "output": result.get("output", ""),
+        "deployed": deploy_note,
+        "port80_suspended": int(result.get("port80_suspended") or 0),
+        "port80_restored": bool(result.get("port80_restored")),
+    }
 
 
 def acme_renew(payload: str = "{}") -> dict:
@@ -8025,7 +8119,14 @@ def acme_renew(payload: str = "{}") -> dict:
             deployed = _acme_deploy_internal()
         except HelperError as exc:
             return {"ok": False, "error": f"Erneuerung ok, Deploy fehlgeschlagen: {exc}"}
-    return {"ok": True, "dry_run": dry_run, "output": result.get("output", ""), "deploy": deployed}
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "output": result.get("output", ""),
+        "deploy": deployed,
+        "port80_suspended": int(result.get("port80_suspended") or 0),
+        "port80_restored": bool(result.get("port80_restored")),
+    }
 
 
 def acme_deploy() -> dict:

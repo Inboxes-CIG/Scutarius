@@ -670,7 +670,10 @@
       kopiert sie bei Änderung nach <code>/etc/scutarius/tls</code> (WebGUI-Neustart) und/oder <code>/etc/ocserv/ssl</code> (ocserv-Neustart).
       Erneuerung läuft täglich per Timer (Deploy nur bei neuem Zertifikat). Staging dient zum Testen (nicht vertraut).
     </p>
-    <form method="post" action="/system/acme/issue" class="form-grid" data-confirm="Jetzt ein Let's-Encrypt-Zertifikat ausstellen (HTTP-01 über Port 80)?">
+    <p class="muted small">
+  Bei aktiven Port-80-DNAT-Regeln (Firewall/NAT) werden diese während Ausstellung und Erneuerung automatisch kurz pausiert, damit HTTP-01 den lokalen certbot erreicht, und danach wiederhergestellt.
+</p>
+<form method="post" action="/system/acme/issue" class="form-grid" data-confirm="Jetzt ein Let's-Encrypt-Zertifikat ausstellen (HTTP-01 über Port 80)?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Domain(s) (eine pro Zeile)
         <textarea name="domains" rows="3" placeholder="vpn.example.org&#10;fw01.example.org" required style="font-family: Consolas, monospace; font-size: 12px;">{{ acme.domains|join('\n') }}</textarea>

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.5** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.6** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,18 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 46 - ACME mit aktivem Port-80-DNAT (umgesetzt)
+
+- **Automatischer Port-80-Bypass**: Vor certbot HTTP-01 werden passende
+  TCP/80-DNAT-Regeln (User-dstnat + Legacy-Portforwards) live pausiert und
+  eine temporäre Input-Accept-Regel gesetzt; nach Ausstellung/Erneuerung stellt
+  `apply_firewall()` den unveränderten State exakt wieder her (inkl.
+  Fehler-Fallback).
+- **GUI**: Erfolgsmeldungen nennen pausierte/wiederhergestellte NAT-Regeln;
+  PKI-Seite erklärt die Automatik.
+- **Version**: 0.8.6. **Tests**: `tests/phase46_unit.py`; VM-Live Roundtrip mit
+  Port-80-DNAT-Regel.
 
 ## Phase 45 - Geo-IP-Ländersuche und Suricata-Systemd-Warnung (umgesetzt)
 

@@ -177,6 +177,52 @@ def _key_args(key_type: str) -> list[str]:
     return ["--key-type", "ecdsa", "--elliptic-curve-key-size", "384"]
 
 
+def _port_expr_contains(expr: str, port: int) -> bool:
+    text = str(expr or "").strip()
+    if text.startswith("{") and text.endswith("}"):
+        text = text[1:-1]
+    for token in re.split(r"[,\s]+", text):
+        token = token.strip()
+        if not token:
+            continue
+        if token.isdigit():
+            if int(token) == int(port):
+                return True
+            continue
+        match = re.fullmatch(r"(\d+)[-:](\d+)", token)
+        if match and int(match.group(1)) <= int(port) <= int(match.group(2)):
+            return True
+    return False
+
+
+def dnat_rule_matches_port(rule_text: str, port: int = 80) -> bool:
+    """Return True for a rendered nft DNAT rule matching TCP destination port."""
+    text = str(rule_text or "")
+    if "dnat" not in text or not re.search(r"\bdnat\s+(?:ip\s+)?to\s+", text):
+        return False
+    match = re.search(r"\btcp\s+dport\s+(\{[^}]*\}|[0-9]+(?:[-:][0-9]+)?)", text)
+    if not match:
+        return False
+    return _port_expr_contains(match.group(1), port)
+
+
+def parse_dnat_rules_for_port(listing: str, port: int = 80) -> list[dict]:
+    """Parse `nft -a list chain ip nat prerouting` and return conflicting rules."""
+    result: list[dict] = []
+    for raw in str(listing or "").splitlines():
+        line = raw.strip()
+        if not line or "dnat" not in line:
+            continue
+        handle_match = re.search(r"#\s*handle\s+(\d+)\s*$", line)
+        if not handle_match:
+            continue
+        rule_text = line[: handle_match.start()].strip()
+        if not dnat_rule_matches_port(rule_text, port):
+            continue
+        result.append({"handle": handle_match.group(1), "rule": rule_text})
+    return result
+
+
 def primary_domain(state: dict) -> str:
     domains = state.get("domains") or []
     return str(domains[0]) if domains else ""

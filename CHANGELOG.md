@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.6 - 2026-12-22
+
+### Let's Encrypt trotz aktivem Port-80-DNAT
+
+- Bei Ausstellung und Erneuerung (HTTP-01/certbot standalone) werden aktive
+  DNAT-Regeln für TCP-Port 80 (Firewall/NAT und Legacy-Portforwards)
+  automatisch kurz aus der Live-Firewall entfernt und eine temporäre
+  Input-Accept-Regel für Port 80 gesetzt. Danach stellt Scutarius den
+  unveränderten Firewall-State vollständig wieder her (auch bei Fehlern).
+- GUI-Meldungen und PKI-Seite weisen auf die temporäre Pause/Wiederherstellung
+  hin; Fehlerhinweise bestätigen die Wiederherstellung.
+- **Version**: 0.8.6 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase46_unit.py`; VM-Live Context-Roundtrip mit
+  Port-80-DNAT-Regel.
+
 ## 0.8.5 - 2026-12-22
 
 ### Geo-IP-Ländersuche und Suricata-Log-Spam behoben

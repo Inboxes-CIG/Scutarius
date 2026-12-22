@@ -9070,6 +9070,9 @@ async def system_acme_issue(request: Request):
     _audit_action(request, "system.acme.issue", f"domains={','.join(normalized['domains'])[:120]}")
     deployed = result.get("deployed") or []
     note = f" (bereitgestellt: {', '.join(str(item) for item in deployed)})" if deployed else ""
+    suspended = int(result.get("port80_suspended") or 0)
+    if suspended:
+        note += f" ({suspended} Port-80-NAT-Regel(n) temporär pausiert und wiederhergestellt)"
     return back("/system?tab=pki", ok=f"Let's-Encrypt-Zertifikat ausgestellt{note}")
 
 
@@ -9091,6 +9094,9 @@ async def system_acme_renew(request: Request):
         return back("/system?tab=pki", err=f"Erneuerung: {exc}")
     _audit_action(request, "system.acme.renew", f"dry_run={int(dry_run)}")
     label = "Trockenlauf erfolgreich" if dry_run else "Erneuerung erfolgreich"
+    suspended = int(result.get("port80_suspended") or 0)
+    if suspended:
+        label += f" ({suspended} Port-80-NAT-Regel(n) temporär pausiert und wiederhergestellt)"
     return back("/system?tab=pki", ok=label)
 
 

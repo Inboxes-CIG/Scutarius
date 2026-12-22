@@ -20,7 +20,7 @@ LAN/management network, never directly from the WAN.
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |
 | OpenConnect | TLS/DTLS VPN, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP), groups with IPv4/optional IPv6 pools, IPv6 routes/DNS/filters, NAT66, LDAP/AD, RADIUS, TOTP, no default users |
-| IDS/IPS & PKI | Suricata with custom rules, alerts tab and **rule category drop overrides**; internal CA, certificates, ACME/Let's Encrypt |
+| IDS/IPS & PKI | Suricata with custom rules, alerts tab and **rule category drop overrides**; internal CA, certificates, ACME/Let's Encrypt (automatically suspends active port-80 DNAT rules and restores them afterwards) |
 | System | Roles (`admin`/`operator`/`readonly`), audit log, NTP, backups with timer/retention, **bilingual German/English web GUI** |
 
 ## Important defaults on a fresh installation

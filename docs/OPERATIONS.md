@@ -2288,6 +2288,29 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 46 - Let's Encrypt mit aktivem Port-80-DNAT
+
+- **Problem**: Bei aktiven DNAT-Regeln (Firewall/NAT oder Legacy-Portforward)
+  für TCP-Port 80 landet HTTP-01-Validation nicht beim lokalen certbot
+  (`--standalone`); Ausstellung/Erneuerung schlug fehl.
+- **Automatik**: Der Root-Helfer liest vor jedem certbot-Lauf
+  `nft -a list chain ip nat prerouting`, erkennt alle DNAT-Regeln mit
+  TCP-Zielport 80 (Einzelport, Bereich, Set) über
+  `acme.parse_dnat_rules_for_port()`, entfernt sie temporär aus der Live-Chain
+  und fügt eine Accept-Regel für TCP/80 am Anfang von `inet fw input` ein
+  (`comment "acme-http01"`). Im `finally` wird der unveränderte persistente
+  Firewall-State per `apply_firewall()` neu angewendet, wodurch alle
+  Port-80-DNAT-Regeln exakt wiederhergestellt und die temporäre Regel entfernt
+  wird; bei Fehler gibt es einen manuellen Fallback (Handle löschen, DNAT-Regeln
+  per `shlex` wieder einfügen). State-Dateien werden nicht verändert.
+- **Rückmeldung**: `acme-issue`/`acme-renew` liefern `port80_suspended` und
+  `port80_restored`; die GUI-Meldungen weisen auf pausierte/wiederhergestellte
+  Regeln hin, die PKI-Seite erklärt das Verhalten. Fehlertexte enthalten einen
+  Hinweis, dass die NAT-Regeln wiederhergestellt wurden.
+- **Version**: 0.8.6. **Tests**: `tests/phase46_unit.py`; VM-Live: temporäre
+  Port-80-DNAT-Regel anlegen, Context betreten (Regel weg, Input-Accept da),
+  Context verlassen (DNAT zurück, kein acme-http01, State unverändert).
+
 ## Phase 45 - Geo-IP-Ländersuche und Suricata-Systemd-Warnung
 
 - **Geo-IP-Ländersuche**: Die Liste zeigt lokalisierte Ländernamen (Deutsch
