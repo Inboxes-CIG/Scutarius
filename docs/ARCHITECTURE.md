@@ -1195,6 +1195,24 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Geo-IP-Allowlist (Phase 52)
+
+- **State** (`geoip.py`): `mode` (`block` Default / `allow`), `MODES`,
+  `normalize_mode()`, Default- und Summary-Feld; alte `geoip.json` ohne `mode`
+  wird als `block` normalisiert. Private/reservierte Ausnahmen:
+  `LOCAL_IPV4_NETWORKS` / `LOCAL_IPV6_NETWORKS`.
+- **Firewall** (`rules._geoip_fragments()`): Blocklist unverändert; Allowlist
+  erzeugt zusätzlich `geo_local_ipv4`/`geo_local_ipv6` und Drop-Regeln
+  `ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4` (input), Quell-/Ziel-
+  Prüfung (forward) sowie Ziel-Prüfung (output). Regeln je IP-Familie nur,
+  wenn `effective_entries()` für diese Familie Netze enthält (Fail-open ohne
+  Feed).
+- **GUI** (`geoip.html`, `main.geoip_settings`): Modus-Auswahl, Statusanzeige,
+  Warnungen bei fehlender Familie; Allowlist benötigt mindestens ein Land;
+  Audit enthält `mode=`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.12"`.
+- **Tests**: `tests/phase52_unit.py`; VM-Live `nft -c`/Drop-Test.
+
 ## FQDN-Standardwerte und getrennte RADIUS/TOTP-Tabs (Phase 51)
 
 - **Identität** (`config.effective_fqdn(cfg)`): konfigurierte FQDN mit

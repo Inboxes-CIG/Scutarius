@@ -53,6 +53,17 @@ sudo cat /var/lib/misc/dnsmasq.leases
 sudo cat /var/lib/kea/kea-leases6.csv
 ```
 
+## Geo-IP-Filter: Blocklist und Allowlist
+
+- **Blocklist**: Ausgewählte Länder werden blockiert.
+- **Allowlist**: Nur ausgewählte Länder werden zugelassen; alle anderen
+  öffentlichen IPs werden verworfen. Private/LAN-/VPN-/Link-Local-Netze bleiben
+  ausgenommen.
+- Allowlist-Regeln greifen je IP-Familie erst, wenn Netze geladen sind
+  (Fail-open, kein Lockout); fehlende Feeds lädt Scutarius beim Speichern
+  automatisch nach. Im Allowlist-Modus müssen auch DNS/NTP/Update-Ziele in
+  ausgewählten Ländern liegen.
+
 ## IDS-Alerts und sprechende Interface-Namen
 
 - Auf `/ids` bündelt der Tab **Alerts** die Suricata-Ereignisse; Filter nach
@@ -164,8 +175,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.10**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.10` …).
+- **Version**: aktuell **0.8.12**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.12` …).
 
 ## Bestehende Installation aktualisieren
 

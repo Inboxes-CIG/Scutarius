@@ -217,7 +217,7 @@ def main() -> int:
         _, html = gui.get("/system?tab=pki")
         check(
             "PKI-Seite rendert CA-Formular (keine CA)",
-            "Interne CA" in html and "CA erstellen" in html and "Scutarius by Inboxes" in html and "0.8.11" in html,
+            "Interne CA" in html and "CA erstellen" in html and "Scutarius by Inboxes" in html and "0.8.12" in html,
         )
 
         # ---------------------------------------------------------------- CA

@@ -16,6 +16,8 @@
     <dl class="kv">
       <dt>Status</dt>
       <dd>{% if geo_state.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge">deaktiviert</span>{% endif %}</dd>
+      <dt>Modus</dt>
+      <dd>{% if geo_state.mode == 'allow' %}<span class="badge warn">Allowlist</span> nur ausgewählte Länder zulassen{% else %}<span class="badge">Blocklist</span> ausgewählte Länder blockieren{% endif %}</dd>
       <dt>Länder</dt><dd>{{ geo_summary.countries }} ausgewählt</dd>
       <dt>Wirksame Netze</dt>
       <dd><strong>{{ geo_summary.entries_ipv4 }}</strong> IPv4-Netze, <strong>{{ geo_summary.entries_ipv6 }}</strong> IPv6-Netze
@@ -37,6 +39,13 @@
   <section class="card">
     <h2>Hinweise</h2>
     <p class="muted small">
+      <strong>Blocklist</strong>: Die ausgewählten Länder werden blockiert (Drop für Quell-/Ziel-IPs aus diesen Ländern).
+      <strong>Allowlist</strong>: Nur öffentlicher Traffic aus/in die ausgewählten Länder ist erlaubt; alle anderen
+      öffentlichen IPs werden verworfen. Private/LAN-/VPN-/Link-Local-Netze bleiben im Allowlist-Modus ausgenommen.
+      Allowlist-Regeln greifen je IP-Familie erst, wenn für die ausgewählten Länder Netze geladen sind
+      (kein Lockout bei fehlenden Feeds).
+    </p>
+    <p class="muted small">
       Geo-IP blockiert ganze Länder und kann legitime Verbindungen (z. B. CDNs, Cloud-Dienste,
       Mail-Relays) beeinträchtigen. Vor dem Aktivieren zuerst beobachten und einzelne Länder testen.
       Quellen: <code>ipdeny.com</code> (aggregierte IPv4-/IPv6-Zonenlisten). Bei Fehlern bleiben die
@@ -52,6 +61,12 @@
   <form method="post" action="/geoip/settings" class="stack" data-confirm="Geo-IP-Einstellungen speichern und Firewall anwenden?">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="check"><input type="checkbox" name="enabled" {% if geo_state.enabled %}checked{% endif %}> Geo-IP-Filter aktiv</label>
+    <label>Filtermodus
+      <select name="mode">
+        <option value="block" {{ 'selected' if geo_state.mode != 'allow' }}>Ausgewählte Länder blockieren (Blocklist)</option>
+        <option value="allow" {{ 'selected' if geo_state.mode == 'allow' }}>Nur ausgewählte Länder zulassen (Allowlist)</option>
+      </select>
+    </label>
     <label>Länder suchen
       <input type="search" data-geoip-filter placeholder="z. B. Deutschland, Germany, CN" autocomplete="off">
     </label>

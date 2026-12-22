@@ -11,6 +11,14 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "nur ausgewählte Länder zulassen§0§": "only allow selected countries{0}",
+  "Blocklist": "Blocklist",
+  "ausgewählte Länder blockieren§0§": "block selected countries{0}",
+  ": Die ausgewählten Länder werden blockiert (Drop für Quell-/Ziel-IPs aus diesen Ländern).": ": Selected countries are blocked (drop for source/destination IPs from these countries).",
+  ": Nur öffentlicher Traffic aus/in die ausgewählten Länder ist erlaubt; alle anderen öffentlichen IPs werden verworfen. Private/LAN-/VPN-/Link-Local-Netze bleiben im Allowlist-Modus ausgenommen. Allowlist-Regeln greifen je IP-Familie erst, wenn für die ausgewählten Länder Netze geladen sind (kein Lockout bei fehlenden Feeds).": ": Only public traffic from/to the selected countries is allowed; all other public IPs are dropped. Private/LAN/VPN/link-local networks stay exempt in allowlist mode. Allowlist rules take effect per IP family only after networks for the selected countries are loaded (no lockout with missing feeds).",
+  "Filtermodus": "Filter mode",
+  "Ausgewählte Länder blockieren (Blocklist)": "Block selected countries (blocklist)",
+  "Nur ausgewählte Länder zulassen (Allowlist)": "Only allow selected countries (allowlist)",
   "TOTP: §0§ Eintrag/Einträge; Pflicht pro Gruppe (Tab TOTP)": "TOTP: {0} entry/entries; required per group (TOTP tab)",
   "Die Regeln gelten für weitergeleiteten VPN-Traffic": "The rules apply to forwarded VPN traffic",
   "für Traffic an die Firewall selbst (Input-Chain), z. B. DNS über UDP/TCP 53 auf eine Firewall-IP. Der dnsmasq-DNS-Server lauscht bei aktivem OpenConnect automatisch auch auf": "and to traffic to the firewall itself (input chain), e.g. DNS via UDP/TCP 53 to a firewall IP. With OpenConnect enabled, the dnsmasq DNS server also listens automatically on",
@@ -2636,6 +2644,9 @@ TEXT_EN: dict[str, str] = {
 }
 
 RUNTIME_EN: dict[str, str] = {
+  "Allowlist-Modus benoetigt mindestens ein ausgewaehltes Land": "Allowlist mode requires at least one selected country",
+  "Allowlist: Für IPv4 sind noch keine Netze geladen - diese IP-Familie bleibt bis 'Geo-IP aktualisieren' ungefiltert.": "Allowlist: no networks are loaded for IPv4 yet - this IP family remains unfiltered until 'Update Geo-IP'.",
+  "Allowlist: Für IPv6 sind noch keine Netze geladen - diese IP-Familie bleibt bis 'Geo-IP aktualisieren' ungefiltert.": "Allowlist: no networks are loaded for IPv6 yet - this IP family remains unfiltered until 'Update Geo-IP'.",
     "Geo-IP ist deaktiviert: Häkchen 'Geo-IP-Filter aktiv' setzen und speichern, damit die Regeln wirken.": "Geo-IP is disabled: tick 'Geo-IP filter enabled' and save so the rules take effect.",
     "Geo-IP ist aktiv, aber es sind keine Länder ausgewählt.": "Geo-IP is enabled, but no countries are selected.",
     "Für die ausgewählten Länder sind noch keine Netze geladen - bitte 'Geo-IP aktualisieren' ausführen.": "No networks are loaded for the selected countries yet - please run 'Update Geo-IP'.",

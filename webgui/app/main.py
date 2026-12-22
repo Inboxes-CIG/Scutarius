@@ -7591,6 +7591,22 @@ def geoip_page(request: Request):
         geo_warnings.append(
             "Für die ausgewählten Länder sind noch keine Netze geladen - bitte 'Geo-IP aktualisieren' ausführen."
         )
+    elif (
+        geo_state.get("enabled")
+        and geo_state.get("countries")
+        and geo_state.get("mode") == "allow"
+    ):
+        missing_families = [
+            family
+            for family, key in (("IPv4", "entries_ipv4"), ("IPv6", "entries_ipv6"))
+            if geo_summary.get(key, 0) == 0
+        ]
+        if missing_families:
+            geo_warnings.append(
+                "Allowlist: Für "
+                + " und ".join(missing_families)
+                + " sind noch keine Netze geladen - diese IP-Familie bleibt bis 'Geo-IP aktualisieren' ungefiltert."
+            )
     choices = geomod.country_choices(i18n.get_request_language(request))
     known = {item["code"] for item in choices}
     for code in sorted(selected - known):
@@ -7636,9 +7652,18 @@ async def geoip_settings(request: Request):
             return back("/geoip", err=str(exc))
         if code not in selected:
             selected.append(code)
+    try:
+        mode = geomod.normalize_mode(
+            form.get("mode", before.get("mode", geomod.DEFAULT_MODE))
+        )
+    except geomod.GeoIpError as exc:
+        return back("/geoip", err=str(exc))
     candidate = copy.deepcopy(before)
     candidate["enabled"] = form.get("enabled") == "on"
+    candidate["mode"] = mode
     candidate["countries"] = sorted(selected)
+    if candidate["enabled"] and mode == "allow" and not candidate["countries"]:
+        return back("/geoip", err="Allowlist-Modus benoetigt mindestens ein ausgewaehltes Land")
     feeds = candidate.get("feeds") if isinstance(candidate.get("feeds"), dict) else {}
     candidate["feeds"] = {
         code: feeds.get(code, geomod.new_country_feed()) for code in candidate["countries"]
@@ -7649,11 +7674,13 @@ async def geoip_settings(request: Request):
     _audit_action(
         request,
         "geoip.settings",
-        f"enabled={int(normalized['enabled'])} countries={','.join(normalized['countries'])[:160]}",
+        f"enabled={int(normalized['enabled'])} mode={normalized['mode']} "
+        f"countries={','.join(normalized['countries'])[:160]}",
     )
+    mode_label = "Allowlist" if normalized["mode"] == "allow" else "Blocklist"
     message = (
         f"Geo-IP-Einstellungen gespeichert ({len(normalized['countries'])} Laender, "
-        f"{'aktiv' if normalized['enabled'] else 'deaktiviert'})"
+        f"{mode_label}, {'aktiv' if normalized['enabled'] else 'deaktiviert'})"
     )
     if normalized["enabled"] and normalized["countries"]:
         feeds = normalized.get("feeds") if isinstance(normalized.get("feeds"), dict) else {}

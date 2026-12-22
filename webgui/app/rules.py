@@ -240,6 +240,7 @@ def _geoip_fragments(
         state = geomod.normalize_state(raw)
     except geomod.GeoIpError as exc:
         raise RuleError(f"Geo-IP ungueltig: {exc}") from exc
+    mode = state.get("mode", geomod.DEFAULT_MODE)
     v4, v6 = geomod.effective_entries(state)
     if not v4 and not v6:
         return [], [], [], []
@@ -265,27 +266,60 @@ def _geoip_fragments(
         add_set("geo_ipv4", "ipv4", v4)
     if v6:
         add_set("geo_ipv6", "ipv6", v6)
+    if mode == "allow":
+        if v4:
+            add_set("geo_local_ipv4", "ipv4", list(geomod.LOCAL_IPV4_NETWORKS))
+        if v6:
+            add_set("geo_local_ipv6", "ipv6", list(geomod.LOCAL_IPV6_NETWORKS))
     input_lines: list[str] = []
     forward_lines: list[str] = []
     output_lines: list[str] = []
     if v4:
-        input_lines.append('        ip saddr @geo_ipv4 drop comment "geoip ipv4"')
-        forward_lines.extend(
-            [
-                '        ip saddr @geo_ipv4 drop comment "geoip ipv4"',
-                '        ip daddr @geo_ipv4 drop comment "geoip ipv4"',
-            ]
-        )
-        output_lines.append('        ip daddr @geo_ipv4 drop comment "geoip ipv4"')
+        if mode == "allow":
+            input_lines.append(
+                '        ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"'
+            )
+            forward_lines.extend(
+                [
+                    '        ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"',
+                    '        ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 drop comment "geoip allow ipv4 dst"',
+                ]
+            )
+            output_lines.append(
+                '        ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 drop comment "geoip allow ipv4 dst"'
+            )
+        else:
+            input_lines.append('        ip saddr @geo_ipv4 drop comment "geoip ipv4"')
+            forward_lines.extend(
+                [
+                    '        ip saddr @geo_ipv4 drop comment "geoip ipv4"',
+                    '        ip daddr @geo_ipv4 drop comment "geoip ipv4"',
+                ]
+            )
+            output_lines.append('        ip daddr @geo_ipv4 drop comment "geoip ipv4"')
     if v6:
-        input_lines.append('        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"')
-        forward_lines.extend(
-            [
-                '        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"',
-                '        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"',
-            ]
-        )
-        output_lines.append('        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"')
+        if mode == "allow":
+            input_lines.append(
+                '        ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"'
+            )
+            forward_lines.extend(
+                [
+                    '        ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"',
+                    '        ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6 drop comment "geoip allow ipv6 dst"',
+                ]
+            )
+            output_lines.append(
+                '        ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6 drop comment "geoip allow ipv6 dst"'
+            )
+        else:
+            input_lines.append('        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"')
+            forward_lines.extend(
+                [
+                    '        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"',
+                    '        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"',
+                ]
+            )
+            output_lines.append('        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"')
     return set_lines, input_lines, forward_lines, output_lines
 
 

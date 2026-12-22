@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.11** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.12** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,14 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 52 - Geo-IP-Allowlist (umgesetzt)
+
+- **Filtermodus**: Blocklist (ausgewählte Länder blockieren) oder Allowlist
+  (nur ausgewählte Länder zulassen); private/LAN-/VPN-/Link-Local-Netze bleiben
+  ausgenommen. Allowlist greift je IP-Familie erst mit geladenen Feeds
+  (Fail-open, kein Lockout) und warnt in der GUI.
+- **Version**: 0.8.12. **Tests**: `tests/phase52_unit.py`.
 
 ## Phase 51 - FQDN statt fw01 und eigener TOTP-Tab (umgesetzt)
 

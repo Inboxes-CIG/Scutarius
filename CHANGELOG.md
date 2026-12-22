@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.12 - 2026-12-22
+
+### Geo-IP: Allowlist „nur ausgewählte Länder zulassen“
+
+- Neuer Filtermodus **Blocklist** (bisher: ausgewählte Länder blockieren) und
+  **Allowlist** (nur ausgewählte Länder zulassen). Im Allowlist-Modus wird
+  öffentlicher Traffic aus/in nicht ausgewählte Länder in `input`, `forward`
+  (Quelle + Ziel) und `output` verworfen; private/LAN-/VPN-/Link-Local- und
+  Multicast-Netze bleiben ausgenommen.
+- Allowlist-Regeln greifen je IP-Familie erst, wenn Netze der ausgewählten
+  Länder geladen sind (Fail-open ohne Feed, GUI-Warnung); fehlende Feeds werden
+  beim Speichern weiterhin automatisch geladen. Allowlist mit aktivem Filter
+  benötigt mindestens ein ausgewähltes Land.
+- Hinweis: Ausgehende Firewall-Dienste (DNS/NTP/Update) müssen im Allowlist-
+  Modus ebenfalls in ausgewählten Ländern liegen.
+- **Version**: 0.8.12 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase52_unit.py`; VM-Live `nft -c`/Allowlist-Regeln.
+
 ## 0.8.11 - 2026-12-22
 
 ### FQDN statt fw01 und eigener TOTP-Tab

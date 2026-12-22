@@ -2290,6 +2290,32 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 52 - Geo-IP-Allowlist (nur ausgewählte Länder zulassen)
+
+- **Modus** (`geoip.json` Feld `mode`, Default `block`):
+  - `block` (bisheriges Verhalten): Ausgewählte Länder werden in `input`
+    (Quelle), `forward` (Quelle und Ziel) und `output` (Ziel) verworfen.
+  - `allow`: Nur öffentlicher Traffic aus/in die ausgewählten Länder ist
+    erlaubt; alle anderen öffentlichen IPs werden verworfen. Private/LAN-/VPN-/
+    Link-Local-/Multicast-Netze (`geo_local_ipv4`/`geo_local_ipv6`) bleiben
+    ausgenommen, damit LAN, DHCP, VPN und lokale Dienste weiter funktionieren.
+- **Fail-open pro IP-Familie**: Allowlist-Regeln werden nur für IP-Familien
+  erzeugt, für die geladene Netze der ausgewählten Länder existieren. Fehlen
+  Feeds (z. B. direkt nach dem Umschalten vor dem Auto-Download), bleibt diese
+  Familie ungefiltert; die GUI warnt und `geoip-update` lädt fehlende Feeds
+  automatisch nach und wendet die Firewall erneut an. So gibt es beim
+  Aktivieren keinen Lockout durch noch fehlende Feeds.
+- **GUI**: `/geoip` bietet Filtermodus **Ausgewählte Länder blockieren
+  (Blocklist)** / **Nur ausgewählte Länder zulassen (Allowlist)**, zeigt den
+  aktiven Modus in der Statusübersicht und erklärt beide Modi. Allowlist mit
+  aktivem Filter benötigt mindestens ein ausgewähltes Land.
+- **Hinweis**: Im Allowlist-Modus muss auch die DNS-/NTP-/Update-Kommunikation
+  der Firewall in ausgewählten Ländern liegen (oder das jeweilige Land/z.B.
+  DNS-Upstream ergänzt werden), sonst werden ausgehende Verbindungen der
+  Firewall selbst verworfen.
+- **Version**: 0.8.12. **Tests**: `tests/phase52_unit.py`; VM-Live: nft `-c`,
+  Allowlist-Regeln mit DE, LAN-Zugriff weiter erlaubt, Nicht-DE-Drop-Test.
+
 ## Phase 51 - FQDN statt fw01 und eigener TOTP-Tab
 
 - **FQDN als Standardidentität**: `config.effective_fqdn()` liefert die

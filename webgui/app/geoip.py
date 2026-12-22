@@ -40,6 +40,37 @@ MAX_TOTAL_ENTRIES = 120000
 
 COUNTRY_RE = re.compile(r"^[a-z]{2}$")
 FAMILIES = ("ipv4", "ipv6")
+MODES = ("block", "allow")
+DEFAULT_MODE = "block"
+# Private/reserved ranges stay exempt from allowlist drops so LAN, VPN, DHCP,
+# link-local and multicast traffic continue to work.
+LOCAL_IPV4_NETWORKS = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+)
+LOCAL_IPV6_NETWORKS = (
+    "::/128",
+    "::1/128",
+    "::ffff:0:0/96",
+    "100::/64",
+    "2001:db8::/32",
+    "fc00::/7",
+    "fe80::/10",
+    "fec0::/10",
+    "ff00::/8",
+)
 URL_V4 = "https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone"
 URL_V6 = "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/{cc}-aggregated.zone"
 
@@ -91,6 +122,13 @@ def normalize_country(value: object) -> str:
     if not COUNTRY_RE.fullmatch(code):
         raise GeoIpError(f"Ungueltiger Laendercode: {value!r}")
     return code
+
+
+def normalize_mode(value: object) -> str:
+    mode = str(value or DEFAULT_MODE).strip().lower()
+    if mode not in MODES:
+        raise GeoIpError(f"Ungueltiger Geo-IP-Modus: {value!r}")
+    return mode
 
 
 def _fmt_network(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
@@ -173,6 +211,7 @@ def default_state() -> dict:
     return {
         "version": 1,
         "enabled": False,
+        "mode": DEFAULT_MODE,
         "countries": [],
         "feeds": {},
         "updated_at": 0,
@@ -229,6 +268,7 @@ def normalize_state(raw: object) -> dict:
     return {
         "version": 1,
         "enabled": _bool(raw.get("enabled"), False),
+        "mode": normalize_mode(raw.get("mode")),
         "countries": countries,
         "feeds": feeds,
         "updated_at": _int(raw.get("updated_at"), "Aktualisierungszeit", 0, 0, 4294967295),
@@ -279,6 +319,7 @@ def summary(state: dict) -> dict:
             pending += 1
     return {
         "enabled": bool(state.get("enabled")),
+        "mode": state.get("mode", DEFAULT_MODE),
         "countries": len(countries),
         "errors": errors,
         "pending": pending,
