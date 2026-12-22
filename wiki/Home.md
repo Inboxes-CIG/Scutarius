@@ -8,18 +8,18 @@ und Betriebsanleitungen in Deutsch und Englisch.
 
 ### Deutsch
 
-- [Installation](Installation-DE.md)
-- [Funktionen](Funktionen-DE.md)
-- [WireGuard](WireGuard-DE.md)
-- [IPsec (Site-to-Site)](IPsec-DE.md)
-- [OpenConnect](OpenConnect-DE.md)
-- [Routing: Prefix-Listen, BGP-/OSPF-Filter](Routing-DE.md)
-- [Backup und Wiederherstellung](Backup-und-Restore-DE.md)
-- [Betrieb und Fehlerbehebung](Betrieb-DE.md)
+- [Installation](Installation-DE)
+- [Funktionen](Funktionen-DE)
+- [WireGuard](WireGuard-DE)
+- [IPsec (Site-to-Site)](IPsec-DE)
+- [OpenConnect](OpenConnect-DE)
+- [Routing: Prefix-Listen, BGP-/OSPF-Filter](Routing-DE)
+- [Backup und Wiederherstellung](Backup-und-Restore-DE)
+- [Betrieb und Fehlerbehebung](Betrieb-DE)
 
 ### Wichtig auf einen Blick
 
-- **Version 0.8.2** (künftig nur Patch-Stelle erhöhen); Installer
+- **Version 0.8.3** (künftig nur Patch-Stelle erhöhen); Installer
   standardmäßig englisch (`--de` = Deutsch), WebGUI umschaltbar **DE/EN**.
 - **Keine Standardpasswörter, keine Standard-VPN-Benutzer.**
 - **WireGuard und IPsec sind nach einer Neuinstallation deaktiviert** und
@@ -49,18 +49,18 @@ configuration, and operation guides in German and English.
 
 ### English
 
-- [Installation](Installation-EN.md)
-- [Features](Features-EN.md)
-- [WireGuard](WireGuard-EN.md)
-- [IPsec (site-to-site)](IPsec-EN.md)
-- [OpenConnect](OpenConnect-EN.md)
-- [Routing: prefix lists, BGP/OSPF filters](Routing-EN.md)
-- [Backup and Restore](Backup-and-Restore-EN.md)
-- [Operations and Troubleshooting](Operations-EN.md)
+- [Installation](Installation-EN)
+- [Features](Features-EN)
+- [WireGuard](WireGuard-EN)
+- [IPsec (site-to-site)](IPsec-EN)
+- [OpenConnect](OpenConnect-EN)
+- [Routing: prefix lists, BGP/OSPF filters](Routing-EN)
+- [Backup and Restore](Backup-and-Restore-EN)
+- [Operations and Troubleshooting](Operations-EN)
 
 ### Key points
 
-- **Version 0.8.2** (patch increments only from now on); installer English
+- **Version 0.8.3** (patch increments only from now on); installer English
   by default (`--de` = German), web GUI switchable **DE/EN**.
 - **No default passwords, no default VPN users.**
 - **WireGuard and IPsec are disabled after a fresh installation** and are
@@ -76,4 +76,4 @@ configuration, and operation guides in German and English.
 - [Repository](https://github.com/Inboxes-CIG/Scutarius)
 - [German README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.md)
 - [English README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.en.md)
-- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.2**
+- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.3**

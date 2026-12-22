@@ -1,6 +1,6 @@
 # OpenConnect (English)
 
-[Deutsch](OpenConnect-DE.md) · [Installation](Installation-EN.md) · [Wiki home](Home.md)
+[Deutsch](OpenConnect-DE) · [Installation](Installation-EN) · [Wiki home](Home)
 
 ![OpenConnect page](assets/openconnect.png)
 
@@ -16,6 +16,12 @@ and no default password. Create the first user in the GUI:
 1. **OpenConnect → Server → Users**: set name, group `default`, and password
    (at least 8 characters).
 2. Connect to `https://<WAN-IP-or-DDNS>:443` with OpenConnect/AnyConnect.
+
+   Optionally choose a **bind IP** under **OpenConnect → Server → Global
+   settings**: ocserv then listens only on that WAN address
+   (`listen-host`), and the firewall opens the port only for that
+   destination IP. This leaves the same port (e.g. 443) free on another
+   WAN IP, for example for a DNAT forward.
 3. Manage further users, groups, and auth sources in the **Groups**,
    **LDAP / AD**, and **RADIUS & TOTP** tabs.
 

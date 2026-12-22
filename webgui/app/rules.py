@@ -204,6 +204,68 @@ def _blocklist_fragments(
     return set_lines, input_lines, forward_lines, output_lines
 
 
+def _geoip_fragments(
+    geoip: object,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Render nftables sets and automatic drop rules for Geo-IP countries."""
+    if geoip is None:
+        return [], [], [], []
+    import geoip as geomod
+
+    try:
+        raw = geoip if isinstance(geoip, dict) else {}
+        state = geomod.normalize_state(raw)
+    except geomod.GeoIpError as exc:
+        raise RuleError(f"Geo-IP ungueltig: {exc}") from exc
+    v4, v6 = geomod.effective_entries(state)
+    if not v4 and not v6:
+        return [], [], [], []
+    set_lines: list[str] = []
+
+    def add_set(name: str, family: str, entries: list[str]) -> None:
+        set_type = "ipv4_addr" if family == "ipv4" else "ipv6_addr"
+        set_lines.extend(
+            [
+                f"    set {name} {{",
+                f"        type {set_type}",
+                "        flags interval",
+                "        elements = {",
+            ]
+        )
+        for index in range(0, len(entries), 128):
+            chunk = entries[index : index + 128]
+            suffix = "," if index + 128 < len(entries) else ""
+            set_lines.append("            " + ", ".join(chunk) + suffix)
+        set_lines.extend(["        }", "    }"])
+
+    if v4:
+        add_set("geo_ipv4", "ipv4", v4)
+    if v6:
+        add_set("geo_ipv6", "ipv6", v6)
+    input_lines: list[str] = []
+    forward_lines: list[str] = []
+    output_lines: list[str] = []
+    if v4:
+        input_lines.append('        ip saddr @geo_ipv4 drop comment "geoip ipv4"')
+        forward_lines.extend(
+            [
+                '        ip saddr @geo_ipv4 drop comment "geoip ipv4"',
+                '        ip daddr @geo_ipv4 drop comment "geoip ipv4"',
+            ]
+        )
+        output_lines.append('        ip daddr @geo_ipv4 drop comment "geoip ipv4"')
+    if v6:
+        input_lines.append('        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"')
+        forward_lines.extend(
+            [
+                '        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"',
+                '        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"',
+            ]
+        )
+        output_lines.append('        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"')
+    return set_lines, input_lines, forward_lines, output_lines
+
+
 def _address_set_lines(
     lists: list[dict], only_family: str | None = None, indent: str = "    "
 ) -> list[str]:
@@ -423,6 +485,7 @@ def _ocserv_params(ocserv: dict | None) -> dict:
     if not isinstance(ocserv, dict) or not ocserv.get("enabled"):
         return {
             "enabled": False,
+            "bind_ip": "",
             "port": 443,
             "network": "10.30.0.0/24",
             "ipv6_network": "",
@@ -451,12 +514,34 @@ def _ocserv_params(ocserv: dict | None) -> dict:
         if net6.version != 6:
             raise RuleError("OpenConnect-IPv6-Netz muss IPv6 sein")
         ipv6_network = str(net6)
+    bind_raw = str(ocserv.get("bind_ip") or "").strip()
+    bind_ip = ""
+    if bind_raw:
+        try:
+            bind_ip = str(ipaddress.ip_address(bind_raw))
+        except ValueError as exc:
+            raise RuleError(f"Ungueltige OpenConnect-Bind-IP: {bind_raw!r}") from exc
     return {
         "enabled": True,
+        "bind_ip": bind_ip,
         "port": port,
         "network": str(network),
         "ipv6_network": ipv6_network,
     }
+
+
+def _ocserv_accept_lines(wan: str, oc: dict) -> list[str]:
+    if not oc.get("enabled"):
+        return []
+    bind_ip = str(oc.get("bind_ip") or "")
+    dest = ""
+    if bind_ip:
+        family = "ip6" if ":" in bind_ip else "ip"
+        dest = f"{family} daddr {bind_ip} "
+    return [
+        f'        iifname "{wan}" {dest}tcp dport {oc["port"]} accept comment "openconnect tls"',
+        f'        iifname "{wan}" {dest}udp dport {oc["port"]} accept comment "openconnect dtls"',
+    ]
 
 
 def valid_port(value: object) -> str:
@@ -683,10 +768,13 @@ def normalize_dstnat(rule: dict, default_iif: str, address_lists: object = None)
         raise RuleError("dstnat-Quelle: entweder CIDR oder Adressliste angeben")
     source = valid_network(source) if source else ""
     source_list = _normalize_v4_list_ref(list_index, source_list, "Quell")
+    ext_ip_raw = str(rule.get("ext_ip", "")).strip()
+    ext_ip = valid_address(ext_ip_raw) if ext_ip_raw else ""
     return {
         "id": str(rule.get("id", ""))[:64],
         "proto": proto,
         "iif": iif,
+        "ext_ip": ext_ip,
         "source": source,
         "source_list": source_list,
         "ext_port": valid_port(rule.get("ext_port", "")),
@@ -893,8 +981,11 @@ def render_nat_rules(
             source_match = f"ip saddr {rule['source']} "
         elif rule.get("source_list"):
             source_match = f"ip saddr @al_{rule['source_list']} "
+        ext_match = ""
+        if rule.get("ext_ip"):
+            ext_match = f"ip daddr {rule['ext_ip']} "
         line = (
-            f'iifname "{iif}" {source_match}{rule["proto"]} dport {rule["ext_port"]} '
+            f'iifname "{iif}" {ext_match}{source_match}{rule["proto"]} dport {rule["ext_port"]} '
             f'dnat to {rule["int_ip"]}:{rule["int_port"]}'
         )
         if rule["desc"]:
@@ -999,6 +1090,11 @@ def _render(
     blocklist_output_lines: list[str] | None = None,
     suricata_ips: bool = True,
     nat6_lines: str = "",
+    wan_drop_lines: list[str] | None = None,
+    geoip_set_lines: list[str] | None = None,
+    geoip_input_lines: list[str] | None = None,
+    geoip_forward_lines: list[str] | None = None,
+    geoip_output_lines: list[str] | None = None,
 ) -> str:
     def block(lines: list[str]) -> str:
         return "\n".join(lines)
@@ -1046,14 +1142,22 @@ add table ip nat
 delete table ip nat
 {nat6_flush}
 table inet fw {{
+    set bad_ipv6 {{
+        type ipv6_addr
+        flags interval
+        auto-merge
+        elements = {{ ::/128, ::1/128, fec0::/10, ::ffff:0:0/96, ::/96, 100::/64, 2001:db8::/32, 2001:10::/28, 3ffe::/16 }}
+    }}
 {block(address_set_lines or ["    # no address lists"])}
 {block(blocklist_set_lines or [])}
+{block(geoip_set_lines or [])}
 
     chain input {{
         type filter hook input priority filter; policy drop;
         iifname "lo" accept
         ct state invalid drop
 {block(blocklist_input_lines or [])}
+{block(geoip_input_lines or [])}
 
         # --- user filter rules (chain input). They run before the built-in
         # services so they can accept or block everything. ---
@@ -1073,8 +1177,11 @@ table inet fw {{
         # basic ICMP (before conntrack: ND/errors may be untracked)
         icmp type {{ echo-request, destination-unreachable, time-exceeded, parameter-problem }} accept
         meta l4proto ipv6-icmp accept
+        udp dport 33434-33534 accept comment "defconf: accept UDP traceroute"
+        ip6 saddr fe80::/10 udp dport 546 accept comment "defconf: accept DHCPv6 client"
 
         ct state established,related accept
+        ct state untracked accept
 
         # management (ports 22 + {gui_port})
 {block(management_lines)}
@@ -1094,12 +1201,19 @@ table inet fw {{
     chain forward {{
         type filter hook forward priority filter; policy drop;
         ct state invalid drop
+        ip6 saddr @bad_ipv6 drop comment "defconf: drop bad ipv6 src"
+        ip6 daddr @bad_ipv6 drop comment "defconf: drop bad ipv6 dst"
+        ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment "defconf: drop icmpv6 hop-limit 1"
 {block(blocklist_forward_lines or [])}
+{block(geoip_forward_lines or [])}
 
         # --- user filter rules (chain forward) ---
 {user_forward}
 
         ct state established,related accept
+        ct state untracked accept
+        meta l4proto ipv6-icmp accept comment "defconf: accept ICMPv6"
+        meta l4proto 139 accept comment "defconf: accept HIP"
 
         # OpenConnect group filters (only traffic originating from vpns*)
 {block(group_filter_lines)}
@@ -1122,12 +1236,16 @@ table inet fw {{
         # --- legacy port forwards ---
 {managed_fwd_in}
 
+        # defconf: drop WAN traffic not explicitly accepted/DSTNATed
+{block(wan_drop_lines or [])}
+
         counter comment "unmatched forward"
     }}
 
     chain output {{
         type filter hook output priority filter; policy accept;
 {block(blocklist_output_lines or [])}
+{block(geoip_output_lines or [])}
 {user_output}
     }}
 
@@ -1196,6 +1314,7 @@ def _render_legacy(
     address_set_lines: list[str] | None = None,
     nat_set_lines: list[str] | None = None,
     blocklist_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
+    geoip_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
@@ -1203,6 +1322,7 @@ def _render_legacy(
     user = user or {}
     nat = nat or {}
     bl_set, bl_in, bl_fwd, bl_out = blocklist_fragments or ([], [], [], [])
+    geo_set, geo_in, geo_fwd, geo_out = geoip_fragments or ([], [], [], [])
     wan = cfg.get("wan_if", "wan0")
     lan = cfg.get("lan_if", "lan0")
     lan_net = cfg.get("lan_net", "192.168.56.0/24")
@@ -1237,11 +1357,7 @@ def _render_legacy(
             f'        iifname "{wan}" meta l4proto esp accept',
             f'        iifname "{wan}" meta l4proto ah accept',
         ]
-    if oc["enabled"]:
-        vpn_lines += [
-            f'        iifname "{wan}" tcp dport {oc["port"]} accept comment "openconnect tls"',
-            f'        iifname "{wan}" udp dport {oc["port"]} accept comment "openconnect dtls"',
-        ]
+    vpn_lines += _ocserv_accept_lines(wan, oc)
     outbound = [
         f'        iifname "{lan}" oifname "{wan}" accept',
     ]
@@ -1324,8 +1440,15 @@ def _render_legacy(
         blocklist_input_lines=bl_in,
         blocklist_forward_lines=bl_fwd,
         blocklist_output_lines=bl_out,
+        geoip_set_lines=geo_set,
+        geoip_input_lines=geo_in,
+        geoip_forward_lines=geo_fwd,
+        geoip_output_lines=geo_out,
         suricata_ips=suricata_ips,
         nat6_lines=nat6_line,
+        wan_drop_lines=[
+            f'        iifname "{wan}" drop comment "defconf: drop WAN traffic not DSTNATed"'
+        ],
     )
 
 
@@ -1342,6 +1465,7 @@ def _render_zones(
     address_set_lines: list[str] | None = None,
     nat_set_lines: list[str] | None = None,
     blocklist_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
+    geoip_fragments: tuple[list[str], list[str], list[str], list[str]] | None = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
@@ -1349,6 +1473,7 @@ def _render_zones(
     user = user or {}
     nat = nat or {}
     bl_set, bl_in, bl_fwd, bl_out = blocklist_fragments or ([], [], [], [])
+    geo_set, geo_in, geo_fwd, geo_out = geoip_fragments or ([], [], [], [])
     zones = state.get("zones") or {}
     interfaces = state.get("interfaces") or []
     wan_if = next((i for i in interfaces if i.get("zone") == "wan"), None)
@@ -1442,11 +1567,7 @@ def _render_zones(
                 f'        iifname "{_wan}" meta l4proto esp accept',
                 f'        iifname "{_wan}" meta l4proto ah accept',
             ]
-        if oc["enabled"]:
-            vpn += [
-                f'        iifname "{_wan}" tcp dport {oc["port"]} accept comment "openconnect tls"',
-                f'        iifname "{_wan}" udp dport {oc["port"]} accept comment "openconnect dtls"',
-            ]
+        vpn += _ocserv_accept_lines(_wan, oc)
 
     outbound = [
         f'        iifname "{name}" oifname "{_wan}" accept'
@@ -1543,8 +1664,16 @@ def _render_zones(
         blocklist_input_lines=bl_in,
         blocklist_forward_lines=bl_fwd,
         blocklist_output_lines=bl_out,
+        geoip_set_lines=geo_set,
+        geoip_input_lines=geo_in,
+        geoip_forward_lines=geo_fwd,
+        geoip_output_lines=geo_out,
         suricata_ips=suricata_ips,
         nat6_lines=nat6_line,
+        wan_drop_lines=[
+            f'        iifname "{_wan}" drop comment "defconf: drop WAN traffic not DSTNATed"'
+            for _wan in wan_ifaces
+        ],
     )
 
 
@@ -1573,6 +1702,7 @@ def render_firewall(
     ntp: dict | None = None,
     address_lists: object = None,
     blocklists: object = None,
+    geoip: object = None,
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: object = None,
@@ -1585,6 +1715,7 @@ def render_firewall(
     address_set_lines = _address_set_lines(norm_lists)
     nat_set_lines = _address_set_lines(norm_lists, only_family="ipv4")
     blocklist_fragments = _blocklist_fragments(blocklists)
+    geoip_fragments = _geoip_fragments(geoip)
     rules = [normalize_filter_rule(r, chains, list_index) for r in (filter_rules or [])]
     user = render_filter_rules(rules, chains, list_index)
 
@@ -1603,6 +1734,7 @@ def render_firewall(
             address_set_lines=address_set_lines,
             nat_set_lines=nat_set_lines,
             blocklist_fragments=blocklist_fragments,
+            geoip_fragments=geoip_fragments,
             suricata_ips=suricata_ips,
             monitoring=monitoring,
             ipsec_policy_nets=policy_nets,
@@ -1612,6 +1744,7 @@ def render_firewall(
         address_set_lines=address_set_lines,
         nat_set_lines=nat_set_lines,
         blocklist_fragments=blocklist_fragments,
+        geoip_fragments=geoip_fragments,
         suricata_ips=suricata_ips,
         monitoring=monitoring,
         ipsec_policy_nets=policy_nets,

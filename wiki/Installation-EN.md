@@ -1,6 +1,6 @@
 # Installation (English)
 
-[Deutsch](Installation-DE.md) · [Feature overview](Features-EN.md) · [Wiki home](Home.md)
+[Deutsch](Installation-DE) · [Feature overview](Features-EN) · [Wiki home](Home)
 
 ## Requirements
 
@@ -36,7 +36,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Current version: **0.8.2** (from now on only the last digit is incremented).
+Current version: **0.8.3** (from now on only the last digit is incremented).
 Alternatively, download and extract the repository archive from the
 [GitHub releases page](https://github.com/Inboxes-CIG/Scutarius/releases).
 
@@ -50,15 +50,23 @@ On a console or via `ssh -t` the wizard starts automatically. It shows the
 detected interfaces (state, MAC, IPv4, default route) and asks for:
 
 1. Hostname and FQDN (default `fw01` / `fw01.lan`)
-2. WAN interface (number or name)
-3. LAN/management interface (must differ)
-4. LAN IP and LAN network
-5. If the LAN IP is not active yet: optionally write and apply a bootstrap
-   netplan (WAN via DHCP or static, LAN static). Existing netplan files are
-   backed up first. The default is No over SSH and Yes on the local console.
-6. WebGUI port (default 8443)
-7. Admin user and optional admin password (hidden input; empty = generate
+2. WAN interface and addressing: DHCPv4 or static IPv4/IPv6 with optional
+   gateways
+3. LAN/management: optional dedicated management interface (IPv4/IPv6),
+   optional LAN bridge (name, automatic or manual members), LAN interface and
+   LAN IPv4/IPv6
+4. DHCPv4 server on LAN (enabled/disabled, start/end IP, lease)
+5. DNS server on LAN (enabled/disabled, upstream servers)
+6. If the LAN IP is not active yet: optionally write and apply a bootstrap
+   netplan (WAN, management, bridge, LAN). Existing netplan files are backed
+   up first. The default is No over SSH and Yes on the local console.
+7. WebGUI port (default 8443)
+8. Admin user and optional admin password (hidden input; empty = generate
    randomly)
+
+After installation Scutarius adopts these settings as `interfaces.json` and
+applies netplan, firewall and dnsmasq (DHCP/DNS). The former GUI first-run
+wizard has been removed; `/installer` redirects to **Interfaces**.
 
 **WireGuard and IPsec are not asked about.** WireGuard is created with the
 default values (`10.10.0.0/24`, UDP `51820`) but stays **disabled**. IPsec
@@ -129,7 +137,7 @@ clear message.
 Provisioning takes about 5–15 minutes. On later runs existing users,
 configurations, and secrets are preserved.
 
-## 5. First sign-in and first-run wizard
+## 5. First sign-in
 
 1. Open `https://<LAN-IP>:8443` in the browser and accept the self-signed
    certificate warning.
@@ -138,10 +146,10 @@ configurations, and secrets are preserved.
 
 2. Sign in with `admin` and the generated or supplied password.
 3. Change the password immediately under **Account / Password**.
-4. The first-run wizard (`/installer`) opens automatically: hostname/FQDN,
-   WAN (DHCP or static), optional dedicated management interface, LAN/bridge
-   including members, and IPv4/IPv6. Changes must be confirmed within
-   **120 seconds**, otherwise they are rolled back automatically.
+4. Network, management, LAN, DHCPv4 and DNS were already configured by the
+   console installer. There is no GUI first-run wizard anymore; changes to
+   addresses (including additional WAN IPs), DHCP, DNS and zones are made
+   directly under **Interfaces**, **DHCP** and **DNS**.
 5. All further settings are made in the web GUI.
 
 ## 6. After installation
@@ -149,6 +157,6 @@ configurations, and secrets are preserved.
 - **OpenConnect:** create the first local user under
   **OpenConnect → Server** (group `default`).
 - **WireGuard:** enable/configure an interface in the GUI and create peers –
-  see [WireGuard](WireGuard-EN.md).
+  see [WireGuard](WireGuard-EN).
 - **IPsec:** create a site-to-site connection in the GUI and choose per
-  connection **VTI** or **policy-based** – see [IPsec](IPsec-EN.md).
+  connection **VTI** or **policy-based** – see [IPsec](IPsec-EN).

@@ -870,7 +870,13 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Redirects**: `back()` trennt Fragmente vor dem Anhaengen von `ok`/`err`.
 - **Tests**: `tests/phase24_unit.py` (24 Checks) und `tests/phase24_live.py` (42 Checks).
 
-## Ersteinrichtungs-Assistent (Phase 25)
+## Ersteinrichtungs-Assistent (Phase 25, historisch - GUI in Phase 43 entfernt)
+
+Seit Phase 43 erfolgt die Ersteinrichtung vollstaendig im Konsolen-Installer
+(`install.sh`/`console_wizard.sh` -> `installer.build_state()` ->
+`interfaces-apply-initial`). Die GUI-Routen `/installer/preview` und
+`/installer/apply`, das Template `installer.html` und die Sidebar-Link
+wurden entfernt; `/installer` leitet auf `/interfaces` um.
 
 - **Modul**: `webgui/app/installer.py` validiert Hostname/FQDN, WAN-Optionen,
   Management-/LAN-Topologie, optional dediziertes Management-Interface,
@@ -1189,6 +1195,43 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP und Installer (Phase 43)
+
+- **Geo-IP** (`geoip.py`): State `/etc/scutarius/geoip.json` Version 1
+  (`enabled`, `countries` ISO alpha-2, `feeds` je Land mit IPv4-/IPv6-Netzen,
+  `updated_at`). `parse_country_feed()` liest ipdeny-Zonenlisten, verwirft
+  nicht-globale Netze und kollabiert Netze; `effective_entries()` vereinigt
+  die gewaehlten Laender. Root-Helfer `geoip-update` laedt
+  `https://www.ipdeny.com/.../{cc}-aggregated.zone`, persistiert atomar mit
+  Rollback und wendet die Firewall an. `rules._geoip_fragments()` rendert
+  `geo_ipv4`/`geo_ipv6`-Sets und Drop-Regeln in `input`/`forward`/`output`.
+  GUI `/geoip` (`geoip.html`, `/geoip/settings`, `/geoip/update`), Timer
+  `scutarius-geoip.timer`/Service taeglich, Schema 24, Backup/Restore.
+- **Mehrfach-Adressen**: `interfaces.normalize_interface()` akzeptiert
+  mehrere IPv4-/IPv6-Adressen pro Interface (inkl. DHCPv4/6 kombiniert mit
+  zusaetzlichen statischen Adressen; Gateway weiterhin nicht mit DHCP).
+  `address_entries()`/`wan_address_entries()` liefern Auswahlobjekte mit
+  `name`/`label`, `ip`, `display` (`label: IP`). Editor-Felder
+  `address4_extra`/`address6_extra`; Datalist in Firewall-Feldern.
+- **NAT/OpenConnect**: `dstnat`-State erweitert um optionales `ext_ip`
+  (`ip daddr` im DNAT-Match). `openconnect.normalize_settings()` speichert
+  `bind_ip`, `render_config()` schreibt `listen-host`, `rules._ocserv_accept_lines()`
+  beschraenkt die Firewall-Freigabe auf `ip daddr <bind_ip>`. Root-Helfer
+  `ocserv_apply()` prueft die Bind-IP gegen konfigurierte WAN-Adressen.
+- **Installer**: `console_wizard.sh` fragt Hostname/FQDN, WAN (DHCPv4/statisch
+  inkl. IPv6/Gateways), Management, Bridge, LAN inkl. IPv6, DHCPv4-Bereich/Lease
+  und DNS-Upstreams ab; `install_form_json()`/`installer.build_state()` bauen
+  `interfaces.json`; `install.sh` wendet es nach Helper-Installation per
+  `interfaces-apply-initial` (`_apply_network(..., initial=True)`, ohne
+  Rollback-Timer) an. GUI-Wizard entfernt.
+- **Default-Firewall**: `rules._render()` erzeugt `set bad_ipv6`, defconf-
+  Regeln (invalid/established/related/untracked, UDP-Traceroute, DHCPv6-Client,
+  ICMPv6, HIP, bad-IPv6-Forward-Drops, ICMPv6-Hop-Limit-1) und einen WAN-Drop
+  am Ende der Forward-Chain.
+- **Version**: `config.PRODUCT_VERSION = "0.8.3"`; Schema `CURRENT_SCHEMA = 24`.
+- **Tests**: `tests/phase43_unit.py`; VM-Live: Update, nft -c, Geo-IP-Roundtrip,
+  HTTP DE/EN und State-Erhalt.
+
 ## Virtio-NICs und Autonegotiation (Phase 42)
 
 - **L2-Helfer** (`interfaces.render_l2_script()`): erzeugt die Shell-Funktion
@@ -1290,6 +1333,8 @@ antwortet (fail-open). Regeln mit `drop` blockieren inline.
 | `/etc/suricata/drop.conf` | generierte Kategorie-Drop-Overrides für `suricata-update` (root 0644) |
 | `/etc/scutarius/blocklists.json` | IP-Blocklisten-State Version 1 inkl. geladener Netze (scutarius 0600) |
 | `/etc/systemd/system/scutarius-blocklists.service`, `.timer` | täglicher Blocklisten-Abgleich (`blocklist-update`) |
+| `/etc/scutarius/geoip.json` | Geo-IP-State Version 1 inkl. geladener Länder-Netze (scutarius 0600) |
+| `/etc/systemd/system/scutarius-geoip.service`, `.timer` | täglicher Geo-IP-Abgleich (`geoip-update`) |
 | `/etc/systemd/system/suricata.service.d/override.conf` | generierter Modus-Override (`-q 0` bzw. `--af-packet=<iface>`) |
 | `/etc/scutarius/backups/suricata-*` | Datei-Backups der Suricata-Apply-Vorgänge |
 | `/etc/scutarius/scripts.json` | Skript-/Cron-State Version 1 (`scripts`, `jobs`; scutarius 0600) |

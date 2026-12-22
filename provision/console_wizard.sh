@@ -8,8 +8,43 @@ PREINSTALL_BACKUP=""
 BOOTSTRAP_NETPLAN=0
 WAN_DHCP=1
 WAN_CIDR=""
-WAN_GATEWAY=""
-WAN_DNS="1.1.1.1, 9.9.9.9"
+WAN_DNS="${WAN_DNS:-1.1.1.1, 9.9.9.9}"
+WAN_DHCP4="${WAN_DHCP4:-1}"
+WAN_ADDRESS4="${WAN_ADDRESS4:-}"
+WAN_ADDRESS6="${WAN_ADDRESS6:-}"
+WAN_GATEWAY="${WAN_GATEWAY:-}"
+WAN_GATEWAY6="${WAN_GATEWAY6:-}"
+DEDICATED_MGMT="${DEDICATED_MGMT:-0}"
+MGMT_IF="${MGMT_IF:-}"
+MGMT_IPV4="${MGMT_IPV4:-}"
+MGMT_IPV6="${MGMT_IPV6:-}"
+CREATE_BRIDGE="${CREATE_BRIDGE:-0}"
+BRIDGE_NAME="${BRIDGE_NAME:-br0}"
+BRIDGE_AUTO="${BRIDGE_AUTO:-1}"
+BRIDGE_MEMBERS="${BRIDGE_MEMBERS:-}"
+LAN_IPV6="${LAN_IPV6:-}"
+DHCP_ENABLED="${DHCP_ENABLED:-1}"
+DHCP_START="${DHCP_START:-}"
+DHCP_END="${DHCP_END:-}"
+DHCP_LEASE="${DHCP_LEASE:-12h}"
+DNS_ENABLED="${DNS_ENABLED:-1}"
+DNS_UPSTREAM="${DNS_UPSTREAM:-1.1.1.1, 9.9.9.9}"
+LAN_FORM_DERIVED=1
+if [[ -n "${LAN_IPV4:-}" ]]; then
+    LAN_FORM_DERIVED=0
+elif [[ -n "${LAN_IP:-}" && -n "${LAN_NET:-}" ]]; then
+    LAN_IPV4="$(python3 - "$LAN_IP" "$LAN_NET" <<'PY' 2>/dev/null || true
+import ipaddress, sys
+try:
+    net = ipaddress.ip_network(sys.argv[2], strict=False)
+    addr = ipaddress.ip_address(sys.argv[1])
+    print(f"{addr}/{net.prefixlen}" if addr in net and addr.version == 4 else "")
+except ValueError:
+    print("")
+PY
+)"
+    [[ -n "$LAN_IPV4" ]] || LAN_IPV4="${LAN_IP}/24"
+fi
 
 wiz_trim() {
     local value="$1"
@@ -259,25 +294,240 @@ wiz_pick_interface() {
     done
 }
 
+wiz_valid_cidr() {
+    local version="$1" value="$2"
+    python3 -c 'import ipaddress, sys; i = ipaddress.ip_interface(sys.argv[2]); sys.exit(0 if i.version == int(sys.argv[1]) else 1)' "$version" "$value" >/dev/null 2>&1
+}
+
+wiz_valid_ip() {
+    local version="$1" value="$2"
+    python3 -c 'import ipaddress, sys; i = ipaddress.ip_address(sys.argv[2]); sys.exit(0 if i.version == int(sys.argv[1]) else 1)' "$version" "$value" >/dev/null 2>&1
+}
+
+wiz_lan_derive() {
+    local cidr="$1"
+    python3 - "$cidr" <<'PY' 2>/dev/null || true
+import ipaddress, sys
+try:
+    i = ipaddress.ip_interface(sys.argv[1])
+    if i.version == 4:
+        print(i.ip)
+        print(i.network)
+except ValueError:
+    pass
+PY
+}
+
+wiz_gateway_in_cidr() {
+    local cidr="$1" gw="$2" version="$3"
+    python3 - "$cidr" "$gw" "$version" <<'PY' >/dev/null 2>&1
+import ipaddress, sys
+i = ipaddress.ip_interface(sys.argv[1])
+g = ipaddress.ip_address(sys.argv[2])
+sys.exit(0 if i.version == int(sys.argv[3]) and g.version == int(sys.argv[3]) and g in i.network else 1)
+PY
+}
+
+wiz_validate_dhcp_range() {
+    local lan_cidr="$1" start="$2" end="$3"
+    python3 - "$lan_cidr" "$start" "$end" <<'PY' >/dev/null 2>&1
+import ipaddress, sys
+lan = ipaddress.ip_interface(sys.argv[1])
+start = ipaddress.ip_address(sys.argv[2])
+end = ipaddress.ip_address(sys.argv[3])
+net = lan.network
+ok = (
+    start.version == 4 and end.version == 4 and lan.version == 4
+    and start in net and end in net
+    and start < end
+    and start != lan.ip and end != lan.ip
+)
+sys.exit(0 if ok else 1)
+PY
+}
+
+wiz_validate_dns_list() {
+    local raw="$1"
+    python3 - "$raw" <<'PY' >/dev/null 2>&1
+import ipaddress, re, sys
+parts = [p.strip() for p in re.split(r"[,\s;]+", sys.argv[1]) if p.strip()]
+if not parts:
+    sys.exit(1)
+for part in parts:
+    ipaddress.ip_address(part)
+PY
+}
+
+wiz_dhcp_defaults() {
+    local cidr="$1"
+    python3 - "$cidr" <<'PY' 2>/dev/null || true
+import ipaddress, sys
+try:
+    net = ipaddress.ip_interface(sys.argv[1]).network
+    if net.prefixlen <= 24:
+        print(net.network_address + 100)
+        print(net.network_address + 200)
+    else:
+        hosts = list(net.hosts())
+        if len(hosts) >= 4:
+            print(hosts[1])
+            print(hosts[-2])
+except ValueError:
+    pass
+PY
+}
+
+wiz_member_words() {
+    printf '%s' "$1" | tr ',;' '   '
+}
+
 wiz_validate_all() {
-    local errors=0
-    if [[ "$WAN_IF" == "$LAN_IF" ]]; then
-        printf '%s\n' "$(t "WAN- und LAN-Interface sind identisch ($WAN_IF)." "WAN and LAN interfaces are identical ($WAN_IF).")"
-        errors=$((errors + 1))
-    fi
-    for iface in "$WAN_IF" "$LAN_IF"; do
-        if ! ip link show dev "$iface" >/dev/null 2>&1; then
-            printf '%s\n' "$(t "Interface '$iface' nicht gefunden (vorhanden: $(wiz_iface_names | tr '\n' ' '))" "Interface '$iface' not found (available: $(wiz_iface_names | tr '\n' ' '))")"
+    local errors=0 iface member members=() wiz_dhcp_out=() lease_re
+    lease_re='^[0-9]{1,4}[smhd]$'
+    if [[ "$CREATE_BRIDGE" -eq 1 ]]; then
+        if [[ ! "$BRIDGE_NAME" =~ ^[a-z0-9][a-z0-9_.-]{0,14}$ ]]; then
+            printf '%s\n' "$(t "Ungueltiger Bridge-Name: $BRIDGE_NAME" "Invalid bridge name: $BRIDGE_NAME")"
             errors=$((errors + 1))
         fi
-    done
+        if ! ip link show dev "$WAN_IF" >/dev/null 2>&1; then
+            printf '%s\n' "$(t "Interface '$WAN_IF' nicht gefunden (vorhanden: $(wiz_iface_names | tr '\n' ' '))" "Interface '$WAN_IF' not found (available: $(wiz_iface_names | tr '\n' ' '))")"
+            errors=$((errors + 1))
+        fi
+        if [[ "$BRIDGE_AUTO" -eq 1 ]]; then
+            members=()
+            while IFS= read -r iface; do
+                [[ -n "$iface" ]] || continue
+                [[ "$iface" == "$WAN_IF" ]] && continue
+                if [[ "$DEDICATED_MGMT" -eq 1 && "$iface" == "$MGMT_IF" ]]; then continue; fi
+                members+=("$iface")
+            done < <(wiz_iface_names)
+            if (( ${#members[@]} == 0 )); then
+                printf '%s\n' "$(t "Bridge: keine aktiven Link-Schnittstellen erkannt" "Bridge: no active link interfaces detected")"
+                errors=$((errors + 1))
+            fi
+            BRIDGE_MEMBERS="${members[*]}"
+        else
+            members=()
+            for member in $(wiz_member_words "$BRIDGE_MEMBERS"); do
+                if ! ip link show dev "$member" >/dev/null 2>&1; then
+                    printf '%s\n' "$(t "Bridge-Mitglied '$member' nicht gefunden." "Bridge member '$member' not found.")"
+                    errors=$((errors + 1))
+                    continue
+                fi
+                if [[ "$member" == "$WAN_IF" ]]; then
+                    printf '%s\n' "$(t "Das WAN-Interface darf nicht Bridge-Mitglied sein." "The WAN interface must not be a bridge member.")"
+                    errors=$((errors + 1))
+                    continue
+                fi
+                members+=("$member")
+            done
+            if (( ${#members[@]} == 0 )); then
+                printf '%s\n' "$(t "Bridge benoetigt mindestens ein Mitglied." "Bridge needs at least one member.")"
+                errors=$((errors + 1))
+            fi
+            BRIDGE_MEMBERS="${members[*]}"
+        fi
+        LAN_IF="$BRIDGE_NAME"
+    else
+        if [[ "$WAN_IF" == "$LAN_IF" ]]; then
+            printf '%s\n' "$(t "WAN- und LAN-Interface sind identisch ($WAN_IF)." "WAN and LAN interfaces are identical ($WAN_IF).")"
+            errors=$((errors + 1))
+        fi
+        for iface in "$WAN_IF" "$LAN_IF"; do
+            if ! ip link show dev "$iface" >/dev/null 2>&1; then
+                printf '%s\n' "$(t "Interface '$iface' nicht gefunden (vorhanden: $(wiz_iface_names | tr '\n' ' '))" "Interface '$iface' not found (available: $(wiz_iface_names | tr '\n' ' '))")"
+                errors=$((errors + 1))
+            fi
+        done
+    fi
+    if [[ "$DEDICATED_MGMT" -eq 1 ]]; then
+        if [[ -z "$MGMT_IF" ]] || ! ip link show dev "$MGMT_IF" >/dev/null 2>&1; then
+            printf '%s\n' "$(t "Management-Interface '$MGMT_IF' nicht gefunden." "Management interface '$MGMT_IF' not found.")"
+            errors=$((errors + 1))
+        fi
+        if [[ "$MGMT_IF" == "$WAN_IF" || "$MGMT_IF" == "$LAN_IF" ]]; then
+            printf '%s\n' "$(t "Management-Interface darf nicht mit WAN oder LAN identisch sein." "Management interface must not be identical to WAN or LAN.")"
+            errors=$((errors + 1))
+        fi
+        if [[ "$CREATE_BRIDGE" -eq 1 ]] && wiz_member_words "$BRIDGE_MEMBERS" | grep -qw -- "$MGMT_IF"; then
+            printf '%s\n' "$(t "Das Management-Interface darf nicht Bridge-Mitglied sein." "The management interface must not be a bridge member.")"
+            errors=$((errors + 1))
+        fi
+        if ! wiz_valid_cidr 4 "$MGMT_IPV4"; then
+            printf '%s\n' "$(t "Ungueltige Management-IPv4 (CIDR): $MGMT_IPV4" "Invalid management IPv4 (CIDR): $MGMT_IPV4")"
+            errors=$((errors + 1))
+        fi
+        if [[ -n "$MGMT_IPV6" ]] && ! wiz_valid_cidr 6 "$MGMT_IPV6"; then
+            printf '%s\n' "$(t "Ungueltige Management-IPv6 (CIDR): $MGMT_IPV6" "Invalid management IPv6 (CIDR): $MGMT_IPV6")"
+            errors=$((errors + 1))
+        fi
+    fi
     wiz_valid_hostname "$SITE_HOSTNAME" || { printf '%s\n' "$(t "Ungueltiger Hostname: $SITE_HOSTNAME" "Invalid hostname: $SITE_HOSTNAME")"; errors=$((errors + 1)); }
     wiz_valid_fqdn "$SITE_FQDN" || { printf '%s\n' "$(t "Ungueltiger FQDN: $SITE_FQDN" "Invalid FQDN: $SITE_FQDN")"; errors=$((errors + 1)); }
-    wiz_valid_ipv4 "$LAN_IP" || { printf '%s\n' "$(t "Ungueltige LAN-IP: $LAN_IP" "Invalid LAN IP: $LAN_IP")"; errors=$((errors + 1)); }
-    wiz_valid_network "$LAN_NET" || { printf '%s\n' "$(t "Ungueltiges LAN-Netz: $LAN_NET" "Invalid LAN network: $LAN_NET")"; errors=$((errors + 1)); }
-    if wiz_valid_ipv4 "$LAN_IP" && wiz_valid_network "$LAN_NET" && ! wiz_ip_in_network "$LAN_IP" "$LAN_NET"; then
-        printf '%s\n' "$(t "LAN-IP $LAN_IP liegt nicht in LAN-Netz $LAN_NET." "LAN IP $LAN_IP is not inside LAN network $LAN_NET.")"
+    if [[ "${LAN_FORM_DERIVED:-0}" -eq 1 && -n "$LAN_IP" && -n "$LAN_NET" ]]; then
+        wiz_valid_ipv4 "$LAN_IP" || { printf '%s\n' "$(t "Ungueltige LAN-IP: $LAN_IP" "Invalid LAN IP: $LAN_IP")"; errors=$((errors + 1)); }
+        wiz_valid_network "$LAN_NET" || { printf '%s\n' "$(t "Ungueltiges LAN-Netz: $LAN_NET" "Invalid LAN network: $LAN_NET")"; errors=$((errors + 1)); }
+        if wiz_valid_ipv4 "$LAN_IP" && wiz_valid_network "$LAN_NET" && ! wiz_ip_in_network "$LAN_IP" "$LAN_NET"; then
+            printf '%s\n' "$(t "LAN-IP $LAN_IP liegt nicht in LAN-Netz $LAN_NET." "LAN IP $LAN_IP is not inside LAN network $LAN_NET.")"
+            errors=$((errors + 1))
+        fi
+    elif ! wiz_valid_cidr 4 "$LAN_IPV4"; then
+        printf '%s\n' "$(t "Ungueltige LAN-IPv4 (CIDR): $LAN_IPV4" "Invalid LAN IPv4 (CIDR): $LAN_IPV4")"
         errors=$((errors + 1))
+    else
+        while IFS= read -r iface; do
+            [[ -n "$iface" ]] || continue
+            case $iface in
+                */*) LAN_NET="$iface" ;;
+                *) LAN_IP="$iface" ;;
+            esac
+        done < <(wiz_lan_derive "$LAN_IPV4")
+        wiz_valid_network "$LAN_NET" || { printf '%s\n' "$(t "Ungueltiges LAN-Netz: $LAN_NET" "Invalid LAN network: $LAN_NET")"; errors=$((errors + 1)); }
+        if wiz_valid_ipv4 "$LAN_IP" && wiz_valid_network "$LAN_NET" && ! wiz_ip_in_network "$LAN_IP" "$LAN_NET"; then
+            printf '%s\n' "$(t "LAN-IP $LAN_IP liegt nicht in LAN-Netz $LAN_NET." "LAN IP $LAN_IP is not inside LAN network $LAN_NET.")"
+            errors=$((errors + 1))
+        fi
+    fi
+    if [[ -n "$LAN_IPV6" ]] && ! wiz_valid_cidr 6 "$LAN_IPV6"; then
+        printf '%s\n' "$(t "Ungueltige LAN-IPv6 (CIDR): $LAN_IPV6" "Invalid LAN IPv6 (CIDR): $LAN_IPV6")"
+        errors=$((errors + 1))
+    fi
+    if [[ "$WAN_DHCP4" -eq 1 ]]; then
+        if [[ -n "$WAN_ADDRESS6" ]] && ! wiz_valid_cidr 6 "$WAN_ADDRESS6"; then
+            printf '%s\n' "$(t "Ungueltige WAN-IPv6 (CIDR): $WAN_ADDRESS6" "Invalid WAN IPv6 (CIDR): $WAN_ADDRESS6")"
+            errors=$((errors + 1))
+        fi
+        if [[ -n "$WAN_GATEWAY6" && -z "$WAN_ADDRESS6" ]]; then
+            printf '%s\n' "$(t "WAN-IPv6-Gateway benoetigt eine statische WAN-IPv6-Adresse." "WAN IPv6 gateway requires a static WAN IPv6 address.")"
+            errors=$((errors + 1))
+        fi
+    else
+        if ! wiz_valid_cidr 4 "$WAN_ADDRESS4"; then
+            printf '%s\n' "$(t "Ungueltige WAN-IPv4 (CIDR): $WAN_ADDRESS4" "Invalid WAN IPv4 (CIDR): $WAN_ADDRESS4")"
+            errors=$((errors + 1))
+        fi
+        if [[ -n "$WAN_GATEWAY" ]]; then
+            if ! wiz_valid_ip 4 "$WAN_GATEWAY"; then
+                printf '%s\n' "$(t "Ungueltige WAN-Gateway-IPv4: $WAN_GATEWAY" "Invalid WAN gateway IPv4: $WAN_GATEWAY")"
+                errors=$((errors + 1))
+            elif wiz_valid_cidr 4 "$WAN_ADDRESS4" && ! wiz_gateway_in_cidr "$WAN_ADDRESS4" "$WAN_GATEWAY" 4; then
+                printf '%s\n' "$(t "WAN-Gateway $WAN_GATEWAY liegt nicht im WAN-Subnetz." "WAN gateway $WAN_GATEWAY is not inside the WAN subnet.")"
+                errors=$((errors + 1))
+            fi
+        fi
+        if [[ -n "$WAN_ADDRESS6" ]] && ! wiz_valid_cidr 6 "$WAN_ADDRESS6"; then
+            printf '%s\n' "$(t "Ungueltige WAN-IPv6 (CIDR): $WAN_ADDRESS6" "Invalid WAN IPv6 (CIDR): $WAN_ADDRESS6")"
+            errors=$((errors + 1))
+        fi
+        if [[ -n "$WAN_GATEWAY6" ]]; then
+            if ! wiz_valid_ip 6 "$WAN_GATEWAY6"; then
+                printf '%s\n' "$(t "Ungueltige WAN-Gateway-IPv6: $WAN_GATEWAY6" "Invalid WAN gateway IPv6: $WAN_GATEWAY6")"
+                errors=$((errors + 1))
+            elif wiz_valid_cidr 6 "$WAN_ADDRESS6" && ! wiz_gateway_in_cidr "$WAN_ADDRESS6" "$WAN_GATEWAY6" 6; then
+                printf '%s\n' "$(t "WAN-Gateway $WAN_GATEWAY6 liegt nicht im WAN-Subnetz." "WAN gateway $WAN_GATEWAY6 is not inside the WAN subnet.")"
+                errors=$((errors + 1))
+            fi
+        fi
     fi
     if [[ ! "$GUI_PORT" =~ ^[0-9]+$ ]] || (( GUI_PORT < 1024 || GUI_PORT > 65535 || GUI_PORT == 443 )); then
         printf '%s\n' "$(t "GUI-Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein: $GUI_PORT" "GUI port must be between 1024 and 65535 and must not be 443: $GUI_PORT")"
@@ -307,11 +557,28 @@ wiz_validate_all() {
             errors=$((errors + 1))
         fi
     fi
+    if [[ "$DHCP_ENABLED" -eq 1 && -n "$DHCP_START" && -n "$DHCP_END" ]]; then
+        if wiz_valid_cidr 4 "$LAN_IPV4" && ! wiz_validate_dhcp_range "$LAN_IPV4" "$DHCP_START" "$DHCP_END"; then
+            printf '%s\n' "$(t "Ungueltiger DHCP-Bereich: $DHCP_START - $DHCP_END (muss im LAN-Netz liegen, Start < Ende, nicht die Router-IP)." "Invalid DHCP range: $DHCP_START - $DHCP_END (must be inside the LAN network, start < end, not the router IP).")"
+            errors=$((errors + 1))
+        elif ! wiz_valid_ip 4 "$DHCP_START" || ! wiz_valid_ip 4 "$DHCP_END"; then
+            printf '%s\n' "$(t "Ungueltige DHCP-Start-/End-Adresse: $DHCP_START - $DHCP_END" "Invalid DHCP start/end address: $DHCP_START - $DHCP_END")"
+            errors=$((errors + 1))
+        fi
+    fi
+    if [[ ! "$DHCP_LEASE" =~ $lease_re ]]; then
+        printf '%s\n' "$(t "Ungueltige DHCP-Lease-Zeit: $DHCP_LEASE (z. B. 12h, 1d, 30m)" "Invalid DHCP lease time: $DHCP_LEASE (e.g. 12h, 1d, 30m)")"
+        errors=$((errors + 1))
+    fi
+    if [[ -n "$DNS_UPSTREAM" ]] && ! wiz_validate_dns_list "$DNS_UPSTREAM"; then
+        printf '%s\n' "$(t "Ungueltige DNS-Upstream-Liste: $DNS_UPSTREAM" "Invalid DNS upstream list: $DNS_UPSTREAM")"
+        errors=$((errors + 1))
+    fi
     (( errors == 0 ))
 }
 
 wiz_print_summary() {
-    local backup_note
+    local backup_note wan_mode lan_line mgmt_line bridge_line dhcp_line dns_line
     backup_note="$(t "wird vor Installationsbeginn automatisch erstellt" "created automatically before installation")"
     [[ -n "$PREINSTALL_BACKUP" ]] && backup_note="$PREINSTALL_BACKUP"
     local pw_note
@@ -320,16 +587,57 @@ wiz_print_summary() {
     else
         pw_note="$(t "Passwort wird zufaellig erzeugt" "password will be generated randomly")"
     fi
+    if [[ "$WAN_DHCP4" -eq 1 ]]; then
+        wan_mode="DHCPv4"
+        [[ -n "$WAN_ADDRESS6" ]] && wan_mode="$wan_mode, IPv6 $WAN_ADDRESS6"
+    else
+        wan_mode="static $WAN_ADDRESS4"
+        [[ -n "$WAN_ADDRESS6" ]] && wan_mode="$wan_mode, IPv6 $WAN_ADDRESS6"
+        [[ -n "$WAN_GATEWAY" ]] && wan_mode="$wan_mode via $WAN_GATEWAY"
+    fi
+    lan_line="$LAN_IF"
+    if [[ "$CREATE_BRIDGE" -eq 1 ]]; then
+        bridge_line="$BRIDGE_NAME: $BRIDGE_MEMBERS"
+    else
+        bridge_line="$(t "keine" "none")"
+    fi
+    if [[ "$DEDICATED_MGMT" -eq 1 ]]; then
+        mgmt_line="$MGMT_IF $MGMT_IPV4"
+        [[ -n "$MGMT_IPV6" ]] && mgmt_line="$mgmt_line, $MGMT_IPV6"
+    else
+        mgmt_line="$(t "LAN/Management gemeinsam" "LAN/management combined")"
+    fi
+    if [[ "$DHCP_ENABLED" -eq 1 ]]; then
+        local dhcp_start="$DHCP_START" dhcp_end="$DHCP_END"
+        if [[ -z "$dhcp_start" || -z "$dhcp_end" ]] && wiz_valid_cidr 4 "$LAN_IPV4"; then
+            mapfile -t wiz_dhcp_out < <(wiz_dhcp_defaults "$LAN_IPV4")
+            dhcp_start="${wiz_dhcp_out[0]:-$DHCP_START}"
+            dhcp_end="${wiz_dhcp_out[1]:-$DHCP_END}"
+        fi
+        dhcp_line="$dhcp_start - $dhcp_end ($DHCP_LEASE)"
+    else
+        dhcp_line="$(t "deaktiviert" "disabled")"
+    fi
+    if [[ "$DNS_ENABLED" -eq 1 ]]; then
+        dns_line="$(t "aktiv" "enabled") ($DNS_UPSTREAM)"
+    else
+        dns_line="$(t "deaktiviert" "disabled") ($DNS_UPSTREAM)"
+    fi
     local sep="============================================================"
     printf '\n'
     printf '  %s\n' "$sep"
     printf '  %s\n' "$(t " Scutarius - Installationszusammenfassung" " Scutarius - installation summary")"
     printf '  %s\n' "$sep"
     printf '  %s: %s / %s\n' "$(t "Hostname / FQDN       " "Hostname / FQDN       ")" "$SITE_HOSTNAME" "$SITE_FQDN"
-    printf '  %s: %s\n' "$(t "WAN-Interface         " "WAN interface         ")" "$WAN_IF"
-    printf '  %s: %s\n' "$(t "LAN-Interface         " "LAN interface         ")" "$LAN_IF"
+    printf '  %s: %s (%s)\n' "$(t "WAN-Interface         " "WAN interface         ")" "$WAN_IF" "$wan_mode"
+    printf '  %s: %s\n' "$(t "Management-Interface  " "Management interface  ")" "$mgmt_line"
+    printf '  %s: %s\n' "$(t "Bridge                " "Bridge                ")" "$bridge_line"
+    printf '  %s: %s\n' "$(t "LAN-Interface         " "LAN interface         ")" "$lan_line"
     printf '  %s: %s / %s\n' "$(t "LAN-IP / Netz         " "LAN IP / network      ")" "$LAN_IP" "$LAN_NET"
-    printf '  %s: https://%s:%s\n' "$(t "WebGUI                " "WebGUI                ")" "$LAN_IP" "$GUI_PORT"
+    printf '  %s: %s\n' "$(t "LAN-IPv6              " "LAN IPv6              ")" "${LAN_IPV6:-$(t "aus" "off")}"
+    printf '  %s: %s\n' "$(t "DHCPv4-Server         " "DHCPv4 server         ")" "$dhcp_line"
+    printf '  %s: %s\n' "$(t "DNS-Server            " "DNS server            ")" "$dns_line"
+    printf '  %s: https://%s:%s\n' "$(t "WebGUI                " "WebGUI                ")" "${MGMT_IP:-$LAN_IP}" "$GUI_PORT"
     printf '  %s: %s\n' "$(t "WireGuard             " "WireGuard             ")" "$(t "Standard deaktiviert (bestehende Konfiguration bleibt erhalten)" "disabled by default (existing configuration is preserved)")"
     printf '  %s: %s (%s)\n' "$(t "Admin-Benutzer        " "Admin user            ")" "$ADMIN_USER" "$pw_note"
     if [[ -n "$IPSEC_PSK" ]]; then
@@ -340,11 +648,7 @@ wiz_print_summary() {
     printf '  %s: %s\n' "$(t "OpenConnect           " "OpenConnect           ")" "$(t "kein Standardbenutzer (Konten in der WebGUI anlegen)" "no default user (create accounts in the WebGUI)")"
     printf '  %s: %s\n' "$(t "Pre-Installations-Backup" "Pre-install backup    ")" "$backup_note"
     if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
-        if [[ "$WAN_DHCP" -eq 1 ]]; then
-            printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "WAN $WAN_IF via DHCP, LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")" "WAN $WAN_IF via DHCP, LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")")"
-        else
-            printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "WAN $WAN_IF static $WAN_CIDR via $WAN_GATEWAY (DNS $WAN_DNS), LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")" "WAN $WAN_IF static $WAN_CIDR via $WAN_GATEWAY (DNS $WAN_DNS), LAN $LAN_IF static $LAN_IP/$(wiz_lan_prefix "$LAN_NET")")"
-        fi
+        printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "LAN $LAN_IF $LAN_IP/$(wiz_lan_prefix "$LAN_NET"), WAN $WAN_IF $wan_mode" "LAN $LAN_IF $LAN_IP/$(wiz_lan_prefix "$LAN_NET"), WAN $WAN_IF $wan_mode")"
     else
         printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "nicht noetig (LAN-IP ist bereits aktiv)" "not required (LAN IP is already active)")"
     fi
@@ -384,7 +688,7 @@ wiz_check_ssh_key() {
 }
 
 wizard_run() {
-    local default_iface default_wan default_lan reply=""
+    local default_iface default_wan default_lan default_mgmt reply="" members=() member iface suggested_net
     wiz_list_ifaces
     default_iface="$(wiz_default_route_iface || true)"
     default_wan="$WAN_IF"
@@ -398,12 +702,16 @@ wizard_run() {
         default_lan="$(wiz_iface_names | grep -vx "$default_wan" | head -1)"
     fi
     [[ -n "$default_lan" ]] || default_lan="$default_wan"
+    default_mgmt="$MGMT_IF"
+    if [[ -z "$default_mgmt" ]] || ! ip link show dev "$default_mgmt" >/dev/null 2>&1 || [[ "$default_mgmt" == "$default_wan" ]]; then
+        default_mgmt="$(wiz_iface_names | grep -vx "$default_wan" | head -1)"
+    fi
 
     printf '\n'
     printf '%s\n' "$(t "Willkommen beim Scutarius-Installer. Die Abfragen koennen mit Enter uebernommen werden." "Welcome to the Scutarius installer. Press Enter to accept the defaults.")"
 
     # 1) Hostname / FQDN
-    step "$(t "1/5 Hostname und FQDN" "1/5 Hostname and FQDN")"
+    step "$(t "1/7 Hostname und FQDN" "1/7 Hostname and FQDN")"
     while true; do
         wiz_ask_plain "$(t "Hostname (kurz)" "Hostname (short)")" "$SITE_HOSTNAME"
         if wiz_valid_hostname "$WIZ_RESULT"; then SITE_HOSTNAME="$WIZ_RESULT"; break; fi
@@ -418,83 +726,183 @@ wizard_run() {
         printf '    %s\n' "$(t "Ungueltiger FQDN (z. B. fw01.lan)." "Invalid FQDN (e.g. fw01.lan).")"
     done
 
-    # 2) Interfaces
-    step "$(t "2/5 Netzwerk-Interfaces" "2/5 Network interfaces")"
+    # 2) WAN interface and addressing
+    step "$(t "2/7 WAN-Interface und Adressierung" "2/7 WAN interface and addressing")"
     wiz_pick_interface "$(t "WAN-Interface" "WAN interface")" "$default_wan"
     WAN_IF="$WIZ_RESULT"
-    wiz_pick_interface "$(t "LAN-/Management-Interface" "LAN/management interface")" "$default_lan" "$WAN_IF"
-    LAN_IF="$WIZ_RESULT"
-
-    # 3) LAN address
-    step "$(t "3/5 LAN-Adresse und Netz" "3/5 LAN address and network")"
+    wiz_ask_yes_no "$(t "WAN-Interface $WAN_IF per DHCPv4 konfigurieren?" "Configure WAN interface $WAN_IF via DHCPv4?")" "$([[ "$WAN_DHCP4" -eq 1 ]] && echo j || echo n)"
+    if [[ "$WIZ_YES" -eq 1 ]]; then
+        WAN_DHCP4=1
+        WAN_ADDRESS4=""
+        WAN_GATEWAY=""
+    else
+        WAN_DHCP4=0
+        while true; do
+            wiz_ask_plain "$(t "WAN-IPv4 mit Prefix (z. B. 203.0.113.10/24)" "WAN IPv4 with prefix (e.g. 203.0.113.10/24)")" "$WAN_ADDRESS4"
+            if wiz_valid_cidr 4 "$WIZ_RESULT"; then WAN_ADDRESS4="$WIZ_RESULT"; break; fi
+            printf '    %s\n' "$(t "Ungueltige IPv4/CIDR-Angabe." "Invalid IPv4/CIDR value.")"
+        done
+        while true; do
+            wiz_ask_plain "$(t "WAN-Gateway (IPv4, optional)" "WAN gateway (IPv4, optional)")" "$WAN_GATEWAY"
+            if [[ -z "$WIZ_RESULT" ]] || wiz_valid_ip 4 "$WIZ_RESULT"; then WAN_GATEWAY="$WIZ_RESULT"; break; fi
+            printf '    %s\n' "$(t "Ungueltige Gateway-IPv4." "Invalid gateway IPv4.")"
+        done
+    fi
     while true; do
-        wiz_ask_plain "$(t "LAN-/Management-IPv4" "LAN/management IPv4")" "$LAN_IP"
-        if wiz_valid_ipv4 "$WIZ_RESULT"; then LAN_IP="$WIZ_RESULT"; break; fi
-        printf '    %s\n' "$(t "Ungueltige IPv4-Adresse." "Invalid IPv4 address.")"
+        wiz_ask_plain "$(t "WAN-IPv6 mit Prefix (optional, leer = aus)" "WAN IPv6 with prefix (optional, empty = off)")" "$WAN_ADDRESS6"
+        if [[ -z "$WIZ_RESULT" ]] || wiz_valid_cidr 6 "$WIZ_RESULT"; then WAN_ADDRESS6="$WIZ_RESULT"; break; fi
+        printf '    %s\n' "$(t "Ungueltige IPv6/CIDR-Angabe." "Invalid IPv6/CIDR value.")"
     done
-    local suggested_net
-    suggested_net="$(wiz_suggest_lan_net "$LAN_IP" "$LAN_NET")"
-    while true; do
-        wiz_ask_plain "$(t "LAN-Netz (CIDR)" "LAN network (CIDR)")" "$suggested_net"
-        if wiz_valid_network "$WIZ_RESULT" && wiz_ip_in_network "$LAN_IP" "$WIZ_RESULT"; then
-            LAN_NET="$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1], strict=False))' "$WIZ_RESULT")"
-            break
-        fi
-        printf '    %s\n' "$(t "Ungueltiges LAN-Netz oder LAN-IP liegt nicht darin." "Invalid LAN network or LAN IP is not inside it.")"
-    done
-
-    BOOTSTRAP_NETPLAN=0
-    WAN_DHCP=1
-    WAN_CIDR=""
-    WAN_GATEWAY=""
-    WAN_DNS="1.1.1.1, 9.9.9.9"
-    if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
-        printf '\n'
-        warn "$(t "Die LAN-IP $LAN_IP ist auf $LAN_IF noch nicht aktiv." "LAN IP $LAN_IP is not yet active on $LAN_IF.")"
-        local boot_default="j"
-        [[ -n "${SSH_CONNECTION:-}" ]] && boot_default="n"
-        wiz_ask_yes_no "$(t "Bootstrap-Netzplan jetzt schreiben und anwenden (bestehende Netplan-Dateien werden gesichert; SSH kann kurz getrennt werden)?" "Write and apply the bootstrap netplan now (existing netplan files are backed up; SSH may disconnect briefly)?")" "$boot_default"
-        if [[ "$WIZ_YES" -eq 0 ]]; then
-            die "$(t "Abgebrochen: bitte zuerst $LAN_IP auf $LAN_IF konfigurieren oder den Bootstrap-Netzplan zulassen." "Aborted: please configure $LAN_IP on $LAN_IF first or allow the bootstrap netplan.")"
-        fi
-        BOOTSTRAP_NETPLAN=1
-        wiz_ask_yes_no "$(t "WAN-Interface $WAN_IF per DHCP konfigurieren?" "Configure WAN interface $WAN_IF via DHCP?")" "j"
-        if [[ "$WIZ_YES" -eq 1 ]]; then
-            WAN_DHCP=1
-        else
-            WAN_DHCP=0
-            while true; do
-                wiz_ask_plain "$(t "WAN-IPv4 mit Prefix (z. B. 203.0.113.10/24)" "WAN IPv4 with prefix (e.g. 203.0.113.10/24)")" "${WAN_CIDR:-}"
-                if python3 -c 'import ipaddress, sys; ipaddress.IPv4Interface(sys.argv[1])' "$WIZ_RESULT" >/dev/null 2>&1; then
-                    WAN_CIDR="$WIZ_RESULT"; break
-                fi
-                printf '    %s\n' "$(t "Ungueltige IPv4/CIDR-Angabe." "Invalid IPv4/CIDR value.")"
-            done
-            while true; do
-                wiz_ask_plain "$(t "WAN-Gateway (IPv4)" "WAN gateway (IPv4)")" "${WAN_GATEWAY:-}"
-                if wiz_valid_ipv4 "$WIZ_RESULT"; then WAN_GATEWAY="$WIZ_RESULT"; break; fi
-                printf '    %s\n' "$(t "Ungueltige Gateway-IPv4." "Invalid gateway IPv4.")"
-            done
-            while true; do
-                wiz_ask_plain "$(t "WAN-DNS-Server (IPv4, kommagetrennt)" "WAN DNS servers (IPv4, comma-separated)")" "$WAN_DNS"
-                if python3 - "$WIZ_RESULT" <<'PY'
-import ipaddress, re, sys
-parts = [p.strip() for p in re.split(r"[,\s]+", sys.argv[1]) if p.strip()]
-if not parts:
-    sys.exit(1)
-for part in parts:
-    ipaddress.IPv4Address(part)
-PY
-                then
-                    WAN_DNS="$WIZ_RESULT"; break
-                fi
-                printf '    %s\n' "$(t "Ungueltige DNS-Server-Liste." "Invalid DNS server list.")"
-            done
-        fi
+    if [[ -n "$WAN_ADDRESS6" ]]; then
+        while true; do
+            wiz_ask_plain "$(t "WAN-Gateway (IPv6, optional)" "WAN gateway (IPv6, optional)")" "$WAN_GATEWAY6"
+            if [[ -z "$WIZ_RESULT" ]] || wiz_valid_ip 6 "$WIZ_RESULT"; then WAN_GATEWAY6="$WIZ_RESULT"; break; fi
+            printf '    %s\n' "$(t "Ungueltige Gateway-IPv6." "Invalid gateway IPv6.")"
+        done
+    else
+        WAN_GATEWAY6=""
     fi
 
-    # 4) GUI port
-    step "$(t "4/5 WebGUI-Port" "4/5 WebGUI port")"
+    # 3) Management, bridge and LAN
+    step "$(t "3/7 LAN, Bridge und Management" "3/7 LAN, bridge and management")"
+    wiz_ask_yes_no "$(t "Eigenes Management-Interface verwenden?" "Use a dedicated management interface?")" "$([[ "$DEDICATED_MGMT" -eq 1 ]] && echo j || echo n)"
+    if [[ "$WIZ_YES" -eq 1 ]]; then
+        DEDICATED_MGMT=1
+        wiz_pick_interface "$(t "Management-Interface" "Management interface")" "$default_mgmt" "$WAN_IF"
+        MGMT_IF="$WIZ_RESULT"
+        while true; do
+            wiz_ask_plain "$(t "Management-IPv4 mit Prefix (z. B. 192.168.99.1/24)" "Management IPv4 with prefix (e.g. 192.168.99.1/24)")" "${MGMT_IPV4:-192.168.99.1/24}"
+            if wiz_valid_cidr 4 "$WIZ_RESULT"; then MGMT_IPV4="$WIZ_RESULT"; break; fi
+            printf '    %s\n' "$(t "Ungueltige IPv4/CIDR-Angabe." "Invalid IPv4/CIDR value.")"
+        done
+        while true; do
+            wiz_ask_plain "$(t "Management-IPv6 mit Prefix (optional, leer = aus)" "Management IPv6 with prefix (optional, empty = off)")" "$MGMT_IPV6"
+            if [[ -z "$WIZ_RESULT" ]] || wiz_valid_cidr 6 "$WIZ_RESULT"; then MGMT_IPV6="$WIZ_RESULT"; break; fi
+            printf '    %s\n' "$(t "Ungueltige IPv6/CIDR-Angabe." "Invalid IPv6/CIDR value.")"
+        done
+    else
+        DEDICATED_MGMT=0
+        MGMT_IF=""
+        MGMT_IPV4=""
+        MGMT_IPV6=""
+    fi
+    wiz_ask_yes_no "$(t "LAN als Bridge betreiben?" "Operate LAN as a bridge?")" "$([[ "$CREATE_BRIDGE" -eq 1 ]] && echo j || echo n)"
+    if [[ "$WIZ_YES" -eq 1 ]]; then
+        CREATE_BRIDGE=1
+        while true; do
+            wiz_ask_plain "$(t "Bridge-Name" "Bridge name")" "$BRIDGE_NAME"
+            if [[ "$WIZ_RESULT" =~ ^[a-z0-9][a-z0-9_.-]{0,14}$ ]] && ! ip link show dev "$WIZ_RESULT" >/dev/null 2>&1; then
+                BRIDGE_NAME="$WIZ_RESULT"; break
+            fi
+            printf '    %s\n' "$(t "Ungueltiger oder bereits vorhandener Bridge-Name." "Invalid or already existing bridge name.")"
+        done
+        wiz_ask_yes_no "$(t "Alle freien Interfaces als Bridge-Mitglieder verwenden?" "Use all free interfaces as bridge members?")" "$([[ "$BRIDGE_AUTO" -eq 1 ]] && echo j || echo n)"
+        if [[ "$WIZ_YES" -eq 1 ]]; then
+            BRIDGE_AUTO=1
+            BRIDGE_MEMBERS=""
+        else
+            BRIDGE_AUTO=0
+            while true; do
+                wiz_ask_plain "$(t "Bridge-Mitglieder (Namen, Leerzeichen/kommagetrennt)" "Bridge members (names, space/comma separated)")" "$BRIDGE_MEMBERS"
+                members=()
+                local ok_members=1
+                for member in $(wiz_member_words "$WIZ_RESULT"); do
+                    if ! ip link show dev "$member" >/dev/null 2>&1 || [[ "$member" == "$WAN_IF" ]]; then
+                        ok_members=0
+                    elif [[ "$DEDICATED_MGMT" -eq 1 && "$member" == "$MGMT_IF" ]]; then
+                        ok_members=0
+                    else
+                        members+=("$member")
+                    fi
+                done
+                (( ${#members[@]} > 0 )) || ok_members=0
+                if (( ok_members == 1 )); then
+                    BRIDGE_MEMBERS="${members[*]}"; break
+                fi
+                printf '    %s\n' "$(t "Ungueltige Bridge-Mitglieder (muessen existieren, nicht WAN/Management)." "Invalid bridge members (must exist, not WAN/management).")"
+            done
+        fi
+        LAN_IF="$BRIDGE_NAME"
+    else
+        CREATE_BRIDGE=0
+        BRIDGE_AUTO=0
+        BRIDGE_MEMBERS=""
+        local pick_exclude="$WAN_IF"
+        [[ "$DEDICATED_MGMT" -eq 1 ]] && pick_exclude="$WAN_IF"
+        wiz_pick_interface "$(t "LAN-Interface" "LAN interface")" "$default_lan" "$WAN_IF"
+        LAN_IF="$WIZ_RESULT"
+        if [[ "$DEDICATED_MGMT" -eq 1 && "$LAN_IF" == "$MGMT_IF" ]]; then
+            printf '    %s\n' "$(t "LAN- und Management-Interface muessen verschieden sein." "LAN and management interfaces must be different.")"
+            wiz_pick_interface "$(t "LAN-Interface" "LAN interface")" "$default_lan" "$WAN_IF"
+            LAN_IF="$WIZ_RESULT"
+        fi
+    fi
+    while true; do
+        wiz_ask_plain "$(t "LAN-IPv4 mit Prefix (z. B. 192.168.56.10/24)" "LAN IPv4 with prefix (e.g. 192.168.56.10/24)")" "$LAN_IPV4"
+        if wiz_valid_cidr 4 "$WIZ_RESULT"; then
+            LAN_IPV4="$WIZ_RESULT"
+            LAN_FORM_DERIVED=0
+            while IFS= read -r iface; do
+                [[ -n "$iface" ]] || continue
+                case $iface in
+                    */*) LAN_NET="$iface" ;;
+                    *) LAN_IP="$iface" ;;
+                esac
+            done < <(wiz_lan_derive "$LAN_IPV4")
+            break
+        fi
+        printf '    %s\n' "$(t "Ungueltige IPv4/CIDR-Angabe." "Invalid IPv4/CIDR value.")"
+    done
+    while true; do
+        wiz_ask_plain "$(t "LAN-IPv6 mit Prefix (optional, leer = aus)" "LAN IPv6 with prefix (optional, empty = off)")" "$LAN_IPV6"
+        if [[ -z "$WIZ_RESULT" ]] || wiz_valid_cidr 6 "$WIZ_RESULT"; then LAN_IPV6="$WIZ_RESULT"; break; fi
+        printf '    %s\n' "$(t "Ungueltige IPv6/CIDR-Angabe." "Invalid IPv6/CIDR value.")"
+    done
+
+    # 4) DHCPv4 server
+    step "$(t "4/7 DHCPv4-Server im LAN" "4/7 DHCPv4 server on LAN")"
+    wiz_ask_yes_no "$(t "DHCPv4-Server auf dem LAN-Interface aktivieren?" "Enable DHCPv4 server on the LAN interface?")" "$([[ "$DHCP_ENABLED" -eq 1 ]] && echo j || echo n)"
+    if [[ "$WIZ_YES" -eq 1 ]]; then
+        DHCP_ENABLED=1
+        local default_start="$DHCP_START" default_end="$DHCP_END"
+        if [[ -z "$default_start" || -z "$default_end" ]]; then
+            mapfile -t wiz_dhcp_out < <(wiz_dhcp_defaults "$LAN_IPV4")
+            default_start="${wiz_dhcp_out[0]:-$DHCP_START}"
+            default_end="${wiz_dhcp_out[1]:-$DHCP_END}"
+        fi
+        while true; do
+            wiz_ask_plain "$(t "DHCP-Start-IP" "DHCP start IP")" "$default_start"
+            local try_start="$WIZ_RESULT"
+            wiz_ask_plain "$(t "DHCP-End-IP" "DHCP end IP")" "$default_end"
+            local try_end="$WIZ_RESULT"
+            if wiz_validate_dhcp_range "$LAN_IPV4" "$try_start" "$try_end"; then
+                DHCP_START="$try_start"; DHCP_END="$try_end"; break
+            fi
+            printf '    %s\n' "$(t "Ungueltiger DHCP-Bereich (im LAN-Netz, Start < Ende, nicht Router-IP)." "Invalid DHCP range (inside LAN network, start < end, not router IP).")"
+        done
+        while true; do
+            wiz_ask_plain "$(t "DHCP-Lease-Zeit (z. B. 12h, 1d, 30m)" "DHCP lease time (e.g. 12h, 1d, 30m)")" "$DHCP_LEASE"
+            if [[ "$WIZ_RESULT" =~ ^[0-9]{1,4}[smhd]$ ]]; then DHCP_LEASE="$WIZ_RESULT"; break; fi
+            printf '    %s\n' "$(t "Ungueltige Lease-Zeit." "Invalid lease time.")"
+        done
+    else
+        DHCP_ENABLED=0
+        DHCP_START=""
+        DHCP_END=""
+    fi
+
+    # 5) DNS
+    step "$(t "5/7 DNS-Server im LAN" "5/7 DNS server on LAN")"
+    wiz_ask_yes_no "$(t "DNS-Server auf dem LAN-Interface aktivieren?" "Enable DNS server on the LAN interface?")" "$([[ "$DNS_ENABLED" -eq 1 ]] && echo j || echo n)"
+    if [[ "$WIZ_YES" -eq 1 ]]; then DNS_ENABLED=1; else DNS_ENABLED=0; fi
+    while true; do
+        wiz_ask_plain "$(t "DNS-Upstream-Server (IPs, kommagetrennt)" "DNS upstream servers (IPs, comma-separated)")" "$DNS_UPSTREAM"
+        if wiz_validate_dns_list "$WIZ_RESULT"; then DNS_UPSTREAM="$WIZ_RESULT"; break; fi
+        printf '    %s\n' "$(t "Ungueltige DNS-Server-Liste." "Invalid DNS server list.")"
+    done
+
+    # 6) GUI port
+    step "$(t "6/7 WebGUI-Port" "6/7 WebGUI port")"
     while true; do
         wiz_ask_plain "$(t "HTTPS-Port der WebGUI" "WebGUI HTTPS port")" "$GUI_PORT"
         if [[ "$WIZ_RESULT" =~ ^[0-9]+$ ]] && (( WIZ_RESULT >= 1024 && WIZ_RESULT <= 65535 && WIZ_RESULT != 443 )); then
@@ -503,8 +911,8 @@ PY
         printf '    %s\n' "$(t "Port muss zwischen 1024 und 65535 liegen und darf nicht 443 sein." "Port must be between 1024 and 65535 and must not be 443.")"
     done
 
-    # 5) Admin account
-    step "$(t "5/5 Admin-Benutzer" "5/5 Admin user")"
+    # 7) Admin account
+    step "$(t "7/7 Admin-Benutzer" "7/7 Admin user")"
     while true; do
         wiz_ask_plain "$(t "Admin-Benutzername" "Admin username")" "$ADMIN_USER"
         if [[ "$WIZ_RESULT" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$ ]]; then
@@ -519,6 +927,27 @@ PY
     if ! wiz_validate_all; then
         die "$(t "Konfiguration ungueltig (Details oben)." "Invalid configuration (details above).")"
     fi
+    if [[ "$CREATE_BRIDGE" -eq 1 && "$BRIDGE_AUTO" -eq 1 ]]; then
+        LAN_IF="$BRIDGE_NAME"
+    fi
+    BOOTSTRAP_NETPLAN=0
+    WAN_CIDR="$WAN_ADDRESS4"
+    if [[ "$DEDICATED_MGMT" -eq 1 ]]; then
+        MGMT_IP="${MGMT_IPV4%%/*}"
+    else
+        MGMT_IP="$LAN_IP"
+    fi
+    if ! wiz_iface_has_ip "$LAN_IF" "$LAN_IP"; then
+        printf '\n'
+        warn "$(t "Die LAN-IP $LAN_IP ist auf $LAN_IF noch nicht aktiv." "LAN IP $LAN_IP is not yet active on $LAN_IF.")"
+        local boot_default="j"
+        [[ -n "${SSH_CONNECTION:-}" ]] && boot_default="n"
+        wiz_ask_yes_no "$(t "Bootstrap-Netzplan jetzt schreiben und anwenden (bestehende Netplan-Dateien werden gesichert; SSH kann kurz getrennt werden)?" "Write and apply the bootstrap netplan now (existing netplan files are backed up; SSH may disconnect briefly)?")" "$boot_default"
+        if [[ "$WIZ_YES" -eq 0 ]]; then
+            die "$(t "Abgebrochen: bitte zuerst $LAN_IP auf $LAN_IF konfigurieren oder den Bootstrap-Netzplan zulassen." "Aborted: please configure $LAN_IP on $LAN_IF first or allow the bootstrap netplan.")"
+        fi
+        BOOTSTRAP_NETPLAN=1
+    fi
     wiz_print_summary
     if [[ "${DRY_RUN:-0}" -eq 1 ]]; then
         return 0
@@ -530,9 +959,19 @@ PY
     fi
 }
 
+wiz_netplan_addresses() {
+    local v4="$1" v6="$2"
+    if [[ -n "$v4" || -n "$v6" ]]; then
+        printf '      addresses:\n'
+        if [[ -n "$v4" ]]; then printf '        - %s\n' "$v4"; fi
+        if [[ -n "$v6" ]]; then printf '        - %s\n' "$v6"; fi
+    fi
+    return 0
+}
+
 wizard_apply_bootstrap_netplan() {
     local ts netplan_dir lan_prefix backup_file="$PREINSTALL_BACKUP"
-    local old_umask
+    local old_umask member members=() wan_if="$WAN_IF" lan_if="$LAN_IF"
     ts="$(date +%Y%m%d-%H%M%S)"
     netplan_dir="/var/backups/scutarius/netplan-${ts}"
     install -d -o root -g root -m 0700 "$netplan_dir"
@@ -544,6 +983,20 @@ wizard_apply_bootstrap_netplan() {
         rm -f "${files[@]}"
     fi
     lan_prefix="$(wiz_lan_prefix "$LAN_NET")"
+    if [[ "$CREATE_BRIDGE" -eq 1 ]]; then
+        members=()
+        if [[ "$BRIDGE_AUTO" -eq 1 ]]; then
+            while IFS= read -r member; do
+                [[ -n "$member" ]] || continue
+                [[ "$member" == "$WAN_IF" ]] && continue
+                if [[ "$DEDICATED_MGMT" -eq 1 && "$member" == "$MGMT_IF" ]]; then continue; fi
+                members+=("$member")
+            done < <(wiz_iface_names)
+        else
+            for member in $(wiz_member_words "$BRIDGE_MEMBERS"); do members+=("$member"); done
+        fi
+        lan_if="$BRIDGE_NAME"
+    fi
     old_umask="$(umask)"
     umask 077
     {
@@ -552,25 +1005,64 @@ wizard_apply_bootstrap_netplan() {
         printf '  renderer: networkd\n'
         printf '  ethernets:\n'
         printf '    %s:\n' "$WAN_IF"
-        if [[ "$WAN_DHCP" -eq 1 ]]; then
+        if [[ "$WAN_DHCP4" -eq 1 ]]; then
             printf '      dhcp4: true\n'
-            printf '      optional: true\n'
+            if [[ -n "$WAN_ADDRESS6" ]]; then
+                printf '      addresses:\n'
+                printf '        - %s\n' "$WAN_ADDRESS6"
+            fi
+            if [[ -n "$WAN_GATEWAY6" ]]; then
+                printf '      routes:\n'
+                printf '        - to: default\n'
+                printf '          via: %s\n' "$WAN_GATEWAY6"
+            fi
         else
             printf '      dhcp4: false\n'
-            printf '      addresses:\n'
-            printf '        - %s\n' "$WAN_CIDR"
-            printf '      routes:\n'
-            printf '        - to: default\n'
-            printf '          via: %s\n' "$WAN_GATEWAY"
-            printf '      nameservers:\n'
-            printf '        addresses: [%s]\n' "$(printf '%s' "$WAN_DNS" | sed 's/, */, /g')"
+            wiz_netplan_addresses "$WAN_ADDRESS4" "$WAN_ADDRESS6"
+            if [[ -n "$WAN_GATEWAY" || -n "$WAN_GATEWAY6" ]]; then
+                printf '      routes:\n'
+                if [[ -n "$WAN_GATEWAY" ]]; then
+                    printf '        - to: default\n'
+                    printf '          via: %s\n' "$WAN_GATEWAY"
+                fi
+                if [[ -n "$WAN_GATEWAY6" ]]; then
+                    printf '        - to: default\n'
+                    printf '          via: %s\n' "$WAN_GATEWAY6"
+                fi
+            fi
+            if [[ -n "$WAN_DNS" ]]; then
+                printf '      nameservers:\n'
+                printf '        addresses: [%s]\n' "$(printf '%s' "$WAN_DNS" | sed 's/, */, /g')"
+            fi
+        fi
+        printf '      optional: true\n'
+        if [[ "$CREATE_BRIDGE" -eq 1 ]]; then
+            for member in "${members[@]}"; do
+                [[ "$member" == "$WAN_IF" ]] && continue
+                printf '    %s:\n' "$member"
+                printf '      dhcp4: false\n'
+                printf '      optional: true\n'
+            done
+        else
+            printf '    %s:\n' "$LAN_IF"
+            printf '      dhcp4: false\n'
+            wiz_netplan_addresses "$LAN_IPV4" "$LAN_IPV6"
             printf '      optional: true\n'
         fi
-        printf '    %s:\n' "$LAN_IF"
-        printf '      dhcp4: false\n'
-        printf '      addresses:\n'
-        printf '        - %s/%s\n' "$LAN_IP" "$lan_prefix"
-        printf '      optional: true\n'
+        if [[ "$DEDICATED_MGMT" -eq 1 ]]; then
+            printf '    %s:\n' "$MGMT_IF"
+            printf '      dhcp4: false\n'
+            wiz_netplan_addresses "$MGMT_IPV4" "$MGMT_IPV6"
+            printf '      optional: true\n'
+        fi
+        if [[ "$CREATE_BRIDGE" -eq 1 ]]; then
+            printf '  bridges:\n'
+            printf '    %s:\n' "$BRIDGE_NAME"
+            printf '      interfaces: [%s]\n' "$(IFS=', '; echo "${members[*]}")"
+            printf '      dhcp4: false\n'
+            wiz_netplan_addresses "$LAN_IPV4" "$LAN_IPV6"
+            printf '      optional: true\n'
+        fi
     } >/etc/netplan/60-scutarius-bootstrap.yaml
     chmod 0600 /etc/netplan/60-scutarius-bootstrap.yaml
     chown root:root /etc/netplan/60-scutarius-bootstrap.yaml
@@ -588,6 +1080,54 @@ wizard_apply_bootstrap_netplan() {
         die "$(t "Netzwerk-Bootstrap: netplan apply fehlgeschlagen (alte Netplan-Dateien wiederhergestellt)." "Network bootstrap: netplan apply failed (previous netplan files restored).")"
     fi
     ok "$(t "Bootstrap-Netzplan angewendet (alte Dateien gesichert unter $netplan_dir)" "Bootstrap netplan applied (previous files backed up under $netplan_dir)")"
+}
+
+install_form_json() {
+    SITE_HOSTNAME="$SITE_HOSTNAME" SITE_FQDN="$SITE_FQDN" \
+    WAN_IF="$WAN_IF" WAN_DHCP4="$WAN_DHCP4" WAN_ADDRESS4="$WAN_ADDRESS4" \
+    WAN_ADDRESS6="$WAN_ADDRESS6" WAN_GATEWAY="$WAN_GATEWAY" WAN_GATEWAY6="$WAN_GATEWAY6" \
+    DEDICATED_MGMT="$DEDICATED_MGMT" MGMT_IF="$MGMT_IF" MGMT_IPV4="$MGMT_IPV4" MGMT_IPV6="$MGMT_IPV6" \
+    CREATE_BRIDGE="$CREATE_BRIDGE" BRIDGE_NAME="$BRIDGE_NAME" BRIDGE_AUTO="$BRIDGE_AUTO" \
+    BRIDGE_MEMBERS="$BRIDGE_MEMBERS" LAN_IF="$LAN_IF" LAN_IPV4="$LAN_IPV4" LAN_IPV6="$LAN_IPV6" \
+    DHCP_ENABLED="$DHCP_ENABLED" DHCP_START="$DHCP_START" DHCP_END="$DHCP_END" DHCP_LEASE="$DHCP_LEASE" \
+    DNS_ENABLED="$DNS_ENABLED" DNS_UPSTREAM="$DNS_UPSTREAM" \
+    python3 - <<'PY'
+import json, os, re
+def flag(name, default=False):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on", "j", "ja")
+members = [p for p in re.split(r"[,\s;]+", os.environ.get("BRIDGE_MEMBERS", "")) if p]
+form = {
+    "hostname": os.environ.get("SITE_HOSTNAME", ""),
+    "fqdn": os.environ.get("SITE_FQDN", ""),
+    "wan_if": os.environ.get("WAN_IF", ""),
+    "wan_dhcp4": flag("WAN_DHCP4"),
+    "wan_address4": os.environ.get("WAN_ADDRESS4", ""),
+    "wan_address6": os.environ.get("WAN_ADDRESS6", ""),
+    "wan_gateway": os.environ.get("WAN_GATEWAY", ""),
+    "wan_gateway6": os.environ.get("WAN_GATEWAY6", ""),
+    "dedicated_mgmt": flag("DEDICATED_MGMT"),
+    "mgmt_if": os.environ.get("MGMT_IF", ""),
+    "mgmt_ipv4": os.environ.get("MGMT_IPV4", ""),
+    "mgmt_ipv6": os.environ.get("MGMT_IPV6", ""),
+    "create_bridge": flag("CREATE_BRIDGE"),
+    "bridge_name": os.environ.get("BRIDGE_NAME", "br0"),
+    "bridge_auto": flag("BRIDGE_AUTO", True),
+    "bridge_members": members,
+    "lan_if": os.environ.get("LAN_IF", ""),
+    "lan_ipv4": os.environ.get("LAN_IPV4", ""),
+    "lan_ipv6": os.environ.get("LAN_IPV6", ""),
+    "dhcp_enabled": flag("DHCP_ENABLED", True),
+    "dhcp_start": os.environ.get("DHCP_START", ""),
+    "dhcp_end": os.environ.get("DHCP_END", ""),
+    "dhcp_lease": os.environ.get("DHCP_LEASE", "12h"),
+    "dns_enabled": flag("DNS_ENABLED", True),
+    "dns_upstream": os.environ.get("DNS_UPSTREAM", "1.1.1.1, 9.9.9.9"),
+}
+print(json.dumps(form))
+PY
 }
 
 create_preinstall_backup() {
@@ -622,6 +1162,8 @@ create_preinstall_backup() {
         etc/systemd/system/scutarius-pbr.service
         etc/systemd/system/scutarius-blocklists.service
         etc/systemd/system/scutarius-blocklists.timer
+        etc/systemd/system/scutarius-geoip.service
+        etc/systemd/system/scutarius-geoip.timer
         etc/systemd/system/scutarius-ddns.service
         etc/systemd/system/scutarius-ddns.timer
         etc/systemd/system/frr.service.d

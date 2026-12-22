@@ -50,6 +50,7 @@ import pbr as pbrmod  # noqa: E402
 import pki as pkimod  # noqa: E402
 import s2s as s2smod  # noqa: E402
 import blocklists as blmod  # noqa: E402  (local module next to this file)
+import geoip as geomod  # noqa: E402  (local module next to this file)
 import interfaces as ifaces  # noqa: E402  (local module next to this file)
 import leases as leasemod  # noqa: E402  (local module next to this file)
 import openconnect as ocmod  # noqa: E402  (local module next to this file)
@@ -91,6 +92,7 @@ SCRIPT_PREFIX = "scutarius-script-"
 DNS_FILTER_FILE = STATE / "dns-filter.json"
 DNS_FILTER_CONF = Path(dnsfmod.FILTER_CONF_FILE)
 BLOCKLISTS_FILE = STATE / "blocklists.json"
+GEOIP_FILE = STATE / "geoip.json"
 MONITORING_FILE = STATE / "monitoring.json"
 SNMP_CONF = Path(monmod.SNMP_CONF_FILE)
 SYSLOG_CONF = Path(monmod.SYSLOG_CONF_FILE)
@@ -512,6 +514,14 @@ def _load_blocklists_state() -> dict:
         raise HelperError(f"blocklists.json ungueltig: {exc}") from exc
 
 
+def _load_geoip_state() -> dict:
+    raw = read_json(GEOIP_FILE, geomod.default_state())
+    try:
+        return geomod.normalize_state(raw)
+    except geomod.GeoIpError as exc:
+        raise HelperError(f"geoip.json ungueltig: {exc}") from exc
+
+
 def _load_suricata_state() -> dict:
     raw = read_json(SURICATA_FILE, None)
     if raw is None:
@@ -589,6 +599,7 @@ def apply_firewall(
         ntp_state = _load_ntp_state()
         address_lists = _load_address_lists()
         blocklists_state = _load_blocklists_state()
+        geoip_state = _load_geoip_state()
         ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
         if monitoring_state is None:
             monitoring_state = _load_monitoring_state()
@@ -610,6 +621,7 @@ def apply_firewall(
             ntp=ntp_state,
             address_lists=address_lists,
             blocklists=blocklists_state,
+            geoip=geoip_state,
             suricata_ips=(mode == "ips"),
             monitoring=monitoring_state,
             ipsec_policy_nets=ipsec_policy_nets,
@@ -1536,6 +1548,23 @@ def ocserv_apply() -> dict:
     settings = ocmod.default_settings() if raw is None else raw
     try:
         settings = ocmod.normalize_settings(settings)
+        bind_ip = str(settings.get("bind_ip") or "").strip()
+        if bind_ip:
+            net_raw = read_json(INTERFACES_FILE, {})
+            wan_ips = set()
+            if isinstance(net_raw, dict):
+                for _iface in net_raw.get("interfaces") or []:
+                    if not isinstance(_iface, dict) or _iface.get("zone") != "wan":
+                        continue
+                    for _addr in _iface.get("addresses") or []:
+                        try:
+                            wan_ips.add(str(ipaddress.ip_interface(str(_addr)).ip))
+                        except ValueError:
+                            continue
+            if bind_ip not in wan_ips:
+                raise HelperError(
+                    f"OpenConnect-Bind-IP {bind_ip} ist keiner WAN-Schnittstelle zugewiesen"
+                )
         pool = ipaddress.ip_network(settings["network"], strict=False)
         _validate_ocserv_pool(pool, cfg)
         ipv6_enabled = bool(settings.get("ipv6_network"))
@@ -2951,6 +2980,7 @@ def _render_firewall_for(
     ntp_state = _load_ntp_state()
     address_lists = _load_address_lists()
     blocklists_state = _load_blocklists_state()
+    geoip_state = _load_geoip_state()
     if monitoring_state is None:
         monitoring_state = _load_monitoring_state()
     mode = suricata_mode
@@ -2973,6 +3003,7 @@ def _render_firewall_for(
         ntp=ntp_state,
         address_lists=address_lists,
         blocklists=blocklists_state,
+        geoip=geoip_state,
         suricata_ips=(mode == "ips"),
         monitoring=monitoring_state,
         ipsec_policy_nets=ipsec_policy_nets,
@@ -2983,6 +3014,7 @@ def _apply_network(
     state: dict,
     adopt: bool,
     cfg_updates: dict | None = None,
+    initial: bool = False,
 ) -> dict:
     if _read_pending() is not None:
         return {"ok": False, "error": "Es laeuft noch eine Bestaetigung. Bitte zuerst bestaetigen oder rollback."}
@@ -3056,35 +3088,35 @@ def _apply_network(
         timeout = int(os.environ.get("SCUTARIUS_NET_TIMEOUT", "120"))
         timeout = max(30, min(timeout, 600))
         token = secrets.token_hex(16)
-        unit = f"scutarius-netrollback-{token[:8]}"
-        expires = int(time.time()) + timeout
-        # Same trick for the rollback deadline: an immediate transient service
-        # that sleeps for the timeout and then performs the rollback. Confirm
-        # stops the service and kills the sleep before it fires.
-        timer = run(
-            [
-                "systemd-run",
-                "--unit", unit,
-                "--collect",
-                "/bin/bash", "-c", f"sleep {int(timeout)}; {NETROLLBACK} {token}",
-            ],
-            timeout=30,
-        )
-        if timer.returncode != 0:
-            raise HelperError("Rollback-Timer: " + (timer.stderr.strip() or timer.stdout.strip()))
+        expires = 0
+        if not initial:
+            unit = f"scutarius-netrollback-{token[:8]}"
+            expires = int(time.time()) + timeout
+            # Immediate transient service that sleeps and then rolls back.
+            timer = run(
+                [
+                    "systemd-run",
+                    "--unit", unit,
+                    "--collect",
+                    "/bin/bash", "-c", f"sleep {int(timeout)}; {NETROLLBACK} {token}",
+                ],
+                timeout=30,
+            )
+            if timer.returncode != 0:
+                raise HelperError("Rollback-Timer: " + (timer.stderr.strip() or timer.stdout.strip()))
 
-        pending = {
-            "token": token,
-            "unit": unit,
-            "backup": str(backup),
-            "expires": expires,
-            "timeout": timeout,
-            "adopt": adopt,
-            "created": int(time.time()),
-            "management": management,
-        }
-        _write_pending(pending)
-        _log_net(f"APPLY start adopt={adopt} token={token[:8]} backup={backup}")
+            pending = {
+                "token": token,
+                "unit": unit,
+                "backup": str(backup),
+                "expires": expires,
+                "timeout": timeout,
+                "adopt": adopt,
+                "created": int(time.time()),
+                "management": management,
+            }
+            _write_pending(pending)
+        _log_net(f"APPLY start adopt={adopt} initial={initial} token={token[:8]} backup={backup}")
 
         # Phase 2 persistence: bridge-stp helper config, keepalived config,
         # L2 runtime script and boot unit. bridge-stp.conf must exist before
@@ -3214,11 +3246,21 @@ def _apply_network(
         _write_network_state(state)
         _write_applied(state)
 
-        if management["ip"] != old_ip:
+        if initial:
+            cfg_now = read_json(CONFIG_FILE, {})
+            hostname = str(cfg_now.get("hostname") or "").strip()
+            fqdn = str(cfg_now.get("fqdn") or "").strip()
+            if hostname:
+                _apply_os_hostname(hostname, fqdn)
+
+        if not initial and management["ip"] != old_ip:
             if not _restart_scutarius_detached(token[:8], 3):
                 raise HelperError("WebGUI konnte nicht neu gestartet werden")
             _log_net(f"GUI restart scheduled for {management['ip']}")
 
+        if initial:
+            _log_net(f"APPLY initial done token={token[:8]}")
+            return {"ok": True, "pending": None, "management": management, "adopt": adopt}
         _log_net(f"APPLY pending token={token[:8]} expires={expires}")
         return {"ok": True, "pending": pending, "management": management, "adopt": adopt}
     except Exception as exc:  # noqa: BLE001 - rollback on any failure
@@ -3483,6 +3525,21 @@ def interfaces_apply() -> dict:
     except ifaces.InterfaceError as exc:
         return {"ok": False, "error": str(exc)}
     return _apply_network(state, adopt=False)
+
+
+def interfaces_apply_initial() -> dict:
+    """Apply the installer-provided interface state without a rollback timer."""
+    if _read_pending() is not None:
+        return {"ok": False, "error": "Es laeuft noch eine Bestaetigung"}
+    raw = read_json(INTERFACES_FILE, None)
+    if not isinstance(raw, dict) or not raw.get("adopted"):
+        return {"ok": False, "error": "Netzwerk wurde noch nicht uebernommen"}
+    inv = ifaces.inventory()
+    try:
+        state = ifaces.normalize_state(raw, inv)
+    except ifaces.InterfaceError as exc:
+        return {"ok": False, "error": str(exc)}
+    return _apply_network(state, adopt=True, initial=True)
 
 
 def interfaces_confirm(token: str) -> dict:
@@ -5592,6 +5649,96 @@ def blocklist_update() -> dict:
         "updated": updated,
         "failed": failed,
         "summary": blmod.summary(normalized),
+        "results": results,
+        "firewall": result,
+    }
+
+
+def geoip_update() -> dict:
+    """Fetch selected country Geo-IP feeds, persist state and re-apply nftables."""
+    old_text: str | None = None
+    try:
+        if GEOIP_FILE.exists():
+            old_text = GEOIP_FILE.read_text(encoding="utf-8")
+        raw = read_json(GEOIP_FILE, geomod.default_state())
+        state = geomod.normalize_state(raw)
+    except (OSError, HelperError, geomod.GeoIpError) as exc:
+        return {"ok": False, "error": f"geoip.json ungueltig: {exc}"}
+    if not state["countries"]:
+        return {"ok": False, "error": "Keine Laender fuer den Geo-IP-Filter ausgewaehlt"}
+    now = int(time.time())
+    results: list[dict] = []
+    updated = 0
+    failed = 0
+    for code in state["countries"]:
+        feed = state["feeds"].setdefault(code, geomod.new_country_feed())
+        errors: list[str] = []
+        for family in geomod.FAMILIES:
+            url = geomod.country_feed_url(code, family)
+            text, error = _fetch_blocklist_text(url)
+            if error or text is None:
+                errors.append(f"{family}: {error or 'Download fehlgeschlagen'}")
+                failed += 1
+                continue
+            try:
+                entries = geomod.parse_country_feed(text, family)
+            except geomod.GeoIpError as exc:
+                errors.append(f"{family}: {exc}")
+                failed += 1
+                continue
+            feed[family] = entries
+            updated += 1
+        feed["error"] = "; ".join(errors)[:240]
+        if not errors or feed.get("ipv4") or feed.get("ipv6"):
+            feed["updated_at"] = now
+        results.append(
+            {
+                "code": code,
+                "ok": not errors,
+                "ipv4": len(feed.get("ipv4") or []),
+                "ipv6": len(feed.get("ipv6") or []),
+                "error": feed["error"],
+            }
+        )
+    if updated:
+        state["updated_at"] = now
+    try:
+        normalized = geomod.normalize_state(state)
+    except geomod.GeoIpError as exc:
+        return {"ok": False, "error": f"Geo-IP-State ungueltig: {exc}"}
+    try:
+        write_file(
+            GEOIP_FILE,
+            json.dumps(normalized, indent=2, ensure_ascii=False) + "\n",
+            0o600,
+        )
+        _chown_scutarius(GEOIP_FILE)
+    except OSError as exc:
+        return {"ok": False, "error": f"geoip.json schreiben: {exc}"}
+
+    def restore_state() -> None:
+        try:
+            if old_text is None:
+                GEOIP_FILE.unlink(missing_ok=True)
+            else:
+                write_file(GEOIP_FILE, old_text, 0o600)
+                _chown_scutarius(GEOIP_FILE)
+        except OSError as exc:
+            _log_net(f"GEOIP rollback state failed: {exc}")
+
+    result = apply_firewall()
+    if not result.get("ok"):
+        restore_state()
+        try:
+            apply_firewall()
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"GEOIP rollback firewall failed: {exc}")
+        return {"ok": False, "error": str(result.get("error") or "Firewall-Apply fehlgeschlagen")}
+    return {
+        "ok": True,
+        "updated": updated,
+        "failed": failed,
+        "summary": geomod.summary(normalized),
         "results": results,
         "firewall": result,
     }
@@ -8393,6 +8540,8 @@ def main(argv: list[str]) -> int:
             result = interfaces_adopt()
         elif action == "interfaces-apply":
             result = interfaces_apply()
+        elif action == "interfaces-apply-initial":
+            result = interfaces_apply_initial()
         elif action == "interfaces-l2-regenerate":
             result = interfaces_l2_regenerate()
         elif action == "interfaces-confirm":
@@ -8447,6 +8596,8 @@ def main(argv: list[str]) -> int:
             result = dns_filter_status()
         elif action == "blocklist-update":
             result = blocklist_update()
+        elif action == "geoip-update":
+            result = geoip_update()
         elif action == "monitoring-apply":
             result = monitoring_apply(sys.stdin.read())
         elif action == "monitoring-status":

@@ -23,9 +23,6 @@
 
     <nav class="nav">
       <div class="nav-section">Übersicht</div>
-      {% if not network_adopted %}
-      <a class="{{ 'active' if page == 'installer' }}" href="/installer"><span class="ico">✦</span>Einrichtung</a>
-      {% endif %}
       <a class="{{ 'active' if page == 'dashboard' }}" href="/"><span class="ico">▦</span>Dashboard</a>
 
       <div class="nav-section">Netzwerk</div>
@@ -44,6 +41,7 @@
 
       <div class="nav-section">Sicherheit</div>
       <a class="{{ 'active' if page == 'blocklists' }}" href="/blocklists"><span class="ico">⊘</span>Blocklisten</a>
+      <a class="{{ 'active' if page == 'geoip' }}" href="/geoip"><span class="ico">🌍</span>Geo-IP</a>
       <a class="{{ 'active' if page == 'ids' }}" href="/ids"><span class="ico">◉</span>IDS / IPS</a>
 
       <div class="nav-section">Diagnose</div>

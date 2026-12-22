@@ -1,6 +1,6 @@
 # Betrieb und Fehlerbehebung (Deutsch)
 
-[English](Operations-EN.md) · [Installation](Installation-DE.md) · [Zum Wiki-Start](Home.md)
+[English](Operations-EN) · [Installation](Installation-DE) · [Zum Wiki-Start](Home)
 
 ![Interfaces-Seite](assets/interfaces.png)
 
@@ -66,6 +66,26 @@ sudo cat /var/lib/kea/kea-leases6.csv
   oder `lan0` statt `enp1s0`) vergeben werden. Firewall-Auswahlen zeigen
   zusätzlich Zone und Typ, z. B. `lan0 (LAN)` oder `br0 (DMZ, Bridge)`.
 
+## Geo-IP-Länderfilter
+
+- **Geo-IP** (`/geoip`, Sidebar **Sicherheit → Geo-IP**): Länder auswählen,
+  **Geo-IP-Einstellungen speichern** und danach **Geo-IP aktualisieren**.
+  Der Root-Helfer lädt aggregierte IPv4-/IPv6-Listen von `ipdeny.com`
+  und wendet nftables-Sets `geo_ipv4`/`geo_ipv6` mit Drop-Regeln an.
+  Der Timer `scutarius-geoip.timer` aktualisiert die Feeds täglich.
+  Standardmäßig ist Geo-IP deaktiviert; private/reservierte Netze werden
+  ignoriert. Änderungen an der Länderauswahl werden beim Speichern auf die
+  Firewall angewendet; neue Netze kommen erst durch das Aktualisieren dazu.
+
+- **Mehrere WAN-IPs** werden im Interface-Editor unter **Interfaces** als
+  zusätzliche IPv4-/IPv6-Adressen gepflegt (auch zusätzlich zu DHCP). In
+  Firewall- und NAT-Formularen erscheinen sie als Auswahl `name: IP`; DNAT
+  kann optional auf eine bestimmte WAN-Ziel-IP (`ext_ip`) gebunden werden.
+
+- **OpenConnect-Bind-IP**: unter **OpenConnect → Server** optional eine
+  WAN-Adresse wählen, damit ocserv und die Firewall-Freigabe nur diese IP
+  nutzen und der Port auf anderen WAN-IPs frei bleibt.
+
 ## IP-Blocklisten und Suricata-Regelkategorien
 
 - **Blocklisten** (`/blocklists`, Sidebar **Sicherheit → Blocklisten**):
@@ -100,8 +120,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.2**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.1` → `0.8.2` …).
+- **Version**: aktuell **0.8.3**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.2` → `0.8.3` …).
 
 ## Bestehende Installation aktualisieren
 
@@ -130,7 +150,7 @@ Benutzer, Zertifikate und States.
 
 - Läuft `scutarius`? `systemctl status scutarius`
 - Hört sie nur auf der Management-/LAN-IP? `ss -tlnp | grep 8443`
-- Ist die LAN-IP im Installer/Ersteinrichtungs-Assistenten die erreichbare
+- Ist die LAN-IP aus dem Installer die erreichbare
   Management-IP? Der X/Wizard speichert `config.json`
   (`management_ip`, `gui_port`); Neustart des Dienstes übernimmt sie.
 - Firewall im LAN prüfen (Management-Zonen erlauben SSH/GUI).
@@ -197,4 +217,4 @@ GUI unter **IPsec** gesetzt.
 - Die WebGUI bindet nie ans WAN.
 - Vor produktivem Einsatz TLS ersetzen, Admin-Passwort ändern, VPN-Zugänge
   prüfen und ein Konfigurationsbackup erstellen (siehe
-  [Backup und Wiederherstellung](Backup-und-Restore-DE.md)).
+  [Backup und Wiederherstellung](Backup-und-Restore-DE)).

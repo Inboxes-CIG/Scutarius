@@ -53,6 +53,7 @@ STATE_FILES = (
     "openconnect-totp.json",
     "suricata.json",
     "blocklists.json",
+    "geoip.json",
     "routing.json",
     "qos.json",
     "scripts.json",
@@ -113,6 +114,8 @@ SYSTEM_FILES: dict[str, tuple[str, int, str, str, bool]] = {
     "systemd/scutarius.service": ("/etc/systemd/system/scutarius.service", 0o644, "root", "root", False),
     "systemd/scutarius-blocklists.service": ("/etc/systemd/system/scutarius-blocklists.service", 0o644, "root", "root", False),
     "systemd/scutarius-blocklists.timer": ("/etc/systemd/system/scutarius-blocklists.timer", 0o644, "root", "root", False),
+    "systemd/scutarius-geoip.service": ("/etc/systemd/system/scutarius-geoip.service", 0o644, "root", "root", False),
+    "systemd/scutarius-geoip.timer": ("/etc/systemd/system/scutarius-geoip.timer", 0o644, "root", "root", False),
     "systemd/scutarius-l2.service": ("/etc/systemd/system/scutarius-l2.service", 0o644, "root", "root", False),
     "systemd/scutarius-qos.service": ("/etc/systemd/system/scutarius-qos.service", 0o644, "root", "root", False),
     "systemd/scutarius-netwatch.service": (

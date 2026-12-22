@@ -221,6 +221,7 @@ def _normalize_dns(value: object, required: bool = True) -> list[str]:
 def default_settings() -> dict:
     return {
         "enabled": True,
+        "bind_ip": "",
         "port": 443,
         "network": "10.30.0.0/24",
         "ipv6_network": "",
@@ -250,8 +251,16 @@ def normalize_settings(raw: object) -> dict:
                 IPV6_GLOBAL_MAX_PREFIX,
             )
         )
+    bind_ip_raw = str(raw.get("bind_ip", defaults["bind_ip"]) or "").strip()
+    bind_ip = ""
+    if bind_ip_raw:
+        try:
+            bind_ip = str(ipaddress.ip_address(bind_ip_raw))
+        except ValueError as exc:
+            raise OpenConnectError(f"Ungueltige OpenConnect-Bind-IP: {bind_ip_raw!r}") from exc
     return {
         "enabled": _as_bool(raw.get("enabled"), defaults["enabled"], "enabled"),
+        "bind_ip": bind_ip,
         "port": port,
         "network": str(network),
         "ipv6_network": ipv6_network,
@@ -979,6 +988,8 @@ def render_config(settings: dict, routes: list[str]) -> str:
         route_list = [route for route in route_list if ":" not in route]
     route_lines = "\n".join(f"route = {route}" for route in route_list)
     dns_lines = "\n".join(f"dns = {server}" for server in settings["dns"])
+    bind_ip = str(settings.get("bind_ip") or "").strip()
+    bind_line = f"listen-host = {bind_ip}\n" if bind_ip else ""
     ipv6_lines = ""
     if ipv6_raw:
         net6 = ipaddress.ip_network(ipv6_raw, strict=False)
@@ -996,8 +1007,7 @@ auth = "pam"
 
 tcp-port = {int(settings["port"])}
 udp-port = {int(settings["port"])}
-
-run-as-user = ocserv
+{bind_line}run-as-user = ocserv
 run-as-group = ocserv
 socket-file = {OCSERV_SOCKET}
 occtl-socket-file = {OCSERV_OCCTL_SOCKET}

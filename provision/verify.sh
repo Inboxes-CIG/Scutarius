@@ -543,10 +543,10 @@ if command -v ethtool >/dev/null 2>&1; then
 else
     fail "ethtool fehlt"
 fi
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 23' /etc/scutarius/schema.json >/dev/null 2>&1; then
-    pass "State-Schema Phase 23 (version $(jq -r '.version' /etc/scutarius/schema.json))"
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 24' /etc/scutarius/schema.json >/dev/null 2>&1; then
+    pass "State-Schema Phase 43 (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
-    fail "State-Schema-Migration Phase 21 fehlt"
+    fail "State-Schema-Migration Phase 43 fehlt"
 fi
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     if jq -e '.version >= 4 and (.vrrp | type == "array") and (.dhcp_static | type == "array") and (.dns_static | type == "array")' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
@@ -1138,6 +1138,31 @@ if jq -e '[.lists[]? | select(.enabled == true) | .entries[]?] | length > 0' "$B
     fi
 fi
 
+section "Geo-IP-Filter (Phase 43)"
+GEO_STATE=/etc/scutarius/geoip.json
+if [[ -f $GEO_STATE ]] && jq -e '.version == 1 and (.countries | type == "array") and (.feeds | type == "object")' "$GEO_STATE" >/dev/null 2>&1; then
+    pass "Geo-IP-State gueltig ($(jq -r '.countries | length' "$GEO_STATE") Laender, $(jq -r '.enabled' "$GEO_STATE") aktiv)"
+else
+    fail "Geo-IP-State geoip.json fehlt/ungueltig"
+fi
+if systemctl is-enabled --quiet scutarius-geoip.timer 2>/dev/null; then
+    pass "Geo-IP-Update-Timer aktiviert (scutarius-geoip.timer)"
+else
+    fail "Geo-IP-Update-Timer scutarius-geoip.timer fehlt/deaktiviert"
+fi
+if [[ -f /etc/systemd/system/scutarius-geoip.service ]] && [[ -f /etc/systemd/system/scutarius-geoip.timer ]]; then
+    pass "Geo-IP-systemd-Units vorhanden"
+else
+    fail "Geo-IP-systemd-Units fehlen"
+fi
+if jq -e '.enabled == true and ([.countries[]?] | length) > 0' "$GEO_STATE" >/dev/null 2>&1; then
+    if grep -qE '^[[:space:]]*set geo_ipv' /etc/nftables.conf 2>/dev/null; then
+        pass "Geo-IP-Sets geo_ipv4/geo_ipv6 im nftables-Regelsatz vorhanden"
+    else
+        fail "Geo-IP aktiv, aber keine geo_-Sets in /etc/nftables.conf"
+    fi
+fi
+
 section "Sprachumschaltung und Version (Phase 41)"
 if [[ -f /opt/scutarius/app/i18n.py ]] && [[ -f /opt/scutarius/app/i18n_catalog.py ]] \
     && grep -q 'templates_for' /opt/scutarius/app/main.py 2>/dev/null \
@@ -1238,7 +1263,7 @@ else
 fi
 
 section "System (Phase 1)"
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 23' /etc/scutarius/schema.json >/dev/null 2>&1; then
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 24' /etc/scutarius/schema.json >/dev/null 2>&1; then
     pass "State-Schema migriert (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
     fail "State-Schema-Migration fehlt"

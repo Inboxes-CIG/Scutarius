@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+{% for e in geo_errors %}<div class="flash err">Geo-IP-State: {{ e }}</div>{% endfor %}
+
+<div class="grid two">
+  <section class="card">
+    <div class="card-head">
+      <h2>Geo-IP-Länderfilter</h2>
+      <form method="post" action="/geoip/update" class="inline"
+            data-confirm="Ausgewählte Geo-IP-Länder jetzt herunterladen und die Firewall neu anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn primary" type="submit" {% if not selected_countries %}disabled{% endif %}>Geo-IP aktualisieren</button>
+      </form>
+    </div>
+    <dl class="kv">
+      <dt>Status</dt>
+      <dd>{% if geo_state.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge">deaktiviert</span>{% endif %}</dd>
+      <dt>Länder</dt><dd>{{ geo_summary.countries }} ausgewählt</dd>
+      <dt>Wirksame Netze</dt>
+      <dd><strong>{{ geo_summary.entries_ipv4 }}</strong> IPv4-Netze, <strong>{{ geo_summary.entries_ipv6 }}</strong> IPv6-Netze
+        <span class="muted small">(Rohliste: {{ geo_summary.entries_raw }})</span></dd>
+      <dt>Fehler</dt><dd>{% if geo_summary.errors %}<span class="badge warn">{{ geo_summary.errors }} Land/Länder</span>{% else %}-{% endif %}</dd>
+      <dt>Letzte Aktualisierung</dt><dd>{% if geo_summary.last_update %}{{ geo_summary.last_update|ts }}{% else %}-{% endif %}</dd>
+    </dl>
+    <p class="muted small">
+      Die Netze der ausgewählten Länder werden von ipdeny.com geladen und als nftables-Sets
+      <code>geo_ipv4</code>/<code>geo_ipv6</code> erzeugt. Aktive Sets werden in den Chains
+      <code>input</code> (Quelle), <code>forward</code> (Quelle und Ziel) sowie <code>output</code> (Ziel)
+      automatisch verworfen. Private, Loopback-, Link-Local- und reservierte Netze werden ignoriert.
+      Nach dem Auswählen zuerst speichern und danach aktualisieren. Der Timer
+      <code>scutarius-geoip.timer</code> aktualisiert die Feeds täglich.
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>Hinweise</h2>
+    <p class="muted small">
+      Geo-IP blockiert ganze Länder und kann legitime Verbindungen (z. B. CDNs, Cloud-Dienste,
+      Mail-Relays) beeinträchtigen. Vor dem Aktivieren zuerst beobachten und einzelne Länder testen.
+      Quellen: <code>ipdeny.com</code> (aggregierte IPv4-/IPv6-Zonenlisten). Bei Fehlern bleiben die
+      zuletzt erfolgreich geladenen Netze eines Landes erhalten.
+    </p>
+    <p class="muted small">Änderungen an der Länderauswahl werden erst nach dem Speichern und
+      <strong>Geo-IP aktualisieren</strong> wirksam; die Firewall wird beim Speichern ebenfalls neu angewendet.</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Länderauswahl</h2>
+  <form method="post" action="/geoip/settings" class="stack" data-confirm="Geo-IP-Einstellungen speichern und Firewall anwenden?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="enabled" {% if geo_state.enabled %}checked{% endif %}> Geo-IP-Filter aktiv</label>
+    <label>Länder suchen
+      <input type="search" data-geoip-filter placeholder="z. B. Deutschland, France, CN">
+    </label>
+    <div class="geoip-grid" data-geoip-list style="max-height: 420px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px;">
+      {% for c in countries %}
+      <label class="check" data-geoip-country="{{ c.name|lower }} {{ c.code }}"><input type="checkbox" name="countries" value="{{ c.code }}" {% if c.selected %}checked{% endif %}> {{ c.name }} <code>{{ c.code|upper }}</code></label>
+      {% endfor %}
+    </div>
+    <div class="inline-row">
+      <button class="btn primary" type="submit">Geo-IP-Einstellungen speichern</button>
+      <span class="muted small">{{ countries|length }} Länder verfügbar</span>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.2** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.3** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1037,7 +1037,10 @@ vor den Änderungen angelegt.
 - **Redirect-Helfer**: `back()` haengt Query-Parameter vor Fragmente an.
 - **Tests**: `tests/phase24_unit.py` (24 Checks) und `tests/phase24_live.py` (42 Checks).
 
-## Phase 25 - Ersteinrichtungs-Assistent (Installer-Wizard, umgesetzt)
+## Phase 25 - Ersteinrichtungs-Assistent (Installer-Wizard, historisch - GUI in Phase 43 entfernt)
+
+Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
+(inkl. DHCP/DNS); die GUI-Routen und das Template wurden entfernt.
 
 - **Assistent `/installer`**: Vier Schritte fuer Hostname/FQDN, WAN (DHCPv4
   oder statisch inkl. optionaler Gateways), optional dediziertes
@@ -1269,6 +1272,28 @@ vor den Änderungen angelegt.
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 43 - Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP und Installer (umgesetzt)
+
+- **Geo-IP**: Seite `/geoip` mit Länderauswahl (ISO-3166-1, Suche),
+  Aktivierung und **Geo-IP aktualisieren**; ipdeny.com-Feeds (IPv4/IPv6),
+  nftables-Sets `geo_ipv4`/`geo_ipv6` mit automatischen Drops, täglicher Timer
+  `scutarius-geoip.timer`, State `geoip.json` (Schema 24), Backup/Restore.
+- **Mehrere WAN-IPs**: mehrere IPv4-/IPv6-Adressen pro Interface (auch zusätzlich
+  zu DHCP); Auswahl `name: IP` in Firewall-/NAT-Feldern und als `ext_ip` für
+  DNAT; Anzeigename wird respektiert.
+- **OpenConnect**: optional `bind_ip` (`listen-host`); Firewall-Freigabe nur
+  für diese Ziel-IP, sodass Port 443 auf anderen WAN-IPs frei bleibt.
+- **Installer**: alle Erststart-Felder plus DHCPv4-Bereich/Lease und DNS-
+  Upstreams; schreibt übernommenen `interfaces.json` und wendet Netplan,
+  Firewall und dnsmasq an; GUI-Ersteinrichtungsassistent entfernt (`/installer`
+  leitet auf `/interfaces`).
+- **Default-Firewall**: MikroTik-ähnliche Baseline (`bad_ipv6`, invalid,
+  established/related/untracked, UDP-Traceroute, DHCPv6-Client, ICMPv6, HIP,
+  Hop-Limit-1-Drop, bad-IPv6-Forward-Drops, WAN-Drop ohne DSTNAT).
+- **Version**: 0.8.3. **Tests**: `tests/phase43_unit.py`, aktualisierte
+  Phase-23/25/32/33/41/42-Tests; VM-Live (Update, Geo-IP-Roundtrip DE, nft -c,
+  HTTP DE/EN, State-Erhalt).
 
 ## Phase 42 - Virtuelle NICs / virtio bei der Ersteinrichtung (umgesetzt)
 

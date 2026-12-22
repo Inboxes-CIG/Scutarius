@@ -40,9 +40,9 @@ import configbackup as cfgmod
 import ddns as ddnsmod
 import diagnostics as diagmod
 import dnsfilter as dnsfmod
+import geoip as geomod
 import i18n
 import interfaces as ifaces
-import installer as installermod
 import ipsecprofiles as ipsecprofmod
 import kernelroutes as kernmod
 import migrations
@@ -293,16 +293,22 @@ def dhcp_from_form(form) -> dict:
     }
 
 
+def _address_list_from_value(value) -> list[str]:
+    return [
+        part.strip()
+        for part in re.split(r"[,\s;]+", str(value or "").strip())
+        if part.strip()
+    ]
+
+
 def addresses_from_form(form) -> list[str]:
-    addresses = []
-    if form.get("dhcp4") != "on":
-        address4 = str(form.get("address4", "")).strip()
-        if address4:
-            addresses.append(address4)
-    if form.get("dhcp6") != "on":
-        address6 = str(form.get("address6", "")).strip()
-        if address6:
-            addresses.append(address6)
+    # Additional static addresses are allowed alongside DHCP (e.g. a DHCP WAN
+    # with extra routed WAN IPs), so keep them regardless of DHCP flags.
+    addresses: list[str] = []
+    for field in ("address4", "address4_extra", "address6", "address6_extra"):
+        for address in _address_list_from_value(form.get(field, "")):
+            if address not in addresses:
+                addresses.append(address)
     return addresses
 
 
@@ -840,7 +846,7 @@ def _dashboard_snapshot() -> dict:
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     if not network_adopted():
-        return RedirectResponse("/installer", status_code=303)
+        return RedirectResponse("/interfaces", status_code=303)
     try:
         status = get_status(max_age=0)
         error = ""
@@ -900,6 +906,14 @@ def _wan_name() -> str:
         if item.get("zone") == "wan":
             return item["name"]
     return load_config().get("wan_if", "wan0")
+
+
+def wan_address_options() -> list[dict]:
+    try:
+        state = net_state()
+        return ifaces.wan_address_entries(state)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def firewall_address_lists_raw() -> list[dict]:
@@ -1077,6 +1091,7 @@ def dstnat_from_form(form, existing: dict | None = None) -> dict:
         "id": ident,
         "proto": str(form.get("proto", "tcp")),
         "iif": str(form.get("iif", "")),
+        "ext_ip": str(form.get("ext_ip", "")).strip(),
         "source": str(form.get("source", "")),
         "source_list": str(form.get("source_list", "")),
         "ext_port": str(form.get("ext_port", "")),
@@ -1167,6 +1182,7 @@ def firewall(request: Request):
         address_lists=address_lists,
         bridge_interfaces=fw_ifaces,
         interface_options=iface_options,
+        wan_address_options=wan_address_options(),
         interface_labels={entry["name"]: entry["label"] for entry in iface_options},
         interface_display={entry["name"]: entry["display"] for entry in iface_options},
         edit_rule=edit_rule,
@@ -3924,6 +3940,7 @@ def openconnect_page(request: Request):
         "OpenConnect",
         page_name,
         settings=settings,
+        wan_address_options=wan_address_options(),
         status=status,
         status_error=status_error,
         groups=groups_state["groups"],
@@ -3959,6 +3976,7 @@ async def openconnect_settings(request: Request):
         "full_tunnel": form.get("full_tunnel") == "on",
         "max_clients": str(form.get("max_clients", "16")),
         "max_same_clients": str(form.get("max_same_clients", "2")),
+        "bind_ip": str(form.get("bind_ip", "")).strip(),
     }
     try:
         settings = ocmod.normalize_settings(candidate)
@@ -4849,133 +4867,12 @@ async def openconnect_totp_delete(request: Request):
 
 
 # --------------------------------------------------------------------------
-# first-run installer wizard
+# legacy installer link
 # --------------------------------------------------------------------------
-def _installer_status() -> tuple[dict | None, str]:
-    try:
-        return json_call("interfaces-status", timeout=60), ""
-    except HelperError as exc:
-        return None, str(exc)
-
-
-def _installer_render(
-    request: Request,
-    values: dict,
-    preview: dict | None = None,
-    wizard_step: str = "1",
-    error: str = "",
-):
-    status, status_error = _installer_status()
-    inventory = (status or {}).get("inventory") or []
-    links = installermod.physical_links(inventory)
-    state = (status or {}).get("proposal") or (status or {}).get("state") or {}
-    bridges = [
-        item
-        for item in (state.get("interfaces") or [])
-        if isinstance(item, dict) and item.get("kind") == "bridge"
-    ]
-    return page(
-        request,
-        "installer.html",
-        "Einrichtung",
-        "installer",
-        values=values,
-        links=links,
-        bridges=bridges,
-        preview=preview,
-        wizard_step=wizard_step if wizard_step in ("1", "2", "3", "4") else "1",
-        installer_error=error,
-        status=status,
-        status_error=status_error,
-    )
-
-
-@app.get("/installer", response_class=HTMLResponse)
-def installer_page(request: Request):
-    if network_adopted():
-        return RedirectResponse("/interfaces", status_code=303)
-    status, _status_error = _installer_status()
-    inventory = (status or {}).get("inventory") or []
-    state = (status or {}).get("proposal") or (status or {}).get("state")
-    values = installermod.default_form(state, inventory, load_config())
-    return _installer_render(request, values)
-
-
-@app.post("/installer/preview", response_class=HTMLResponse)
-async def installer_preview(request: Request):
-    form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/installer", err="CSRF-Token ungueltig")
-    if net_pending():
-        return back("/installer", err="Es laeuft noch eine Bestaetigung")
-    if network_adopted():
-        return back("/interfaces", err="Netzwerk wurde bereits uebernommen")
-    values = installermod.values_from_form(form)
-    step = str(form.get("wizard_step") or "4")
-    try:
-        preview = await run_in_threadpool(
-            json_call,
-            "installer-plan",
-            timeout=120,
-            input_text=json.dumps(values),
-        )
-    except HelperError as exc:
-        return _installer_render(
-            request,
-            values,
-            preview=None,
-            wizard_step=step,
-            error=f"Vorschau fehlgeschlagen: {exc}",
-        )
-    return _installer_render(request, values, preview=preview, wizard_step="4")
-
-
-@app.post("/installer/apply")
-async def installer_apply(request: Request):
-    form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/installer", err="CSRF-Token ungueltig")
-    if net_pending():
-        return back("/installer", err="Es laeuft noch eine Bestaetigung")
-    if network_adopted():
-        return back("/interfaces", err="Netzwerk wurde bereits uebernommen")
-    values = installermod.values_from_form(form)
-    step = str(form.get("wizard_step") or "4")
-    try:
-        result = await run_in_threadpool(
-            json_call,
-            "installer-apply",
-            timeout=240,
-            input_text=json.dumps(values),
-        )
-    except HelperError as exc:
-        _audit_action(
-            request,
-            "installer.apply.failed",
-            f"hostname={str(values.get('hostname', ''))[:64]} error={str(exc)[:160]}",
-        )
-        return _installer_render(
-            request,
-            values,
-            preview=None,
-            wizard_step=step,
-            error=f"Uebernahme fehlgeschlagen: {exc}",
-        )
-    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
-    _audit_action(
-        request,
-        "installer.apply",
-        "hostname={} fqdn={} wan={} lan={} mgmt={}".format(
-            str(summary.get("hostname", ""))[:63],
-            str(summary.get("fqdn", ""))[:120],
-            str(summary.get("wan_interface", ""))[:15],
-            str(summary.get("lan_interface", ""))[:15],
-            str(summary.get("mgmt_interface", ""))[:15],
-        ),
-    )
-    if result.get("pending"):
-        return back("/interfaces", ok="Ersteinrichtung uebernommen - Aenderung jetzt bestaetigen")
-    return back("/interfaces", ok="Ersteinrichtung uebernommen")
+@app.get("/installer")
+def installer_page():
+    """First-run wizard was moved into the console installer."""
+    return RedirectResponse("/interfaces", status_code=303)
 
 
 # --------------------------------------------------------------------------
@@ -5002,8 +4899,6 @@ async def _net_post(request: Request, tab: str | None = None, error_url: str | N
 
 @app.get("/interfaces", response_class=HTMLResponse)
 def interfaces_page(request: Request):
-    if not network_adopted():
-        return RedirectResponse("/installer", status_code=303)
     # Legacy links from the former Interfaces "DHCP & DNS" tab.
     if request.query_params.get("edit_lease"):
         query = urllib.parse.urlencode(
@@ -5126,6 +5021,14 @@ def interfaces_page(request: Request):
                     vxlan_bridge_pvid = str(port_cfg.get("pvid", bridge.get("pvid", 1)))
                     break
 
+    edit_extra4 = ""
+    edit_extra6 = ""
+    if edit_iface:
+        _addrs = list(edit_iface.get("addresses") or [])
+        _v4 = [item for item in _addrs if ":" not in item]
+        _v6 = [item for item in _addrs if ":" in item]
+        edit_extra4 = "\n".join(_v4[1:])
+        edit_extra6 = "\n".join(_v6[1:])
     return page(
         request,
         "interfaces.html",
@@ -5135,6 +5038,8 @@ def interfaces_page(request: Request):
         status_error=status_error,
         plan=plan,
         edit=edit_iface,
+        edit_extra4=edit_extra4,
+        edit_extra6=edit_extra6,
         edit_vrrp=edit_vrrp,
         edit_bridge_ports=edit_bridge_ports,
         bridges=bridges,
@@ -7527,6 +7432,135 @@ async def blocklists_update(request: Request):
         "/blocklists",
         ok=(
             f"Blocklisten aktualisiert: {result.get('updated', 0)} Quelle(n) geladen, "
+            f"{result.get('failed', 0)} Fehler"
+        ),
+    )
+
+
+# --------------------------------------------------------------------------
+# Geo-IP country filter
+# --------------------------------------------------------------------------
+def _geoip_load() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    try:
+        raw = store.load(geomod.STATE_FILE, geomod.default_state())
+        return geomod.normalize_state(copy.deepcopy(raw)), errors
+    except (store.StateError, geomod.GeoIpError) as exc:
+        errors.append(str(exc))
+        return geomod.default_state(), errors
+
+
+async def _geoip_commit(before: dict, candidate: dict):
+    try:
+        normalized = geomod.normalize_state(candidate)
+    except geomod.GeoIpError as exc:
+        return None, back("/geoip", err=str(exc))
+    store.save(geomod.STATE_FILE, normalized)
+    try:
+        result = await run_in_threadpool(json_call, "firewall-apply", timeout=120)
+        if not isinstance(result, dict) or not result.get("ok", True):
+            raise HelperError(str((result or {}).get("error") or "Firewall-Apply fehlgeschlagen"))
+    except HelperError as exc:
+        store.save(geomod.STATE_FILE, before)
+        try:
+            await run_in_threadpool(json_call, "firewall-apply", timeout=120)
+        except HelperError:
+            pass
+        return None, back("/geoip", err=f"Geo-IP: {exc}")
+    return normalized, None
+
+
+@app.get("/geoip", response_class=HTMLResponse)
+def geoip_page(request: Request):
+    geo_state, geo_errors = _geoip_load()
+    selected = set(geo_state.get("countries") or [])
+    choices = geomod.country_choices()
+    known = {item["code"] for item in choices}
+    for code in sorted(selected - known):
+        choices.append({"code": code, "name": code.upper()})
+    choices.sort(key=lambda item: item["name"].casefold())
+    return page(
+        request,
+        "geoip.html",
+        "Geo-IP",
+        "geoip",
+        geo_state=geo_state,
+        geo_summary=geomod.summary(geo_state),
+        geo_errors=geo_errors,
+        countries=[
+            {"code": item["code"], "name": item["name"], "selected": item["code"] in selected}
+            for item in choices
+        ],
+        selected_countries=selected,
+    )
+
+
+@app.post("/geoip/settings")
+async def geoip_settings(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/geoip", err="CSRF-Token ungueltig")
+    before, errors = _geoip_load()
+    if errors:
+        return back("/geoip", err=f"Geo-IP-State ungueltig: {errors[0]}")
+    selected: list[str] = []
+    for value in form.getlist("countries"):
+        try:
+            code = geomod.normalize_country(value)
+        except geomod.GeoIpError as exc:
+            return back("/geoip", err=str(exc))
+        if code not in selected:
+            selected.append(code)
+    candidate = copy.deepcopy(before)
+    candidate["enabled"] = form.get("enabled") == "on"
+    candidate["countries"] = sorted(selected)
+    feeds = candidate.get("feeds") if isinstance(candidate.get("feeds"), dict) else {}
+    candidate["feeds"] = {
+        code: feeds.get(code, geomod.new_country_feed()) for code in candidate["countries"]
+    }
+    normalized, error = await _geoip_commit(before, candidate)
+    if error:
+        return error
+    _audit_action(
+        request,
+        "geoip.settings",
+        f"enabled={int(normalized['enabled'])} countries={','.join(normalized['countries'])[:160]}",
+    )
+    return back(
+        "/geoip",
+        ok=(
+            f"Geo-IP-Einstellungen gespeichert ({len(normalized['countries'])} Laender, "
+            f"{'aktiv' if normalized['enabled'] else 'deaktiviert'})"
+        ),
+    )
+
+
+@app.post("/geoip/update")
+async def geoip_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/geoip", err="CSRF-Token ungueltig")
+    before, errors = _geoip_load()
+    if errors:
+        return back("/geoip", err=f"Geo-IP-State ungueltig: {errors[0]}")
+    if not before.get("countries"):
+        return back("/geoip", err="Keine Laender fuer den Geo-IP-Filter ausgewaehlt")
+    try:
+        result = await run_in_threadpool(json_call, "geoip-update", timeout=600)
+    except HelperError as exc:
+        return back("/geoip", err=f"Geo-IP aktualisieren: {exc}")
+    if not isinstance(result, dict) or not result.get("ok"):
+        detail = str((result or {}).get("error") or "fehlgeschlagen")[:200]
+        return back("/geoip", err=f"Geo-IP aktualisieren: {detail}")
+    _audit_action(
+        request,
+        "geoip.update",
+        f"updated={result.get('updated', 0)} failed={result.get('failed', 0)}",
+    )
+    return back(
+        "/geoip",
+        ok=(
+            f"Geo-IP aktualisiert: {result.get('updated', 0)} Feed(s) geladen, "
             f"{result.get('failed', 0)} Fehler"
         ),
     )

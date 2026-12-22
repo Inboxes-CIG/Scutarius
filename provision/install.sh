@@ -236,6 +236,9 @@ else
         wiz_print_summary
     fi
 fi
+if [[ "$DEDICATED_MGMT" -eq 1 && -n "$MGMT_IPV4" ]]; then
+    MGMT_IP="${MGMT_IPV4%%/*}"
+fi
 GUI_IP="${MGMT_IP:-$LAN_IP}"
 
 if [[ $DRY_RUN -eq 1 ]]; then
@@ -525,12 +528,16 @@ fi
 LAN_IF="$LAN_IF" WAN_IF="$WAN_IF" LAN_IP="$LAN_IP" LAN_NET="$LAN_NET" \
 WG_NET="$WG_NET" WG_PORT="$WG_PORT" IPSEC_POOL="$IPSEC_POOL" IPSEC_PSK="$IPSEC_PSK" \
 SITE_HOSTNAME="$SITE_HOSTNAME" SITE_FQDN="$SITE_FQDN" GUI_PORT="$GUI_PORT" \
+SCUTARIUS_INSTALL_FORM="$(install_form_json)" \
 /opt/scutarius/venv/bin/python - <<'PY'
-import ipaddress, json, os, secrets
+import ipaddress, json, os, secrets, sys
 from pathlib import Path
 
 state = Path("/etc/scutarius")
 state.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, "/opt/scutarius/app")
+import installer as _installer
+import interfaces as _interfaces
 
 cfg = {
     "site_name": os.environ.get("SITE_HOSTNAME") or "fw01",
@@ -554,6 +561,30 @@ def write_if_missing(name, text):
     if not path.exists():
         path.write_text(text)
 
+# Fresh installs build the adopted interfaces state (topology, DHCP, DNS)
+# from the console installer answers so the WebGUI no longer needs a
+# first-run wizard. Existing adopted state is always preserved.
+try:
+    _install_form = json.loads(os.environ.get("SCUTARIUS_INSTALL_FORM") or "{}")
+except ValueError:
+    _install_form = {}
+if not isinstance(_install_form, dict):
+    _install_form = {}
+_if_path = state / "interfaces.json"
+try:
+    _existing_if = json.loads(_if_path.read_text())
+except (OSError, ValueError):
+    _existing_if = None
+_built_state = None
+if not (isinstance(_existing_if, dict) and _existing_if.get("adopted")):
+    try:
+        _built = _installer.build_state(_install_form, None, _interfaces.inventory(), cfg)
+    except Exception as exc:  # noqa: BLE001 - abort provisioning with clear message
+        print("Interfaces state could not be built: " + str(exc), file=sys.stderr)
+        sys.exit(1)
+    cfg.update(_built.get("config_updates") or {})
+    _built_state = _built["state"]
+
 # Never overwrite existing rules/peers/keys when re-provisioning.
 write_if_missing("config.json", json.dumps(cfg, indent=2) + "\n")
 # Fill management keys introduced with the Interfaces feature.
@@ -569,6 +600,8 @@ try:
     (state / "config.json").write_text(json.dumps(existing, indent=2) + "\n")
 except (OSError, ValueError):
     pass
+if _built_state is not None:
+    write_if_missing("interfaces.json", json.dumps(_built_state, indent=2) + "\n")
 write_if_missing("input-rules.json", "[]\n")
 write_if_missing("port-forwards.json", "[]\n")
 write_if_missing("address-lists.json", '{"lists": []}\n')
@@ -591,6 +624,7 @@ import kernelroutes as _kernelroutes
 import wireguard as _wireguard
 import configbackup as _configbackup
 import blocklists as _blocklists
+import geoip as _geoip
 _wg_default = _wireguard.default_state(cfg)
 for _iface in _wg_default.get("interfaces", []):
     _iface["enabled"] = False
@@ -642,6 +676,7 @@ write_if_missing("scripts.json", json.dumps(_automation.default_scripts_state(),
 write_if_missing("netwatch.json", json.dumps(_automation.default_netwatch_state(), indent=2) + "\n")
 write_if_missing("dns-filter.json", json.dumps(_dnsfilter.default_state(), indent=2) + "\n")
 write_if_missing("blocklists.json", json.dumps(_blocklists.default_state(), indent=2) + "\n")
+write_if_missing("geoip.json", json.dumps(_geoip.default_state(), indent=2) + "\n")
 write_if_missing("monitoring.json", json.dumps(_monitoring.default_state(), indent=2) + "\n")
 write_if_missing("multiwan.json", json.dumps(_multiwan.default_state(), indent=2) + "\n")
 write_if_missing("acme.json", json.dumps(_acme.default_state(), indent=2) + "\n")
@@ -867,6 +902,17 @@ if ! jq -e '.ok == true' /tmp/backup-schedule-apply.json >/dev/null; then
     die "$(t "Backup-Zeitplan ungueltig" "Backup schedule invalid")"
 fi
 ok "$(t "Backup-Zeitplan bereit (Aktiviert=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), Timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))" "Backup schedule ready (enabled=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))")"
+
+if [[ $UPDATE_MODE -eq 0 && -f /etc/scutarius/interfaces.json ]] \
+        && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
+    step "$(t "Netzwerk, Firewall und DHCP/DNS aus Installationsangaben anwenden" "Apply network, firewall and DHCP/DNS from installer answers")"
+    if ! /usr/local/sbin/scutarius-root interfaces-apply-initial \
+            | tee /tmp/scutarius-net-initial.json | jq -e '.ok == true' >/dev/null; then
+        cat /tmp/scutarius-net-initial.json
+        die "$(t "Netzwerkkonfiguration konnte nicht angewendet werden" "Network configuration could not be applied")"
+    fi
+    ok "$(t "Netzwerk- und DHCP/DNS-Konfiguration aktiv (interfaces.json uebernommen)" "Network and DHCP/DNS configuration active (interfaces.json adopted)")"
+fi
 
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     if ! /usr/local/sbin/scutarius-root interfaces-l2-regenerate | tee /tmp/scutarius-l2-regenerate.json | jq -e '.ok == true' >/dev/null; then
@@ -1137,6 +1183,19 @@ fi
 ok "$(t "Multi-WAN bereit (Modus $(jq -r '.mode' /tmp/multiwan-apply.json), Provider aktiv: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))" "Multi-WAN ready (mode $(jq -r '.mode' /tmp/multiwan-apply.json), active providers: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))")"
 
 # ---------------------------------------------------------------------------
+step "$(t "Geo-IP-Filter (Phase 43)" "Geo-IP filter (Phase 43)")"
+install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-geoip.service" \
+    /etc/systemd/system/scutarius-geoip.service
+install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-geoip.timer" \
+    /etc/systemd/system/scutarius-geoip.timer
+systemctl daemon-reload
+systemctl enable --now scutarius-geoip.timer >/dev/null 2>&1 || true
+if [[ -f /etc/scutarius/geoip.json ]]; then
+    jq -e '.version == 1 and (.countries | type == "array")' /etc/scutarius/geoip.json >/dev/null 2>&1 \
+        || die "$(t "geoip.json ungueltig" "geoip.json is invalid")"
+fi
+ok "$(t "Geo-IP-State bereit, taeglicher Update-Timer scutarius-geoip.timer aktiv" "Geo-IP state ready, daily update timer scutarius-geoip.timer active")"
+
 step "$(t "IP-Blocklisten (Phase 40)" "IP blocklists (Phase 40)")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.service" \
     /etc/systemd/system/scutarius-blocklists.service
@@ -1325,10 +1384,12 @@ if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
 fi
 check "$(t "OpenConnect Gruppen/PAM" "OpenConnect groups/PAM")" bash -c "test -x /usr/local/sbin/scutarius-vpn-auth && grep -q 'scutarius-vpn-auth' /etc/pam.d/ocserv && test -s /etc/ocserv/config-per-group/vpn-default && grep -qE '^passwd:.*extrausers' /etc/nsswitch.conf"
 check "$(t "NTP/chrony aktiv" "NTP/chrony active")"        systemctl is-active --quiet chrony
-check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 23' /etc/scutarius/schema.json"
+check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 24' /etc/scutarius/schema.json"
 check "$(t "DNS-Filter-State" "DNS filter state")"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json
 check "$(t "DNS-Filter-Drop-in" "DNS filter drop-in")"       bash -c "test -f /etc/dnsmasq.d/scutarius-filter.conf && dnsmasq --test -C /etc/dnsmasq.d/scutarius-filter.conf"
 check "$(t "Blocklisten-State" "Blocklist state")"        jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json
+check "$(t "Geo-IP-State" "Geo-IP state")"                jq -e '.version == 1 and (.countries | type == "array")' /etc/scutarius/geoip.json
+check "$(t "Geo-IP-Update-Timer" "Geo-IP update timer")"  systemctl is-enabled --quiet scutarius-geoip.timer
 check "$(t "Blocklisten-Update-Timer" "Blocklist update timer")" systemctl is-enabled --quiet scutarius-blocklists.timer
 check "$(t "Suricata-Drop-conf" "Suricata drop.conf")"       test -f /etc/suricata/drop.conf
 check "$(t "Monitoring-State" "Monitoring state")"         jq -e '.version == 1 and (.snmp | type == "object") and (.syslog | type == "object") and (.webhook | type == "object")' /etc/scutarius/monitoring.json

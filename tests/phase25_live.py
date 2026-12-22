@@ -90,20 +90,13 @@ def main() -> int:
     _, js = gui.get("/static/app.js")
     _, css = gui.get("/static/style.css")
     check(
-        "adopted: wizard JS/CSS assets are served",
-        'querySelector("[data-wizard]")' in js
-        and "data-add-member" in js
-        and "data-detect-link" in js
-        and ".wizard-progress" in css
-        and ".wizard-ready .wizard-step" in css,
+        "adopted: GUI wizard JS assets removed",
+        'querySelector("[data-wizard]")' not in js
+        and "data-add-member" not in js
+        and "data-detect-link" not in js,
     )
     installed = Path("/opt/scutarius/app/templates/installer.html")
-    check(
-        "adopted: installed installer template present",
-        installed.is_file()
-        and 'formaction="/installer/apply"' in installed.read_text(encoding="utf-8")
-        and 'name="dedicated_mgmt"' in installed.read_text(encoding="utf-8"),
-    )
+    check("adopted: installed installer template removed", not installed.exists())
     plan = run(["sudo", "-n", "/usr/local/sbin/scutarius-root", "installer-plan"], check_rc=False, input_text="{}")
     try:
         plan_data = json.loads(plan.stdout)
@@ -120,61 +113,21 @@ def main() -> int:
     run(["sudo", "-n", "rm", "-f", BACKUP_FILE])
     run(["sudo", "-n", "mv", INTERFACES_FILE, BACKUP_FILE])
     try:
-        final, wizard = gui.get("/installer")
+        final, unadopted = gui.get("/installer")
         check(
-            "first run: /installer renders without redirect",
-            final.endswith("/installer")
-            and "Ersteinrichtung" in wizard
-            and 'name="hostname"' in wizard
-            and 'name="fqdn"' in wizard
-            and 'name="wan_if"' in wizard
-            and 'name="dedicated_mgmt"' in wizard
-            and 'name="create_bridge"' in wizard
-            and 'name="bridge_members"' in wizard
-            and 'name="lan_if"' in wizard
-            and 'name="mgmt_ipv4"' in wizard
-            and 'name="lan_ipv4"' in wizard
-            and 'formaction="/installer/preview"' in wizard
-            and 'formaction="/installer/apply"' in wizard
-            and "data-wizard-step=\"1\"" in wizard
-            and "data-wizard-step=\"4\"" in wizard
-            and 'href="/installer"' in wizard,
+            "first run: /installer redirects to /interfaces without wizard",
+            final.endswith("/interfaces")
+            and 'name="hostname"' not in unadopted
+            and 'formaction="/installer/apply"' not in unadopted,
             final,
         )
-        final_dash, dash2 = gui.get("/")
-        check("first run: dashboard redirects to /installer", final_dash.endswith("/installer") and "Ersteinrichtung" in dash2, final_dash)
-
-        csrf_match = re.search(r'<meta name="csrf-token" content="([^"]+)"', wizard)
-        csrf = csrf_match.group(1) if csrf_match else ""
-        check("first run: CSRF token available", bool(csrf))
-        final, preview = gui.post(
-            "/installer/preview",
-            [
-                ("csrf", csrf),
-                ("wizard_step", "4"),
-                ("hostname", "fw01"),
-                ("fqdn", "wrong.example.lan"),
-                ("wan_if", "wan0"),
-                ("wan_dhcp4", "on"),
-                ("lan_if", "lan0"),
-                ("lan_ipv4", "192.168.56.10/24"),
-            ],
-        )
+        final_dash, _unadopted_dash = gui.get("/")
         check(
-            "first run: invalid preview keeps form values and reports error",
-            final.endswith("/installer/preview")
-            and "Vorschau fehlgeschlagen" in preview
-            and "FQDN muss mit dem Hostnamen beginnen" in preview
-            and 'value="wrong.example.lan"' in preview
-            and 'name="wan_dhcp4"' in preview,
-            preview[:600],
+            "first run: dashboard redirects to /interfaces",
+            final_dash.endswith("/interfaces"),
+            final_dash,
         )
-        final, csrf_err = gui.post("/installer/apply", [("hostname", "evil")])
-        check(
-            "first run: apply without CSRF is rejected without changes",
-            "CSRF-Token ungueltig" in csrf_err and "Ersteinrichtung" in csrf_err,
-        )
-        check("first run: no interface state was written by preview/CSRF tests", not Path(INTERFACES_FILE).exists())
+        check("first run: no interface state was written by GET requests", not Path(INTERFACES_FILE).exists())
     finally:
         backup_exists = run(["sudo", "-n", "test", "-f", BACKUP_FILE], check_rc=False).returncode == 0
         if backup_exists:

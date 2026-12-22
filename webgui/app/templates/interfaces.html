@@ -224,6 +224,12 @@
         <label>IPv6-Adresse (CIDR)
           <input name="address6" value="{{ edit.addresses|ipv6 }}" placeholder="fd00:77::1/64">
         </label>
+        <label>Weitere IPv4-Adressen (CIDR, eine pro Zeile, z. B. für weitere WAN-IPs)
+          <textarea name="address4_extra" rows="2" placeholder="203.0.113.3/24">{{ edit_extra4 }}</textarea>
+        </label>
+        <label>Weitere IPv6-Adressen (CIDR, eine pro Zeile)
+          <textarea name="address6_extra" rows="2" placeholder="2001:db8::3/64">{{ edit_extra6 }}</textarea>
+        </label>
         <label class="check"><input type="checkbox" name="dhcp4" {{ 'checked' if edit.dhcp4 }}> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6" {{ 'checked' if edit.dhcp6 }}> DHCPv6-Client</label>
         <label class="check"><input type="checkbox" name="accept_ra" {{ 'checked' if edit.accept_ra }}> Router Advertisements (SLAAC)</label>
@@ -489,6 +495,12 @@
         </label>
         <label>IPv4 (CIDR) <input name="address4" placeholder="192.168.77.1/24"></label>
         <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:77::1/64"></label>
+        <label class="span2">Weitere IPv4-Adressen (CIDR, eine pro Zeile)
+          <textarea name="address4_extra" rows="2" placeholder="203.0.113.3/24"></textarea>
+        </label>
+        <label class="span2">Weitere IPv6-Adressen (CIDR, eine pro Zeile)
+          <textarea name="address6_extra" rows="2" placeholder="2001:db8::3/64"></textarea>
+        </label>
         <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
         <label class="check"><input type="checkbox" name="accept_ra"> SLAAC (accept-ra)</label>

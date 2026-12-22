@@ -1993,10 +1993,15 @@ Alternativ: VM-Snapshot in VirtualBox (GUI → Snapshots) vor Änderungen.
   ein neues Passwort (mindestens 8 Zeichen, zweimal) setzen. Leeres Passwort behaelt das
   bisherige; der Benutzername ist read-only. Audit `openconnect.user.update`.
 
-## Ersteinrichtungs-Assistent (Phase 25)
+## Ersteinrichtungs-Assistent (Phase 25, historisch - GUI in Phase 43 entfernt)
+
+In Phase 25 fuehrte die WebGUI beim ersten Start auf `/installer`. Seit
+Phase 43 fragt der Konsolen-Installer alle Felder inklusive DHCP/DNS ab und
+schreibt den uebernommenen State; `/installer` leitet nur noch auf
+`/interfaces` um. Die folgende Beschreibung dokumentiert das damalige Verhalten.
 
 Beim ersten Start (solange `/etc/scutarius/interfaces.json` noch nicht
-`adopted: true` enthält) fuehrt die WebGUI nach der Anmeldung automatisch auf
+`adopted: true` enthält) fuehrte die WebGUI nach der Anmeldung automatisch auf
 `/installer`. Der Assistent arbeitet in vier Schritten:
 
 1. **Hostname/FQDN und WAN**: Hostname (kurz), FQDN (muss mit dem Hostnamen
@@ -2282,6 +2287,55 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
+
+## Phase 43 - Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP, Installer-Topologie/DHCP/DNS und Default-Firewall
+
+- **Geo-IP-Filter** (`/geoip`, Sidebar **Sicherheit → Geo-IP**): Länderauswahl
+  aus ISO-3166-1 (Suche/Filter), State `/etc/scutarius/geoip.json` (Version 1,
+  `enabled`, `countries`, `feeds`, `updated_at`). Der Root-Helfer lädt die
+  aggregierten IPv4-/IPv6-Zonenlisten von `ipdeny.com` (private/reservierte
+  Netze werden verworfen, Netze zusammengefasst), speichert sie mit Rollback
+  und wendet die Firewall an. `rules.py` erzeugt die nftables-Sets
+  `geo_ipv4`/`geo_ipv6` und Drop-Regeln in `input` (Quelle), `forward`
+  (Quelle/Ziel) und `output` (Ziel). Fehler bei einzelnen Feeds erhalten die
+  zuletzt geladenen Netze; Timer `scutarius-geoip.timer` aktualisiert täglich.
+  Schema-Migration **24** legt `geoip.json` an; Backup/Restore und `verify.sh`
+  berücksichtigen State, Timer und Units.
+- **Mehrere IP-Adressen pro Interface**: `normalize_interface()` erlaubt
+  mehrere IPv4-/IPv6-Adressen (dedupliziert); DHCPv4 darf mit zusätzlichen
+  statischen Adressen kombiniert werden (z. B. DHCP-WAN mit weiteren WAN-IPs;
+  Gateways bleiben bei DHCP ausgeschlossen). Der Interface-Editor bietet
+  `address4`/`address6` plus `address4_extra`/`address6_extra`. Neue Helfer
+  `address_entries()`/`wan_address_entries()` liefern Auswahl-Labels
+  `name: IP` (bzw. Anzeigename) für Firewall, NAT und OpenConnect.
+- **Firewall/NAT**: Quell-/Ziel-/SNAT-Felder nutzen eine Datalist der
+  WAN-Adressen; `dstnat` hat ein optionales Feld `ext_ip` (nur diese WAN-Ziel-IP
+  per DNAT umsetzen). Regeln werden mit `ip daddr <ext_ip>` gerendert.
+- **OpenConnect-Bind-IP**: `openconnect.json` speichert optional `bind_ip`;
+  `render_config()` schreibt `listen-host = <ip>`, der Root-Helfer prüft, dass
+  die IP einer konfigurierten WAN-Adresse entspricht. Die Firewall öffnet
+  Port/TCP+UDP nur für `ip daddr <bind_ip>`, sodass derselbe Port auf einer
+  anderen WAN-IP z. B. per DNAT genutzt werden kann.
+- **Konsolen-Installer**: fragt alle Felder ab, die früher der GUI-Erststart
+  abfragte (Hostname/FQDN, WAN inkl. DHCP/statisch/IPv6/Gateways, optionales
+  Management-Interface, optionale Bridge, LAN-IPv4/IPv6) sowie **DHCPv4-Server**
+  (Bereich/Lease) und **DNS** (aktiv/Upstreams). `install_form_json()` übergibt
+  die Antworten an den Initial-State; `installer.build_state()` erzeugt den
+  übernommenen `interfaces.json`-State, der Root-Helfer wendet ihn über die neue
+  Aktion `interfaces-apply-initial` (ohne Rollback-Timer) an. `install.sh`
+  schreibt Netplan/Firewall/dnsmasq und startet DHCP/DNS. Der GUI-Assistent
+  (`templates/installer.html`, `/installer/preview`, `/installer/apply`) wurde
+  entfernt; `/installer` leitet auf `/interfaces` um, die Sidebar zeigt kein
+  **Einrichtung** mehr.
+- **MikroTik-ähnliche Default-Firewall**: Set `bad_ipv6`, `ct state invalid
+  drop`, `established,related` und `untracked` accept, UDP-Traceroute,
+  DHCPv6-Client (fe80::/10), ICMPv6/HIP, Drop ungültiger IPv6-Quellen/-Ziele
+  im Forward, ICMPv6-Hop-Limit-1-Drop und ein WAN-Drop am Ende der
+  Forward-Chain für nicht per DSTNAT freigegebene Pakete.
+- **Version**: 0.8.3. Tests: `tests/phase43_unit.py`; Live-Prüfung auf VM
+  (Update, Geo-IP-Roundtrip mit DE, nft-Syntax, HTTP DE/EN, State-Erhalt).
+- **Tests**: `tests/phase43_unit.py`; bestehende Tests für Version, Installer-
+  Prompts, GUI-Wizard-Entfernung und Schema 24 aktualisiert.
 
 ## Phase 42 - Virtuelle NICs (virtio) und Autonegotiation
 

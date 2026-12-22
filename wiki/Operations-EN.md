@@ -1,6 +1,6 @@
 # Operations and Troubleshooting (English)
 
-[Deutsch](Betrieb-DE.md) · [Installation](Installation-EN.md) · [Wiki home](Home.md)
+[Deutsch](Betrieb-DE) · [Installation](Installation-EN) · [Wiki home](Home)
 
 ![Interfaces page](assets/interfaces.png)
 
@@ -65,6 +65,23 @@ sudo cat /var/lib/kea/kea-leases6.csv
   (e.g. `wan0` or `lan0` instead of `enp1s0`). Firewall selects also show zone
   and type, e.g. `lan0 (LAN)` or `br0 (DMZ, Bridge)`.
 
+## Geo-IP country filter
+
+- **Geo-IP** (`/geoip`, sidebar **Security → Geo-IP**): select countries,
+  click **Save Geo-IP settings**, then **Update Geo-IP**. The root helper
+  downloads aggregated IPv4/IPv6 feeds from `ipdeny.com` and applies nftables
+  sets `geo_ipv4`/`geo_ipv6` with drop rules. The timer
+  `scutarius-geoip.timer` refreshes feeds daily. Geo-IP is disabled by default;
+  private/reserved networks are ignored. Selection changes are applied to the
+  firewall on save; new networks are loaded on update.
+- **Multiple WAN IPs** are configured in the interface editor under
+  **Interfaces** as additional IPv4/IPv6 addresses (also in addition to DHCP).
+  Firewall and NAT forms offer them as `name: IP` suggestions; DNAT can
+  optionally bind to a specific WAN destination IP (`ext_ip`).
+- **OpenConnect bind IP**: optionally select a WAN address under
+  **OpenConnect → Server** so ocserv and the firewall allowance only use that
+  IP and the port remains free on other WAN IPs.
+
 ## IP blocklists and Suricata rule categories
 
 - **Blocklists** (`/blocklists`, sidebar **Security → Blocklists**): manage
@@ -96,8 +113,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.2**; until further notice only the last digit is
-  incremented (`0.8.1` → `0.8.2` ...).
+- **Version**: currently **0.8.3**; until further notice only the last digit is
+  incremented (`0.8.2` → `0.8.3` ...).
 
 ## Update an existing installation
 
@@ -126,7 +143,7 @@ certificates and states.
 
 - Is `scutarius` running? `systemctl status scutarius`
 - Does it listen only on the management/LAN IP? `ss -tlnp | grep 8443`
-- Is the LAN IP from the installer/first-run wizard the reachable management
+- Is the LAN IP from the installer the reachable management
   IP? The wizard stores `config.json` (`management_ip`, `gui_port`); a service
   restart applies it.
 - Check the firewall in the LAN (management zones allow SSH/GUI).
@@ -191,4 +208,4 @@ the GUI (System → Users); the IPsec PSK is set in the GUI under **IPsec**.
 - The web GUI never binds to the WAN.
 - Before productive use replace TLS, change the admin password, check VPN
   access, and create a configuration backup (see
-  [Backup and Restore](Backup-and-Restore-EN.md)).
+  [Backup and Restore](Backup-and-Restore-EN)).

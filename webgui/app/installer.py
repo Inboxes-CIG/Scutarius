@@ -30,8 +30,19 @@ STRING_KEYS = (
     "lan_if",
     "lan_ipv4",
     "lan_ipv6",
+    "dhcp_start",
+    "dhcp_end",
+    "dhcp_lease",
+    "dns_upstream",
 )
-BOOL_KEYS = ("wan_dhcp4", "dedicated_mgmt", "create_bridge", "bridge_auto")
+BOOL_KEYS = (
+    "wan_dhcp4",
+    "dedicated_mgmt",
+    "create_bridge",
+    "bridge_auto",
+    "dhcp_enabled",
+    "dns_enabled",
+)
 BASE_FORM = {
     "hostname": "",
     "fqdn": "",
@@ -52,6 +63,12 @@ BASE_FORM = {
     "lan_if": "",
     "lan_ipv4": "",
     "lan_ipv6": "",
+    "dhcp_enabled": True,
+    "dhcp_start": "",
+    "dhcp_end": "",
+    "dhcp_lease": "12h",
+    "dns_enabled": True,
+    "dns_upstream": "1.1.1.1, 9.9.9.9",
 }
 
 
@@ -363,6 +380,27 @@ def default_form(
         except ValueError:
             pass
 
+    dhcp_src = (lan_src or {}).get("dhcp_server") or {}
+    dns_src = (lan_src or {}).get("dns") or {}
+    dhcp_enabled = bool(dhcp_src.get("enabled")) if lan_src is not None else True
+    dns_enabled = bool(dns_src.get("enabled")) if lan_src is not None else True
+    dhcp_start = str(dhcp_src.get("start") or "")
+    dhcp_end = str(dhcp_src.get("end") or "")
+    dhcp_lease = str(dhcp_src.get("lease") or "12h")
+    if not dhcp_start or not dhcp_end:
+        try:
+            network4 = ipaddress.ip_interface(lan_v4).network
+            if network4.prefixlen <= 24:
+                dhcp_start = str(network4.network_address + 100)
+                dhcp_end = str(network4.network_address + 200)
+            else:
+                hosts = list(network4.hosts())
+                if len(hosts) >= 4:
+                    dhcp_start = str(hosts[1])
+                    dhcp_end = str(hosts[-2])
+        except ValueError:
+            pass
+    upstream = state.get("dns", {}).get("upstream") or ["1.1.1.1", "9.9.9.9"]
     return {
         "hostname": hostname,
         "fqdn": fqdn,
@@ -383,6 +421,12 @@ def default_form(
         "lan_if": lan_if,
         "lan_ipv4": lan_v4,
         "lan_ipv6": lan_v6,
+        "dhcp_enabled": dhcp_enabled,
+        "dhcp_start": dhcp_start,
+        "dhcp_end": dhcp_end,
+        "dhcp_lease": dhcp_lease,
+        "dns_enabled": dns_enabled,
+        "dns_upstream": ", ".join(str(item) for item in upstream),
     }
 
 
@@ -682,6 +726,7 @@ def build_state(
             _clear_l3(physical_items[member], "lan")
         lan_name = bridge_name
         lan_kind = "bridge"
+        lan_item = bridge
     else:
         raw_lan = str(form.get("lan_if") or "").strip().lower() or "__auto__"
         if raw_lan in ("", "__auto__"):
@@ -750,6 +795,55 @@ def build_state(
                     _clear_l3(physical_items[str(member)], "lan")
         _set_l3(lan_item, "lan", lan_ips)
 
+    # DHCPv4 server and DNS on the LAN interface (configured by the installer).
+    dhcp_enabled = _bool(form.get("dhcp_enabled", True))
+    dns_enabled = _bool(form.get("dns_enabled", True))
+    if dhcp_enabled:
+        dhcp_start = str(form.get("dhcp_start") or "").strip()
+        dhcp_end = str(form.get("dhcp_end") or "").strip()
+        dhcp_lease = str(form.get("dhcp_lease") or "12h").strip() or "12h"
+        if not dhcp_start or not dhcp_end:
+            try:
+                net4 = ipaddress.ip_interface(lan_v4).network
+                if net4.prefixlen <= 24:
+                    dhcp_start = dhcp_start or str(net4.network_address + 100)
+                    dhcp_end = dhcp_end or str(net4.network_address + 200)
+                else:
+                    hosts = list(net4.hosts())
+                    if len(hosts) >= 4:
+                        dhcp_start = dhcp_start or str(hosts[1])
+                        dhcp_end = dhcp_end or str(hosts[-2])
+            except ValueError:
+                pass
+        lan_item["dhcp_server"] = {
+            "enabled": True,
+            "start": dhcp_start,
+            "end": dhcp_end,
+            "lease": dhcp_lease,
+        }
+    else:
+        lan_item["dhcp_server"] = {
+            "enabled": False,
+            "start": "",
+            "end": "",
+            "lease": str(form.get("dhcp_lease") or "12h").strip() or "12h",
+        }
+    lan_item["dns"] = {"enabled": dns_enabled}
+    upstream_raw = form.get("dns_upstream") if hasattr(form, "get") else "1.1.1.1, 9.9.9.9"
+    upstream = [
+        part.strip()
+        for part in re.split(r"[,\s;]+", str(upstream_raw or "").strip())
+        if part.strip()
+    ]
+    for server in upstream:
+        try:
+            ipaddress.ip_address(server)
+        except ValueError as exc:
+            raise InstallerError(f"Ungueltiger DNS-Upstream: {server!r}") from exc
+    if not upstream:
+        upstream = ["1.1.1.1", "9.9.9.9"]
+    state["dns"] = {"upstream": upstream}
+
     if dedicated:
         if mgmt_name == wan_if:
             raise InstallerError("Das WAN-Interface darf nicht Management-Interface sein")
@@ -812,6 +906,12 @@ def build_state(
         "bridge_name": bridge_name,
         "bridge_members": list(members),
         "bridge_auto": _bool(form.get("bridge_auto")) if create_bridge else False,
+        "dhcp_enabled": dhcp_enabled,
+        "dhcp_start": str((lan_item.get("dhcp_server") or {}).get("start") or ""),
+        "dhcp_end": str((lan_item.get("dhcp_server") or {}).get("end") or ""),
+        "dhcp_lease": str((lan_item.get("dhcp_server") or {}).get("lease") or "12h"),
+        "dns_enabled": dns_enabled,
+        "dns_upstream": ", ".join(upstream),
         "management": management,
     }
     return {

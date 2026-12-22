@@ -1,6 +1,6 @@
 # Installation (Deutsch)
 
-[English](Installation-EN.md) · [Übersicht Funktionen](Funktionen-DE.md) · [Zum Wiki-Start](Home.md)
+[English](Installation-EN) · [Übersicht Funktionen](Funktionen-DE) · [Zum Wiki-Start](Home)
 
 ## Voraussetzungen
 
@@ -36,7 +36,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Aktuelle Version: **0.8.2** (künftig wird nur die letzte Stelle erhöht).
+Aktuelle Version: **0.8.3** (künftig wird nur die letzte Stelle erhöht).
 Alternativ kann das Repository als Archiv über die
 [GitHub-Release-Seite](https://github.com/Inboxes-CIG/Scutarius/releases)
 heruntergeladen und entpackt werden.
@@ -51,16 +51,25 @@ Auf Konsole oder per `ssh -t` startet automatisch der Assistent. Er zeigt die
 erkannten Interfaces (Status, MAC, IPv4, Default-Route) und fragt ab:
 
 1. Hostname und FQDN (Standard `fw01` / `fw01.lan`)
-2. WAN-Interface (Nummer oder Name)
-3. LAN-/Management-Interface (muss verschieden sein)
-4. LAN-IP und LAN-Netz
-5. Falls die LAN-IP noch nicht aktiv ist: optional einen Bootstrap-Netzplan
-   schreiben und anwenden (WAN per DHCP oder statisch, LAN statisch).
-   Bestehende Netplan-Dateien werden vorher gesichert. Auf SSH ist die
-   Vorgabe Nein, auf lokaler Konsole Ja.
-6. WebGUI-Port (Standard 8443)
-7. Admin-Benutzer und optionales Admin-Passwort (verdeckt; leer = zufällig
+2. WAN-Interface und Adressierung: DHCPv4 oder statisch mit IPv4/IPv6 und
+   optionalen Gateways
+3. LAN/Management: optional dediziertes Management-Interface (IPv4/IPv6),
+   optionale LAN-Bridge (Name, automatische oder manuelle Mitglieder),
+   LAN-Interface sowie LAN-IPv4/IPv6
+4. DHCPv4-Server im LAN (aktiv/aus, Start-/End-IP, Lease)
+5. DNS-Server im LAN (aktiv/aus, Upstream-Server)
+6. Falls die LAN-IP noch nicht aktiv ist: optional einen Bootstrap-Netzplan
+   schreiben und anwenden (WAN, Management, Bridge, LAN). Bestehende
+   Netplan-Dateien werden vorher gesichert. Auf SSH ist die Vorgabe Nein, auf
+   lokaler Konsole Ja.
+7. WebGUI-Port (Standard 8443)
+8. Admin-Benutzer und optionales Admin-Passwort (verdeckt; leer = zufällig
    erzeugen)
+
+Nach der Installation übernimmt Scutarius die Angaben als `interfaces.json`
+und wendet Netplan, Firewall sowie dnsmasq (DHCP/DNS) an. Der frühere
+GUI-Ersteinrichtungsassistent entfällt; `/installer` leitet auf **Interfaces**
+um.
 
 **WireGuard und IPsec werden nicht abgefragt.** WireGuard wird mit den
 Standardwerten (`10.10.0.0/24`, UDP `51820`) angelegt, bleibt aber
@@ -131,7 +140,7 @@ Installation bricht `--update` mit einem Hinweis ab.
 Das Provisioning dauert etwa 5–15 Minuten. Bei späteren Läufen bleiben
 bestehende Benutzer, Konfigurationen und Geheimnisse erhalten.
 
-## 5. Erste Anmeldung und Ersteinrichtungs-Assistent
+## 5. Erste Anmeldung
 
 1. `https://<LAN-IP>:8443` im Browser öffnen und die selbstsignierte
    Zertifikatswarnung akzeptieren.
@@ -140,11 +149,10 @@ bestehende Benutzer, Konfigurationen und Geheimnisse erhalten.
 
 2. Mit `admin` und dem generierten bzw. gesetzten Passwort anmelden.
 3. Das Passwort sofort unter **Konto / Passwort** ändern.
-4. Der Ersteinrichtungs-Assistent (`/installer`) öffnet sich automatisch:
-   Hostname/FQDN, WAN (DHCP oder statisch), optionales dediziertes
-   Management-Interface, LAN/Bridge inkl. Mitglieder sowie IPv4/IPv6.
-   Änderungen müssen innerhalb von **120 Sekunden bestätigt** werden, sonst
-   erfolgt ein automatischer Rollback.
+4. Netzwerk, Management, LAN, DHCPv4 und DNS wurden bereits vom
+   Konsolen-Installer eingerichtet. Ein GUI-Ersteinrichtungsassistent ist nicht
+   mehr vorhanden; Änderungen an Adressen (inkl. weiterer WAN-IPs), DHCP, DNS
+   und Zonen erfolgen direkt unter **Interfaces**, **DHCP** und **DNS**.
 5. Alle weiteren Einstellungen erfolgen in der WebGUI.
 
 ## 6. Nach der Installation
@@ -152,6 +160,6 @@ bestehende Benutzer, Konfigurationen und Geheimnisse erhalten.
 - **OpenConnect:** ersten lokalen Benutzer unter **OpenConnect → Server**
   anlegen (Gruppe `default`).
 - **WireGuard:** Interface in der GUI aktivieren/konfigurieren und Peers
-  anlegen – siehe [WireGuard](WireGuard-DE.md).
+  anlegen – siehe [WireGuard](WireGuard-DE).
 - **IPsec:** Site-to-Site-Verbindung in der GUI anlegen und pro Verbindung
-  **VTI** oder **Policy-based** wählen – siehe [IPsec](IPsec-DE.md).
+  **VTI** oder **Policy-based** wählen – siehe [IPsec](IPsec-DE).

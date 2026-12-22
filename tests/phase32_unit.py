@@ -65,9 +65,16 @@ check(
         token in wizard_text
         for token in (
             'wiz_pick_interface "$(t "WAN-Interface" "WAN interface")"',
-            'wiz_pick_interface "$(t "LAN-/Management-Interface" "LAN/management interface")"',
-            "LAN-/Management-IPv4",
-            "LAN-Netz (CIDR)",
+            'wiz_pick_interface "$(t "LAN-Interface" "LAN interface")"',
+            "LAN-IPv4 mit Prefix",
+            "LAN-IPv6 mit Prefix",
+            "Management-Interface",
+            "Bridge-Name",
+            "DHCP-Start-IP",
+            "DHCP-End-IP",
+            "DHCP-Lease-Zeit",
+            "DNS-Server auf dem LAN-Interface",
+            "DNS-Upstream-Server",
             "HTTPS-Port der WebGUI",
             "Admin-Benutzername",
             "Admin-Passwort fuer",
@@ -102,7 +109,10 @@ check(
 check(
     "wizard offers optional bootstrap netplan when LAN IP is not active",
     "Bootstrap-Netzplan jetzt schreiben und anwenden" in wizard_text
-    and "WAN-Interface $WAN_IF per DHCP konfigurieren?" in wizard_text
+    and "WAN-Interface $WAN_IF per DHCPv4 konfigurieren?" in wizard_text
+    and "install_form_json()" in wizard_text
+    and "install_form_json" in install_text
+    and "interfaces-apply-initial" in install_text
     and "wizard_apply_bootstrap_netplan()" in wizard_text
     and "netplan generate" in wizard_text
     and "netplan apply" in wizard_text

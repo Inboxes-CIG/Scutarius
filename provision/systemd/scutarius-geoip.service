@@ -1,0 +1,11 @@
+[Unit]
+Description=Scutarius Geo-IP country feed update
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root geoip-update
+TimeoutStartSec=900
+Nice=5

@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 23
+CURRENT_SCHEMA = 24
 SCHEMA_FILE = "schema.json"
 
 
@@ -475,6 +475,15 @@ def _migrate_v23(state: Path) -> None:
         _write_json(path, blmod.default_state())
 
 
+def _migrate_v24(state: Path) -> None:
+    """Phase 43: Geo-IP filter state defaults."""
+    import geoip as geomod
+
+    path = state / geomod.STATE_FILE
+    if not path.exists():
+        _write_json(path, geomod.default_state())
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -529,6 +538,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v22(state)
     if version < 23:
         _migrate_v23(state)
+    if version < 24:
+        _migrate_v24(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

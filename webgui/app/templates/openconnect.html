@@ -33,6 +33,7 @@
           <br><span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab RADIUS &amp; TOTP)</span>
         </dd>
         <dt>Port</dt><dd><code>{{ settings.port }}/tcp</code> + <code>{{ settings.port }}/udp</code></dd>
+        <dt>Bind-IP</dt><dd>{% if settings.bind_ip %}<code>{{ settings.bind_ip }}</code>{% else %}<span>alle WAN-Adressen</span>{% endif %}</dd>
         <dt>Globales Netz</dt><dd><code>{{ settings.network }}</code>{% if settings.ipv6_network %} · <code>{{ settings.ipv6_network }}</code>{% else %} <span class="muted small">IPv6 aus</span>{% endif %}</dd>
         <dt>Gruppen</dt><dd>{{ groups|length }} (<code>default</code> fest)</dd>
         <dt>DNS (global)</dt>
@@ -58,6 +59,12 @@
         <label>Port (TCP + UDP)
           <input name="port" type="number" min="1" max="65535" value="{{ settings.port }}" required>
         </label>
+        <label>Bind-IP (optional; nur diese WAN-IP für OpenConnect)
+          <select name="bind_ip">
+            <option value="">-- alle WAN-Adressen --</option>
+            {% for a in wan_address_options %}<option value="{{ a.ip }}" {{ 'selected' if settings.bind_ip == a.ip }}>{{ a.display }}</option>{% endfor %}
+          </select>
+        </label>
         <label>Globales VPN-Netz (IPv4, RFC1918; Fallback und Auto-Pool-Basis)
           <input name="network" value="{{ settings.network }}" placeholder="10.30.0.0/24" required>
         </label>
@@ -75,7 +82,7 @@
           <input name="max_same_clients" type="number" min="1" max="64" value="{{ settings.max_same_clients }}" required>
         </label>
         <button class="btn primary" type="submit">Speichern und anwenden</button>
-        <p class="muted small">Die eigentlichen Tunnel-/DNS-Einstellungen kommen aus der jeweiligen Gruppe (Tab <strong>Gruppen</strong>). Bei aktivem IPv6-Netz erhält jede Gruppe automatisch ein eigenes /64 daraus; Clients erhalten je eine Adresse (/128). IPv6-Traffic ins WAN wird per NAT66 maskiert.</p>
+        <p class="muted small">Mit einer Bind-IP lauscht ocserv nur auf dieser Adresse; der konfigurierte Port bleibt auf anderen WAN-IPs z. B. für DNAT frei. Die eigentlichen Tunnel-/DNS-Einstellungen kommen aus der jeweiligen Gruppe (Tab <strong>Gruppen</strong>). Bei aktivem IPv6-Netz erhält jede Gruppe automatisch ein eigenes /64 daraus; Clients erhalten je eine Adresse (/128). IPv6-Traffic ins WAN wird per NAT66 maskiert.</p>
       </form>
     </section>
   </div>

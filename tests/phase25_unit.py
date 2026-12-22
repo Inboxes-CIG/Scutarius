@@ -424,7 +424,7 @@ check(
 check("default form has all expected keys", set(inst.default_form(None, INV, {})) >= set(inst.BASE_FORM))
 
 # --------------------------------------------------------- source/wiring checks
-installer_html = (repo / "webgui" / "app" / "templates" / "installer.html").read_text(encoding="utf-8")
+installer_template = repo / "webgui" / "app" / "templates" / "installer.html"
 base_html = (repo / "webgui" / "app" / "templates" / "base.html").read_text(encoding="utf-8")
 main_py = (repo / "webgui" / "app" / "main.py").read_text(encoding="utf-8")
 roothelper_py = (repo / "webgui" / "app" / "roothelper.py").read_text(encoding="utf-8")
@@ -434,41 +434,30 @@ config_py = (repo / "webgui" / "app" / "config.py").read_text(encoding="utf-8")
 interfaces_py = (repo / "webgui" / "app" / "interfaces.py").read_text(encoding="utf-8")
 install_sh = (repo / "provision" / "install.sh").read_text(encoding="utf-8")
 
-check("installer template has all required field names", all(
-    f'name="{name}"' in installer_html
-    for name in (
-        "hostname", "fqdn", "wan_if", "wan_dhcp4", "wan_address4", "wan_address6",
-        "dedicated_mgmt", "mgmt_if", "mgmt_ipv4", "mgmt_ipv6", "create_bridge",
-        "bridge_name", "bridge_auto", "bridge_members", "lan_if", "lan_ipv4", "lan_ipv6",
-    )
-))
+wizard_text = (repo / "provision" / "console_wizard.sh").read_text(encoding="utf-8")
 check(
-    "installer template has 4 wizard steps and actions",
-    installer_html.count('data-wizard-step="') >= 4
-    and 'formaction="/installer/preview"' in installer_html
-    and 'formaction="/installer/apply"' in installer_html
-    and "data-wizard-progress" in installer_html
-    and "data-detect-link" in installer_html
-    and "data-add-member" in installer_html
-    and "Weitere Interfaces zur Bridge hinzufuegen?" in installer_html,
-)
-check("installer template has no modal dialog", "<dialog" not in installer_html)
-check(
-    "installer template handles link detection and extra bridge members",
-    "Aktiv/Up" in installer_html.replace("aktiv/Up", "Aktiv/Up")
-    and "bridge-member-template" in installer_html
-    and "data-detect-exclude" in installer_html,
+    "GUI installer template removed; console installer asks all fields",
+    not installer_template.exists()
+    and all(
+        name in wizard_text
+        for name in (
+            "WAN_DHCP4", "WAN_ADDRESS4", "WAN_ADDRESS6", "WAN_GATEWAY", "WAN_GATEWAY6",
+            "DEDICATED_MGMT", "MGMT_IF", "MGMT_IPV4", "MGMT_IPV6", "CREATE_BRIDGE",
+            "BRIDGE_NAME", "BRIDGE_AUTO", "BRIDGE_MEMBERS", "LAN_IF", "LAN_IPV4", "LAN_IPV6",
+            "DHCP_ENABLED", "DHCP_START", "DHCP_END", "DHCP_LEASE",
+            "DNS_ENABLED", "DNS_UPSTREAM",
+        )
+    ),
 )
 check(
-    "main wires installer routes, redirects and payload helpers",
-    "import installer as installermod" in main_py
+    "main wires legacy installer redirect only",
+    "import installer as installermod" not in main_py
     and '@app.get("/installer"' in main_py
-    and '@app.post("/installer/preview"' in main_py
-    and '@app.post("/installer/apply"' in main_py
-    and 'RedirectResponse("/installer"' in main_py
-    and '"installer-plan"' in main_py
-    and '"installer-apply"' in main_py
-    and '"installer.apply"' in main_py,
+    and "/installer/preview" not in main_py
+    and "/installer/apply" not in main_py
+    and 'RedirectResponse("/interfaces"' in main_py
+    and '"installer-plan"' not in main_py
+    and '"installer-apply"' not in main_py,
 )
 check(
     "root helper exposes validated installer plan/apply",
@@ -481,19 +470,13 @@ check(
     and "cfg_updates" in roothelper_py,
 )
 check(
-    "app.js controls wizard steps, toggles, link detection and extra members",
-    'querySelector("[data-wizard]")' in app_js
-    and "data-wizard-step" in app_js
-    and "data-add-member" in app_js
-    and "data-detect-link" in app_js
-    and "data-dedicated-mgmt" in app_js
-    and "data-create-bridge" in app_js
-    and "data-wan-dhcp" in app_js,
+    "app.js no longer exposes the GUI installer wizard",
+    'querySelector("[data-wizard]")' not in app_js
+    and "data-wizard-step" not in app_js,
 )
-check("wizard CSS present", ".wizard-progress" in style_css and ".wizard-ready .wizard-step" in style_css)
 check(
-    "base navigation shows Einrichtung only before adoption",
-    "{% if not network_adopted %}" in base_html and 'href="/installer"' in base_html,
+    "base navigation no longer shows Einrichtung",
+    'href="/installer"' not in base_html and "Einrichtung" not in base_html,
 )
 check(
     "config defaults include hostname and FQDN",

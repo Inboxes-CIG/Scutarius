@@ -194,8 +194,8 @@ check(
     and '$(t "WireGuard             " "WireGuard             ")' in wizard_text
     and "Standard deaktiviert (bestehende Konfiguration bleibt erhalten)" in wizard_text
     and "Standard deaktiviert bis Konfiguration in der WebGUI" in wizard_text
-    and '"5/5 Admin-Benutzer"' in wizard_text
-    and '"4/5 WebGUI-Port"' in wizard_text,
+    and '"7/7 Admin-Benutzer"' in wizard_text
+    and '"6/7 WebGUI-Port"' in wizard_text,
 )
 check(
     "README documents WireGuard/IPsec default off until WebGUI configuration",

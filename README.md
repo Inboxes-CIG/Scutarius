@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.8.2` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
+- **Version:** `0.8.3` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
@@ -29,20 +29,20 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 | Bereich | Umfang |
 |---|---|
-| **Firewall / NAT** | nftables mit Zonen (`wan`, `lan`, `dmz`, `mgmt` und eigene), Filter-Chains und Regeln (Interface, Quell-/Zielnetz, Protokoll, Port, Connection-State, Logging, Adresslisten), eigene Chains mit Jump-Zielen, Adresslisten (IPv4/IPv6), **IP-Blocklisten** aus HTTP/HTTPS-Quellen (automatische Drop-Regeln in `input`/`forward`/`output`, täglicher Update-Timer, Vorlagen für FireHOL/Spamhaus/Feodo; übliche Listen deaktiviert vorkonfiguriert), Source-NAT/Masquerade und Destination-NAT/Portfreigaben, IPv4 und IPv6, Default-DROP am WAN |
-| **Interfaces / L2** | Physische Interfaces, VLANs, Bridges (STP/RSTP, Priorität, VLAN-Filtering, PVID/Ethertype), Bonds (LACP, Monitoring, Hash-Policy), VXLAN, VRRP (keepalived), Geschwindigkeit/Duplex/Autonegotiation, Pause, MTU, MAC-Override, ARP-Modi, Loop-Protect, optionaler Anzeigename/Alias pro Interface (z. B. `wan0`/`lan0`) |
+| **Firewall / NAT** | nftables mit Zonen (`wan`, `lan`, `dmz`, `mgmt` und eigene), Filter-Chains und Regeln (Interface, Quell-/Zielnetz, Protokoll, Port, Connection-State, Logging, Adresslisten), eigene Chains mit Jump-Zielen, Adresslisten (IPv4/IPv6), **IP-Blocklisten** aus HTTP/HTTPS-Quellen (automatische Drop-Regeln in `input`/`forward`/`output`, täglicher Update-Timer, Vorlagen für FireHOL/Spamhaus/Feodo; übliche Listen deaktiviert vorkonfiguriert), **Geo-IP-Länderfilter** (ipdeny.com, nftables-Sets, täglicher Timer), Source-NAT/Masquerade und Destination-NAT/Portfreigaben (optional auf eine bestimmte WAN-IP gebunden), IPv4 und IPv6, **MikroTik-ähnliche Default-Regeln** (`bad_ipv6`, invalid/established/untracked, ICMP/ICMPv6/Traceroute/DHCPv6, HIP, WAN-Drop ohne DSTNAT); Quell-/Ziel-/NAT-Felder bieten die konfigurierten WAN-Adressen als Auswahl `name: IP` an |
+| **Interfaces / L2** | Physische Interfaces, VLANs, Bridges (STP/RSTP, Priorität, VLAN-Filtering, PVID/Ethertype), Bonds (LACP, Monitoring, Hash-Policy), VXLAN, VRRP (keepalived), **mehrere IPv4-/IPv6-Adressen pro Interface** (z. B. mehrere WAN-IPs), Geschwindigkeit/Duplex/Autonegotiation, Pause, MTU, MAC-Override, ARP-Modi, Loop-Protect, optionaler Anzeigename/Alias pro Interface (z. B. `wan0`/`lan0`) |
 | **IP-Adressen / DHCP / Dienste** | Statische IPv4-/IPv6-Adressen, DHCPv4-Client, DHCPv6, SLAAC, Gateways und DNS pro Interface, eigener Menüpunkt **DHCP** mit Tabs für DHCPv4-Server pro Interface, IPv6-Server (SLAAC/DHCPv6, radvd/Kea), statische DHCP-Leases und aktuelle Leases (dnsmasq/Kea), DNS-Weiterleitung und DNS-Server pro Interface unter **DNS**, statische DNS-Einträge (A/AAAA/CNAME) |
 | **Routing** | FRR mit BGP (IPv4/IPv6, Nachbarn, Netzwerke, Redistribution, Prefix-Listen direkt eingehend/ausgehend pro Nachbar), OSPFv2/OSPFv3 (inkl. Area-Filter per Prefix-Liste in/out), statischen Routen, Prefix- und Community-Listen, Route-Maps, Policy-Based Routing (Regeln mit Interface/Quelle/Ziel/Port auf Provider- oder Gateway-Tabellen), Kernel-Routen in der `main`-Tabelle inkl. Default-Routen |
 | **Multi-WAN / QoS** | Bis zu acht WAN-Provider mit Priorität/Gewicht, Failover und Lastverteilung, Health-Checks (Ping/TCP/Link), Provider-Tabellen und Connmark-Policy-Routing, NAT je Ausgang; QoS mit HTB-Egress-Shaping, Klassen/Prioritäten/Ceil, Flower-Filtern und Ingress-Rate-Limits |
 | **WireGuard** | Mehrere WireGuard-Interfaces (`wg0` bis `wg999`, Netz, Port, Endpoint, DNS, optionale MTU 576-65535), Public/Private-Key-Verwaltung pro Interface, Schlüsselrotation per Button (Interface und Peer), JSON-Import/Export der gesamten Konfiguration, Read-only-Ansicht ohne Schlüssel/Konfigurationen, Peers mit AllowedIPs, Full- oder Split-Tunnel, eigenen DNS-Servern, Preshared Key, optionalem Peer-Key-Paar, Client-Konfiguration und QR-Code |
 | **IPsec (strongSwan)** | Ausschließlich Site-to-Site-/LAN-to-LAN-Tunnel (kein Roadwarrior, keine vorgefertigten Verbindungen); pro Verbindung wählbar **VTI (route-based)** mit eigenem VTI-Interface, Mark und automatischen Routen oder **Policy-based** über Traffic-Selector; PSK oder Zertifikate aus der PKI, IKEv1/IKEv2, wiederverwendbare IKE-/ESP-Proposals und Verbindungsprofile, Live-Status inkl. VTI |
-| **OpenConnect (ocserv)** | AnyConnect-kompatibler TLS/DTLS-VPN-Server, lokale Benutzer mit Gruppen (inkl. Umbenennen; keine vorgefertigten Standard-Benutzer), RADIUS-Client mit Filter-Id/Class- und Gruppenmapping, LDAP/Active Directory, LDAP-/AD- und RADIUS-Zuordnungen sowie TOTP-Einträge bearbeitbar, TOTP als zweiter Faktor pro Gruppe (QR/otpauth), Split-Tunnel-/DNS-/Filter-Policies pro VPN-Gruppe für IPv4 und optional IPv6 (ULA-Pools, automatische /64 pro Gruppe, /128 pro Client, IPv6-Routen/DNS/Filter inkl. ICMPv6 und NAT66 ins WAN), aktive Sitzungen und Serverstatus |
+| **OpenConnect (ocserv)** | AnyConnect-kompatibler TLS/DTLS-VPN-Server, **optionale Bind-IP** (`listen-host`, z. B. Port 443 nur auf einer WAN-IP, während eine andere WAN-IP Port 443 per DNAT nutzt), lokale Benutzer mit Gruppen (inkl. Umbenennen; keine vorgefertigten Standard-Benutzer), RADIUS-Client mit Filter-Id/Class- und Gruppenmapping, LDAP/Active Directory, LDAP-/AD- und RADIUS-Zuordnungen sowie TOTP-Einträge bearbeitbar, TOTP als zweiter Faktor pro Gruppe (QR/otpauth), Split-Tunnel-/DNS-/Filter-Policies pro VPN-Gruppe für IPv4 und optional IPv6 (ULA-Pools, automatische /64 pro Gruppe, /128 pro Client, IPv6-Routen/DNS/Filter inkl. ICMPv6 und NAT66 ins WAN), aktive Sitzungen und Serverstatus |
 | **IDS / IPS** | Suricata inline per NFQUEUE 0 (IPS, Drop-Regeln) oder AF_PACKET/Alert-only (IDS), umschaltbar in der GUI, Custom-Regeln mit Syntax- und Kollisionsprüfung, Regelupdate, Deaktivierung von Basis-SIDs inkl. Suche/Notizen, **Regelkategorien mit Drop-Overrides** (`suricata-update --drop-conf`), eigener **Alerts**-Tab mit Filter nach Aktion/Quelle/Ziel, SID/Regelnummer und Interface-Anzeige (bei NFQUEUE aus Quell-/Ziel-Subnetz abgeleitet) |
 | **DNS / Dynamic DNS** | Gemeinsamer Menüpunkt **DNS** mit DNS-Server (globale Upstreams, DNS-Server pro Interface, statische Einträge), DNS-Filter (Blocklisten mit Null-IP/NXDOMAIN, Quellen, Allowlist-Override) und Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, Custom-URL mit Auth) |
 | **Diagnose / Automatisierung** | Allowlist-basiertes Diagnose-Terminal (Ping, MTR, DNS, Routen, Interfaces, nftables, WireGuard, Conntrack, journalctl), nmap-Scan, Packet Capture, Torch/Conntrack-Flows, verwaltete Skripte, Cron-Jobs und Netwatch-Monitore mit Up/Down-Triggern |
 | **Überwachung** | Read-only SNMP-Agent (v2c, erlaubte Netze, automatische Firewall-Freigabe), Remote-Syslog (UDP/TCP), Webhook-Alarme mit optionalem Secret-Header auf Netwatch- und Skript-Ereignisse |
 | **Zertifikate / PKI** | Zertifikatsspeicher, interne CA zum Ausstellen/Widerrufen von Zertifikaten (inkl. CSR und CRL), Zuordnung zu WebGUI/OpenConnect, ACME/Let's Encrypt per certbot (HTTP-01, Staging/Production, automatische Erneuerung) |
-| **System / Verwaltung** | Erststart-Assistent fuer Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge mit Link-Erkennung) und IPv4/IPv6; **WebGUI zweisprachig Deutsch/Englisch** (DE/EN-Umschalter, Standard Deutsch), Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
+| **System / Verwaltung** | **Konsolen-Installer** fragt Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge), IPv4/IPv6, **DHCPv4-Server** und **DNS** ab und schreibt den übernommenen Network-State; ein GUI-Ersteinrichtungsassistent ist nicht mehr nötig; **WebGUI zweisprachig Deutsch/Englisch** (DE/EN-Umschalter, Standard Deutsch), Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
 | **Sicherheit / Betrieb** | SSH-Härtung (nur Schlüssel, kein Root-Login), fail2ban für SSH und WebGUI, Unattended-Upgrades, Logrotation, gehärtete Systemdienste, Root-Helfer mit fester Allowlist und sudoers-Einschränkung |
 
 Offene Punkte und geplante Erweiterungen stehen in [AGENDA.md](AGENDA.md).
@@ -93,14 +93,23 @@ Konsolen-Installer**. Er zeigt die erkannten Netzwerk-Interfaces und fragt mit
 sinnvollen Vorgaben ab:
 
 1. Hostname und FQDN
-2. WAN- und LAN-/Management-Interface (Nummer oder Name aus der Liste)
-3. LAN-IP und LAN-Netz; falls die LAN-IP noch nicht aktiv ist, optional einen
-   Bootstrap-Netzplan schreiben und anwenden (WAN per DHCP oder statisch, LAN
-   statisch; bestehende Netplan-Dateien werden vorher gesichert; auf einer
-   SSH-Verbindung ist die Vorgabe Nein, auf lokaler Konsole Ja)
-4. WebGUI-Port
-5. Admin-Benutzer und optionales Admin-Passwort (verdeckt eingegeben und nur
+2. WAN-Interface und Adressierung (DHCPv4 oder statische IPv4/IPv6 inkl.
+   Gateways)
+3. LAN/Management: optional dediziertes Management-Interface mit IPv4/IPv6,
+   optionale LAN-Bridge (Name, automatische oder manuelle Mitglieder),
+   LAN-Interface und LAN-IPv4/IPv6
+4. DHCPv4-Server im LAN (aktiv/aus, Start-/End-IP, Lease)
+5. DNS-Server im LAN (aktiv/aus, Upstream-Server)
+6. WebGUI-Port
+7. Admin-Benutzer und optionales Admin-Passwort (verdeckt eingegeben und nur
    bei eigener Eingabe bestätigt; leer = automatisch stark zufällig erzeugen)
+
+Falls die LAN-IP noch nicht aktiv ist, kann der Installer optional einen
+Bootstrap-Netzplan schreiben und anwenden (WAN, Management, Bridge und
+LAN-Adressen; bestehende Netplan-Dateien werden vorher gesichert; auf einer
+SSH-Verbindung ist die Vorgabe Nein, auf lokaler Konsole Ja). Nach der
+Installation übernimmt Scutarius die Angaben als `interfaces.json` und wendet
+Netplan, Firewall sowie dnsmasq (DHCP/DNS) an.
 
 **WireGuard und IPsec werden im Installer nicht abgefragt** und sind nach einer
 Neuinstallation standardmäßig **deaktiviert**, bis sie in der WebGUI
@@ -173,9 +182,14 @@ sudo env \
   bash provision/install.sh --non-interactive
 ```
 
-Wichtige Variablen: `WAN_IF`, `LAN_IF`, `LAN_IP`, `LAN_NET`, `GUI_PORT`,
-`SCUTARIUS_HOSTNAME`, `SCUTARIUS_FQDN`, `WG_NET`, `WG_PORT`, `ADMIN_USER`,
-`ADMIN_PASS`, `IPSEC_PSK` (optional; ohne Angabe bleibt IPsec deaktiviert);
+Wichtige Variablen: `WAN_IF`, `LAN_IF`, `LAN_IP`, `LAN_NET`,
+`LAN_IPV4`, `LAN_IPV6`, `WAN_DHCP4`, `WAN_ADDRESS4`, `WAN_ADDRESS6`,
+`WAN_GATEWAY`, `WAN_GATEWAY6`, `DEDICATED_MGMT`, `MGMT_IF`, `MGMT_IPV4`,
+`MGMT_IPV6`, `CREATE_BRIDGE`, `BRIDGE_NAME`, `BRIDGE_AUTO`, `BRIDGE_MEMBERS`,
+`DHCP_ENABLED`, `DHCP_START`, `DHCP_END`, `DHCP_LEASE`, `DNS_ENABLED`,
+`DNS_UPSTREAM`, `GUI_PORT`, `SCUTARIUS_HOSTNAME`, `SCUTARIUS_FQDN`, `WG_NET`,
+`WG_PORT`, `ADMIN_USER`, `ADMIN_PASS`, `IPSEC_PSK` (optional; ohne Angabe
+bleibt IPsec deaktiviert);
 `SCUTARIUS_INTERACTIVE=auto|1|0` steuert den Assistenten. Ohne `ADMIN_PASS`
 wird ein zufälliges Admin-Passwort erzeugt und **nur einmal am Ende** der
 Installation angezeigt. `WG_NET`/`WG_PORT` ändern die vorbereiteten
@@ -191,24 +205,22 @@ WireGuard-Standardwerte; aktiviert wird WireGuard erst in der WebGUI.
 3. Mit `ADMIN_USER` (Standard `admin`) und dem bei der Installation erzeugten
    oder vorgegebenen Passwort anmelden.
 4. Das Passwort sofort unter **Konto / Passwort** ändern. Die WebGUI ist standardmäßig deutsch; oben rechts schaltet **DE/EN** die gesamte Oberfläche um (die Auswahl wird im Browser gespeichert).
-5. Nach der Anmeldung öffnet sich automatisch der **Ersteinrichtungs-Assistent**
-   (`/installer`). Dort werden Hostname und FQDN, das WAN-Interface (DHCPv4 oder
-   statisch), optional ein dediziertes Management-Interface, optional eine
-   Bridge für mehrere LAN-Interfaces (Mitglieder per Auswahl oder aktiver
-   Link-Erkennung, weitere Interfaces hinzufügbar) sowie LAN-Interface/Bridge
-   und die IPv4-/IPv6-Adressen für Management und LAN festgelegt. Eine Vorschau
-   validiert Netplan, dnsmasq und Firewall, bevor die Übernahme bestätigt wird.
-   Die Änderung muss innerhalb von **120 Sekunden** bestätigt werden, sonst wird
-   automatisch zurückgerollt.
-6. Alle weiteren Einstellungen (Zonen, VLANs/Bridges/Bonds, DHCP, DNS,
-   Firewall/NAT, Routing, VPNs, IPS, Monitoring, PKI) erfolgen danach in der
-   WebGUI.
+5. Netzwerk, Management, LAN, DHCPv4 und DNS wurden bereits vom
+   Konsolen-Installer konfiguriert und übernommen; der frühere
+   GUI-Ersteinrichtungsassistent ist entfernt. `/installer` leitet auf
+   **Interfaces** um. Änderungen an Adressen (inkl. weiterer WAN-IPs), DHCP,
+   DNS und Zonen erfolgen direkt in **Interfaces**, **DHCP** und **DNS**.
+6. Alle weiteren Einstellungen (VLANs/Bridges/Bonds, Firewall/NAT inkl.
+   Geo-IP, Routing, VPNs, IPS, Monitoring, PKI) erfolgen in der WebGUI.
 
 ### 5. Erste VPN-Zugänge
 
 - **OpenConnect:** `https://<WAN-IP-oder-DDNS>:443`. Es gibt keinen
   Standard-Benutzer; den ersten lokalen Benutzer in der GUI unter
-  **OpenConnect → Server** anlegen (Gruppe `default`). Weitere Benutzer und
+  **OpenConnect → Server** anlegen (Gruppe `default`). Optional kann unter
+  **OpenConnect → Server** eine **Bind-IP** gewählt werden; ocserv lauscht
+  dann nur auf dieser WAN-Adresse, sodass derselbe Port (z. B. 443) auf einer
+  anderen WAN-IP per DNAT frei bleibt. Weitere Benutzer und
   Gruppen ebenfalls dort verwalten. IPv6 ist optional: unter **OpenConnect →
   Server** ein globales ULA-Netz (z. B. `fd30::/48`, leer = aus) eintragen;
   jede Gruppe erhält automatisch ein `/64` daraus (eigenes `/64` möglich) und

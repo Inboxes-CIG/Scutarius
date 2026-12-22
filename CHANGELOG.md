@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.8.3 - 2026-12-22
+
+### Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP und Installer
+
+- **Geo-IP-Filter** (`/geoip`, Sidebar **Sicherheit → Geo-IP**): Länderauswahl
+  (ISO 3166-1, Suche), ipdeny.com-Feeds für IPv4/IPv6, nftables-Sets
+  `geo_ipv4`/`geo_ipv6` mit Drop-Regeln in `input`/`forward`/`output`,
+  täglicher Timer `scutarius-geoip.timer`, State `geoip.json` (Migration
+  Schema 24), Backup/Restore und `verify.sh`-Prüfungen.
+- **Mehrere WAN-IPs**: mehrere IPv4-/IPv6-Adressen pro Interface (auch
+  zusätzlich zu DHCP), Auswahl `name: IP` in Firewall-/NAT-Feldern, optionales
+  DNAT-Feld `ext_ip` für eine bestimmte WAN-Ziel-IP.
+- **OpenConnect-Bind-IP**: optional `bind_ip` (`listen-host`), Firewall öffnet
+  den Port nur auf dieser WAN-Adresse; andere WAN-IPs können denselben Port
+  z. B. per DNAT nutzen.
+- **Konsolen-Installer**: fragt Hostname/FQDN, WAN (DHCPv4/statisch,
+  IPv4/IPv6/Gateways), Management, Bridge, LAN (IPv4/IPv6), DHCPv4-Server
+  (Bereich/Lease) und DNS-Upstreams ab; baut den übernommenen
+  `interfaces.json`-State und wendet Netplan, Firewall und dnsmasq an. Der
+  GUI-Ersteinrichtungsassistent wurde entfernt (`/installer` leitet auf
+  `/interfaces` um).
+- **Default-Firewall**: MikroTik-ähnliche Baseline (`bad_ipv6`, invalid,
+  established/related/untracked, UDP-Traceroute, DHCPv6-Client, ICMPv6, HIP,
+  Hop-Limit-1-Drop, bad-IPv6-Forward-Drops, WAN-Drop ohne DSTNAT).
+- **Version**: 0.8.3 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase43_unit.py`; VM-Live: `install.sh --update`,
+  Geo-IP-Roundtrip mit DE und Zurücksetzen, `nft -c`, HTTP DE/EN, State-Hashes
+  unverändert, `verify.sh` 0 Fehler/0 Warnungen.
+
 ## 0.8.2 - 2026-12-21
 
 ### Virtuelle NICs / virtio bei der Ersteinrichtung

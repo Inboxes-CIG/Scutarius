@@ -6,6 +6,9 @@
 </form>
 {% endblock %}
 {% block content %}
+<datalist id="wan-address-options">
+  {% for a in wan_address_options %}<option value="{{ a.ip }}">{{ a.display }}</option>{% endfor %}
+</datalist>
 {% set lists_v4 = address_lists|selectattr('family', 'equalto', 'ipv4')|list %}
 {% set ct_choices = [('new', 'new'), ('established', 'established'), ('related', 'related'), ('invalid', 'invalid'), ('untracked', 'untracked')] %}
 <div class="tabs" data-fw-tabs>
@@ -153,7 +156,7 @@
           </select>
         </label>
         <label>Quelle (CIDR, optional)
-          <input name="source" placeholder="192.168.56.0/24 oder fd00::/8">
+          <input name="source" list="wan-address-options" placeholder="192.168.56.0/24 oder fd00::/8">
         </label>
         <label>Quell-Adressliste (optional)
           <select name="source_list">
@@ -162,7 +165,7 @@
           </select>
         </label>
         <label>Ziel (CIDR, optional)
-          <input name="dest" placeholder="192.168.56.50/32">
+          <input name="dest" list="wan-address-options" placeholder="192.168.56.50/32">
         </label>
         <label>Ziel-Adressliste (optional)
           <select name="dest_list">
@@ -238,7 +241,7 @@
         </select>
       </label>
       <label>Quelle (CIDR, optional)
-        <input name="source" value="{{ edit_rule.get('source', '') }}" placeholder="192.168.56.0/24 oder fd00::/8">
+        <input name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="192.168.56.0/24 oder fd00::/8">
       </label>
       <label>Quell-Adressliste (optional)
         <select name="source_list">
@@ -247,7 +250,7 @@
         </select>
       </label>
       <label>Ziel (CIDR, optional)
-        <input name="dest" value="{{ edit_rule.get('dest', '') }}" placeholder="192.168.56.50/32">
+        <input name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="192.168.56.50/32">
       </label>
       <label>Ziel-Adressliste (optional)
         <select name="dest_list">
@@ -362,7 +365,7 @@
           <input name="oif" value="{{ wan }}">
         </label>
         <label>Quelle (CIDR, optional)
-          <input name="source" placeholder="192.168.56.0/24">
+          <input name="source" list="wan-address-options" placeholder="192.168.56.0/24">
         </label>
         <label>Quell-Adressliste (optional)
           <select name="source_list">
@@ -371,7 +374,7 @@
           </select>
         </label>
         <label>Ziel (CIDR, optional)
-          <input name="dest" placeholder="0.0.0.0/0">
+          <input name="dest" list="wan-address-options" placeholder="0.0.0.0/0">
         </label>
         <label>Ziel-Adressliste (optional)
           <select name="dest_list">
@@ -380,7 +383,7 @@
           </select>
         </label>
         <label>snat zu (nur bei snat)
-          <input name="to" placeholder="203.0.113.5">
+          <input name="to" list="wan-address-options" placeholder="203.0.113.5">
         </label>
         <label>Beschreibung
           <input name="desc" maxlength="48">
@@ -407,7 +410,7 @@
         <input name="oif" value="{{ edit_srcnat.get('oif') or wan }}">
       </label>
       <label>Quelle (CIDR, optional)
-        <input name="source" value="{{ edit_srcnat.get('source', '') }}" placeholder="192.168.56.0/24">
+        <input name="source" list="wan-address-options" value="{{ edit_srcnat.get('source', '') }}" placeholder="192.168.56.0/24">
       </label>
       <label>Quell-Adressliste (optional)
         <select name="source_list">
@@ -416,7 +419,7 @@
         </select>
       </label>
       <label>Ziel (CIDR, optional)
-        <input name="dest" value="{{ edit_srcnat.get('dest', '') }}" placeholder="0.0.0.0/0">
+        <input name="dest" list="wan-address-options" value="{{ edit_srcnat.get('dest', '') }}" placeholder="0.0.0.0/0">
       </label>
       <label>Ziel-Adressliste (optional)
         <select name="dest_list">
@@ -425,7 +428,7 @@
         </select>
       </label>
       <label>snat zu (nur bei snat)
-        <input name="to" value="{{ edit_srcnat.get('to', '') }}" placeholder="203.0.113.5">
+        <input name="to" list="wan-address-options" value="{{ edit_srcnat.get('to', '') }}" placeholder="203.0.113.5">
       </label>
       <label>Beschreibung
         <input name="desc" value="{{ edit_srcnat.get('desc', '') }}" maxlength="48">
@@ -450,7 +453,7 @@
     {% if nat.dstnat %}
     <div class="table-scroll">
     <table class="table reorder-table">
-      <thead><tr><th></th><th>Proto</th><th>Eingang</th><th>Quelle</th><th>WAN-Port</th><th>Intern</th><th>Beschreibung</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Proto</th><th>Eingang</th><th>WAN-IP</th><th>Quelle</th><th>WAN-Port</th><th>Intern</th><th>Beschreibung</th><th></th></tr></thead>
       <tbody data-sortable="dstnat">
       {% for r in nat.dstnat %}
         <tr data-rule-id="{{ r.id }}">
@@ -461,6 +464,7 @@
           </td>
           <td>{{ r.proto|upper }}</td>
           <td><code>{{ r.iif or wan }}</code></td>
+          <td class="small">{% if r.get('ext_ip') %}<code>{{ r.ext_ip }}</code>{% else %}<span class="muted">any</span>{% endif %}</td>
           <td class="small">
             {% if r.get('source') %}<code>{{ r.source }}</code>
             {% elif r.get('source_list') %}<span class="badge">Liste: {{ r.source_list }}</span>
@@ -496,8 +500,14 @@
         <label>Eingangsinterface
           <input name="iif" value="{{ wan }}">
         </label>
+        <label>WAN-Ziel-IP (optional; leer = alle WAN-IPs)
+          <select name="ext_ip">
+            <option value="">- alle WAN-IPs -</option>
+            {% for a in wan_address_options %}{% if a.version == 4 %}<option value="{{ a.ip }}">{{ a.display }}</option>{% endif %}{% endfor %}
+          </select>
+        </label>
         <label>Quelle (CIDR, optional)
-          <input name="source" placeholder="0.0.0.0/0">
+          <input name="source" list="wan-address-options" placeholder="0.0.0.0/0">
         </label>
         <label>Quell-Adressliste (optional)
           <select name="source_list">
@@ -538,8 +548,14 @@
       <label>Eingangsinterface
         <input name="iif" value="{{ edit_dstnat.get('iif') or wan }}">
       </label>
+      <label>WAN-Ziel-IP (optional; leer = alle WAN-IPs)
+        <select name="ext_ip">
+          <option value="">- alle WAN-IPs -</option>
+          {% for a in wan_address_options %}{% if a.version == 4 %}<option value="{{ a.ip }}" {{ 'selected' if edit_dstnat.get('ext_ip') == a.ip }}>{{ a.display }}</option>{% endif %}{% endfor %}
+        </select>
+      </label>
       <label>Quelle (CIDR, optional)
-        <input name="source" value="{{ edit_dstnat.get('source', '') }}" placeholder="0.0.0.0/0">
+        <input name="source" list="wan-address-options" value="{{ edit_dstnat.get('source', '') }}" placeholder="0.0.0.0/0">
       </label>
       <label>Quell-Adressliste (optional)
         <select name="source_list">

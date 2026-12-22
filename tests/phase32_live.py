@@ -252,10 +252,10 @@ def main() -> int:
             custom.returncode == 0
             and "p32fw / p32fw.example.lan" in custom.stdout
             and "https://192.168.56.10:9443" in custom.stdout
-            and "WireGuard             : Standard deaktiviert" in custom.stdout
-            and "IPsec                 : konfiguriert (IPSEC_PSK aus Umgebung" in custom.stdout
-            and "p32admin (Passwort manuell gesetzt)" in custom.stdout
-            and "kein Standardbenutzer" in custom.stdout,
+            and "WireGuard             : disabled by default" in custom.stdout
+            and "IPsec                 : configured (IPSEC_PSK from environment" in custom.stdout
+            and "p32admin (password set manually)" in custom.stdout
+            and "no default user" in custom.stdout,
             custom.stdout[-800:],
         )
 
@@ -266,7 +266,7 @@ def main() -> int:
         check(
             "invalid non-interactive LAN IP is rejected before backup/install",
             bad.returncode != 0
-            and "liegt nicht in LAN-Netz" in (bad.stdout + bad.stderr)
+            and "is not inside LAN network" in (bad.stdout + bad.stderr)
             and list_backups() == backups_before_dry,
             (bad.stdout + bad.stderr)[-500:],
         )
@@ -275,7 +275,7 @@ def main() -> int:
         bad_gui = run(sudo_env(bad_gui_env) + ["--non-interactive", "--dry-run"], timeout=60)
         check(
             "invalid GUI port 443 is rejected",
-            bad_gui.returncode != 0 and "GUI-Port" in (bad_gui.stdout + bad_gui.stderr),
+            bad_gui.returncode != 0 and "GUI port" in (bad_gui.stdout + bad_gui.stderr),
             (bad_gui.stdout + bad_gui.stderr)[-300:],
         )
 
@@ -286,9 +286,20 @@ def main() -> int:
                 "p32fw",             # hostname
                 "p32fw.example.lan", # fqdn
                 "wan0",              # WAN
-                "lan0",              # LAN
-                "192.168.56.10",     # LAN IP
-                "192.168.56.0/24",   # LAN net
+                "j",                 # WAN DHCPv4
+                "",                  # WAN IPv6 optional (off)
+                "n",                 # dedicated management
+                "n",                 # LAN bridge
+                "lan0",              # LAN interface
+                "443",               # LAN IPv4 invalid -> retry
+                "192.168.56.10/24",  # LAN IPv4
+                "",                  # LAN IPv6 optional (off)
+                "j",                 # DHCPv4 enabled
+                "192.168.56.100",    # DHCP start
+                "192.168.56.200",    # DHCP end
+                "12h",               # DHCP lease
+                "j",                 # DNS enabled
+                "1.1.1.1, 9.9.9.9",  # DNS upstream
                 "443",               # GUI port invalid -> retry
                 "9443",              # GUI port
                 "p32admin",          # admin user
@@ -321,6 +332,8 @@ def main() -> int:
             and "WAN-Interface" in out
             and "LAN-Interface" in out
             and "192.168.56.10 / 192.168.56.0/24" in out
+            and "DHCPv4-Server" in out
+            and "DNS-Server" in out
             and "https://192.168.56.10:9443" in out
             and "WireGuard" in out and "Standard deaktiviert" in out
             and "IPsec" in out and "Standard deaktiviert" in out
@@ -346,7 +359,7 @@ def main() -> int:
             close_fds=True,
         )
         os.close(slave)
-        os.write(master, ("\n" * 9).encode())
+        os.write(master, ("\n" * 19).encode())
         chunks: list[bytes] = []
         deadline = time.time() + 45
         try:

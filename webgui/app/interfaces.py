@@ -497,6 +497,38 @@ def _normalize_ipv6_server(raw: object, v6_addresses: list[str], zone: str) -> d
     }
 
 
+def address_entries(state: dict) -> list[dict]:
+    """Return every configured interface IP with a speaking selection label."""
+    entries: list[dict] = []
+    for item in (state.get("interfaces") or []):
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        label = str(item.get("label") or item["name"])
+        for address in item.get("addresses") or []:
+            try:
+                parsed = ipaddress.ip_interface(str(address))
+            except ValueError:
+                continue
+            entries.append(
+                {
+                    "interface": str(item["name"]),
+                    "name": str(item["name"]),
+                    "label": label,
+                    "zone": str(item.get("zone") or ""),
+                    "ip": str(parsed.ip),
+                    "cidr": str(parsed),
+                    "version": parsed.version,
+                    "display": f"{label}: {parsed.ip}",
+                    "display_long": f"{label} ({item['name']}): {parsed.ip}",
+                }
+            )
+    return entries
+
+
+def wan_address_entries(state: dict) -> list[dict]:
+    return [entry for entry in address_entries(state) if entry["zone"] == "wan"]
+
+
 def effective_ipv6_dns_servers(iface: dict) -> list[str]:
     server = iface.get("ipv6_server") or {}
     configured = [str(item) for item in (server.get("dns_servers") or [])]
@@ -528,23 +560,19 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
     for address in raw.get("addresses") or []:
         canonical = _valid_iface_addr(address)
         parsed = ipaddress.ip_interface(canonical)
+        if canonical in addresses:
+            continue
         if parsed.version == 4:
-            if v4:
-                raise InterfaceError("Pro Interface wird eine IPv4-Adresse unterstuetzt")
             v4.append(canonical)
         else:
-            if v6:
-                raise InterfaceError("Pro Interface wird eine IPv6-Adresse unterstuetzt")
             v6.append(canonical)
         addresses.append(canonical)
 
     dhcp4 = _bool(raw.get("dhcp4"), False)
     dhcp6 = _bool(raw.get("dhcp6"), False)
     accept_ra = _bool(raw.get("accept-ra", raw.get("accept_ra")), False)
-    if dhcp4 and v4:
-        raise InterfaceError("DHCPv4 und statische IPv4-Adresse schliessen sich aus")
-    if dhcp6 and v6:
-        raise InterfaceError("DHCPv6 und statische IPv6-Adresse schliessen sich aus")
+    # DHCP and additional static addresses may coexist (e.g. a DHCP WAN with
+    # extra routed WAN IPs); gateways are still not allowed with DHCP below.
 
     gateway = raw.get("gateway") or ""
     if gateway:
@@ -555,8 +583,10 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
             raise InterfaceError("Gateway kann nicht mit DHCPv4 kombiniert werden")
         if not v4:
             raise InterfaceError("IPv4-Gateway benoetigt eine statische IPv4-Adresse")
-        network = ipaddress.ip_interface(v4[0]).network
-        if ipaddress.ip_address(gateway) not in network:
+        gateway_addr = ipaddress.ip_address(gateway)
+        if not any(
+            gateway_addr in ipaddress.ip_interface(item).network for item in v4
+        ):
             raise InterfaceError("Gateway liegt nicht im Interface-Subnetz")
     else:
         gateway = None
@@ -570,8 +600,10 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
             raise InterfaceError("IPv6-Gateway kann nicht mit DHCPv6 kombiniert werden")
         if not v6:
             raise InterfaceError("IPv6-Gateway benoetigt eine statische IPv6-Adresse")
-        network6 = ipaddress.ip_interface(v6[0]).network
-        if ipaddress.ip_address(gateway6) not in network6:
+        gateway6_addr = ipaddress.ip_address(gateway6)
+        if not any(
+            gateway6_addr in ipaddress.ip_interface(item).network for item in v6
+        ):
             raise InterfaceError("IPv6-Gateway liegt nicht im Interface-Subnetz")
     else:
         gateway6 = None

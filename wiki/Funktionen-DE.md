@@ -1,6 +1,6 @@
 # Funktionen (Deutsch)
 
-[English](Features-EN.md) · [Installation](Installation-DE.md) · [Zum Wiki-Start](Home.md)
+[English](Features-EN) · [Installation](Installation-DE) · [Zum Wiki-Start](Home)
 
 Scutarius ist eine Linux-Firewall-, Router- und VPN-Appliance mit eigener
 HTTPS-WebGUI für Ubuntu 26.04 LTS. Die WebGUI ist nur im LAN/Management
@@ -12,14 +12,14 @@ erreichbar, nie direkt am WAN.
 
 | Bereich | Kurzüberblick |
 |---|---|
-| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, **IP-Blocklisten** mit Auto-Drop und täglichem Update-Timer (übliche Listen deaktiviert vorkonfiguriert), Source-/Destination-NAT, IPv4/IPv6 |
-| Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override |
+| Firewall / NAT | nftables, Zonen, Filter-Chains/-Regeln, Adresslisten, **IP-Blocklisten** und **Geo-IP-Länderfilter** mit Auto-Drop und täglichem Update-Timer (übliche Listen deaktiviert vorkonfiguriert), Source-/Destination-NAT (optional WAN-IP-gebunden), MikroTik-ähnliche Default-Regeln, IPv4/IPv6 |
+| Interfaces / L2 | Physische Interfaces, VLANs, Bridges, Bonds/LACP, VXLAN, VRRP, MTU, MAC-Override, **mehrere IPv4-/IPv6-Adressen pro Interface** (z. B. mehrere WAN-IPs) |
 | IP-Adressen / DHCP / Dienste | Statische Adressen, DHCPv4/v6, SLAAC; eigener **DHCP**-Menüpunkt (DHCPv4-Server, IPv6/SLAAC, statische und aktuelle Leases mit dnsmasq/Kea), **DNS** mit DNS-Server pro Interface |
 | Routing | FRR mit BGP (Prefix-Listen in/out pro Neighbor), OSPF/OSPFv3 (Area-Filter in/out), statische Routen, Policy-Routing, Kernel-Routen |
 | Multi-WAN / QoS | Bis zu acht Provider, Failover/Balance, Health-Checks, HTB-QoS |
 | WireGuard | Mehrere Interfaces, Peers, Schlüsselrotation, Import/Export — **standardmäßig deaktiviert** |
 | IPsec | Nur Site-to-Site/LAN-to-LAN, pro Verbindung **VTI** oder **Policy-based** — **standardmäßig deaktiviert** |
-| OpenConnect | TLS/DTLS-VPN, Gruppen mit IPv4-/optionalem IPv6-Pool, IPv6-Routen/DNS/Filter, NAT66, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
+| OpenConnect | TLS/DTLS-VPN, **optionale Bind-IP** (`listen-host`, Port z. B. 443 nur auf einer WAN-IP), Gruppen mit IPv4-/optionalem IPv6-Pool, IPv6-Routen/DNS/Filter, NAT66, LDAP/AD, RADIUS, TOTP, keine Standardbenutzer |
 | IDS/IPS & PKI | Suricata mit Custom-Regeln, Alerts-Tab und **Regelkategorie-Drop-Overrides**; interne CA, Zertifikate, ACME/Let's Encrypt |
 | System | Rollen (`admin`/`operator`/`readonly`), Audit-Log, NTP, Backups mit Timer/Retention, **WebGUI Deutsch/Englisch** umschaltbar |
 
@@ -35,12 +35,14 @@ erreichbar, nie direkt am WAN.
 - Übliche IP-Blocklisten (FireHOL Level 1, Spamhaus DROP/DROPv6, abuse.ch
   Feodo Tracker) sind deaktiviert vorkonfiguriert und werden erst nach dem
   Aktivieren und **Quellen aktualisieren** wirksam.
-- Siehe [Installation](Installation-DE.md) für den Ablauf.
+- Der **Konsolen-Installer** fragt Topologie inkl. IPv4/IPv6 sowie DHCPv4 und DNS ab und übernimmt sie direkt; ein GUI-Ersteinrichtungsassistent existiert nicht mehr.
+- **Geo-IP** ist standardmäßig deaktiviert und wird erst nach Länderauswahl und **Geo-IP aktualisieren** wirksam.
+- Siehe [Installation](Installation-DE) für den Ablauf.
 
 ## Weiterführende Seiten
 
-- [WireGuard](WireGuard-DE.md)
-- [IPsec](IPsec-DE.md)
-- [OpenConnect](OpenConnect-DE.md)
-- [Backup und Wiederherstellung](Backup-und-Restore-DE.md)
-- [Betrieb und Fehlerbehebung](Betrieb-DE.md)
+- [WireGuard](WireGuard-DE)
+- [IPsec](IPsec-DE)
+- [OpenConnect](OpenConnect-DE)
+- [Backup und Wiederherstellung](Backup-und-Restore-DE)
+- [Betrieb und Fehlerbehebung](Betrieb-DE)

@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 42 (Version 0.8.2; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch)
+Stand: nach Phase 43 (Version 0.8.3; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -27,7 +27,8 @@ Stand: nach Phase 42 (Version 0.8.2; Patch-Versionierung: nur die letzte Stelle 
 - **Phase 40 - IP-Blocklisten und Regelkategorien**: Blocklisten-Seite mit HTTP/HTTPS-Feeds (Vorlagen FireHOL/Spamhaus/Feodo), automatischem nftables-Drop in Input/Forward/Output und täglichem Update-Timer; Suricata-Regelkategorien mit Drop-Overrides über `suricata-update --drop-conf`.
 - **Phase 41 - Deutsch/Englisch, Umlaut-Fix und Standard-Blocklisten**: Installer standardmäßig Englisch, `--de` für Deutsch; WebGUI-Umschaltung DE/EN inkl. Login; korrekte UTF-8-Umlaute; übliche Blocklisten deaktiviert vorkonfiguriert (Migration Schema 23); Produktversion 0.8.1 mit Patch-Versionierung.
 - **Phase 42 - Virtuelle NICs / virtio (Proxmox/KVM)**: Der L2-Helfer prüft vor `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt; bei virtio (`ens18`) wird der Aufruf übersprungen statt die Ersteinrichtung abzubrechen. Produktversion 0.8.2.
+- **Phase 43 - Geo-IP, mehrere WAN-IPs, OpenConnect-Bind-IP, Installer-Topologie/DHCP/DNS und Default-Firewall**: Geo-IP-Länderfilter mit ipdeny-Feeds, nftables-Sets und täglichem Timer; mehrere IPv4-/IPv6-Adressen pro Interface inkl. DHCP-Kombination und Auswahl `name: IP` in Firewall/NAT (DNAT optional mit `ext_ip`); OpenConnect wahlweise an eine WAN-IP gebunden (`listen-host`, Port auf anderen WAN-IPs frei); der Konsolen-Installer fragt die komplette Erststart-Topologie plus DHCPv4 und DNS ab, übernimmt `interfaces.json` und wendet Netplan/Firewall/dnsmasq an (GUI-Ersteinrichtungsassistent entfernt); MikroTik-ähnliche Default-Firewall; Produktversion 0.8.3.
 
-Die umgesetzten Phasen 0–42 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–43 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.
