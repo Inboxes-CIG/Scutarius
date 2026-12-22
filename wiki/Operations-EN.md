@@ -183,8 +183,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.17**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.17` ...).
+- **Version**: currently **0.8.18**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.18` ...).
 
 ## Update an existing installation
 

@@ -2290,6 +2290,18 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 58 - Benutzer-anlegen-Button direkt an der Tabelle
+
+- **GUI**: Unter **System → Benutzer & Rollen** sitzt der Button **+ Hinzufügen**
+  jetzt direkt in der Karte der GUI-Benutzer-Tabelle oberhalb der Tabelle
+  (eingeklapptes `<details class="add-rule">`). Ein Klick klappt das
+  Eingabeformular direkt über der Tabelle auf; die separate Karte für den
+  Hinzufügen-Button entfällt. Das Formular nutzt das kompakte `form-grid` und
+  bleibt geschlossen, bis es geöffnet wird. Passwort-zurücksetzen bleibt in
+  einer eigenen Karte darunter.
+- **Version**: 0.8.18. **Tests**: `tests/phase58_unit.py` (phase16/23-Panel-
+  prüfungen bleiben grün).
+
 ## Phase 57 - Torch/Conntrack: Accounting und robuste Top-Verbindungen
 
 - **Ursache**: Ohne `net.netfilter.nf_conntrack_acct = 1` liefert `conntrack -L -o extended`

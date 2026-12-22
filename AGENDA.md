@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 57 (Version 0.8.17; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 58 (Version 0.8.18; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -42,7 +42,8 @@ Stand: nach Phase 57 (Version 0.8.17; Patch-Versionierung: nur die letzte Stelle
 - **Phase 55 - Geo-IP nur für eingehende Verbindungen**: Geo-IP Blocklist/Allowlist prüft nur eingehende neue Verbindungen anhand der Quell-IP (ct state new) in input/forward; keine Ziel-/Output-Filterung, ausgehende Verbindungen/Replies bleiben unberührt; Whitelist/Lokalausnahmen bleiben. Produktversion 0.8.15.
 - **Phase 56 - GUI-Update**: System-Tab Update mit Versionsprüfung gegen GitHub main, sicherem Archiv-Download/-Extraktion, Hintergrundinstallation per transienter systemd-Unit (install.sh --update), Status/Log/Auto-Refresh und Audit. Produktversion 0.8.16.
 - **Phase 57 - Torch/Conntrack**: nf_conntrack_acct persistent und zur Laufzeit aktiviert, laengerer conntrack-Timeout und /proc/net/nf_conntrack-Fallback, Parser mit Paket-/Byte-Zaehlern. Produktversion 0.8.17.
+- **Phase 58 - Benutzer-Add-Panel an der Tabelle**: + Hinzufügen-Button bei System/Benutzer & Rollen in die Tabellenkarte oberhalb der Tabelle verschoben, Formular klappt direkt darüber auf; separate Button-Karte entfernt. Produktversion 0.8.18.
 
-Die umgesetzten Phasen 0–57 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–58 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

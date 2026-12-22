@@ -243,7 +243,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("EVE-Log") == "EVE log"
         and i18n_catalog.TEXT_EN.get("Event-Typ") == "Event type",
     )
-    check("product version is 0.8.17", config.PRODUCT_VERSION == "0.8.17", config.PRODUCT_VERSION)
+    check("product version is 0.8.18", config.PRODUCT_VERSION == "0.8.18", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

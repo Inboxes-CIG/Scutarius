@@ -18,6 +18,30 @@
       <h2>GUI-Benutzer</h2>
       <span class="muted small">Rollen: Administrator / Operator / Read-only · Linux-/SSH-Konten bleiben separat</span>
     </div>
+    <details class="add-rule">
+      <summary class="btn primary">+ Hinzufügen</summary>
+      <form method="post" action="/system/users/add" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Benutzername
+        <input name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. operator1" required autocomplete="off">
+      </label>
+      <label>Rolle
+        <select name="role">
+          {% for rid, label in roles.items() %}
+            <option value="{{ rid }}" {% if rid == 'readonly' %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Passwort (mindestens 8 Zeichen)
+        <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </label>
+      <label>Passwort wiederholen
+        <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </label>
+      <p class="muted small span2">Administrator: volle Rechte inkl. System. Operator: Konfiguration/Firewall/VPN, kein System. Read-only: nur Ansicht/Diagnose, keine Änderungen.</p>
+      <div class="span2 right"><button class="btn primary" type="submit">Benutzer anlegen</button></div>
+      </form>
+    </details>
     <table class="table">
       <thead><tr><th>Benutzername</th><th>Rolle</th><th>Angelegt</th><th class="right">Aktion</th></tr></thead>
       <tbody>
@@ -52,35 +76,7 @@
     </table>
   </section>
 
-  <div class="grid two">
-    <section class="card">
-      <details class="add-rule">
-        <summary class="btn primary">+ Hinzufügen</summary>
-        <form method="post" action="/system/users/add" class="stack">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Benutzername
-          <input name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. operator1" required autocomplete="off">
-        </label>
-        <label>Rolle
-          <select name="role">
-            {% for rid, label in roles.items() %}
-              <option value="{{ rid }}" {% if rid == 'readonly' %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <label>Passwort (mindestens 8 Zeichen)
-          <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-        </label>
-        <label>Passwort wiederholen
-          <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-        </label>
-        <button class="btn primary" type="submit">Benutzer anlegen</button>
-        <p class="muted small">Administrator: volle Rechte inkl. System. Operator: Konfiguration/Firewall/VPN, kein System. Read-only: nur Ansicht/Diagnose, keine Änderungen.</p>
-        </form>
-      </details>
-    </section>
-
-    <section class="card">
+  <section class="card">
       <h2>Passwort zurücksetzen</h2>
       <form method="post" action="/system/users/password" class="stack">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -114,8 +110,7 @@
         </label>
         <button class="btn" type="submit">Eigenes Passwort ändern</button>
       </form>
-    </section>
-  </div>
+  </section>
 </div>
 
 <div data-sys-panel="gui" {% if active_tab != 'gui' %}hidden{% endif %}>

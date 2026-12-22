@@ -1195,6 +1195,15 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Benutzer-Add-Panel an der Tabelle (Phase 58)
+
+- `system.html` Panel `users`: `<details class="add-rule">` mit
+  `/system/users/add` liegt nun innerhalb der Tabellenkarte vor
+  `<table class="table">` (Formular `form-grid`), nicht mehr in eigener Karte;
+  Passwort-zurücksetzen bleibt eigene Karte.
+- **Version**: `config.PRODUCT_VERSION = "0.8.18"`.
+- **Tests**: `tests/phase58_unit.py`.
+
 ## Torch/Conntrack-Zähler und Fallback (Phase 57)
 
 - **Accounting**: `provision/install.sh` persistiert

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.18 - 2026-12-22
+
+### Benutzer & Rollen: Hinzufügen-Button an der Tabelle
+
+- Der **+ Hinzufügen**-Button für GUI-Benutzer sitzt jetzt direkt in der Karte
+  der Benutzer-Tabelle oberhalb der Tabelle; ein Klick klappt das kompakte
+  Eingabeformular direkt über der Tabelle auf. Die separate Karte für den
+  Button entfällt; „Passwort zurücksetzen“ bleibt eine eigene Karte.
+- **Version**: 0.8.18 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase58_unit.py`.
+
 ## 0.8.17 - 2026-12-22
 
 ### Torch/Conntrack: Zähler und leere Top-Verbindungen behoben
