@@ -29,9 +29,10 @@
     <p class="muted small">
       Beim Speichern mit aktiviertem Filter werden fehlende Länder-Feeds automatisch geladen und die Firewall neu angewendet.
       Die Netze der ausgewählten Länder werden von ipdeny.com geladen und als nftables-Sets
-      <code>geo_ipv4</code>/<code>geo_ipv6</code> erzeugt. Aktive Sets werden in den Chains
-      <code>input</code> (Quelle), <code>forward</code> (Quelle und Ziel) sowie <code>output</code> (Ziel)
-      automatisch verworfen. Private, Loopback-, Link-Local- und reservierte Netze werden ignoriert.
+      <code>geo_ipv4</code>/<code>geo_ipv6</code> erzeugt. Aktive Sets werden nur für eingehende neue Verbindungen
+      (<code>ct state new</code>) in den Chains <code>input</code> und <code>forward</code> anhand der Quell-IP
+      verworfen; ausgehende Verbindungen und Antwortpakete bestehender Verbindungen bleiben unberührt.
+      Private, Loopback-, Link-Local- und reservierte Netze werden ignoriert.
       Nach dem Auswählen zuerst speichern und danach aktualisieren. Der Timer
       <code>scutarius-geoip.timer</code> aktualisiert die Feeds täglich.
     </p>
@@ -40,15 +41,16 @@
   <section class="card">
     <h2>Hinweise</h2>
     <p class="muted small">
-      <strong>Blocklist</strong>: Die ausgewählten Länder werden blockiert (Drop für Quell-/Ziel-IPs aus diesen Ländern).
-      <strong>Allowlist</strong>: Nur öffentlicher Traffic aus/in die ausgewählten Länder ist erlaubt; alle anderen
-      öffentlichen IPs werden verworfen. Private/LAN-/VPN-/Link-Local-Netze bleiben im Allowlist-Modus ausgenommen.
+      <strong>Blocklist</strong>: Eingehende neue Verbindungen von Quell-IPs aus den ausgewählten Ländern werden blockiert.
+      <strong>Allowlist</strong>: Eingehende neue Verbindungen sind nur von Quell-IPs aus den ausgewählten Ländern erlaubt;
+      alle anderen öffentlichen Quell-IPs werden verworfen. Ausgehende Verbindungen bleiben unberührt.
+      Private/LAN-/VPN-/Link-Local-Netze bleiben im Allowlist-Modus ausgenommen.
       Allowlist-Regeln greifen je IP-Familie erst, wenn für die ausgewählten Länder Netze geladen sind
       (kein Lockout bei fehlenden Feeds).
     </p>
     <p class="muted small">
-      <strong>Whitelist</strong>: Aufgeführte IPs/CIDRs werden im Blocklist- und Allowlist-Modus niemals durch
-      Geo-IP verworfen (Ausnahme für einzelne Quellen oder Ziele). Private Netze bleiben ohnehin ausgenommen.
+      <strong>Whitelist</strong>: Aufgeführte Quell-IPs/CIDRs werden im Blocklist- und Allowlist-Modus niemals durch
+      Geo-IP verworfen. Private Netze bleiben ohnehin ausgenommen.
     </p>
     <p class="muted small">
       Geo-IP blockiert ganze Länder und kann legitime Verbindungen (z. B. CDNs, Cloud-Dienste,

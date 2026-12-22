@@ -178,12 +178,14 @@ def main() -> int:
         geoip=state,
     )
     check(
-        "firewall includes geoip sets and drop rules",
+        "firewall includes geoip sets and incoming-only drop rules",
         "set geo_ipv4 {" in geo_text
         and "set geo_ipv6 {" in geo_text
         and "1.2.3.0/24" in geo_text
-        and "ip saddr @geo_ipv4 drop" in geo_text
-        and "ip6 daddr @geo_ipv6 drop" in geo_text,
+        and 'ct state new ip saddr @geo_ipv4 drop comment "geoip ipv4 src"' in geo_text
+        and 'ct state new ip6 saddr @geo_ipv6 drop comment "geoip ipv6 src"' in geo_text
+        and "ip daddr @geo_ipv4 drop" not in geo_text
+        and "ip6 daddr @geo_ipv6 drop" not in geo_text,
     )
     geo_off = rules.render_firewall(
         cfg, [], [], state=fw_state, geoip=disabled
@@ -497,9 +499,9 @@ def main() -> int:
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.14",
+        "version bumped to 0.8.15",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.14"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.15"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

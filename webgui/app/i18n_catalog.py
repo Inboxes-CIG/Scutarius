@@ -11,6 +11,13 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "erzeugt. Aktive Sets werden nur für eingehende neue Verbindungen (": "created. Active sets are applied only to new incoming connections (",
+  "ct state new": "ct state new",
+  ") in den Chains": ") in the chains",
+  "anhand der Quell-IP verworfen; ausgehende Verbindungen und Antwortpakete bestehender Verbindungen bleiben unberührt. Private, Loopback-, Link-Local- und reservierte Netze werden ignoriert. Nach dem Auswählen zuerst speichern und danach aktualisieren. Der Timer": "by source IP; outgoing connections and reply packets of existing connections remain unaffected. Private, loopback, link-local and reserved networks are ignored. After selecting, save first and then update. The timer",
+  ": Eingehende neue Verbindungen von Quell-IPs aus den ausgewählten Ländern werden blockiert.": ": New incoming connections from source IPs in the selected countries are blocked.",
+  ": Eingehende neue Verbindungen sind nur von Quell-IPs aus den ausgewählten Ländern erlaubt; alle anderen öffentlichen Quell-IPs werden verworfen. Ausgehende Verbindungen bleiben unberührt. Private/LAN-/VPN-/Link-Local-Netze bleiben im Allowlist-Modus ausgenommen. Allowlist-Regeln greifen je IP-Familie erst, wenn für die ausgewählten Länder Netze geladen sind (kein Lockout bei fehlenden Feeds).": ": New incoming connections are only allowed from source IPs in the selected countries; all other public source IPs are dropped. Outgoing connections remain unaffected. Private/LAN/VPN/link-local networks stay exempt in allowlist mode. Allowlist rules take effect per IP family only after networks for the selected countries are loaded (no lockout with missing feeds).",
+  ": Aufgeführte Quell-IPs/CIDRs werden im Blocklist- und Allowlist-Modus niemals durch Geo-IP verworfen. Private Netze bleiben ohnehin ausgenommen.": ": Listed source IPs/CIDRs are never dropped by Geo-IP in blocklist or allowlist mode. Private networks remain exempt anyway.",
   "Whitelist": "Whitelist",
   "§0§ IP/CIDR-Eintrag/Einträge immer erlaubt": "{0} IP/CIDR always allowed",
   ": Aufgeführte IPs/CIDRs werden im Blocklist- und Allowlist-Modus niemals durch Geo-IP verworfen (Ausnahme für einzelne Quellen oder Ziele). Private Netze bleiben ohnehin ausgenommen.": ": listed IPs/CIDRs are never dropped by Geo-IP in blocklist or allowlist mode (exception for individual sources or destinations). Private networks remain exempt anyway.",

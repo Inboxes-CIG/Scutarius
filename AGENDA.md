@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 54 (Version 0.8.14; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 55 (Version 0.8.15; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -39,7 +39,8 @@ Stand: nach Phase 54 (Version 0.8.14; Patch-Versionierung: nur die letzte Stelle
 - **Phase 52 - Geo-IP-Allowlist**: Geo-IP-Modus Blocklist/Allowlist; Allowlist lässt nur ausgewählte Länder zu und nimmt private/LAN-/VPN-/Link-Local-Netze aus; Fail-open je IP-Familie ohne Feed, GUI-Moduswahl/Status/Warnung, Mindestanforderung Land bei aktiver Allowlist. Produktversion 0.8.12.
 - **Phase 53 - Externer GUI-Zugriff und Block-Log**: System-Tab GUI-Zugriff mit Quell-IP/CIDR-Allowlist für WAN (nftables WAN-Accepts, Listener nur bei aktivem Zugriff auf 0.0.0.0/::, Neustart bei Moduswechsel); Block-Log unter /logs?tab=blocks mit nftables-Drop-/Regel-Logging (ratenbegrenzt) und Grund-Anzeige. Produktversion 0.8.13.
 - **Phase 54 - Geo-IP-Whitelist**: Einzelne IPv4/IPv6-IPs/CIDRs (max. 256, kein /0) immer vom Geo-IP-Drop ausnehmen (Blocklist/Allowlist, Quelle/Ziel), nftables-Sets geo_whitelist_ipv4/ipv6, GUI-Textfeld/Status, Persistenz und Audit. Produktversion 0.8.14.
+- **Phase 55 - Geo-IP nur für eingehende Verbindungen**: Geo-IP Blocklist/Allowlist prüft nur eingehende neue Verbindungen anhand der Quell-IP (ct state new) in input/forward; keine Ziel-/Output-Filterung, ausgehende Verbindungen/Replies bleiben unberührt; Whitelist/Lokalausnahmen bleiben. Produktversion 0.8.15.
 
-Die umgesetzten Phasen 0–54 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–55 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

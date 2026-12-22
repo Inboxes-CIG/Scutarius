@@ -1195,6 +1195,20 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Geo-IP nur für eingehende Verbindungen (Phase 55)
+
+- **Regeln** (`rules._geoip_fragments()`): alle Geo-IP-Drop- und Log-Regeln
+  nutzen `ct state new` und prüfen ausschließlich die Quell-IP
+  (`input`/`forward`); `geoip_output_lines` ist leer, es gibt keine
+  `ip daddr`/`ip6 daddr`-Geo-IP-Regeln mehr. Damit bleiben ausgehende
+  Verbindungen der Firewall/LAN/VPN sowie Replies bestehender Verbindungen
+  (established accept) unberührt; Allowlist-Lokalausnahmen und Whitelist
+  bleiben erhalten.
+- **GUI** (`geoip.html`, i18n): Hinweise auf eingehende neue Verbindungen und
+  unberührte ausgehende Verbindungen aktualisiert.
+- **Version**: `config.PRODUCT_VERSION = "0.8.15"`.
+- **Tests**: `tests/phase55_unit.py` (phase43/52/53/54 angepasst).
+
 ## Geo-IP-Whitelist (Phase 54)
 
 - **State/Logik** (`geoip.py`): `MAX_WHITELIST_IPS = 256`,
@@ -1203,7 +1217,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   werden abgelehnt.
 - **Firewall** (`rules._geoip_fragments()`): `geo_whitelist_ipv4`/
   `geo_whitelist_ipv6`-Sets und `!= @geo_whitelist_*`-Ausnahmen in allen
-  Blocklist-/Allowlist-Drop- und Log-Bedingungen für Quelle und Ziel.
+  eingehenden Blocklist-/Allowlist-Drop- und Log-Bedingungen (Quelle).
 - **GUI** (`geoip.html`, `main.geoip_settings`): Whitelist-Textfeld,
   Status-Anzeige, Validierung beim Speichern, Audit mit Whitelist-Anzahl.
 - **Version**: `config.PRODUCT_VERSION = "0.8.14"`.

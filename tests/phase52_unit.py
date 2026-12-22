@@ -101,20 +101,19 @@ def main() -> int:
         set_text[:1200],
     )
     check(
-        "Allowlist input drops non-selected public sources but exempts local nets",
-        'ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"' in inp_text
-        and 'ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"' in inp_text
+        "Allowlist input drops new incoming non-selected public sources but exempts local nets",
+        'ct state new ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"' in inp_text
+        and 'ct state new ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"' in inp_text
         and "ip saddr @geo_ipv4 drop" not in inp_text,
         inp_text,
     )
     check(
-        "Allowlist forward checks both source and destination and output checks destination",
-        'ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"' in fwd_text
-        and 'ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 drop comment "geoip allow ipv4 dst"' in fwd_text
-        and 'ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"' in fwd_text
-        and 'ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6 drop comment "geoip allow ipv6 dst"' in fwd_text
-        and 'ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 drop comment "geoip allow ipv4 dst"' in out_text
-        and 'ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6 drop comment "geoip allow ipv6 dst"' in out_text,
+        "Allowlist forward checks incoming sources only; output is not filtered",
+        'ct state new ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"' in fwd_text
+        and 'ct state new ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"' in fwd_text
+        and "geoip allow ipv4 dst" not in fwd_text
+        and "geoip allow ipv6 dst" not in fwd_text
+        and out == [],
         fwd_text + out_text,
     )
 
@@ -122,11 +121,12 @@ def main() -> int:
     bsets, binp, bfwd, bout = rules._geoip_fragments(block_state)
     bset_text = "\n".join(bsets)
     check(
-        "Blocklist mode keeps existing drop behavior and omits local sets",
+        "Blocklist mode drops new incoming blocked sources and omits local sets",
         "geo_local_ipv4" not in bset_text
         and "geo_local_ipv6" not in bset_text
-        and 'ip saddr @geo_ipv4 drop comment "geoip ipv4"' in "\n".join(binp)
-        and 'ip6 daddr @geo_ipv6 drop comment "geoip ipv6"' in "\n".join(bout)
+        and 'ct state new ip saddr @geo_ipv4 drop comment "geoip ipv4 src"' in "\n".join(binp)
+        and 'ct state new ip6 saddr @geo_ipv6 drop comment "geoip ipv6 src"' in "\n".join(bfwd)
+        and bout == []
         and "allow" not in "\n".join(binp + bfwd + bout),
     )
 
@@ -146,7 +146,7 @@ def main() -> int:
         and "geo_local_ipv4" in v4_set_text
         and "geo_ipv6" not in v4_set_text
         and "geo_local_ipv6" not in v4_set_text
-        and any("ip saddr != @geo_ipv4" in line for line in v4_inp)
+        and any("ct state new ip saddr != @geo_ipv4" in line for line in v4_inp)
         and not any("ip6" in line for line in v4_inp + v4_fwd + v4_out),
     )
     no_feeds = geoip.normalize_state(
@@ -206,7 +206,7 @@ def main() -> int:
         )
         == "Allowlist mode requires at least one selected country",
     )
-    check("product version is 0.8.14", config.PRODUCT_VERSION == "0.8.14", config.PRODUCT_VERSION)
+    check("product version is 0.8.15", config.PRODUCT_VERSION == "0.8.15", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

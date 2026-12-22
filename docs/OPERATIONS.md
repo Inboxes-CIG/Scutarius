@@ -2290,6 +2290,27 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 55 - Geo-IP nur für eingehende Verbindungen
+
+- **Regel-Semantik** (`rules._geoip_fragments()`): Geo-IP (Blocklist und
+  Allowlist) filtert ausschließlich **eingehende neue Verbindungen** anhand der
+  Quell-IP (`ct state new ip saddr ...` / `ct state new ip6 saddr ...`) in den
+  Chains `input` und `forward`.
+  - Keine Ziel-Prüfungen (`ip daddr`) und **keine Geo-IP-Regeln in `output`**;
+    ausgehende Verbindungen der Firewall und aus LAN/VPN bleiben unberührt.
+  - Antwortpakete/established Verbindungen werden wegen `ct state new` nicht
+    von Geo-IP erfasst und danach wie bisher von
+    `defconf: accept established,related` akzeptiert.
+  - Allowlist behält die lokalen Ausnahmen (`geo_local_ipv4/6`) für neue
+    LAN/VPN-Verbindungen; Whitelist-Einträge befreien weiterhin Quell-IPs.
+- **GUI/Doku**: Texte unter `/geoip` und Übersetzungen beschreiben ausdrücklich
+  „nur eingehende neue Verbindungen; ausgehende Verbindungen bleiben unberührt“.
+- **Hinweis**: IP-Blocklisten verhalten sich unverändert (Quelle/Ziel in
+  `input`/`forward`/`output`).
+- **Version**: 0.8.15. **Tests**: `tests/phase55_unit.py` (phase43/52/53/54
+  angepasst); VM-Live: ausgehende Verbindung von/nach nicht ausgewähltem Land
+  funktioniert, eingehender Drop wird geloggt.
+
 ## Phase 54 - Geo-IP-Whitelist für einzelne IPs/CIDRs
 
 - **State** (`geoip.json`: `whitelist`): Liste einzelner IPs/CIDRs (IPv4/IPv6,
@@ -2298,11 +2319,11 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Wirkung** (`rules._geoip_fragments()`): Whitelist-Einträge werden als
   nftables-Sets `geo_whitelist_ipv4`/`geo_whitelist_ipv6` gerendert und aus
   allen Geo-IP-Drop-Bedingungen ausgenommen:
-  - Blocklist: `ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop` usw.
-  - Allowlist: `ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 ip saddr != @geo_whitelist_ipv4 drop` usw.
-  - Gilt für Quelle und Ziel in `input`/`forward`/`output` und damit auch in
-    den Log-Regeln; Whitelist-Einträge werden im Block-Log nie als Geo-IP-Drop
-    geloggt.
+  - Blocklist: `ct state new ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop` usw.
+  - Allowlist: `ct state new ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 ip saddr != @geo_whitelist_ipv4 drop` usw.
+  - Gilt für eingehende Quell-IPs in `input`/`forward` (seit Phase 55 nur
+    eingehende neue Verbindungen) und damit auch in den Log-Regeln;
+    Whitelist-Einträge werden im Block-Log nie als Geo-IP-Drop geloggt.
 - **GUI** (`/geoip`): Textfeld **Whitelist** (eine IP/CIDR pro Zeile oder
   kommagetrennt), Status-Zeile mit Anzahl, Erklärung in den Hinweisen;
   Speichern/Anwenden übernimmt die Whitelist in `geoip.json` und wendet die
@@ -2357,10 +2378,12 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 ## Phase 52 - Geo-IP-Allowlist (nur ausgewählte Länder zulassen)
 
 - **Modus** (`geoip.json` Feld `mode`, Default `block`):
-  - `block` (bisheriges Verhalten): Ausgewählte Länder werden in `input`
-    (Quelle), `forward` (Quelle und Ziel) und `output` (Ziel) verworfen.
-  - `allow`: Nur öffentlicher Traffic aus/in die ausgewählten Länder ist
-    erlaubt; alle anderen öffentlichen IPs werden verworfen. Private/LAN-/VPN-/
+  - `block`: Eingehende neue Verbindungen von Quell-IPs aus den ausgewählten
+    Ländern werden in `input`/`forward` verworfen (seit Phase 55 ohne Ziel-/
+    Output-Filterung).
+  - `allow`: Eingehende neue Verbindungen sind nur von Quell-IPs aus den
+    ausgewählten Ländern erlaubt; alle anderen öffentlichen Quell-IPs werden
+    verworfen. Ausgehende Verbindungen bleiben unberührt. Private/LAN-/VPN-/
     Link-Local-/Multicast-Netze (`geo_local_ipv4`/`geo_local_ipv6`) bleiben
     ausgenommen, damit LAN, DHCP, VPN und lokale Dienste weiter funktionieren.
 - **Fail-open pro IP-Familie**: Allowlist-Regeln werden nur für IP-Familien
@@ -2584,8 +2607,9 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   aggregierten IPv4-/IPv6-Zonenlisten von `ipdeny.com` (private/reservierte
   Netze werden verworfen, Netze zusammengefasst), speichert sie mit Rollback
   und wendet die Firewall an. `rules.py` erzeugt die nftables-Sets
-  `geo_ipv4`/`geo_ipv6` und Drop-Regeln in `input` (Quelle), `forward`
-  (Quelle/Ziel) und `output` (Ziel). Fehler bei einzelnen Feeds erhalten die
+  `geo_ipv4`/`geo_ipv6` und Drop-Regeln für eingehende neue Verbindungen
+  (Quell-IP in `input`/`forward`, seit Phase 55 ohne Ziel-/Output-Filterung).
+  Fehler bei einzelnen Feeds erhalten die
   zuletzt geladenen Netze; Timer `scutarius-geoip.timer` aktualisiert täglich.
   Schema-Migration **24** legt `geoip.json` an; Backup/Restore und `verify.sh`
   berücksichtigen State, Timer und Units.

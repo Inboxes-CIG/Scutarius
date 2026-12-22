@@ -252,10 +252,10 @@ def main() -> int:
         "Geo-IP allowlist drops are preceded by limited block-log rules",
         'limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:geoip-allow-ipv4-src "'
         in geo_text
-        and 'limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:geoip-allow-ipv6-dst "'
+        and 'ct state new ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"'
         in geo_text
-        and 'ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"'
-        in geo_text,
+        and "@geo_ipv4 ip daddr" not in geo_text
+        and "geoip allow ipv4 dst" not in geo_text,
     )
     check(
         "Default drop rules and unmatched policies are logged",
@@ -340,7 +340,7 @@ def main() -> int:
         and i18n_catalog.RUNTIME_EN.get("Externer GUI-Zugriff aktiv: mindestens eine Quell-IP/CIDR angeben")
         == "External GUI access enabled: specify at least one source IP/CIDR",
     )
-    check("product version is 0.8.14", config.PRODUCT_VERSION == "0.8.14", config.PRODUCT_VERSION)
+    check("product version is 0.8.15", config.PRODUCT_VERSION == "0.8.15", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

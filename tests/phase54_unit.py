@@ -120,21 +120,21 @@ def main() -> int:
     set_text = "\n".join(sets)
     inp_text, fwd_text, out_text = "\n".join(inp), "\n".join(fwd), "\n".join(out)
     check(
-        "Blocklist renders whitelist sets and exempts whitelisted sources/destinations",
+        "Blocklist renders whitelist sets and exempts whitelisted incoming sources",
         "set geo_whitelist_ipv4 {" in set_text
         and "set geo_whitelist_ipv6 {" in set_text
         and "203.0.113.10" in set_text
         and "2001:db8::10" in set_text
-        and "ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop" in inp_text
-        and "ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop" in fwd_text
-        and "ip daddr @geo_ipv4 ip daddr != @geo_whitelist_ipv4 drop" in fwd_text
-        and "ip daddr @geo_ipv4 ip daddr != @geo_whitelist_ipv4 drop" in out_text
-        and "ip6 daddr @geo_ipv6 ip6 daddr != @geo_whitelist_ipv6 drop" in out_text,
+        and "ct state new ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop" in inp_text
+        and "ct state new ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop" in fwd_text
+        and "ip daddr @geo_ipv4" not in fwd_text
+        and "geoip ipv4 dst" not in fwd_text
+        and out == [],
         inp_text + "\n" + fwd_text + "\n" + out_text,
     )
     check(
-        "Blocklist block-log rules include the whitelist exemption",
-        'ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:geoip-block-ipv4-src "'
+        "Blocklist block-log rules include ct state new and whitelist exemption",
+        'ct state new ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:geoip-block-ipv4-src "'
         in inp_text,
         inp_text,
     )
@@ -158,16 +158,16 @@ def main() -> int:
     a_set_text = "\n".join(a_sets)
     a_inp_text, a_fwd_text, a_out_text = "\n".join(a_inp), "\n".join(a_fwd), "\n".join(a_out)
     check(
-        "Allowlist also exempts whitelisted sources/destinations",
+        "Allowlist also exempts whitelisted incoming sources and leaves outgoing traffic unfiltered",
         "set geo_whitelist_ipv4 {" in a_set_text
         and "set geo_local_ipv4 {" in a_set_text
-        and "ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 ip saddr != @geo_whitelist_ipv4 drop"
+        and "ct state new ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 ip saddr != @geo_whitelist_ipv4 drop"
         in a_inp_text
-        and "ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 ip daddr != @geo_whitelist_ipv4 drop"
+        and "ct state new ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 ip saddr != @geo_whitelist_ipv4 drop"
         in a_fwd_text
-        and "ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 ip daddr != @geo_whitelist_ipv4 drop"
-        in a_out_text
-        and "ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 ip6 saddr != @geo_whitelist_ipv6 drop"
+        and "ip daddr != @geo_ipv4" not in a_fwd_text
+        and a_out == []
+        and "ct state new ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 ip6 saddr != @geo_whitelist_ipv6 drop"
         in a_inp_text,
         a_inp_text,
     )
@@ -210,11 +210,12 @@ def main() -> int:
     }
     fw = rules.render_firewall(cfg, [], [], state=fw_state, geoip=block_state)
     check(
-        "Full firewall ruleset contains whitelist sets and exempt drop conditions",
+        "Full firewall ruleset contains whitelist sets and incoming-only exempt drop conditions",
         "set geo_whitelist_ipv4 {" in fw
-        and "ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop" in fw
-        and "ip daddr @geo_ipv6 ip6 daddr != @geo_whitelist_ipv6" not in fw
-        and "ip6 daddr @geo_ipv6 ip6 daddr != @geo_whitelist_ipv6 drop" in fw,
+        and "ct state new ip saddr @geo_ipv4 ip saddr != @geo_whitelist_ipv4 drop" in fw
+        and "ct state new ip6 saddr @geo_ipv6 ip6 saddr != @geo_whitelist_ipv6 drop" in fw
+        and "ip daddr @geo_ipv4 ip daddr != @geo_whitelist_ipv4 drop" not in fw
+        and "ip6 daddr @geo_ipv6 ip6 daddr != @geo_whitelist_ipv6 drop" not in fw,
     )
 
     main_py = (APP / "main.py").read_text(encoding="utf-8")
@@ -233,7 +234,7 @@ def main() -> int:
         and "{{ geo_state.whitelist|join('\\n') }}" in geo_html
         and "{{ geo_state.whitelist|length }}" in geo_html
         and "niemals durch" in geo_html
-        and "Ausnahme für" in geo_html,
+        and "Aufgeführte Quell-IPs/CIDRs" in geo_html,
     )
     check(
         "Root helper preserves whitelist through state normalization on update",
@@ -251,7 +252,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Whitelist: immer erlaubte IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)")
         == "Whitelist: always-allowed IPs/CIDRs (one per line or comma-separated; IPv4/IPv6; 0.0.0.0/0 and ::/0 are not allowed)",
     )
-    check("product version is 0.8.14", config.PRODUCT_VERSION == "0.8.14", config.PRODUCT_VERSION)
+    check("product version is 0.8.15", config.PRODUCT_VERSION == "0.8.15", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.15 - 2026-12-22
+
+### Geo-IP nur für eingehende Verbindungen
+
+- Der Geo-IP-Filter (Blocklist und Allowlist) wertet nur noch **eingehende neue
+  Verbindungen** anhand der Quell-IP aus (`ct state new ip saddr ...` in
+  `input`/`forward`). Ziel-Prüfungen und Geo-IP-Regeln in `output` entfallen;
+  ausgehende Verbindungen der Firewall/LAN/VPN sowie Antwortpakete bestehender
+  Verbindungen funktionieren weiter.
+- Whitelist-Einträge befreien weiterhin eingehende Quell-IPs; die
+  Allowlist-Lokalausnahmen für LAN/VPN bleiben erhalten.
+- **Version**: 0.8.15 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase55_unit.py`, `tests/phase43_unit.py`,
+  `tests/phase52_unit.py`, `tests/phase53_unit.py`, `tests/phase54_unit.py`;
+  VM-Live (ausgehend erlaubt, eingehender Block wird geloggt).
+
 ## 0.8.14 - 2026-12-22
 
 ### Geo-IP-Whitelist für einzelne IPs/CIDRs
