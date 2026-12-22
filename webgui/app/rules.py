@@ -17,10 +17,15 @@ from __future__ import annotations
 import ipaddress
 import re
 
+import guiaccess
+
 DESC_RE = re.compile(r"[^\w .,:\-]")
 PROTOS = {"tcp", "udp"}
 
 GUI_PORT = 8443
+BLOCK_LOG_PREFIX = "scutarius:BLOCK:"
+RULE_LOG_PREFIX = "scutarius:RULE:"
+BLOCK_LOG_LIMIT = "limit rate 60/minute burst 120 packets"
 OCSERV_IF = "vpns*"
 GROUP_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,21}")
 GROUP_ACTIONS = {"accept", "drop", "reject"}
@@ -29,6 +34,38 @@ GROUP_PROTOS = {"any", "tcp", "udp", "icmp", "icmpv6"}
 
 class RuleError(ValueError):
     pass
+
+
+def _block_log_rule(conditions: str, token: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.:-]+", "-", str(token or "block")).strip("-") or "block"
+    return (
+        f"        {conditions.strip()} {BLOCK_LOG_LIMIT} "
+        f'log prefix "{BLOCK_LOG_PREFIX}{safe} "'
+    )
+
+
+def _gui_access_lines(cfg: dict, wan_ifaces: list[str], gui_port: int) -> list[str]:
+    try:
+        networks = guiaccess.active_networks(cfg)
+    except Exception:  # noqa: BLE001 - malformed config must not break firewall render
+        return []
+    lines: list[str] = []
+    seen_wan: set[str] = set()
+    for wan in wan_ifaces:
+        if not wan or wan in seen_wan:
+            continue
+        seen_wan.add(wan)
+        for item in networks:
+            try:
+                network = ipaddress.ip_network(item, strict=False)
+            except ValueError:
+                continue
+            family = "ip" if network.version == 4 else "ip6"
+            lines.append(
+                f'        iifname "{wan}" {family} saddr {network} '
+                f'tcp dport {gui_port} accept comment "gui access"'
+            )
+    return lines
 
 
 ADDRESS_LIST_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -207,22 +244,30 @@ def _blocklist_fragments(
     forward_lines: list[str] = []
     output_lines: list[str] = []
     if v4:
+        input_lines.append(_block_log_rule("ip saddr @bl_ipv4", "blocklist-ipv4-src"))
         input_lines.append('        ip saddr @bl_ipv4 drop comment "blocklist ipv4"')
         forward_lines.extend(
             [
+                _block_log_rule("ip saddr @bl_ipv4", "blocklist-ipv4-src"),
                 '        ip saddr @bl_ipv4 drop comment "blocklist ipv4"',
+                _block_log_rule("ip daddr @bl_ipv4", "blocklist-ipv4-dst"),
                 '        ip daddr @bl_ipv4 drop comment "blocklist ipv4"',
             ]
         )
+        output_lines.append(_block_log_rule("ip daddr @bl_ipv4", "blocklist-ipv4-dst"))
         output_lines.append('        ip daddr @bl_ipv4 drop comment "blocklist ipv4"')
     if v6:
+        input_lines.append(_block_log_rule("ip6 saddr @bl_ipv6", "blocklist-ipv6-src"))
         input_lines.append('        ip6 saddr @bl_ipv6 drop comment "blocklist ipv6"')
         forward_lines.extend(
             [
+                _block_log_rule("ip6 saddr @bl_ipv6", "blocklist-ipv6-src"),
                 '        ip6 saddr @bl_ipv6 drop comment "blocklist ipv6"',
+                _block_log_rule("ip6 daddr @bl_ipv6", "blocklist-ipv6-dst"),
                 '        ip6 daddr @bl_ipv6 drop comment "blocklist ipv6"',
             ]
         )
+        output_lines.append(_block_log_rule("ip6 daddr @bl_ipv6", "blocklist-ipv6-dst"))
         output_lines.append('        ip6 daddr @bl_ipv6 drop comment "blocklist ipv6"')
     return set_lines, input_lines, forward_lines, output_lines
 
@@ -276,49 +321,61 @@ def _geoip_fragments(
     output_lines: list[str] = []
     if v4:
         if mode == "allow":
-            input_lines.append(
-                '        ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"'
-            )
+            cond_src = "ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4"
+            cond_dst = "ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4"
+            input_lines.append(_block_log_rule(cond_src, "geoip-allow-ipv4-src"))
+            input_lines.append(f'        {cond_src} drop comment "geoip allow ipv4 src"')
             forward_lines.extend(
                 [
-                    '        ip saddr != @geo_ipv4 ip saddr != @geo_local_ipv4 drop comment "geoip allow ipv4 src"',
-                    '        ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 drop comment "geoip allow ipv4 dst"',
+                    _block_log_rule(cond_src, "geoip-allow-ipv4-src"),
+                    f'        {cond_src} drop comment "geoip allow ipv4 src"',
+                    _block_log_rule(cond_dst, "geoip-allow-ipv4-dst"),
+                    f'        {cond_dst} drop comment "geoip allow ipv4 dst"',
                 ]
             )
-            output_lines.append(
-                '        ip daddr != @geo_ipv4 ip daddr != @geo_local_ipv4 drop comment "geoip allow ipv4 dst"'
-            )
+            output_lines.append(_block_log_rule(cond_dst, "geoip-allow-ipv4-dst"))
+            output_lines.append(f'        {cond_dst} drop comment "geoip allow ipv4 dst"')
         else:
+            input_lines.append(_block_log_rule("ip saddr @geo_ipv4", "geoip-block-ipv4-src"))
             input_lines.append('        ip saddr @geo_ipv4 drop comment "geoip ipv4"')
             forward_lines.extend(
                 [
+                    _block_log_rule("ip saddr @geo_ipv4", "geoip-block-ipv4-src"),
                     '        ip saddr @geo_ipv4 drop comment "geoip ipv4"',
+                    _block_log_rule("ip daddr @geo_ipv4", "geoip-block-ipv4-dst"),
                     '        ip daddr @geo_ipv4 drop comment "geoip ipv4"',
                 ]
             )
+            output_lines.append(_block_log_rule("ip daddr @geo_ipv4", "geoip-block-ipv4-dst"))
             output_lines.append('        ip daddr @geo_ipv4 drop comment "geoip ipv4"')
     if v6:
         if mode == "allow":
-            input_lines.append(
-                '        ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"'
-            )
+            cond_src = "ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6"
+            cond_dst = "ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6"
+            input_lines.append(_block_log_rule(cond_src, "geoip-allow-ipv6-src"))
+            input_lines.append(f'        {cond_src} drop comment "geoip allow ipv6 src"')
             forward_lines.extend(
                 [
-                    '        ip6 saddr != @geo_ipv6 ip6 saddr != @geo_local_ipv6 drop comment "geoip allow ipv6 src"',
-                    '        ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6 drop comment "geoip allow ipv6 dst"',
+                    _block_log_rule(cond_src, "geoip-allow-ipv6-src"),
+                    f'        {cond_src} drop comment "geoip allow ipv6 src"',
+                    _block_log_rule(cond_dst, "geoip-allow-ipv6-dst"),
+                    f'        {cond_dst} drop comment "geoip allow ipv6 dst"',
                 ]
             )
-            output_lines.append(
-                '        ip6 daddr != @geo_ipv6 ip6 daddr != @geo_local_ipv6 drop comment "geoip allow ipv6 dst"'
-            )
+            output_lines.append(_block_log_rule(cond_dst, "geoip-allow-ipv6-dst"))
+            output_lines.append(f'        {cond_dst} drop comment "geoip allow ipv6 dst"')
         else:
+            input_lines.append(_block_log_rule("ip6 saddr @geo_ipv6", "geoip-block-ipv6-src"))
             input_lines.append('        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"')
             forward_lines.extend(
                 [
+                    _block_log_rule("ip6 saddr @geo_ipv6", "geoip-block-ipv6-src"),
                     '        ip6 saddr @geo_ipv6 drop comment "geoip ipv6"',
+                    _block_log_rule("ip6 daddr @geo_ipv6", "geoip-block-ipv6-dst"),
                     '        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"',
                 ]
             )
+            output_lines.append(_block_log_rule("ip6 daddr @geo_ipv6", "geoip-block-ipv6-dst"))
             output_lines.append('        ip6 daddr @geo_ipv6 drop comment "geoip ipv6"')
     return set_lines, input_lines, forward_lines, output_lines
 
@@ -445,25 +502,32 @@ def _ocserv_group_lines(
                     parts.append("ip protocol icmp")
                 elif proto == "icmpv6":
                     parts.append("ip6 nexthdr ipv6-icmp")
-                parts.append(action)
+                match = " ".join(parts)
                 comment = clean_desc(rule.get("desc"), "")
-                if comment:
-                    parts.append(f'comment "vpn-group {gid}: {comment}"')
-                else:
-                    parts.append(f'comment "vpn-group {gid}"')
-                rendered.append("        " + " ".join(parts))
+                comment_part = (
+                    f'comment "vpn-group {gid}: {comment}"'
+                    if comment
+                    else f'comment "vpn-group {gid}"'
+                )
+                if action in ("drop", "reject"):
+                    rendered.append(_block_log_rule(match, f"group-{action}-{gid}"))
+                rendered.append("        " + " ".join([match, action, comment_part]))
         if not rendered and default == "allow":
             continue
         pool_label = f"{pool}, IPv6 {pool6}" if pool6 is not None else str(pool)
         lines.append(f"        # VPN group {gid} filter (pool {pool_label})")
         lines.extend(rendered)
         if default == "deny":
+            cond = f'iifname "{OCSERV_IF}" ip saddr {pool}'
+            lines.append(_block_log_rule(cond, f"group-default-deny-{gid}"))
             lines.append(
-                f'        iifname "{OCSERV_IF}" ip saddr {pool} drop comment "vpn-group {gid}: default deny"'
+                f'        {cond} drop comment "vpn-group {gid}: default deny"'
             )
             if pool6 is not None:
+                cond6 = f'iifname "{OCSERV_IF}" ip6 saddr {pool6}'
+                lines.append(_block_log_rule(cond6, f"group-default-deny-{gid}"))
                 lines.append(
-                    f'        iifname "{OCSERV_IF}" ip6 saddr {pool6} drop comment "vpn-group {gid}: default deny"'
+                    f'        {cond6} drop comment "vpn-group {gid}: default deny"'
                 )
     return lines or ["        # no OpenConnect group filter rules"]
 
@@ -909,9 +973,11 @@ def normalize_nat_state(nat_rules: dict, wan: str, address_lists: object = None)
     return {"srcnat": srcnat, "dstnat": dstnat}
 
 
-def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
+def _filter_conditions(
+    rule: dict, list_index: dict[str, dict] | None = None
+) -> list[str]:
     list_index = list_index or {}
-    parts = []
+    parts: list[str] = []
     if rule.get("iif"):
         parts.append(f'iifname "{rule["iif"]}"')
     if rule.get("oif"):
@@ -967,11 +1033,16 @@ def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
         parts.append("meta l4proto 89")
     elif rule["proto"] == "hip":
         parts.append("meta l4proto 139")
+    return parts
 
+
+def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
+    parts = _filter_conditions(rule, list_index)
     if rule.get("log"):
         label = rule.get("desc") or rule.get("action", "rule")
         label = label.replace('"', "")
-        parts.append(f'log prefix "scutarius: {label} "')
+        action = str(rule.get("action", "rule")).replace('"', "")
+        parts.append(f'log prefix "{RULE_LOG_PREFIX}{action}:{label} "')
 
     if rule["action"] == "jump":
         parts.append(f'jump {rule["target"]}')
@@ -1250,6 +1321,10 @@ def _default_rule_blocks(
             continue
         hook = rule.get("hook")
         if hook in grouped:
+            if rule.get("action") in ("drop", "reject") and not rule.get("log"):
+                conditions = " ".join(_filter_conditions(rule, list_index))
+                token = "default-" + str(rule.get("id") or "rule")
+                grouped[hook].append(_block_log_rule(conditions, token))
             grouped[hook].append("        " + _filter_line(rule, list_index))
     return tuple("\n".join(grouped[hook]) for hook in DEFAULT_RULE_HOOKS)  # type: ignore[return-value]
 
@@ -1560,6 +1635,7 @@ table inet fw {{
         # --- managed by WebGUI (input allow rules) ---
 {managed_input}
 
+        limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:input-policy "
         counter comment "unmatched input"
     }}
 {ips_block}
@@ -1597,6 +1673,7 @@ table inet fw {{
         # defconf: drop WAN traffic not explicitly accepted/DSTNATed
 {default_forward_wan_drop}
 
+        limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:forward-policy "
         counter comment "unmatched forward"
     }}
 
@@ -1699,6 +1776,7 @@ def _render_legacy(
         f'        iifname "{lan}" tcp dport 22 accept',
         f'        iifname "{lan}" tcp dport {gui_port} accept',
     ]
+    management += _gui_access_lines(cfg, [wan], gui_port)
     management += [f'        iifname "{name}" tcp dport 22 accept' for name in wg_names]
     if oc["enabled"]:
         management.append(f'        iifname "{OCSERV_IF}" tcp dport 22 accept')
@@ -1882,10 +1960,12 @@ def _render_zones(
 
     managed_input, managed_fwd_in, managed_dnat = _managed_fragments(wan, inputs, forwards)
 
+    wan_ifaces = [i["name"] for i in l3_ifaces if i.get("zone") == "wan"] or [wan]
     management = []
     for name in management_ifs:
         management.append(f'        iifname "{name}" tcp dport 22 accept')
         management.append(f'        iifname "{name}" tcp dport {gui_port} accept')
+    management += _gui_access_lines(cfg, wan_ifaces, gui_port)
     management += [f'        iifname "{name}" tcp dport 22 accept' for name in wg_names]
     if oc["enabled"]:
         management.append(f'        iifname "{OCSERV_IF}" tcp dport 22 accept')
@@ -1913,7 +1993,6 @@ def _render_zones(
     if not services:
         services.append("        # no DHCP/DNS server enabled")
 
-    wan_ifaces = [i["name"] for i in l3_ifaces if i.get("zone") == "wan"] or [wan]
     ipsec_active = bool(cfg.get("ipsec_configured", True))
     vpn = []
     for _wan in wan_ifaces:

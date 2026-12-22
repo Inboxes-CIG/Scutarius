@@ -36,12 +36,14 @@ from starlette.concurrency import run_in_threadpool
 import acme as acmemod
 import automation as autmod
 import blocklists as blmod
+import blocklog as blocklogmod
 import config as appconfig
 import configbackup as cfgmod
 import ddns as ddnsmod
 import diagnostics as diagmod
 import dnsfilter as dnsfmod
 import geoip as geomod
+import guiaccess as giamod
 import i18n
 import interfaces as ifaces
 import ipsecprofiles as ipsecprofmod
@@ -5644,7 +5646,7 @@ def monitoring_load() -> tuple[dict, list[str]]:
 @app.get("/system", response_class=HTMLResponse)
 def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
-    if tab not in ("users", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+    if tab not in ("users", "gui", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
     ntp_errors: list[str] = []
     try:
@@ -5701,6 +5703,7 @@ def system_page(request: Request):
         active_tab=tab,
         users=security.public_users(),
         roles=security.ROLES,
+        gui_access=giamod.load_settings(),
         ntp_state=ntp_state,
         ntp_status=ntp_status_res,
         ntp_error=ntp_error,
@@ -5726,6 +5729,71 @@ def system_page(request: Request):
         cert_error=cert_error,
         audit=security.read_audit(80),
     )
+
+
+@app.post("/system/gui-access")
+async def system_gui_access(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=gui", err="CSRF-Token ungueltig")
+    enabled = form.get("enabled") == "on"
+    try:
+        ips = giamod.parse_ips(form.get("ips", ""), strict=True)
+        if enabled and not ips:
+            raise giamod.GuiAccessError(
+                "Externer GUI-Zugriff aktiv: mindestens eine Quell-IP/CIDR angeben"
+            )
+    except giamod.GuiAccessError as exc:
+        return back("/system?tab=gui", err=str(exc))
+    try:
+        raw_cfg = store.load("config.json", {})
+        if not isinstance(raw_cfg, dict):
+            raise store.StateError("config.json ist kein Objekt")
+    except store.StateError as exc:
+        return back("/system?tab=gui", err=str(exc))
+    before = copy.deepcopy(raw_cfg)
+    before_settings = giamod.load_settings(before)
+    candidate = copy.deepcopy(raw_cfg)
+    candidate["gui_access_enabled"] = enabled
+    candidate["gui_access_ips"] = ips
+    after_settings = giamod.load_settings(candidate)
+    store.save("config.json", candidate)
+    try:
+        result = await run_in_threadpool(json_call, "firewall-apply", timeout=120)
+        if not isinstance(result, dict) or not result.get("ok", True):
+            raise HelperError(str((result or {}).get("error") or "Firewall-Apply fehlgeschlagen"))
+    except HelperError as exc:
+        store.save("config.json", before)
+        try:
+            await run_in_threadpool(json_call, "firewall-apply", timeout=120)
+        except HelperError:
+            pass
+        return back("/system?tab=gui", err=f"GUI-Zugriff: {exc}")
+    old_listener = bool(before_settings["enabled"] and before_settings["ips"])
+    new_listener = bool(after_settings["enabled"] and after_settings["ips"])
+    restart_note = ""
+    if old_listener != new_listener:
+        try:
+            restart = await run_in_threadpool(json_call, "gui-restart", timeout=30)
+            if not isinstance(restart, dict) or not restart.get("ok"):
+                raise HelperError(
+                    str((restart or {}).get("error") or "Neustart konnte nicht geplant werden")
+                )
+            restart_note = " - WebGUI startet in ca. 2 s neu"
+        except HelperError as exc:
+            _audit_action(request, "system.gui_access", f"restart_error={str(exc)[:160]}")
+            return back(
+                "/system?tab=gui",
+                err=f"GUI-Zugriff gespeichert, aber WebGUI-Neustart fehlgeschlagen: {exc}",
+            )
+    _audit_action(
+        request,
+        "system.gui_access",
+        f"enabled={int(enabled)} ips={','.join(ips)[:200]}",
+    )
+    label = f"aktiv ({len(ips)} Quell-IPs/CIDRs)" if enabled else "deaktiviert"
+    return back("/system?tab=gui", ok=f"Externer GUI-Zugriff {label}{restart_note}")
 
 
 @app.post("/system/users/add")
@@ -6463,6 +6531,9 @@ async def ids_update(request: Request):
 
 @app.get("/logs", response_class=HTMLResponse)
 def logs(request: Request):
+    tab = request.query_params.get("tab", "services")
+    if tab not in ("services", "blocks"):
+        tab = "services"
     unit = request.query_params.get("unit", "suricata")
     if unit not in UNITS:
         unit = "suricata"
@@ -6471,12 +6542,28 @@ def logs(request: Request):
     except ValueError:
         lines = 200
     lines = max(50, min(lines, 1000))
-    try:
-        output = text_call("logs", unit, str(lines), timeout=30)
-        logs_error = ""
-    except HelperError as exc:
-        output = ""
-        logs_error = str(exc)
+    output = ""
+    logs_error = ""
+    block_entries: list[dict] = []
+    block_error = ""
+    block_query = str(request.query_params.get("q", ""))[:200]
+    if tab == "blocks":
+        try:
+            result = json_call("block-log", "1000", timeout=30)
+            raw_entries = result.get("entries") if isinstance(result, dict) else []
+            entries = [e for e in raw_entries if isinstance(e, dict)]
+            block_entries = [
+                entry
+                for entry in entries
+                if blocklogmod.matches_query(entry, block_query)
+            ][:lines]
+        except HelperError as exc:
+            block_error = str(exc)
+    else:
+        try:
+            output = text_call("logs", unit, str(lines), timeout=30)
+        except HelperError as exc:
+            logs_error = str(exc)
     return page(
         request,
         "logs.html",
@@ -6487,6 +6574,10 @@ def logs(request: Request):
         lines=lines,
         output=output,
         logs_error=logs_error,
+        tab=tab,
+        block_entries=block_entries,
+        block_error=block_error,
+        block_query=block_query,
     )
 
 

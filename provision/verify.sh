@@ -1327,13 +1327,27 @@ code=$(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 "https://${MGMT_IP}
 code=${code:-000}
 if [[ $code = 200 ]]; then pass "GUI antwortet (HTTP 200)"; else fail "GUI HTTP $code"; fi
 LISTEN=$(ss -ltn 2>/dev/null || true)
-if grep -q "${MGMT_IP}:${GUI_PORT}" <<<"$LISTEN"; then
-    pass "GUI lauscht nur auf ${MGMT_IP}:${GUI_PORT}"
+GUI_EXTERNAL=$(jq -r '((.gui_access_enabled == true) and ((.gui_access_ips // []) | length > 0))' /etc/scutarius/config.json 2>/dev/null || echo false)
+if [[ "$GUI_EXTERNAL" == "true" ]]; then
+    if grep -qE "0\.0\.0\.0:${GUI_PORT}|\*:${GUI_PORT}|\[::\]:${GUI_PORT}" <<<"$LISTEN"; then
+        pass "GUI lauscht fuer konfigurierten externen Zugriff auf Port ${GUI_PORT} (Firewall beschraenkt auf gui_access_ips)"
+    else
+        fail "Externer GUI-Zugriff aktiv, aber kein Wildcard-Listener auf Port ${GUI_PORT}"
+    fi
+    if grep -q 'comment "gui access"' /etc/nftables.conf 2>/dev/null; then
+        pass "GUI-Firewall-Regeln fuer erlaubte WAN-Quell-IPs vorhanden"
+    else
+        fail "Externer GUI-Zugriff aktiv, aber keine gui-access-Regeln in /etc/nftables.conf"
+    fi
 else
-    warn "Listener ${MGMT_IP}:${GUI_PORT} nicht gefunden"
-fi
-if grep -qE "0\.0\.0\.0:${GUI_PORT}|\*:${GUI_PORT}" <<<"$LISTEN"; then
-    fail "GUI lauscht auf allen Interfaces!"
+    if grep -q "${MGMT_IP}:${GUI_PORT}" <<<"$LISTEN"; then
+        pass "GUI lauscht nur auf ${MGMT_IP}:${GUI_PORT}"
+    else
+        warn "Listener ${MGMT_IP}:${GUI_PORT} nicht gefunden"
+    fi
+    if grep -qE "0\.0\.0\.0:${GUI_PORT}|\*:${GUI_PORT}" <<<"$LISTEN"; then
+        fail "GUI lauscht auf allen Interfaces!"
+    fi
 fi
 
 section "SSH-Haertung"

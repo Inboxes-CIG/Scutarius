@@ -64,6 +64,19 @@ sudo cat /var/lib/kea/kea-leases6.csv
   automatisch nach. Im Allowlist-Modus müssen auch DNS/NTP/Update-Ziele in
   ausgewählten Ländern liegen.
 
+## Externer GUI-Zugriff und Block-Log
+
+- **System → GUI-Zugriff** erlaubt die WebGUI für einzelne Quell-IPs/CIDRs über
+  WAN (IPv4/IPv6, kein `0.0.0.0/0` oder `::/0`). Die Firewall öffnet den
+  GUI-Port nur auf WAN-Interfaces für diese Quellen; die WebGUI bindet nur bei
+  aktivem Zugriff auf alle Interfaces. Ein-/Ausschalten startet die WebGUI kurz
+  neu (ca. 2 s), Listenänderungen wirken sofort.
+- **Logs → Block-Log** (`/logs?tab=blocks`) zeigt blockierte Pakete aus dem
+  Kernel-Journal mit Grund (Blockliste, Geo-IP, OpenConnect-Gruppen,
+  Standardregeln, Policy, Filterregel-Logging) sowie Quelle/Ziel/Ports und
+  bietet eine Suche. Automatische Drops werden auf 60 Einträge/Minute pro Regel
+  begrenzt.
+
 ## IDS-Alerts und sprechende Interface-Namen
 
 - Auf `/ids` bündelt der Tab **Alerts** die Suricata-Ereignisse; Filter nach
@@ -175,8 +188,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.12**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.12` …).
+- **Version**: aktuell **0.8.13**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.13` …).
 
 ## Bestehende Installation aktualisieren
 

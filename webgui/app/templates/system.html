@@ -2,6 +2,7 @@
 {% block content %}
 <div class="tabs" data-sys-tabs>
   <button class="tab {{ 'active' if active_tab == 'users' }}" type="button" data-sys-tab="users">Benutzer &amp; Rollen</button>
+  <button class="tab {{ 'active' if active_tab == 'gui' }}" type="button" data-sys-tab="gui">GUI-Zugriff</button>
   <button class="tab {{ 'active' if active_tab == 'ntp' }}" type="button" data-sys-tab="ntp">NTP</button>
   <button class="tab {{ 'active' if active_tab == 'monitoring' }}" type="button" data-sys-tab="monitoring">Überwachung</button>
   <button class="tab {{ 'active' if active_tab == 'backup' }}" type="button" data-sys-tab="backup">Backup &amp; Restore</button>
@@ -112,6 +113,51 @@
         </label>
         <button class="btn" type="submit">Eigenes Passwort ändern</button>
       </form>
+    </section>
+  </div>
+</div>
+
+<div data-sys-panel="gui" {% if active_tab != 'gui' %}hidden{% endif %}>
+  <div class="grid two">
+    <section class="card">
+      <h2>Externer GUI-Zugriff</h2>
+      <p class="muted small">
+        Standardmäßig bindet die WebGUI nur an die Management-IP und ist ausschließlich über
+        Management-/LAN-Interfaces erreichbar. Für Zugriff aus dem Internet können hier einzelne
+        Quell-IPs/CIDRs freigegeben werden; die Firewall öffnet TCP {{ cfg.gui_port }} ausschließlich
+        auf WAN-Interfaces für diese Quellen.
+      </p>
+      <form method="post" action="/system/gui-access" class="stack"
+            data-confirm="Externer GUI-Zugriff gespeichert? Bei Änderung des Modus startet die WebGUI kurz neu (ca. 2 s).">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="check"><input type="checkbox" name="enabled" {% if gui_access.enabled %}checked{% endif %}> Externen GUI-Zugriff über WAN erlauben</label>
+        <label>Erlaubte Quell-IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)
+          <textarea name="ips" rows="5" placeholder="203.0.113.10&#10;2001:db8::10/128" style="font-family: Consolas, monospace; font-size: 12px;">{{ gui_access.ips|join('\n') }}</textarea>
+        </label>
+        <button class="btn primary" type="submit">GUI-Zugriff speichern und anwenden</button>
+        <p class="muted small">
+          Bei aktiviertem externem Zugriff bindet die WebGUI auf <code>0.0.0.0</code> und
+          <code>::</code>; der Zugriff bleibt durch nftables auf die aufgeführten Quell-IPs und
+          WAN-Interfaces beschränkt. Änderungen an der Liste werden sofort in der Firewall
+          angewendet; nur das Ein-/Ausschalten erfordert einen kurzen WebGUI-Neustart.
+        </p>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Status und Sicherheit</h2>
+      <dl class="kv">
+        <dt>WebGUI-Port</dt><dd><code>{{ cfg.gui_port }}</code></dd>
+        <dt>Management-IP</dt><dd><code>{{ cfg.management_ip or cfg.lan_ip }}</code></dd>
+        <dt>Externer Zugriff</dt>
+        <dd>{% if gui_access.enabled and gui_access.ips %}<span class="badge warn">aktiv</span> {{ gui_access.ips|length }} Quell-IP/CIDR(s){% else %}<span class="badge ok">deaktiviert</span>{% endif %}</dd>
+        <dt>Aktive Freigaben</dt>
+        <dd>{% if gui_access.enabled and gui_access.ips %}{% for ip in gui_access.ips %}<code>{{ ip }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}-{% endif %}</dd>
+      </dl>
+      <p class="muted small">
+        Nur vertrauenswürdige, feste Quell-IPs freigeben. Die WebGUI ist ausschließlich per HTTPS
+        erreichbar; Login-Fehlversuche werden begrenzt. Für externe Zugriffe ein passendes
+        TLS-Zertifikat (PKI oder ACME) verwenden.
+      </p>
     </section>
   </div>
 </div>

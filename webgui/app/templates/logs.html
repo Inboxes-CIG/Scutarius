@@ -1,7 +1,64 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="tabs">
+  <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services" style="text-decoration:none">Dienst-Logs</a>
+  <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks" style="text-decoration:none">Block-Log</a>
+</div>
+
+{% if tab == 'blocks' %}
+<section class="card">
+  <h2>Blockierte Verbindungen und Regelereignisse</h2>
+  <form method="get" action="/logs" class="inline-form">
+    <input type="hidden" name="tab" value="blocks">
+    <label>Suche (IP, Grund, Interface, Port, Protokoll)
+      <input type="search" name="q" value="{{ block_query }}" placeholder="z. B. 203.0.113.10 oder Geo-IP">
+    </label>
+    <label>Zeilen
+      <select name="lines">
+        {% for n in (50, 100, 200, 500, 1000) %}
+          <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn" type="submit">Anzeigen</button>
+  </form>
+  <p class="muted small">
+    Quelle: nftables-Logmeldungen aus dem Kernel-Journal (<code>scutarius:BLOCK:…</code> für automatische
+    Drops, <code>scutarius:RULE:…</code> für Filterregeln mit aktivierter Logging-Option).
+    Automatische Drops werden pro Regel auf 60 Einträge/Minute (Burst 120) begrenzt, damit ein
+    Paketsturm das Journal nicht flutet. Angezeigt werden die neuesten Ereignisse seit dem letzten Boot.
+  </p>
+  {% if block_error %}<div class="flash err">{{ block_error }}</div>{% endif %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Zeit</th><th>Aktion</th><th>Grund</th><th>Quelle</th><th>Ziel</th><th>Proto / Ports</th><th>Interface</th></tr></thead>
+    <tbody>
+    {% for e in block_entries %}
+      <tr>
+        <td class="small nowrap">{{ e.time }}</td>
+        <td><span class="badge {{ 'bad' if e.action in ('block', 'drop', 'reject') else 'ok' }}">{{ e.action }}</span></td>
+        <td>
+          {{ e.reason_label|tr }}
+          {% if e.reason and not e.rule_label %}<br><code class="small">{{ e.reason }}</code>{% endif %}
+        </td>
+        <td class="small"><code>{{ e.src or '-' }}</code>{% if e.spt %}:{{ e.spt }}{% endif %}</td>
+        <td class="small"><code>{{ e.dst or '-' }}</code>{% if e.dpt %}:{{ e.dpt }}{% endif %}</td>
+        <td class="small">
+          {{ e.proto or '-' }}{% if e.icmp_type %}/{{ e.icmp_type }}{% if e.icmp_code %}/{{ e.icmp_code }}{% endif %}{% endif %}
+        </td>
+        <td class="small">{% if e.in %}in <code>{{ e.in }}</code>{% endif %}{% if e.out %} out <code>{{ e.out }}</code>{% endif %}{% if not e.in and not e.out %}-{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">Keine Block- oder Regelereignisse im Kernel-Journal gefunden.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% else %}
 <section class="card">
   <form method="get" action="/logs" class="inline-form">
+    <input type="hidden" name="tab" value="services">
     <label>Dienst
       <select name="unit">
         {% for u, label in units.items() %}
@@ -21,4 +78,5 @@
   {% if logs_error %}<div class="flash err">{{ logs_error }}</div>{% endif %}
   <pre class="code tall">{{ output or 'Keine Logeinträge.' }}</pre>
 </section>
+{% endif %}
 {% endblock %}

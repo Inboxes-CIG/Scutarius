@@ -38,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acme as acmemod  # noqa: E402
 import automation as autmod  # noqa: E402
+import blocklog as blocklogmod  # noqa: E402
 import configbackup as cfgmod  # noqa: E402
 import ddns as ddnsmod  # noqa: E402
 import diagnostics as diagmod  # noqa: E402
@@ -402,6 +403,9 @@ def config() -> dict:
         "wg_port": int(cfg.get("wg_port", 51820)),
         "wg_endpoint": cfg.get("wg_endpoint", "192.168.56.10"),
         "ipsec_pool": cfg.get("ipsec_pool", "10.20.0.0/24"),
+        "gui_port": int(cfg.get("gui_port", 8443) or 8443),
+        "gui_access_enabled": cfg.get("gui_access_enabled", False),
+        "gui_access_ips": cfg.get("gui_access_ips") or [],
     }
     try:
         wg_state = wgmod.normalize_state(
@@ -4558,6 +4562,33 @@ def logs(unit: str, lines: int = 200) -> str:
         timeout=20,
     )
     return proc.stdout or proc.stderr
+
+
+def block_log(limit: int = 1000) -> dict:
+    limit = max(10, min(int(limit), blocklogmod.MAX_DEFAULT_ENTRIES))
+    proc = run(
+        ["journalctl", "-k", "-n", "4000", "--no-pager", "-o", "short-iso"],
+        timeout=30,
+    )
+    if proc.returncode != 0 and not proc.stdout.strip():
+        return {
+            "ok": False,
+            "error": proc.stderr.strip() or "journalctl -k fehlgeschlagen",
+        }
+    entries = blocklogmod.parse_journal(proc.stdout, max_entries=limit)
+    return {
+        "ok": True,
+        "entries": entries,
+        "count": len(entries),
+        "source": "journalctl -k",
+    }
+
+
+def gui_restart() -> dict:
+    scheduled = _restart_scutarius_detached(f"gui-{secrets.token_hex(4)}", 2)
+    if not scheduled:
+        return {"ok": False, "error": "WebGUI-Neustart konnte nicht geplant werden"}
+    return {"ok": True, "scheduled": True}
 
 
 def service(unit: str, action: str) -> dict:
@@ -8983,6 +9014,10 @@ def main(argv: list[str]) -> int:
             result = service(args[0], args[1])
         elif action == "logs":
             result = logs(args[0], int(args[1]) if len(args) > 1 else 200)
+        elif action == "block-log":
+            result = block_log(int(args[0]) if args else 1000)
+        elif action == "gui-restart":
+            result = gui_restart()
         else:
             raise HelperError(f"unbekannte Aktion: {action}")
     except (HelperError, ValueError) as exc:

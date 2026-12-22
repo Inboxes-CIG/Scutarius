@@ -424,7 +424,7 @@ details[open] summary { margin-bottom: 8px; color: var(--text); }
 .tab {
   background: none; border: 0; border-bottom: 2px solid transparent;
   color: var(--muted); padding: 10px 16px; cursor: pointer;
-  font-size: 13px; font-weight: 600;
+  font-size: 13px; font-weight: 600; text-decoration: none;
 }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }

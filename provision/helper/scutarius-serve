@@ -1,16 +1,105 @@
-#!/bin/bash
-# Launcher for the scutarius WebGUI. Binds uvicorn to the management IP that the
-# Interfaces engine selected (config.json) so IP changes survive a restart.
-set -euo pipefail
+#!/opt/scutarius/venv/bin/python
+"""Launcher for the Scutarius WebGUI.
 
-PY=/opt/scutarius/venv/bin/python
-IP=$("$PY" -c "import json;c=json.load(open('/etc/scutarius/config.json'));print(c.get('management_ip') or c.get('lan_ip') or '127.0.0.1')" 2>/dev/null || echo 127.0.0.1)
-PORT=$("$PY" -c "import json;print(int(json.load(open('/etc/scutarius/config.json')).get('gui_port') or 8443))" 2>/dev/null || echo 8443)
+Without external GUI access uvicorn binds only to the management IP from
+config.json. When gui_access_enabled is true (and at least one allowed source
+IP/CIDR is configured), it binds IPv4 0.0.0.0 and IPv6 :: instead; nftables
+restricts TCP gui_port on WAN interfaces to the configured gui_access_ips.
+"""
 
-exec /opt/scutarius/venv/bin/uvicorn main:app \
-    --host "$IP" \
-    --port "$PORT" \
-    --ssl-keyfile /etc/scutarius/tls/key.pem \
-    --ssl-certfile /etc/scutarius/tls/cert.pem \
-    --no-server-header \
-    --timeout-graceful-shutdown 5
+from __future__ import annotations
+
+import json
+import socket
+import sys
+from pathlib import Path
+
+import uvicorn
+
+APP_DIR = Path("/opt/scutarius/app")
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+CONFIG_FILE = Path("/etc/scutarius/config.json")
+
+
+def load_config() -> dict:
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def external_access_enabled(cfg: dict) -> bool:
+    enabled = cfg.get("gui_access_enabled")
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() in ("1", "true", "on", "yes", "ja")
+    raw_ips = cfg.get("gui_access_ips")
+    if isinstance(raw_ips, str):
+        has_ips = bool(raw_ips.strip())
+    elif isinstance(raw_ips, (list, tuple)):
+        has_ips = any(str(item or "").strip() for item in raw_ips)
+    else:
+        has_ips = False
+    return bool(enabled) and has_ips
+
+
+def listen_hosts(cfg: dict) -> list[str]:
+    if external_access_enabled(cfg):
+        hosts = ["0.0.0.0"]
+        # Bind IPv6 wildcard alongside IPv4 when IPv6 is available on the host.
+        if Path("/proc/net/if_inet6").exists():
+            hosts.append("::")
+        return hosts
+    return [str(cfg.get("management_ip") or cfg.get("lan_ip") or "127.0.0.1")]
+
+
+def bind_socket(host: str, port: int) -> socket.socket:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET6:
+            try:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            except OSError:
+                pass
+        sock.bind((host, port))
+        sock.listen(2048)
+        sock.setblocking(False)
+    except Exception:
+        sock.close()
+        raise
+    return sock
+
+
+def main() -> int:
+    cfg = load_config()
+    try:
+        port = int(cfg.get("gui_port") or 8443)
+    except (TypeError, ValueError):
+        port = 8443
+    sockets: list[socket.socket] = []
+    for host in listen_hosts(cfg):
+        try:
+            sockets.append(bind_socket(host, port))
+        except OSError as exc:
+            if host == "::":
+                print(f"scutarius-serve: IPv6 wildcard not available: {exc}", file=sys.stderr)
+                continue
+            raise
+    config = uvicorn.Config(
+        "main:app",
+        ssl_keyfile="/etc/scutarius/tls/key.pem",
+        ssl_certfile="/etc/scutarius/tls/cert.pem",
+        server_header=False,
+        timeout_graceful_shutdown=5,
+    )
+    server = uvicorn.Server(config)
+    server.run(sockets=sockets)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

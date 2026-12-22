@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.13 - 2026-12-22
+
+### Externer GUI-Zugriff und Block-Log
+
+- **Externer GUI-Zugriff**: Unter **System → GUI-Zugriff** können einzelne
+  Quell-IPs/CIDRs (IPv4/IPv6, kein `0.0.0.0/0` oder `::/0`) für den Zugriff auf
+  die WebGUI über WAN freigegeben werden. Die Firewall erlaubt TCP `gui_port`
+  nur auf WAN-Interfaces für diese Quellen; die WebGUI bindet nur bei aktivem
+  Zugriff auf `0.0.0.0`/`::` (sonst weiter nur Management-IP). Ein-/Ausschalten
+  startet die WebGUI nach ca. 2 s neu; Listenänderungen wirken sofort.
+- **Block-Log**: Neue Registerkarte **Block-Log** unter **Logs** (`/logs?tab=blocks`)
+  zeigt blockierte Pakete/Regelereignisse aus dem Kernel-Journal mit Grund
+  (IP-Blockliste, Geo-IP-Blocklist/Allowlist, OpenConnect-Gruppenregeln,
+  Standard-Drop-Regeln, Input-/Forward-Policy, Filterregel-Beschreibung),
+  Quelle/Ziel/Ports/Protokoll/Interface und Suche. Automatische Drop-Logs sind
+  auf 60 Einträge/Minute (Burst 120) pro Regel begrenzt; Filterregeln mit
+  Logging-Option nutzen `scutarius:RULE:<aktion>:<beschreibung>`.
+- **Version**: 0.8.13 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase53_unit.py`, `tests/phase3_unit.py`,
+  `tests/phase16_unit.py`; VM-Live (Listener, nft-Regeln, echter Block-Log-
+  Eintrag, Verify).
+
 ## 0.8.12 - 2026-12-22
 
 ### Geo-IP: Allowlist „nur ausgewählte Länder zulassen“

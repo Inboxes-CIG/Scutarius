@@ -1195,6 +1195,29 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Externer GUI-Zugriff und Block-Log (Phase 53)
+
+- **GUI-Zugriff** (`guiaccess.py`): Settings `gui_access_enabled` /
+  `gui_access_ips`; `parse_ips()`/`normalize_settings()` validieren IPv4/IPv6-
+  CIDRs (kein `/0`, max. 64, enabled benötigt Einträge). `rules._gui_access_lines()`
+  ergänzt die Management-Zeilen um WAN-Input-Accepts pro erlaubter Quelle in
+  Legacy- und Zonen-Modus. `scutarius-serve` bindet per uvicorn-Server mit
+  mehreren Sockets: Management-IP oder `0.0.0.0` + `::`. `main.system_gui_access`
+  speichert `config.json`, wendet die Firewall an und plant bei Moduswechsel
+  `gui-restart` (`_restart_scutarius_detached`). `verify.sh` berücksichtigt den
+  Wildcard-Listener.
+- **Block-Log** (`blocklog.py`, `rules.py`, `roothelper.block_log()`):
+  - `rules._block_log_rule()` erzeugt `limit ... log prefix "scutarius:BLOCK:<token> "`
+    vor automatischen Drops (Blocklist, Geo-IP, Gruppen, Default-Drops) sowie
+    Policy-Logs vor `unmatched input/forward`.
+  - `_filter_line()` nutzt `scutarius:RULE:<action>:<label> ` für explizite
+    Logging-Regeln.
+  - `blocklog.parse_journal()` parst Kernel-Journal-Zeilen zu Einträgen mit
+    Grund-Label und Paketfeldern; `matches_query()` filtert die GUI-Suche;
+    `main.logs` (`/logs?tab=blocks`) ruft `block-log` auf.
+- **Version**: `config.PRODUCT_VERSION = "0.8.13"`.
+- **Tests**: `tests/phase53_unit.py`; VM-Live-Erzeugung echter nft-Logs.
+
 ## Geo-IP-Allowlist (Phase 52)
 
 - **State** (`geoip.py`): `mode` (`block` Default / `allow`), `MODES`,

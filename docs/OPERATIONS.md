@@ -2290,6 +2290,46 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 53 - Externer GUI-Zugriff und Block-Log
+
+- **Externer GUI-Zugriff** (`config.json`: `gui_access_enabled`, `gui_access_ips`;
+  GUI **System → GUI-Zugriff**):
+  - Erlaubte Quell-IPs/CIDRs werden validiert (IPv4/IPv6, max. 64,
+    `0.0.0.0/0` und `::/0` verboten; aktiviert erfordert mindestens einen
+    Eintrag).
+  - Firewall (`rules.py`): pro WAN-Interface
+    `iifname "<wan>" ip|ip6 saddr <CIDR> tcp dport <gui_port> accept comment "gui access"`.
+    Der Zugriff ist damit auf die aufgeführten Quell-IPs auf WAN-Interfaces
+    beschränkt; Management-/LAN-Zugriff bleibt unverändert.
+  - Listener (`provision/helper/scutarius-serve`, Python/uvicorn): ohne
+    externen Zugriff bindet die WebGUI nur an die Management-IP; mit aktivem
+    Zugriff und mindestens einer Quelle an `0.0.0.0` sowie (falls verfügbar)
+    `::` (zwei Sockets, IPv6 `V6ONLY`). Das Ein-/Ausschalten plant einen
+    abgesicherten WebGUI-Neustart nach ca. 2 s (`gui-restart`); reine
+    Listen-Änderungen werden sofort per `firewall-apply` angewendet.
+  - `install.sh` setzt die Defaults (auch bei Updates); `verify.sh` prüft bei
+    externem Zugriff Wildcard-Listener und `gui access`-Regeln in
+    `/etc/nftables.conf`.
+  - Sicherheitshinweis: nur feste, vertrauenswürdige Quell-IPs freigeben und
+    ein passendes TLS-Zertifikat (PKI/ACME) verwenden.
+- **Block-Log** (`/logs?tab=blocks`):
+  - Automatische Drop-Regeln erhalten ratenbegrenzte nftables-Log-Regeln
+    (`limit rate 60/minute burst 120 packets`, Prefix `scutarius:BLOCK:<grund>`):
+    IP-Blockliste, Geo-IP (Blocklist/Allowlist), OpenConnect-Gruppenregeln
+    (Drop/Reject/Default-Deny), Standard-Drop-Regeln (z. B. WAN-Forward ohne
+    DNAT, ungültiger Status) sowie die Input-/Forward-Policy am Kettenende.
+  - Filterregeln mit aktivierter Logging-Option nutzen
+    `scutarius:RULE:<aktion>:<beschreibung>`.
+  - `blocklog.py` parst `journalctl -k -o short-iso` (aktueller Boot) über den
+    Root-Helfer `block-log` in strukturierte Einträge (Zeit, Aktion, Grund,
+    Quelle/Ziel, Ports, Protokoll, Interface) inkl. deutscher/englischer
+    Grund-Labels; die Seite bietet Textsuche und Zeilenauswahl.
+  - Hinweis: Kernel-Journal ist nicht dauerhaft über Reboots; sehr alte
+    Ereignisse können durch Journal-Rotation entfallen.
+- **Version**: 0.8.13. **Tests**: `tests/phase53_unit.py` (phase3/16
+  angepasst); VM-Live: Listener-Wildcard + nft-Regeln, echter
+  Allowlist-Drop im Block-Log, GUI-Rücksetzung, `verify.sh`.
+
 ## Phase 52 - Geo-IP-Allowlist (nur ausgewählte Länder zulassen)
 
 - **Modus** (`geoip.json` Feld `mode`, Default `block`):

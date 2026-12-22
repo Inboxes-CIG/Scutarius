@@ -158,7 +158,7 @@ filter_out = rules.render_filter_rules(rules_list, chains, list_index)
 check(
     "forward filter render includes matches/log",
     "iifname \"lan0\" oifname \"wan0\" ct state { new } ip saddr @al_admin_net "
-    "ip daddr 10.0.0.0/8 tcp dport 443 log prefix \"scutarius: Admin HTTPS \" accept comment \"Admin HTTPS\""
+    "ip daddr 10.0.0.0/8 tcp dport 443 log prefix \"scutarius:RULE:accept:Admin HTTPS \" accept comment \"Admin HTTPS\""
     in filter_out["forward"],
     filter_out["forward"],
 )

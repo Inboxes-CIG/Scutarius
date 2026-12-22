@@ -550,6 +550,8 @@ cfg = {
     "management_interface": os.environ["LAN_IF"],
     "management_ip": os.environ["LAN_IP"],
     "gui_port": int(os.environ.get("GUI_PORT") or 8443),
+    "gui_access_enabled": False,
+    "gui_access_ips": [],
     "wg_endpoint": os.environ["LAN_IP"],
     "wg_net": os.environ["WG_NET"],
     "wg_port": int(os.environ["WG_PORT"]),
