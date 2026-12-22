@@ -25,7 +25,7 @@ import config  # noqa: E402
 
 check("Produktname Scutarius", config.PRODUCT_NAME == "Scutarius")
 check("Hersteller Inboxes", config.PRODUCT_VENDOR == "Inboxes")
-check("Versionsanzeige 0.8.9", config.PRODUCT_VERSION == "0.8.9")
+check("Versionsanzeige 0.8.10", config.PRODUCT_VERSION == "0.8.10")
 check("Technischer State-Pfad /etc/scutarius", config.STATE_DIR.as_posix() == "/etc/scutarius")
 check("Technischer Root-Helfer scutarius-root", config.ROOT_HELPER == "/usr/local/sbin/scutarius-root")
 check("Dienstname im Service-Modell", "scutarius" in config.SERVICES)

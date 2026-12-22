@@ -2290,6 +2290,28 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 50 - Suricata-Start auf langsamen CPUs (Timeout-Fix)
+
+- **Problem**: Nach Regel-/Kategorie-/Modus-Änderungen meldete die GUI
+  „Suricata nicht bereit: …“ und die Änderung wurde zurückgerollt, obwohl
+  Suricata auf langsameren CPUs nur noch den Regelsatz lud (dabei ist 100 %
+  CPU während des Ladens normal). `_wait_suricata_ready()` wartete fest nur
+  50 s; außerdem waren Web- und Hilfs-Timeouts zu knapp.
+- **Fix**:
+  - `_suricata_ready_timeout()`: Standard **300 s**, per Umgebung
+    `SCUTARIUS_SURICATA_READY_TIMEOUT` (30–1800 s) überschreibbar;
+    `_wait_suricata_ready()`/`_restart_suricata_ready()` nutzen sie und lesen
+    das Log per Seek-Tail (kein komplettes Einlesen alle 0,5 s).
+  - Fehlermeldung nennt die Wartezeit: `Suricata nicht bereit nach 300s: …`.
+  - `systemctl restart suricata` 120 s, `suricata -T` 120 s,
+    `suricata-update --offline` 300 s, `suricata-update` 1200 s,
+    `suricatasc reload-rules` 300 s.
+  - `main.py`: `/ids`-Apply-Aufrufe 900 s, Regelupdate 1560 s;
+    `install.sh`: `suricata -T` 900 s.
+- **Version**: 0.8.10. **Tests**: `tests/phase50_unit.py`; VM-Live:
+  `suricata-apply` erfolgreich, Ready-Timeout-Konfiguration und Log-Tail
+  geprüft.
+
 ## Phase 49 - OpenConnect-Gruppenfilter und DNS-Zugriff auf die Firewall
 
 - **Problem**: Gruppen-Filterregeln wurden nur in der Forward-Chain gerendert.

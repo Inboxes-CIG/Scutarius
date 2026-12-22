@@ -2193,7 +2193,7 @@ def suricata_update() -> dict:
         update_cmd += ["--disable-conf", str(SURICATA_DISABLE_CONF)]
     if SURICATA_DROP_CONF.exists():
         update_cmd += ["--drop-conf", str(SURICATA_DROP_CONF)]
-    proc = run(update_cmd, timeout=600)
+    proc = run(update_cmd, timeout=1200)
     if proc.returncode != 0:
         return {"ok": False, "error": (proc.stderr or proc.stdout).strip()[-2000:]}
     try:
@@ -2201,9 +2201,9 @@ def suricata_update() -> dict:
             os.chmod(SURICATA_RULES, 0o640)
     except OSError:
         pass
-    reload_proc = run(["suricatasc", "-c", "reload-rules"], timeout=120)
+    reload_proc = run(["suricatasc", "-c", "reload-rules"], timeout=300)
     if reload_proc.returncode != 0:
-        run(["systemctl", "reload", "suricata"], timeout=60)
+        run(["systemctl", "reload", "suricata"], timeout=120)
     return {"ok": True, "output": proc.stdout.strip()[-2000:]}
 
 
@@ -2277,9 +2277,32 @@ def _restore_suricata_snapshot(snap: dict) -> None:
         os.replace(tmp, path)
 
 
-def _wait_suricata_ready(timeout: int = 50) -> bool:
+def _suricata_ready_timeout() -> int:
+    """Seconds to wait for Suricata rule loading (slow CPUs need much longer)."""
+    raw = os.environ.get("SCUTARIUS_SURICATA_READY_TIMEOUT", "")
+    try:
+        value = int(str(raw).strip()) if str(raw).strip() else 300
+    except ValueError:
+        value = 300
+    return max(30, min(value, 1800))
+
+
+def _suricata_log_tail(max_bytes: int = 400000) -> str:
+    path = Path("/var/log/suricata/suricata.log")
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - max_bytes))
+            return handle.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _wait_suricata_ready(timeout: int | None = None) -> bool:
     """Wait until Suricata (new MainPID) logged 'Engine started.'."""
-    deadline = time.time() + timeout
+    wait_timeout = _suricata_ready_timeout() if timeout is None else max(1, int(timeout))
+    deadline = time.time() + wait_timeout
     while time.time() < deadline:
         active = service_state("suricata") == "active"
         proc = run(
@@ -2288,12 +2311,7 @@ def _wait_suricata_ready(timeout: int = 50) -> bool:
         pid = proc.stdout.strip()
         if active and pid and pid != "0":
             marker = f"[{pid} - Suricata-Main]"
-            try:
-                text = Path("/var/log/suricata/suricata.log").read_text(
-                    encoding="utf-8", errors="replace"
-                )[-400000:]
-            except OSError:
-                text = ""
+            text = _suricata_log_tail()
             pos = text.rfind(marker)
             if pos >= 0 and "Engine started." in text[pos:]:
                 return True
@@ -2303,13 +2321,14 @@ def _wait_suricata_ready(timeout: int = 50) -> bool:
     return False
 
 
-def _restart_suricata_ready() -> tuple[bool, str]:
+def _restart_suricata_ready(timeout: int | None = None) -> tuple[bool, str]:
+    wait_timeout = _suricata_ready_timeout() if timeout is None else max(1, int(timeout))
     run(["systemctl", "reset-failed", "suricata"], timeout=15)
-    proc = run(["systemctl", "restart", "suricata"], timeout=30)
+    proc = run(["systemctl", "restart", "suricata"], timeout=120)
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()[-1200:]
         return False, detail or "systemctl restart suricata fehlgeschlagen"
-    if not _wait_suricata_ready(50):
+    if not _wait_suricata_ready(wait_timeout):
         journal = run(
             ["journalctl", "-u", "suricata", "-n", "15", "--no-pager", "-o", "cat"],
             timeout=15,
@@ -2323,7 +2342,11 @@ def _restart_suricata_ready() -> tuple[bool, str]:
             )
         except OSError:
             pass
-        return False, "Suricata nicht bereit: " + ((log_tail or journal).strip()[-1500:])
+        return (
+            False,
+            f"Suricata nicht bereit nach {wait_timeout}s: "
+            + ((log_tail or journal).strip()[-1500:]),
+        )
     return True, ""
 
 
@@ -2373,7 +2396,7 @@ def _generate_suricata_base(
                 "-o",
                 str(out_dir),
             ],
-            timeout=120,
+            timeout=300,
         )
         if proc.returncode != 0:
             lines = [
@@ -2475,7 +2498,7 @@ def suricata_apply() -> dict:
                 "-S",
                 str(SURICATA_CANDIDATE_RULES),
             ],
-            timeout=30,
+            timeout=120,
         )
         if check.returncode != 0:
             lines = [

@@ -1195,6 +1195,20 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Suricata-Ready-Timeout für langsame CPUs (Phase 50)
+
+- **Root-Helfer**: `_suricata_ready_timeout()` (Default 300 s, Env
+  `SCUTARIUS_SURICATA_READY_TIMEOUT` 30–1800 s),
+  `_suricata_log_tail()` liest nur die letzten 400 kB per Seek;
+  `_restart_suricata_ready()`/`_wait_suricata_ready()` verwenden den Wert und
+  melden `Suricata nicht bereit nach <n>s`. Timeouts für `suricata -T` (120 s),
+  `suricata-update --offline` (300 s), `suricata-update` (1200 s),
+  `suricatasc reload-rules` (300 s) und `systemctl restart` (120 s) erhöht.
+- **WebGUI/Installer**: `_suricata_commit` 900 s, `/ids/update` 1560 s,
+  `install.sh` `suricata -T` 900 s.
+- **Version**: `config.PRODUCT_VERSION = "0.8.10"`.
+- **Tests**: `tests/phase50_unit.py`; VM-Live `suricata-apply`.
+
 ## OpenConnect-Gruppenfilter im Input und VPN-DNS (Phase 49)
 
 - **Firewall** (`rules.py`): `_render()` rendert `group_filter_lines` sowohl in

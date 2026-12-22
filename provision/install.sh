@@ -1057,7 +1057,7 @@ if [[ ! -s "$RULE_DIR/suricata.rules" ]]; then
     printf '# no rules downloaded yet\n' >"$RULE_DIR/suricata.rules"
 fi
 
-timeout 300 suricata -T -c "$SURI_YAML" >/tmp/suricata-test.log 2>&1 \
+timeout 900 suricata -T -c "$SURI_YAML" >/tmp/suricata-test.log 2>&1 \
     || die "$(t "Suricata-Konfiguration ungueltig: $(tail -5 /tmp/suricata-test.log)" "Suricata configuration invalid: $(tail -5 /tmp/suricata-test.log)")"
 ok "$(t "Konfiguration validiert" "Configuration validated")"
 

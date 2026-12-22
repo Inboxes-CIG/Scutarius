@@ -164,8 +164,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.9**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.9` …).
+- **Version**: aktuell **0.8.10**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.10` …).
 
 ## Bestehende Installation aktualisieren
 

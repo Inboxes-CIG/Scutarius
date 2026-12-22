@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.10 - 2026-12-22
+
+### Suricata-Regelsätze auf langsameren CPUs aktivieren
+
+- Die Bereitschafts-Wartezeit nach Suricata-Neustarts wurde von 50 s auf
+  standardmäßig 300 s erhöht (`SCUTARIUS_SURICATA_READY_TIMEOUT`, 30–1800 s);
+  die Log-Prüfung liest nur noch den Tail per Seek. Auf langsameren CPUs dauert
+  das Laden von ~54.000 Regeln länger, währenddessen ist 100 % CPU normal.
+- Timeouts angehoben: `suricata -T` 120 s (Installer 900 s),
+  `suricata-update --offline` 300 s, `suricata-update` 1200 s,
+  `suricatasc reload-rules` 300 s, Suricata-Restart 120 s, Web-Apply 900 s,
+  Regelupdate 1560 s. Fehlermeldung nennt die Wartezeit.
+- **Version**: 0.8.10 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase50_unit.py`; VM-Live `suricata-apply`.
+
 ## 0.8.9 - 2026-12-22
 
 ### OpenConnect: DNS-Server der Firewall über VPN erreichbar

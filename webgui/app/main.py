@@ -6222,7 +6222,7 @@ async def _suricata_commit(
         return None, back(error_redirect, err=str(exc))
     store.save("suricata.json", normalized)
     try:
-        await run_in_threadpool(json_call, "suricata-apply", timeout=180)
+        await run_in_threadpool(json_call, "suricata-apply", timeout=900)
     except HelperError as exc:
         store.save("suricata.json", before)
         return None, back(error_redirect, err=f"Suricata: {exc}")
@@ -6435,7 +6435,7 @@ async def ids_update(request: Request):
         return back("/ids", err="CSRF-Token ungueltig")
     try:
         # long running - keep the event loop free
-        await run_in_threadpool(json_call, "suricata-update", timeout=660)
+        await run_in_threadpool(json_call, "suricata-update", timeout=1560)
     except HelperError as exc:
         return back("/ids", err=f"Regelupdate fehlgeschlagen: {exc}")
     return back("/ids", ok="Suricata-Regeln aktualisiert")
