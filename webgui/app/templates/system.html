@@ -470,7 +470,7 @@
         <form method="post" action="/system/pki/ca" class="form-grid" data-confirm="Jetzt eine interne CA erstellen? Der private CA-Schlüssel wird auf dieser VM gespeichert.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>Common Name (CN)
-          <input name="common_name" value="fw01 CA" maxlength="253" required>
+          <input name="common_name" value="{{ cfg.fqdn }} CA" maxlength="253" required>
         </label>
         <label>Gültigkeit (Tage, 1–36500)
           <input name="days" type="number" min="1" max="36500" value="3650" required>

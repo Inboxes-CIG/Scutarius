@@ -109,7 +109,7 @@ def main() -> int:
         and "systemd-resolved.service maskiert + tmpfiles-Override vorhanden" in verify_sh
         and "/etc/tmpfiles.d/systemd-resolve.conf" in verify_sh,
     )
-    check("product version is 0.8.10", config.PRODUCT_VERSION == "0.8.10", config.PRODUCT_VERSION)
+    check("product version is 0.8.11", config.PRODUCT_VERSION == "0.8.11", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

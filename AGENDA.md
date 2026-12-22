@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 50 (Version 0.8.10; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 51 (Version 0.8.11; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -35,7 +35,8 @@ Stand: nach Phase 50 (Version 0.8.10; Patch-Versionierung: nur die letzte Stelle
 - **Phase 48 - Aufbereitete Suricata-EVE-Ansicht**: neuer EVE-Log-Tab mit 300 neuesten Events aus eve.json (ohne stats, stats gezielt), typspezifischen Zusammenfassungen, Filtern nach Typ/Quelle/Ziel/Volltext und aufklappbarem Roh-JSON; rückwärts lesender Tail-Reader mit Stats-Skip und 64-MB-Limit auch für Alerts. Produktversion 0.8.8.
 - **Phase 49 - OpenConnect-Gruppenfilter und DNS-Zugriff**: Gruppen-Filterregeln zusätzlich in der Input-Chain (Firewall-eigene Dienste wie DNS UDP/TCP 53); dnsmasq bindet bei aktivem OpenConnect an vpns* und wird bei jedem OpenConnect-Apply aktualisiert; GUI-Hinweis. Produktversion 0.8.9.
 - **Phase 50 - Suricata-Start auf langsamen CPUs**: Ready-Timeout von 50 s auf 300 s erhöht (Env SCUTARIUS_SURICATA_READY_TIMEOUT, 30–1800 s), Log-Tail per Seek, längere Timeouts für suricata -T/update/reload/Web-Apply; 100 % CPU beim Regelladen ist normal. Produktversion 0.8.10.
+- **Phase 51 - FQDN statt fw01 und eigener TOTP-Tab**: TOTP-Issuer (`<FQDN> VPN`), RADIUS-NAS-ID, Site-to-Site-Lokale-ID und PKI-CA-Prefill nutzen die konfigurierte FQDN; OpenConnect-Tabs RADIUS und TOTP getrennt (alte auth-URLs kompatibel). Produktversion 0.8.11.
 
-Die umgesetzten Phasen 0–50 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–51 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

@@ -2290,6 +2290,23 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 51 - FQDN statt fw01 und eigener TOTP-Tab
+
+- **FQDN als Standardidentität**: `config.effective_fqdn()` liefert die
+  konfigurierte FQDN (`config.json`, Fallback `hostname.lan`):
+  - TOTP-QR/otpauth-URI nutzt `<FQDN> VPN` als Issuer
+    (`openconnect.default_totp_issuer()` / `build_otpauth_uri(..., issuer=...)`).
+  - RADIUS-NAS-Identifier-Standard ist die FQDN (max. 64 Zeichen).
+  - Site-to-Site-Lokale-ID ist im neuen Verbindungsformular und in
+    Normalisierung/Render-Fallbacks die FQDN; bestehende explizite Werte
+    bleiben erhalten.
+  - PKI-CA-Formular ist mit `<FQDN> CA` vorausgefüllt.
+- **TOTP eigener Tab**: OpenConnect hat jetzt getrennte Tabs **RADIUS** und
+  **TOTP**. TOTP-Formulare/Links/Redirects nutzen `?tab=totp`,
+  RADIUS-Aktionen `?tab=radius`; alte `?tab=auth`-Links werden
+  weiterhin unterstützt (auf RADIUS bzw. bei `edit_totp` auf TOTP gemappt).
+- **Version**: 0.8.11. **Tests**: `tests/phase51_unit.py`, `tests/phase5_unit.py`.
+
 ## Phase 50 - Suricata-Start auf langsamen CPUs (Timeout-Fix)
 
 - **Problem**: Nach Regel-/Kategorie-/Modus-Änderungen meldete die GUI

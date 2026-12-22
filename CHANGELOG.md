@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.11 - 2026-12-22
+
+### FQDN statt fw01 und eigener TOTP-Tab
+
+- TOTP-QR/otpauth-URI nutzt die konfigurierte FQDN als Issuer (`<FQDN> VPN`)
+  statt `fw01 VPN`.
+- RADIUS-NAS-Identifier, Site-to-Site-Lokale-ID (neues Formular sowie
+  Normalisierung/Render-Fallback) und PKI-CA-Prefill verwenden die FQDN statt
+  `fw01`; bestehende explizite Werte bleiben unverändert.
+- OpenConnect hat jetzt einen eigenen Tab **TOTP** neben **RADIUS**;
+  TOTP-Aktionen/Links nutzen `?tab=totp`, RADIUS `?tab=radius`, alte
+  `?tab=auth`-Links werden weitergeleitet.
+- **Version**: 0.8.11 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase51_unit.py`, `tests/phase5_unit.py`.
+
 ## 0.8.10 - 2026-12-22
 
 ### Suricata-Regelsätze auf langsameren CPUs aktivieren

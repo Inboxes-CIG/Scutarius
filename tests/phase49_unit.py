@@ -191,7 +191,7 @@ def main() -> int:
         )
         == "The rules apply to forwarded VPN traffic",
     )
-    check("product version is 0.8.10", config.PRODUCT_VERSION == "0.8.10", config.PRODUCT_VERSION)
+    check("product version is 0.8.11", config.PRODUCT_VERSION == "0.8.11", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

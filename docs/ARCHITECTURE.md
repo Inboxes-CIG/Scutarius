@@ -1195,6 +1195,21 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## FQDN-Standardwerte und getrennte RADIUS/TOTP-Tabs (Phase 51)
+
+- **Identität** (`config.effective_fqdn(cfg)`): konfigurierte FQDN mit
+  Fallback `<hostname>.lan` / `fw01.lan`. Verwendet von
+  `openconnect.default_totp_issuer()` (`<FQDN> VPN`), `build_otpauth_uri()`,
+  `default_radius_settings()["nas_id"]`, `s2s.default_connection()` /
+  `normalize_connection()` / `render_*` sowie den Prefills in
+  `s2s_form.html` (`default_local_id`) und `system.html` (`<FQDN> CA`).
+- **Tabs** (`openconnect.html`, `main.openconnect_page`): eigene Panels/Tabs
+  `radius` und `totp`; `?tab=auth` bleibt als Kompatibilitäts-Alias erhalten
+  (`edit_totp` -> `totp`, sonst `radius`). TOTP-Routen leiten auf `tab=totp`,
+  RADIUS-Routen auf `tab=radius`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.11"`.
+- **Tests**: `tests/phase51_unit.py`.
+
 ## Suricata-Ready-Timeout für langsame CPUs (Phase 50)
 
 - **Root-Helfer**: `_suricata_ready_timeout()` (Default 300 s, Env

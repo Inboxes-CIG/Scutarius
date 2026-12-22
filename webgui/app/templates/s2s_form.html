@@ -6,7 +6,7 @@
   <input name="remote_host" value="{{ c.remote_host if c else '' }}" maxlength="253" placeholder="198.51.100.10 oder vpn.remote.example" required>
 </label>
 <label>Lokale ID
-  <input name="local_id" value="{{ c.local_id if c else 'fw01' }}" maxlength="128">
+  <input name="local_id" value="{{ c.local_id if c else default_local_id }}" maxlength="128">
 </label>
 <label>Remote-ID (leer = Remote-Host)
   <input name="remote_id" value="{{ c.remote_id if c and c.remote_id != c.remote_host else '' }}" maxlength="128">

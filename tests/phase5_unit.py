@@ -22,6 +22,7 @@ from pathlib import Path
 repo = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(repo / "webgui" / "app"))
 
+import config as appconfig  # noqa: E402
 import migrations  # noqa: E402
 import openconnect as oc  # noqa: E402
 
@@ -127,7 +128,8 @@ check(
     and radius_default["port"] == 1812
     and radius_default["timeout"] == 5
     and radius_default["retries"] == 2
-    and radius_default["nas_id"] == "fw01"
+    and radius_default["nas_id"] == oc.default_radius_settings()["nas_id"]
+    and radius_default["nas_id"] == appconfig.effective_fqdn()
     and radius_default["user_groups"] == {},
 )
 expect_error(
@@ -273,6 +275,12 @@ check(
 )
 check("verify_totp rejects non-numeric code", not oc.verify_totp(rfc_secret, "abcdef", timestamp=59))
 check("verify_totp rejects invalid secret", not oc.verify_totp("NOT-BASE32", "287082", timestamp=59))
+expected_issuer = f"{appconfig.effective_fqdn()} VPN"
+check(
+    "TOTP issuer uses configured FQDN",
+    oc.default_totp_issuer() == expected_issuer,
+    oc.default_totp_issuer(),
+)
 uri = oc.build_otpauth_uri("vpnuser", rfc_secret)
 parsed_uri = urllib.parse.urlsplit(uri)
 qs = urllib.parse.parse_qs(parsed_uri.query)
@@ -280,13 +288,21 @@ check(
     "otpauth URI structure",
     parsed_uri.scheme == "otpauth"
     and parsed_uri.netloc == "totp"
-    and parsed_uri.path == "/fw01%20VPN:vpnuser"
+    and parsed_uri.path == "/" + urllib.parse.quote(f"{expected_issuer}:vpnuser", safe=":")
     and qs.get("secret") == [rfc_secret]
-    and qs.get("issuer") == ["fw01 VPN"]
+    and qs.get("issuer") == [expected_issuer]
     and qs.get("algorithm") == ["SHA1"]
     and qs.get("digits") == ["6"]
     and qs.get("period") == ["30"],
     uri,
+)
+custom_uri = oc.build_otpauth_uri("vpnuser", rfc_secret, issuer="edge.example.lan VPN")
+custom_qs = urllib.parse.parse_qs(urllib.parse.urlsplit(custom_uri).query)
+check(
+    "otpauth URI accepts explicit issuer",
+    custom_qs.get("issuer") == ["edge.example.lan VPN"]
+    and urllib.parse.urlsplit(custom_uri).path == "/edge.example.lan%20VPN:vpnuser",
+    custom_uri,
 )
 totp_state_raw = {
     "entries": [

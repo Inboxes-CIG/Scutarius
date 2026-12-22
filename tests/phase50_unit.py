@@ -70,7 +70,7 @@ def main() -> int:
         and 'await run_in_threadpool(json_call, "suricata-update", timeout=1560)' in main_py
         and 'timeout 900 suricata -T -c "$SURI_YAML"' in install_sh,
     )
-    check("product version is 0.8.10", config.PRODUCT_VERSION == "0.8.10", config.PRODUCT_VERSION)
+    check("product version is 0.8.11", config.PRODUCT_VERSION == "0.8.11", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

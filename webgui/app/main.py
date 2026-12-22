@@ -3733,6 +3733,7 @@ def ipsec(request: Request):
         profile_names=profile_names,
         edit_proposal=edit_proposal,
         edit_profile=edit_profile,
+        default_local_id=appconfig.effective_fqdn(),
     )
 
 
@@ -3877,6 +3878,7 @@ def _group_candidate(form, group_id: str, existing_rules: list[dict]) -> dict:
 
 @app.get("/openconnect", response_class=HTMLResponse)
 def openconnect_page(request: Request):
+    cfg = load_config()
     settings, s_errors = ocserv_settings()
     groups_state, g_errors = ocserv_groups(settings)
     ldap_state, l_errors = ocserv_ldap(groups_state)
@@ -3951,8 +3953,12 @@ def openconnect_page(request: Request):
         ),
         None,
     ) if edit_totp_raw else None
-    active_tab = request.query_params.get("tab", "server")
-    if active_tab not in ("server", "groups", "ldap", "auth"):
+    tab_param = request.query_params.get("tab", "server")
+    active_tab = tab_param
+    if active_tab == "auth":
+        # Backwards-compatible old combined RADIUS/TOTP tab URL
+        active_tab = "totp" if edit_totp_raw else "radius"
+    if active_tab not in ("server", "groups", "ldap", "radius", "totp"):
         active_tab = "server"
     if "tab" not in request.query_params:
         if edit_group_id:
@@ -3961,8 +3967,10 @@ def openconnect_page(request: Request):
             active_tab = "server"
         elif edit_ldap_raw:
             active_tab = "ldap"
-        elif edit_radius_raw or edit_totp_raw:
-            active_tab = "auth"
+        elif edit_radius_raw:
+            active_tab = "radius"
+        elif edit_totp_raw:
+            active_tab = "totp"
     used_networks = [g["network"] for g in groups_state["groups"]]
     suggested_network = ocmod.suggest_group_network(settings["network"], used_networks)
     used_ipv6 = [g["ipv6_network"] for g in groups_state["groups"] if g.get("ipv6_network")]
@@ -3972,9 +3980,12 @@ def openconnect_page(request: Request):
         else ""
     )
     group_labels = {g["id"]: g["label"] for g in groups_state["groups"]}
+    totp_issuer = ocmod.default_totp_issuer(cfg)
     totp_entries = []
     for entry in totp_state["entries"]:
-        uri = ocmod.build_otpauth_uri(entry["username"], entry["secret"])
+        uri = ocmod.build_otpauth_uri(
+            entry["username"], entry["secret"], issuer=totp_issuer
+        )
         totp_entries.append({**entry, "uri": uri, "qr": wg_qr_data_uri(uri)})
     page_name = "openconnect"
     return page(
@@ -4580,7 +4591,7 @@ async def openconnect_ldap_user_delete(request: Request):
 async def openconnect_radius_save(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=radius", err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     current, _ = ocserv_radius(groups_state)
@@ -4596,38 +4607,38 @@ async def openconnect_radius_save(request: Request):
         "secret": secret,
         "timeout": str(form.get("timeout", "5")),
         "retries": str(form.get("retries", "2")),
-        "nas_id": str(form.get("nas_id", "fw01")),
+        "nas_id": str(form.get("nas_id", ocmod.default_radius_settings()["nas_id"])),
         "default_group": str(form.get("default_group", "")),
         "user_groups": current.get("user_groups") or {},
     }
     try:
         normalized = ocmod.normalize_radius_settings(candidate, groups_state)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=radius", err=str(exc))
     error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
     if error:
-        return back("/openconnect?tab=auth", err=f"RADIUS-Einstellungen konnten nicht angewendet werden: {error}")
+        return back("/openconnect?tab=radius", err=f"RADIUS-Einstellungen konnten nicht angewendet werden: {error}")
     state = "aktiviert" if normalized["enabled"] else "deaktiviert"
-    return back("/openconnect?tab=auth", ok=f"RADIUS-Einstellungen gespeichert und {state}")
+    return back("/openconnect?tab=radius", ok=f"RADIUS-Einstellungen gespeichert und {state}")
 
 
 @app.post("/openconnect/radius/test")
 async def openconnect_radius_test(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=radius", err="CSRF-Token ungueltig")
     try:
         result = await run_in_threadpool(json_call, "ocserv-radius-test", timeout=70)
     except HelperError as exc:
-        return back("/openconnect?tab=auth", err=f"RADIUS-Test fehlgeschlagen: {exc}")
-    return back("/openconnect?tab=auth", ok=f"RADIUS-Test: {result.get('message', 'erreichbar')}")
+        return back("/openconnect?tab=radius", err=f"RADIUS-Test fehlgeschlagen: {exc}")
+    return back("/openconnect?tab=radius", ok=f"RADIUS-Test: {result.get('message', 'erreichbar')}")
 
 
 @app.post("/openconnect/radius/users/add")
 async def openconnect_radius_user_add(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=radius", err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     current, _ = ocserv_radius(groups_state)
@@ -4635,9 +4646,9 @@ async def openconnect_radius_user_add(request: Request):
         username = ocmod.normalize_radius_username(form.get("username", ""))
         group_id = ocmod.normalize_group_id(form.get("group", ""))
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=radius", err=str(exc))
     if not any(g["id"] == group_id for g in groups_state["groups"]):
-        return back("/openconnect?tab=auth", err=f"Gruppe {group_id} existiert nicht")
+        return back("/openconnect?tab=radius", err=f"Gruppe {group_id} existiert nicht")
     candidate = dict(current)
     user_groups = {
         key: value
@@ -4649,23 +4660,23 @@ async def openconnect_radius_user_add(request: Request):
     try:
         normalized = ocmod.normalize_radius_settings(candidate, groups_state)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=radius", err=str(exc))
     error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
     if error:
-        return back("/openconnect?tab=auth", err=f"RADIUS-Benutzer konnte nicht gespeichert werden: {error}")
-    return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzer {username} der Gruppe {group_id} zugeordnet")
+        return back("/openconnect?tab=radius", err=f"RADIUS-Benutzer konnte nicht gespeichert werden: {error}")
+    return back("/openconnect?tab=radius", ok=f"RADIUS-Benutzer {username} der Gruppe {group_id} zugeordnet")
 
 
 @app.post("/openconnect/radius/users/update")
 async def openconnect_radius_user_update(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=radius", err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     current, _ = ocserv_radius(groups_state)
     original_raw = str(form.get("original_username", "") or form.get("username", "")).strip()
-    error_url = f"/openconnect?tab=auth&edit_radius_user={urllib.parse.quote(original_raw)}#edit-radius-user"
+    error_url = f"/openconnect?tab=radius&edit_radius_user={urllib.parse.quote(original_raw)}#edit-radius-user"
     try:
         original = ocmod.normalize_radius_username(original_raw)
         username = ocmod.normalize_radius_username(form.get("username", original))
@@ -4679,7 +4690,7 @@ async def openconnect_radius_user_update(request: Request):
         (key for key in user_groups if key.casefold() == original.casefold()), None
     )
     if existing_key is None:
-        return back("/openconnect?tab=auth", err="RADIUS-Benutzerzuordnung nicht gefunden")
+        return back("/openconnect?tab=radius", err="RADIUS-Benutzerzuordnung nicht gefunden")
     if any(
         key.casefold() == username.casefold() and key.casefold() != original.casefold()
         for key in user_groups
@@ -4705,17 +4716,17 @@ async def openconnect_radius_user_update(request: Request):
     )
     if username != existing_key:
         return back(
-            "/openconnect?tab=auth",
+            "/openconnect?tab=radius",
             ok=f"RADIUS-Benutzer {existing_key} in {username} umbenannt (Gruppe {group_id})",
         )
-    return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzerzuordnung {username} auf Gruppe {group_id} gesetzt")
+    return back("/openconnect?tab=radius", ok=f"RADIUS-Benutzerzuordnung {username} auf Gruppe {group_id} gesetzt")
 
 
 @app.post("/openconnect/radius/users/delete")
 async def openconnect_radius_user_delete(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=radius", err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     current, _ = ocserv_radius(groups_state)
@@ -4727,38 +4738,38 @@ async def openconnect_radius_user_delete(request: Request):
         if key.casefold() != username.casefold()
     }
     if len(user_groups) == len(current.get("user_groups") or {}):
-        return back("/openconnect?tab=auth", err="RADIUS-Benutzerzuordnung nicht gefunden")
+        return back("/openconnect?tab=radius", err="RADIUS-Benutzerzuordnung nicht gefunden")
     candidate["user_groups"] = user_groups
     try:
         normalized = ocmod.normalize_radius_settings(candidate, groups_state)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=radius", err=str(exc))
     error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
     if error:
-        return back("/openconnect?tab=auth", err=f"Zuordnung konnte nicht geloescht werden: {error}")
-    return back("/openconnect?tab=auth", ok=f"RADIUS-Benutzerzuordnung {username} geloescht")
+        return back("/openconnect?tab=radius", err=f"Zuordnung konnte nicht geloescht werden: {error}")
+    return back("/openconnect?tab=radius", ok=f"RADIUS-Benutzerzuordnung {username} geloescht")
 
 
 @app.post("/openconnect/totp/add")
 async def openconnect_totp_add(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=totp", err="CSRF-Token ungueltig")
     current, _ = ocserv_totp()
     try:
         username = ocmod.normalize_totp_username(form.get("username", ""))
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=totp", err=str(exc))
     if any(entry["username"].casefold() == username.casefold() for entry in current["entries"]):
         return back(
-            "/openconnect?tab=auth",
+            "/openconnect?tab=totp",
             err=f"TOTP-Eintrag fuer {username} existiert bereits (neu erzeugen oder loeschen)",
         )
     raw_secret = str(form.get("secret", "")).strip()
     try:
         secret = ocmod.normalize_totp_secret(raw_secret) if raw_secret else ocmod.generate_totp_secret()
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=totp", err=str(exc))
     candidate = {
         "entries": list(current["entries"])
         + [
@@ -4773,21 +4784,21 @@ async def openconnect_totp_add(request: Request):
     try:
         normalized = ocmod.normalize_totp_state(candidate)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=totp", err=str(exc))
     error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
     if error:
-        return back("/openconnect?tab=auth", err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
-    return back("/openconnect?tab=auth", ok=f"TOTP fuer {username} angelegt")
+        return back("/openconnect?tab=totp", err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
+    return back("/openconnect?tab=totp", ok=f"TOTP fuer {username} angelegt")
 
 
 @app.post("/openconnect/totp/update")
 async def openconnect_totp_update(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=totp", err="CSRF-Token ungueltig")
     current, _ = ocserv_totp()
     original_raw = str(form.get("original_username", "") or form.get("username", "")).strip()
-    error_url = f"/openconnect?tab=auth&edit_totp={urllib.parse.quote(original_raw)}#edit-totp"
+    error_url = f"/openconnect?tab=totp&edit_totp={urllib.parse.quote(original_raw)}#edit-totp"
     try:
         original = ocmod.normalize_totp_username(original_raw)
         username = ocmod.normalize_totp_username(form.get("username", original))
@@ -4802,7 +4813,7 @@ async def openconnect_totp_update(request: Request):
         None,
     )
     if existing is None:
-        return back("/openconnect?tab=auth", err="TOTP-Eintrag nicht gefunden")
+        return back("/openconnect?tab=totp", err="TOTP-Eintrag nicht gefunden")
     if any(
         entry["username"].casefold() == username.casefold()
         and entry["username"].casefold() != original.casefold()
@@ -4849,14 +4860,14 @@ async def openconnect_totp_update(request: Request):
     msg = f"TOTP-Eintrag {username} gespeichert"
     if username != existing["username"]:
         msg = f"TOTP-Eintrag {existing['username']} in {username} umbenannt"
-    return back("/openconnect?tab=auth", ok=msg)
+    return back("/openconnect?tab=totp", ok=msg)
 
 
 @app.post("/openconnect/totp/regenerate")
 async def openconnect_totp_regenerate(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=totp", err="CSRF-Token ungueltig")
     current, _ = ocserv_totp()
     username = str(form.get("username", "")).strip()
     found = False
@@ -4874,22 +4885,22 @@ async def openconnect_totp_regenerate(request: Request):
         else:
             entries.append(entry)
     if not found:
-        return back("/openconnect?tab=auth", err="TOTP-Eintrag nicht gefunden")
+        return back("/openconnect?tab=totp", err="TOTP-Eintrag nicht gefunden")
     try:
         normalized = ocmod.normalize_totp_state({"entries": entries})
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=totp", err=str(exc))
     error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
     if error:
-        return back("/openconnect?tab=auth", err=f"TOTP-Secret konnte nicht erneuert werden: {error}")
-    return back("/openconnect?tab=auth", ok=f"TOTP-Secret fuer {username} erneuert")
+        return back("/openconnect?tab=totp", err=f"TOTP-Secret konnte nicht erneuert werden: {error}")
+    return back("/openconnect?tab=totp", ok=f"TOTP-Secret fuer {username} erneuert")
 
 
 @app.post("/openconnect/totp/delete")
 async def openconnect_totp_delete(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=auth", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=totp", err="CSRF-Token ungueltig")
     current, _ = ocserv_totp()
     username = str(form.get("username", "")).strip()
     entries = [
@@ -4898,15 +4909,15 @@ async def openconnect_totp_delete(request: Request):
         if entry["username"].casefold() != username.casefold()
     ]
     if len(entries) == len(current["entries"]):
-        return back("/openconnect?tab=auth", err="TOTP-Eintrag nicht gefunden")
+        return back("/openconnect?tab=totp", err="TOTP-Eintrag nicht gefunden")
     try:
         normalized = ocmod.normalize_totp_state({"entries": entries})
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=auth", err=str(exc))
+        return back("/openconnect?tab=totp", err=str(exc))
     error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
     if error:
-        return back("/openconnect?tab=auth", err=f"TOTP-Eintrag konnte nicht geloescht werden: {error}")
-    return back("/openconnect?tab=auth", ok=f"TOTP-Eintrag {username} geloescht")
+        return back("/openconnect?tab=totp", err=f"TOTP-Eintrag konnte nicht geloescht werden: {error}")
+    return back("/openconnect?tab=totp", ok=f"TOTP-Eintrag {username} geloescht")
 
 
 # --------------------------------------------------------------------------

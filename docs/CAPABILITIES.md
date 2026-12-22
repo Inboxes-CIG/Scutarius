@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.10** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.11** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,15 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 51 - FQDN statt fw01 und eigener TOTP-Tab (umgesetzt)
+
+- **FQDN-Standardwerte**: TOTP-Issuer (`<FQDN> VPN`), RADIUS-NAS-ID,
+  Site-to-Site-Lokale-ID und PKI-CA-Prefill verwenden die konfigurierte FQDN
+  statt `fw01`; bestehende explizite Werte bleiben unverändert.
+- **TOTP-Tab**: OpenConnect hat getrennte Tabs RADIUS und TOTP; alte
+  `?tab=auth`-URLs funktionieren weiter.
+- **Version**: 0.8.11. **Tests**: `tests/phase51_unit.py`.
 
 ## Phase 50 - Suricata-Start auf langsamen CPUs (umgesetzt)
 

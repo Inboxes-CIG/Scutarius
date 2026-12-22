@@ -11,7 +11,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 PRODUCT_NAME = "Scutarius"
 PRODUCT_VENDOR = "Inboxes"
-PRODUCT_VERSION = "0.8.10"
+PRODUCT_VERSION = "0.8.11"
 
 STATE_DIR = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
 ROOT_HELPER = "/usr/local/sbin/scutarius-root"
@@ -69,3 +69,14 @@ def load_config() -> dict:
     if "fqdn" not in raw:
         cfg["fqdn"] = f"{cfg.get('hostname') or 'fw01'}.lan"
     return cfg
+
+
+def effective_fqdn(cfg: dict | None = None) -> str:
+    """Return the configured FQDN, falling back to hostname.lan / fw01.lan."""
+    if cfg is None:
+        cfg = load_config()
+    fqdn = str(cfg.get("fqdn") or "").strip()
+    if fqdn:
+        return fqdn
+    host = str(cfg.get("hostname") or cfg.get("site_name") or "fw01").strip() or "fw01"
+    return f"{host}.lan"

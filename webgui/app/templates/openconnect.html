@@ -8,7 +8,8 @@
   <button class="tab {{ 'active' if active_tab == 'server' }}" type="button" data-oc-tab="server">Server</button>
   <button class="tab {{ 'active' if active_tab == 'groups' }}" type="button" data-oc-tab="groups">Gruppen</button>
   <button class="tab {{ 'active' if active_tab == 'ldap' }}" type="button" data-oc-tab="ldap">LDAP / AD</button>
-  <button class="tab {{ 'active' if active_tab == 'auth' }}" type="button" data-oc-tab="auth">RADIUS &amp; TOTP</button>
+  <button class="tab {{ 'active' if active_tab == 'radius' }}" type="button" data-oc-tab="radius">RADIUS</button>
+  <button class="tab {{ 'active' if active_tab == 'totp' }}" type="button" data-oc-tab="totp">TOTP</button>
 </div>
 
 <div data-oc-panel="server" {% if active_tab != 'server' %}hidden{% endif %}>
@@ -30,7 +31,7 @@
           PAM (lokal
           {% if ldap.enabled %}<span class="badge ok">LDAP/AD aktiv</span>{% else %}<span class="badge warn">LDAP/AD aus</span>{% endif %}
           {% if radius.enabled %}<span class="badge ok">RADIUS aktiv</span>{% else %}<span class="badge warn">RADIUS aus</span>{% endif %})
-          <br><span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab RADIUS &amp; TOTP)</span>
+          <br><span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab TOTP)</span>
         </dd>
         <dt>Port</dt><dd><code>{{ settings.port }}/tcp</code> + <code>{{ settings.port }}/udp</code></dd>
         <dt>Bind-IP</dt><dd>{% if settings.bind_ip %}<code>{{ settings.bind_ip }}</code>{% else %}<span>alle WAN-Adressen</span>{% endif %}</dd>
@@ -263,7 +264,7 @@
         <textarea name="radius_groups" rows="2" placeholder="z. B. vpn-admins">{{ edit_group.radius_groups|join('\n') if edit_group else '' }}</textarea>
       </label>
       <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für diese Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
-      <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS &amp; TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab RADIUS &amp; TOTP.</p>
+      <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS und TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab TOTP.</p>
       <button class="btn primary" type="submit">{{ 'Gruppe speichern' if edit_group else 'Gruppe anlegen' }}</button>
       {% if edit_group %}<a class="btn" href="/openconnect?tab=groups">Abbrechen</a>{% endif %}
       </form>
@@ -532,7 +533,7 @@
   </section>
 </div>
 
-<div data-oc-panel="auth" {% if active_tab != 'auth' %}hidden{% endif %}>
+<div data-oc-panel="radius" {% if active_tab != 'radius' %}hidden{% endif %}>
   <section class="card">
     <h2>RADIUS-Client</h2>
     <p class="muted small">
@@ -604,7 +605,7 @@
         </label>
         <p class="muted small span2">Benutzername und Gruppe sind &auml;nderbar; die Zuordnung wird case-insensitiv gepr&uuml;ft.</p>
         <div class="span2 right">
-          <a class="btn" href="/openconnect?tab=auth">Abbrechen</a>
+          <a class="btn" href="/openconnect?tab=radius">Abbrechen</a>
           <button class="btn primary" type="submit">Zuordnung speichern</button>
         </div>
       </form>
@@ -620,7 +621,7 @@
           <td><code>{{ username }}</code></td>
           <td><span class="badge ok">{{ group_labels.get(gid, gid) }}</span> <span class="muted small">{{ gid }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=auth&amp;edit_radius_user={{ username|urlencode }}#edit-radius-user">Bearbeiten</a>
+            <a class="btn tiny" href="/openconnect?tab=radius&amp;edit_radius_user={{ username|urlencode }}#edit-radius-user">Bearbeiten</a>
             <form method="post" action="/openconnect/radius/users/delete" class="inline" data-confirm="RADIUS-Zuordnung für {{ username }} wirklich löschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ username }}">
@@ -650,7 +651,9 @@
     </form>
     </details>
   </section>
+</div>
 
+<div data-oc-panel="totp" {% if active_tab != 'totp' %}hidden{% endif %}>
   <section class="card">
     <h2>TOTP als zweiter Faktor</h2>
     <p class="muted small">
@@ -678,7 +681,7 @@
         </label>
         <p class="muted small span2">Benutzername und Beschreibung sind &auml;nderbar. Ein neues Secret ersetzt das bisherige; leer lassen beh&auml;lt es bei. Zum Neuerzeugen eines Zufalls-Secrets bleibt der Button <strong>Neu erzeugen</strong> in der Tabelle.</p>
         <div class="span2 right">
-          <a class="btn" href="/openconnect?tab=auth">Abbrechen</a>
+          <a class="btn" href="/openconnect?tab=totp">Abbrechen</a>
           <button class="btn primary" type="submit">TOTP-Eintrag speichern</button>
         </div>
       </form>
@@ -697,7 +700,7 @@
           <td><code>{{ e.secret }}</code></td>
           <td>{% if e.created_at %}{{ e.created_at|ts }}{% else %}-{% endif %}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=auth&amp;edit_totp={{ e.username|urlencode }}#edit-totp">Bearbeiten</a>
+            <a class="btn tiny" href="/openconnect?tab=totp&amp;edit_totp={{ e.username|urlencode }}#edit-totp">Bearbeiten</a>
             <details style="display:inline-block; text-align:left; margin-right: 6px;">
               <summary class="btn tiny">QR / URI</summary>
               <div class="totp-enroll" style="margin-top: 8px;">

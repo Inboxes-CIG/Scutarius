@@ -22,6 +22,8 @@ import struct
 import time
 import urllib.parse
 
+import config as appconfig
+
 OCSERV_CONF = "/etc/ocserv/ocserv.conf"
 OCSERV_PASSWD = "/etc/ocserv/ocpasswd"
 OCSERV_CERT = "/etc/ocserv/ssl/server.crt"
@@ -53,7 +55,7 @@ IPV6_CLIENT_SUBNET_PREFIX = 128
 DEFAULT_DNS = ("1.1.1.1", "9.9.9.9")
 RADIUS_HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 RADIUS_NAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-TOTP_ISSUER = "fw01 VPN"
+TOTP_ISSUER_SUFFIX = " VPN"
 TOTP_STEP = 30
 TOTP_DIGITS = 6
 
@@ -720,7 +722,14 @@ def normalize_ldap_settings(raw: object, groups_state: dict | None = None) -> di
 # ---------------------------------------------------------------------------
 # RADIUS client settings
 # ---------------------------------------------------------------------------
-def default_radius_settings() -> dict:
+def _default_radius_nas_id(cfg: dict | None = None) -> str:
+    nas_id = appconfig.effective_fqdn(cfg)
+    if len(nas_id) > 64:
+        nas_id = nas_id[:64].rstrip(".-_") or "fw01"
+    return nas_id
+
+
+def default_radius_settings(cfg: dict | None = None) -> dict:
     return {
         "enabled": False,
         "server": "",
@@ -728,7 +737,7 @@ def default_radius_settings() -> dict:
         "secret": "",
         "timeout": 5,
         "retries": 2,
-        "nas_id": "fw01",
+        "nas_id": _default_radius_nas_id(cfg),
         "default_group": "",
         "user_groups": {},
     }
@@ -756,8 +765,10 @@ def _valid_radius_host(value: object) -> str:
     return text
 
 
-def normalize_radius_settings(raw: object, groups_state: dict | None = None) -> dict:
-    defaults = default_radius_settings()
+def normalize_radius_settings(
+    raw: object, groups_state: dict | None = None, cfg: dict | None = None
+) -> dict:
+    defaults = default_radius_settings(cfg)
     if not isinstance(raw, dict):
         raise OpenConnectError("RADIUS-Zustand ist korrupt")
     valid_ids: set[str] | None = None
@@ -941,12 +952,19 @@ def verify_totp(
     return False
 
 
-def build_otpauth_uri(username: str, secret: str, issuer: str = TOTP_ISSUER) -> str:
-    label = urllib.parse.quote(f"{issuer}:{username}", safe=":")
+def default_totp_issuer(cfg: dict | None = None) -> str:
+    return f"{appconfig.effective_fqdn(cfg)}{TOTP_ISSUER_SUFFIX}"
+
+
+def build_otpauth_uri(
+    username: str, secret: str, issuer: str | None = None
+) -> str:
+    issuer_text = str(issuer or "").strip() or default_totp_issuer()
+    label = urllib.parse.quote(f"{issuer_text}:{username}", safe=":")
     params = urllib.parse.urlencode(
         {
             "secret": normalize_totp_secret(secret),
-            "issuer": issuer,
+            "issuer": issuer_text,
             "algorithm": "SHA1",
             "digits": TOTP_DIGITS,
             "period": TOTP_STEP,
