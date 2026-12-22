@@ -1195,6 +1195,26 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Geo-IP-Ländersuche und lokale Suricata-Unit (Phase 45)
+
+- **Geo-IP-Suche** (`geoip.country_choices(lang)`): Lokalisierte Anzeigenamen
+  (gettext `iso_3166-1` mit deutschem Fallback, Englisch bei EN-UI) und
+  `search`-Feld mit englischem + deutschem Namen + ISO-Code. `main.geoip_page`
+  übergibt `i18n.get_request_language(request)` und `search` an das Template;
+  `app.js` filtert mit `input`/`search`/`keyup`, setzt `hidden` und
+  `style.display` und blendet den Leerhinweis ein. Statische Assets werden mit
+  `?v={{ product_version }}` versioniert.
+- **Suricata-Unit** (`suricata.render_systemd_unit()`): vollständige lokale
+  Unit `/etc/systemd/system/suricata.service` (Type=simple, ExecStart je
+  IPS/IDS, ExecReload, kein PIDFile) überschreibt die Paket-Unit, deren
+  `/var/run`-PIDFile bei jedem `daemon-reload` eine systemd-Warnung erzeugte.
+  `roothelper.suricata_apply()` schreibt und sichert die Unit (Snapshot/
+  Rollback), `install.sh` installiert
+  `provision/systemd/suricata.service`, `configbackup.py` und
+  `console_wizard.sh` berücksichtigen sie. Das alte Drop-in bleibt erhalten.
+- **Version**: `config.PRODUCT_VERSION = "0.8.5"`.
+- **Tests**: `tests/phase45_unit.py`.
+
 ## Standardregeln in der GUI und Geo-IP-Autosave (Phase 44)
 
 - **Filterregelmodell** (`rules.py`): `normalize_filter_rule()` unterstützt

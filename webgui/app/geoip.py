@@ -8,6 +8,7 @@ automatic drop rules in input/forward/output.
 
 from __future__ import annotations
 
+import gettext
 import ipaddress
 import json
 import re
@@ -18,6 +19,20 @@ from typing import Any
 STATE_FILE = "geoip.json"
 BACKUP_PREFIX = "geoip-"
 ISO_CODES_FILE = Path("/usr/share/iso-codes/json/iso_3166-1.json")
+LOCALE_DIR = "/usr/share/locale"
+FALLBACK_DE = {
+    "au": "Australien", "at": "Österreich", "be": "Belgien", "br": "Brasilien",
+    "ca": "Kanada", "ch": "Schweiz", "cn": "China", "cz": "Tschechien",
+    "de": "Deutschland", "dk": "Dänemark", "es": "Spanien", "fi": "Finnland",
+    "fr": "Frankreich", "gb": "Vereinigtes Königreich", "gr": "Griechenland",
+    "hk": "Hongkong", "hu": "Ungarn", "id": "Indonesien", "ie": "Irland",
+    "il": "Israel", "in": "Indien", "it": "Italien", "jp": "Japan",
+    "kr": "Südkorea", "mx": "Mexiko", "nl": "Niederlande", "no": "Norwegen",
+    "nz": "Neuseeland", "pl": "Polen", "pt": "Portugal", "ro": "Rumänien",
+    "ru": "Russland", "se": "Schweden", "sg": "Singapur", "sk": "Slowakei",
+    "tr": "Türkei", "tw": "Taiwan", "ua": "Ukraine", "us": "Vereinigte Staaten",
+    "vn": "Vietnam", "za": "Südafrika",
+}
 
 MAX_COUNTRIES = 100
 MAX_FEED_ENTRIES = 60000
@@ -277,8 +292,19 @@ def summary(state: dict) -> dict:
     }
 
 
-def country_choices() -> list[dict]:
-    """Return ISO 3166-1 country entries sorted by code."""
+def _german_translator():
+    try:
+        return gettext.translation(
+            "iso_3166-1", localedir=LOCALE_DIR, languages=["de"], fallback=False
+        )
+    except Exception:  # noqa: BLE001 - gettext/locale files may be missing
+        return None
+
+
+def country_choices(lang: str = "de") -> list[dict]:
+    """Return ISO 3166-1 entries localized for the UI with bilingual search."""
+    use_german = str(lang or "de").strip().lower().startswith("de")
+    translator = _german_translator()
     choices: list[dict] = []
     try:
         data = json.loads(ISO_CODES_FILE.read_text(encoding="utf-8"))
@@ -286,10 +312,42 @@ def country_choices() -> list[dict]:
             code = str(item.get("alpha_2") or "").strip().lower()
             if not COUNTRY_RE.fullmatch(code):
                 continue
-            name = str(item.get("common_name") or item.get("name") or code.upper())
-            choices.append({"code": code, "name": name})
+            english = str(item.get("common_name") or item.get("name") or code.upper())
+            german = ""
+            if translator is not None:
+                try:
+                    german = str(translator.gettext(english) or "").strip()
+                except Exception:  # noqa: BLE001
+                    german = ""
+            if not german or german == english:
+                german = FALLBACK_DE.get(code, "")
+            display = german if use_german and german else english
+            search = " ".join(
+                part for part in (english, german, code.upper(), code) if part
+            )
+            choices.append(
+                {
+                    "code": code,
+                    "name": display,
+                    "name_en": english,
+                    "name_de": german,
+                    "search": search,
+                }
+            )
     except (OSError, ValueError, AttributeError):
-        choices = [{"code": code, "name": name} for code, name in FALLBACK_COUNTRIES]
+        for code, name in FALLBACK_COUNTRIES:
+            german = FALLBACK_DE.get(code, "")
+            display = german if use_german and german else name
+            search = " ".join(part for part in (name, german, code.upper(), code) if part)
+            choices.append(
+                {
+                    "code": code,
+                    "name": display,
+                    "name_en": name,
+                    "name_de": german,
+                    "search": search,
+                }
+            )
     seen: set[str] = set()
     unique: list[dict] = []
     for item in choices:

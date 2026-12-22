@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.5 - 2026-12-22
+
+### Geo-IP-Ländersuche und Suricata-Log-Spam behoben
+
+- **Geo-IP-Suche**: Das Suchfeld filtert die Länderliste jetzt zuverlässig
+  nach deutschem und englischem Namen sowie ISO-Code (z. B. „Deutschland“,
+  „Germany“, „DE“), zeigt lokalisierte Namen und „Keine Länder gefunden.“ bei
+  leerem Ergebnis. Statische JS/CSS-Dateien erhalten `?v=<version>` gegen
+  veraltete Browser-Caches.
+- **Suricata-Systemd-Warnung**: Die wiederholte Meldung zu
+  `PIDFile=... /var/run/...` wird durch eine lokale Unit
+  `/etc/systemd/system/suricata.service` (Type=simple, kein PIDFile) statt der
+  Paket-Unit beseitigt. Installer, Root-Helfer (Snapshot/Rollback) und
+  Konfigurations-/Preinstall-Backups verwalten die Unit.
+- **Version**: 0.8.5 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase45_unit.py`, aktualisierte Versions-Tests; VM-Live:
+  `systemctl daemon-reload` ohne neue Warnung, Geo-IP-Ländersuche.
+
 ## 0.8.4 - 2026-12-22
 
 ### Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion

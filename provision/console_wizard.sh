@@ -1168,6 +1168,7 @@ create_preinstall_backup() {
         etc/systemd/system/scutarius-ddns.timer
         etc/systemd/system/frr.service.d
         etc/systemd/system/ocserv.service.d
+        etc/systemd/system/suricata.service
         etc/systemd/system/dnsmasq.service.d
     )
     shopt -s nullglob

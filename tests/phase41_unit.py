@@ -139,13 +139,13 @@ check(
 )
 
 # --------------------------------------------------------------- product version
-check("product version is 0.8.4", config.PRODUCT_VERSION == "0.8.4", config.PRODUCT_VERSION)
+check("product version is 0.8.5", config.PRODUCT_VERSION == "0.8.5", config.PRODUCT_VERSION)
 readme_de = (repo / "README.md").read_text(encoding="utf-8")
 readme_en = (repo / "README.en.md").read_text(encoding="utf-8")
 check(
-    "README files document version 0.8.4 and patch versioning",
-    "`0.8.4`" in readme_de
-    and "`0.8.4`" in readme_en
+    "README files document version 0.8.5 and patch versioning",
+    "`0.8.5`" in readme_de
+    and "`0.8.5`" in readme_en
     and "letzte Stelle" in readme_de
     and "last digit" in readme_en,
 )

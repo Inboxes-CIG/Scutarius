@@ -11,6 +11,8 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "z. B. Deutschland, Germany, CN": "e.g. Germany, Deutschland, CN",
+  "Keine Länder gefunden.": "No countries found.",
   "Fehlende Standardregeln wiederherstellen?": "Restore missing default rules?",
   "Standardregeln wiederherstellen": "Restore default rules",
   "ICMP: §0§": "ICMP: {0}",

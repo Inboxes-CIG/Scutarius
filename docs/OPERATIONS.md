@@ -2288,6 +2288,31 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 45 - Geo-IP-Ländersuche und Suricata-Systemd-Warnung
+
+- **Geo-IP-Ländersuche**: Die Liste zeigt lokalisierte Ländernamen (Deutsch
+  über iso-codes/gettext, Englisch bei EN-UI); jedes Land trägt ein
+  durchsuchbares `search`-Feld mit englischem Namen, deutschem Namen und
+  ISO-Code. Die Suche filtert per `input`/`search`/`keyup` und setzt zusätzlich
+  `display:none` (robust gegen CSS), zeigt **Keine Länder gefunden.** bei leerem
+  Ergebnis und funktioniert damit z. B. mit „Deutschland“, „Germany“ oder
+  „DE“. Platzhalter entsprechend angepasst.
+- **Cache-Busting**: `/static/app.js`, `theme.js`, `style.css` und
+  `favicon.svg` werden mit `?v={{ product_version }}` eingebunden, damit
+  Browser nach einem Update nicht die alte JS-Datei weiterverwenden.
+- **Suricata-Systemd-Warnung**: Die wiederholte Meldung
+  `PIDFile= references a path below legacy directory /var/run/` wurde durch die
+  Paket-Unit `/usr/lib/systemd/system/suricata.service` ausgelöst (systemd
+  warnt schon beim Parsen, auch wenn das Drop-in `PIDFile=` leert).
+  Scutarius generiert nun zusätzlich eine lokale Unit
+  `/etc/systemd/system/suricata.service` (Type=simple, ExecStart je Modus,
+  kein PIDFile, `/run`-frei) über `suricata.render_systemd_unit()`, schreibt
+  sie in `suricata_apply()`, installiert sie im Installer und sichert sie in
+  Config-Backups/Preinstall-Backups. Das bestehende Drop-in bleibt kompatibel.
+- **Version**: 0.8.5. **Tests**: `tests/phase45_unit.py`, aktualisierte
+  Phase-23/41/42/43-Tests; VM-Live: `daemon-reload` ohne neue Warnung,
+  Geo-IP-Suche mit Deutschland/Germany, Browser-JS mit Cache-Busting.
+
 ## Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion
 
 - **Default-Firewallregeln**: Die MikroTik-ähnlichen Standardregeln werden als

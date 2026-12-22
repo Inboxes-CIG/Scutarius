@@ -1027,6 +1027,8 @@ chmod 0644 "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata
 
 install -D -m 0644 "$SRC/provision/systemd/suricata-override.conf" \
     /etc/systemd/system/suricata.service.d/override.conf
+install -D -m 0644 "$SRC/provision/systemd/suricata.service" \
+    /etc/systemd/system/suricata.service
 systemctl daemon-reload
 
 SURI_UPDATE_ARGS=()

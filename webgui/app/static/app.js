@@ -15,17 +15,29 @@
     });
   });
 
-  // Geo-IP country filter
+  // Geo-IP country filter (matches German/English names and ISO code)
   document.querySelectorAll("[data-geoip-filter]").forEach(function (input) {
     var scope = input.closest("form") || document;
     var labels = scope.querySelectorAll("[data-geoip-country]");
-    input.addEventListener("input", function () {
-      var needle = (input.value || "").toLowerCase();
+    var empty = scope.querySelector("[data-geoip-empty]");
+    var applyGeoFilter = function () {
+      var needle = (input.value || "").trim().toLowerCase();
+      var visible = 0;
       labels.forEach(function (label) {
-        var haystack = label.getAttribute("data-geoip-country") || "";
-        label.hidden = needle !== "" && haystack.indexOf(needle) < 0;
+        var haystack = (label.getAttribute("data-geoip-country") || "").toLowerCase();
+        var match = needle === "" || haystack.indexOf(needle) >= 0;
+        label.hidden = !match;
+        label.style.display = match ? "" : "none";
+        if (match) visible += 1;
       });
-    });
+      if (empty) {
+        empty.hidden = !(needle !== "" && visible === 0);
+      }
+    };
+    input.addEventListener("input", applyGeoFilter);
+    input.addEventListener("search", applyGeoFilter);
+    input.addEventListener("keyup", applyGeoFilter);
+    applyGeoFilter();
   });
 
   // Interface add panel (type chooser -> form)

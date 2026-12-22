@@ -80,6 +80,7 @@ SURICATA_DISABLE_CONF = Path(surmod.DISABLE_CONF_FILE)
 SURICATA_DROP_CONF = Path(surmod.DROP_CONF_FILE)
 SURICATA_CANDIDATE_RULES = Path("/etc/suricata/rules/scutarius-candidate.rules")
 SURICATA_OVERRIDE = Path(surmod.OVERRIDE_FILE)
+SURICATA_UNIT = Path(surmod.SERVICE_UNIT_FILE)
 SCRIPTS_FILE = STATE / "scripts.json"
 NETWATCH_FILE = STATE / "netwatch.json"
 CRON_FILE = Path(autmod.CRON_FILE)
@@ -2150,6 +2151,7 @@ def _snapshot_suricata_files() -> dict[Path, tuple[bytes, int, int, int] | None]
         SURICATA_DISABLE_CONF,
         SURICATA_DROP_CONF,
         SURICATA_OVERRIDE,
+        SURICATA_UNIT,
     ]
     snap: dict[Path, tuple[bytes, int, int, int] | None] = {}
     for path in files:
@@ -2358,6 +2360,9 @@ def suricata_apply() -> dict:
         override_new = surmod.render_systemd_override(
             state["mode"], state["ids_interface"]
         )
+        unit_new = surmod.render_systemd_unit(
+            state["mode"], state["ids_interface"]
+        )
     except (OSError, surmod.SuricataError) as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -2504,6 +2509,7 @@ def suricata_apply() -> dict:
             write_file(SURICATA_YAML, yaml_new, 0o644)
         write_file(SURICATA_CUSTOM_RULES, custom_text, 0o644)
         write_file(SURICATA_OVERRIDE, override_new, 0o644)
+        write_file(SURICATA_UNIT, unit_new, 0o644)
         run(["systemctl", "daemon-reload"], timeout=30)
         run(["systemctl", "enable", "suricata"], timeout=30)
         if state["mode"] == "ips":

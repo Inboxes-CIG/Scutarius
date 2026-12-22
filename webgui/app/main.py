@@ -7532,10 +7532,12 @@ def geoip_page(request: Request):
         geo_warnings.append(
             "Für die ausgewählten Länder sind noch keine Netze geladen - bitte 'Geo-IP aktualisieren' ausführen."
         )
-    choices = geomod.country_choices()
+    choices = geomod.country_choices(i18n.get_request_language(request))
     known = {item["code"] for item in choices}
     for code in sorted(selected - known):
-        choices.append({"code": code, "name": code.upper()})
+        choices.append(
+            {"code": code, "name": code.upper(), "search": f"{code.upper()} {code}"}
+        )
     choices.sort(key=lambda item: item["name"].casefold())
     return page(
         request,
@@ -7547,7 +7549,12 @@ def geoip_page(request: Request):
         geo_errors=geo_errors,
         geo_warnings=geo_warnings,
         countries=[
-            {"code": item["code"], "name": item["name"], "selected": item["code"] in selected}
+            {
+                "code": item["code"],
+                "name": item["name"],
+                "search": item.get("search") or f"{item['name']} {item['code']}",
+                "selected": item["code"] in selected,
+            }
             for item in choices
         ],
         selected_countries=selected,

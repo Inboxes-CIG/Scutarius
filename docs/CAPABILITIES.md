@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.4** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.5** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,17 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 45 - Geo-IP-Ländersuche und Suricata-Systemd-Warnung (umgesetzt)
+
+- **Geo-IP-Ländersuche**: Suchfeld filtert live nach deutschem/englischem
+  Ländernamen und ISO-Code (lokalisierte Anzeige, Leerhinweis, robustes
+  Ausblenden); statische Assets mit Versions-Query gegen Browser-Cache.
+- **Suricata**: Lokale Unit `/etc/systemd/system/suricata.service` ohne
+  PIDFile ersetzt die Paket-Unit als wirksamen Schutz vor der wiederholten
+  systemd-Warnung zu `/var/run`; Installer, Root-Helfer und Backups pflegen sie.
+- **Version**: 0.8.5. **Tests**: `tests/phase45_unit.py`; VM-Live
+  (`daemon-reload` ohne Warnung, Geo-IP-Suche).
 
 ## Phase 44 - Standardregeln einzeln in der GUI und Geo-IP-Komfortfunktion (umgesetzt)
 

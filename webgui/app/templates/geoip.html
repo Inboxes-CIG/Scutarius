@@ -53,13 +53,14 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="check"><input type="checkbox" name="enabled" {% if geo_state.enabled %}checked{% endif %}> Geo-IP-Filter aktiv</label>
     <label>Länder suchen
-      <input type="search" data-geoip-filter placeholder="z. B. Deutschland, France, CN">
+      <input type="search" data-geoip-filter placeholder="z. B. Deutschland, Germany, CN" autocomplete="off">
     </label>
     <div class="geoip-grid" data-geoip-list style="max-height: 420px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px;">
       {% for c in countries %}
-      <label class="check" data-geoip-country="{{ c.name|lower }} {{ c.code }}"><input type="checkbox" name="countries" value="{{ c.code }}" {% if c.selected %}checked{% endif %}> {{ c.name }} <code>{{ c.code|upper }}</code></label>
+      <label class="check" data-geoip-country="{{ c.search|lower }}"><input type="checkbox" name="countries" value="{{ c.code }}" {% if c.selected %}checked{% endif %}> {{ c.name }} <code>{{ c.code|upper }}</code></label>
       {% endfor %}
     </div>
+    <p class="muted small" data-geoip-empty hidden>Keine Länder gefunden.</p>
     <div class="inline-row">
       <button class="btn primary" type="submit">Geo-IP-Einstellungen speichern</button>
       <span class="muted small">{{ countries|length }} Länder verfügbar</span>

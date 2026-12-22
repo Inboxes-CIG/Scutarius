@@ -73,6 +73,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
   downloads aggregated IPv4/IPv6 feeds from `ipdeny.com` and applies nftables
   sets `geo_ipv4`/`geo_ipv6` with drop rules. The timer
   `scutarius-geoip.timer` refreshes feeds daily. Geo-IP is disabled by default;
+  The search box filters live by German/English country name and ISO code
+  (e.g. "Deutschland", "Germany", "DE").
   If the filter is disabled, no countries are selected or no networks are
   loaded yet, the page shows a clear warning. Private/reserved networks are ignored. Selection changes are applied to the
   firewall on save; new networks are loaded on update.
@@ -92,6 +94,12 @@ sudo cat /var/lib/kea/kea-leases6.csv
   badge** in the filter table under **Firewall → Filter**. They can be
   disabled, edited and removed; **Restore default rules** adds missing rules
   without overwriting custom changes.
+
+### Suricata log warning
+
+- The local unit `/etc/systemd/system/suricata.service` replaces Ubuntu's
+  vendor unit and avoids its repeated systemd warning about
+  `PIDFile= ... /var/run/...` on every `daemon-reload`.
 
 ## IP blocklists and Suricata rule categories
 
@@ -124,8 +132,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.4**; until further notice only the last digit is
-  incremented (`0.8.3` → `0.8.4` ...).
+- **Version**: currently **0.8.5**; until further notice only the last digit is
+  incremented (`0.8.4` → `0.8.5` ...).
 
 ## Update an existing installation
 

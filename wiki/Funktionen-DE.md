@@ -36,7 +36,7 @@ erreichbar, nie direkt am WAN.
   Feodo Tracker) sind deaktiviert vorkonfiguriert und werden erst nach dem
   Aktivieren und **Quellen aktualisieren** wirksam.
 - Der **Konsolen-Installer** fragt Topologie inkl. IPv4/IPv6 sowie DHCPv4 und DNS ab und übernimmt sie direkt; ein GUI-Ersteinrichtungsassistent existiert nicht mehr.
-- **Geo-IP** ist standardmäßig deaktiviert und wird nach Länderauswahl, Aktivieren und **Geo-IP-Einstellungen speichern** wirksam; fehlende Feeds werden automatisch geladen, **Geo-IP aktualisieren** lädt manuell neu.
+- **Geo-IP** ist standardmäßig deaktiviert und wird nach Länderauswahl, Aktivieren und **Geo-IP-Einstellungen speichern** wirksam; fehlende Feeds werden automatisch geladen, **Geo-IP aktualisieren** lädt manuell neu. Die Ländersuche filtert nach deutschen/englischen Namen und ISO-Code.
 - Siehe [Installation](Installation-DE) für den Ablauf.
 
 ## Weiterführende Seiten

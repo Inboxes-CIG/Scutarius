@@ -36,7 +36,7 @@ LAN/management network, never directly from the WAN.
   Feodo Tracker) are preconfigured disabled and only take effect after enabling
   them and clicking **Refresh sources**.
 - The **console installer** asks for topology incl. IPv4/IPv6, DHCPv4 and DNS and adopts them directly; there is no GUI first-run wizard anymore.
-- **Geo-IP** is disabled by default and takes effect after selecting countries, enabling it and clicking **Save Geo-IP settings**; missing feeds are loaded automatically and **Update Geo-IP** refreshes them manually.
+- **Geo-IP** is disabled by default and takes effect after selecting countries, enabling it and clicking **Save Geo-IP settings**; missing feeds are loaded automatically and **Update Geo-IP** refreshes them manually. Country search matches German/English names and ISO codes.
 - See [Installation](Installation-EN) for the procedure.
 
 ## Further pages

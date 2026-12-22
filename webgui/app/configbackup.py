@@ -104,6 +104,13 @@ SYSTEM_FILES: dict[str, tuple[str, int, str, str, bool]] = {
         "root",
         False,
     ),
+    "systemd/suricata.service": (
+        "/etc/systemd/system/suricata.service",
+        0o644,
+        "root",
+        "root",
+        False,
+    ),
     "systemd/dnsmasq-startlimit.conf": (
         "/etc/systemd/system/dnsmasq.service.d/10-scutarius-startlimit.conf",
         0o644,

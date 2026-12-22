@@ -77,6 +77,8 @@ lädt die Feeds manuell neu.
   Der Timer `scutarius-geoip.timer` aktualisiert die Feeds täglich.
   Ist das Häkchen **Geo-IP-Filter aktiv** nicht gesetzt oder sind noch keine
   Netze geladen, zeigt die Seite einen deutlichen Warnhinweis.
+  Das Suchfeld filtert live nach deutschem/englischem Ländernamen und ISO-Code
+  (z. B. „Deutschland“, „Germany“, „DE“).
   Standardmäßig ist Geo-IP deaktiviert; private/reservierte Netze werden
   ignoriert. Änderungen an der Länderauswahl werden beim Speichern auf die
   Firewall angewendet; neue Netze kommen erst durch das Aktualisieren dazu.
@@ -98,6 +100,12 @@ lädt die Feeds manuell neu.
   der Filter-Tabelle unter **Firewall → Filter**. Sie lassen sich deaktivieren,
   bearbeiten und entfernen; **Standardregeln wiederherstellen** ergänzt
   fehlende Regeln, ohne eigene Anpassungen zu überschreiben.
+
+### Suricata-Log-Warnung
+
+- Die lokale Unit `/etc/systemd/system/suricata.service` ersetzt die
+  Ubuntu-Paket-Unit und vermeidet deren wiederholte systemd-Warnung zu
+  `PIDFile= ... /var/run/...` bei jedem `daemon-reload`.
 
 ## IP-Blocklisten und Suricata-Regelkategorien
 
@@ -133,8 +141,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.4**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.3` → `0.8.4` …).
+- **Version**: aktuell **0.8.5**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.4` → `0.8.5` …).
 
 ## Bestehende Installation aktualisieren
 
