@@ -135,9 +135,10 @@ check(
 root_text = (repo / "webgui" / "app" / "roothelper.py").read_text(encoding="utf-8")
 main_text = (repo / "webgui" / "app" / "main.py").read_text(encoding="utf-8")
 check(
-    "root helper parses EVE alerts via shared parser and resolves interface",
-    "events = surmod.parse_eve_alerts(raw, limit)" in root_text
-    and "surmod.resolve_alert_interfaces(events, interfaces)" in root_text,
+    "root helper parses EVE alerts via shared tail reader and resolves interface",
+    'raw_events = _eve_tail_events(limit, event_type="alert", skip_stats=True)' in root_text
+    and "surmod.eve_alert_record(event)" in root_text
+    and "return surmod.resolve_alert_interfaces(events, _eve_interfaces())" in root_text,
 )
 check(
     "IDS view fetches 500 alerts, filters by action/source/destination and maps choices",
@@ -155,9 +156,9 @@ check(
     "IDS page has separate tabs for status, rules, categories, SIDs and alerts",
     "data-ids-tabs" in ids
     and [m.group(1) for m in re.finditer(r'data-ids-tab="([^"]+)"', ids)]
-    == ["status", "rules", "categories", "sids", "alerts"]
+    == ["status", "rules", "categories", "sids", "alerts", "eve"]
     and [m.group(1) for m in re.finditer(r'data-ids-panel="([^"]+)"', ids)]
-    == ["status", "rules", "categories", "sids", "alerts"],
+    == ["status", "rules", "categories", "sids", "alerts", "eve"],
 )
 check(
     "IDS alerts tab has action/source/destination filter form and SID column",

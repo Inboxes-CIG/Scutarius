@@ -116,6 +116,14 @@ sudo cat /var/lib/kea/kea-leases6.csv
   installer sets this up for fresh installs and `--update`; every network
   apply refreshes the file. `verify.sh` checks the state.
 
+## Suricata EVE log
+
+- Under **IDS / IPS → EVE log**, the newest events from
+  `/var/log/suricata/eve.json` are shown in a prepared view (alerts, DNS,
+  HTTP, TLS, flow, netflow, anomalies, files, DHCP, SSH, SMTP, FTP, stats).
+  Filter by event type, source, destination and full-text search; raw JSON
+  can be expanded per event. Stats are hidden by default (selectable).
+
 ## IP blocklists and Suricata rule categories
 
 - **Blocklists** (`/blocklists`, sidebar **Security → Blocklists**): manage
@@ -147,8 +155,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.7**; until further notice only the last digit is
-  incremented (`0.8.6` → `0.8.7` ...).
+- **Version**: currently **0.8.8**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.8` ...).
 
 ## Update an existing installation
 

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.7** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.8** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,16 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 48 - Aufbereitete Suricata-EVE-Ansicht (umgesetzt)
+
+- **EVE-Log-Tab** auf `/ids`: 300 neueste Events aus `eve.json` (ohne stats,
+  stats gezielt max. 50) mit typspezifischen Zusammenfassungen, Filtern nach
+  Event-Typ/Quelle/Ziel/Volltext und aufklappbarem pretty Roh-JSON.
+- **Tail-Reader**: rückwärts, skip stats vor JSON-Parsing, 64-MB-Limit; auch
+  Alerts nutzen ihn.
+- **Version**: 0.8.8. **Tests**: `tests/phase48_unit.py`; VM-Live mit realem
+  eve.json.
 
 ## Phase 47 - systemd-resolved deaktivieren und /etc/resolv.conf (umgesetzt)
 

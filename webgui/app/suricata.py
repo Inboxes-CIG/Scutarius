@@ -816,6 +816,66 @@ def _alert_endpoint(ip: str, port: object) -> str:
     return f"{ip}:{port}"
 
 
+EVE_EVENT_TYPES = (
+    "alert",
+    "anomaly",
+    "dhcp",
+    "dns",
+    "fileinfo",
+    "flow",
+    "ftp",
+    "http",
+    "netflow",
+    "nfs",
+    "smtp",
+    "ssh",
+    "stats",
+    "tls",
+)
+EVE_RAW_LIMIT = 16000
+
+
+def eve_alert_record(event: dict) -> dict | None:
+    """Normalize one raw EVE alert event for the alerts table."""
+    if not isinstance(event, dict) or event.get("event_type") != "alert":
+        return None
+    alert = event.get("alert") if isinstance(event.get("alert"), dict) else {}
+    src_ip = str(event.get("src_ip") or "")
+    dst_ip = str(event.get("dest_ip") or "")
+    src_port = event.get("src_port")
+    dst_port = event.get("dest_port")
+    raw_severity = alert.get("severity", 3)
+    try:
+        severity = int(raw_severity)
+    except (TypeError, ValueError):
+        severity = 3
+    sid = alert.get("signature_id", alert.get("sid", ""))
+    if sid is None:
+        sid = ""
+    return {
+        "time": event.get("timestamp", ""),
+        "signature": alert.get("signature", ""),
+        "sid": sid,
+        "rev": alert.get("rev", ""),
+        "gid": alert.get("gid", ""),
+        "severity": severity,
+        "action": str(alert.get("action", "") or ""),
+        "category": alert.get("category", ""),
+        "in_iface": str(event.get("in_iface") or event.get("interface") or ""),
+        "iface_source": "event" if (event.get("in_iface") or event.get("interface")) else "",
+        "src_ip": src_ip,
+        "src_port": src_port,
+        "dst_ip": dst_ip,
+        "dst_port": dst_port,
+        "src": _alert_endpoint(src_ip, src_port),
+        "dst": _alert_endpoint(dst_ip, dst_port),
+        "proto": event.get("proto", ""),
+        "app_proto": event.get("app_proto", ""),
+        "direction": event.get("direction", ""),
+        "pkt_src": event.get("pkt_src", ""),
+    }
+
+
 def parse_eve_alerts(text: str, limit: int = 100) -> list[dict]:
     """Parse the newest Suricata EVE alert events (newest first)."""
     try:
@@ -831,46 +891,279 @@ def parse_eve_alerts(text: str, limit: int = 100) -> list[dict]:
             event = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(event, dict) or event.get("event_type") != "alert":
-            continue
-        alert = event.get("alert") if isinstance(event.get("alert"), dict) else {}
-        src_ip = str(event.get("src_ip") or "")
-        dst_ip = str(event.get("dest_ip") or "")
-        src_port = event.get("src_port")
-        dst_port = event.get("dest_port")
-        raw_severity = alert.get("severity", 3)
-        try:
-            severity = int(raw_severity)
-        except (TypeError, ValueError):
-            severity = 3
-        sid = alert.get("signature_id", alert.get("sid", ""))
-        if sid is None:
-            sid = ""
-        events.append(
-            {
-                "time": event.get("timestamp", ""),
-                "signature": alert.get("signature", ""),
-                "sid": sid,
-                "rev": alert.get("rev", ""),
-                "gid": alert.get("gid", ""),
-                "severity": severity,
-                "action": str(alert.get("action", "") or ""),
-                "category": alert.get("category", ""),
-                "in_iface": str(event.get("in_iface") or event.get("interface") or ""),
-                "iface_source": "event" if (event.get("in_iface") or event.get("interface")) else "",
-                "src_ip": src_ip,
-                "src_port": src_port,
-                "dst_ip": dst_ip,
-                "dst_port": dst_port,
-                "src": _alert_endpoint(src_ip, src_port),
-                "dst": _alert_endpoint(dst_ip, dst_port),
-                "proto": event.get("proto", ""),
-                "app_proto": event.get("app_proto", ""),
-                "direction": event.get("direction", ""),
-                "pkt_src": event.get("pkt_src", ""),
-            }
-        )
+        record = eve_alert_record(event)
+        if record is not None:
+            events.append(record)
     return events[-count:][::-1]
+
+
+def _eve_dict(event: dict, key: str) -> dict:
+    value = event.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _eve_first(mapping: dict, keys: tuple[str, ...], default: object = "") -> object:
+    for key in keys:
+        value = mapping.get(key)
+        if value not in (None, "", [], {}):
+            return value
+    return default
+
+
+def _eve_short(value: object, limit: int = 120) -> str:
+    if isinstance(value, (dict, list)):
+        try:
+            text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            text = str(value)
+    else:
+        text = str(value or "")
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def eve_event_summary(event: dict) -> str:
+    """Build a human-readable one-line summary for an EVE event."""
+    etype = str(event.get("event_type") or "")
+    if etype == "alert":
+        alert = _eve_dict(event, "alert")
+        signature = str(alert.get("signature") or alert.get("category") or "Alert")
+        sid = alert.get("signature_id", alert.get("sid", ""))
+        action = str(alert.get("action") or "")
+        parts = [signature]
+        if sid not in (None, ""):
+            parts.append(f"SID {sid}")
+        if action:
+            parts.append(action)
+        return " - ".join(parts)
+    if etype in ("dns", "dns_query"):
+        dns = _eve_dict(event, "dns")
+        queries = dns.get("queries") if isinstance(dns.get("queries"), list) else []
+        answers = dns.get("answers") if isinstance(dns.get("answers"), list) else []
+        query = queries[0] if queries and isinstance(queries[0], dict) else {}
+        qname = query.get("rrname") or dns.get("rrname") or dns.get("query") or ""
+        qtype = query.get("rrtype") or dns.get("rrtype") or dns.get("type") or ""
+        text = " ".join(str(part) for part in (qname, qtype) if part)
+        rcode = str(dns.get("rcode") or "")
+        if rcode and rcode.upper() not in ("NOERROR", "0"):
+            text += f" [{rcode}]"
+        if answers:
+            values = []
+            for answer in answers[:3]:
+                if not isinstance(answer, dict):
+                    continue
+                rdata = answer.get("rdata") or answer.get("rrname") or ""
+                if rdata:
+                    values.append(str(rdata))
+            if values:
+                text += " -> " + ", ".join(values)
+                if len(answers) > 3:
+                    text += f" (+{len(answers) - 3})"
+        return text or "DNS"
+    if etype == "http":
+        http = _eve_dict(event, "http")
+        method = str(_eve_first(http, ("http_method", "method"), ""))
+        host = str(http.get("hostname") or http.get("host") or "")
+        url = str(http.get("url") or http.get("uri") or "")
+        status = http.get("status")
+        text = " ".join(part for part in (method, (host + url) if host or url else "") if part)
+        if status not in (None, ""):
+            text = f"{text} -> {status}".strip()
+        return text or "HTTP"
+    if etype == "tls":
+        tls = _eve_dict(event, "tls")
+        sni = str(tls.get("sni") or tls.get("subject") or "")
+        version = str(tls.get("version") or tls.get("tls_version") or "")
+        parts = [part for part in (sni, f"({version})" if version else "") if part]
+        return " ".join(parts) or "TLS"
+    if etype == "flow":
+        flow = _eve_dict(event, "flow")
+        state = str(flow.get("state") or "")
+        pkts = int(flow.get("pkts_toserver") or 0) + int(flow.get("pkts_toclient") or 0)
+        nbytes = int(flow.get("bytes_toserver") or 0) + int(flow.get("bytes_toclient") or 0)
+        parts = [f"state={state}" if state else "", f"{pkts} Pakete", f"{nbytes} Bytes"]
+        app = str(event.get("app_proto") or "")
+        if app and app != "failed":
+            parts.append(f"app={app}")
+        return " - ".join(part for part in parts if part)
+    if etype == "netflow":
+        nf = _eve_dict(event, "netflow")
+        pkts = int(nf.get("pkts") or 0)
+        nbytes = int(nf.get("bytes") or 0)
+        proto = str(event.get("proto") or nf.get("proto") or "")
+        # proto may be numeric in netflow
+        if proto.isdigit() and proto == "6":
+            proto = "TCP"
+        elif proto.isdigit() and proto == "17":
+            proto = "UDP"
+        parts = [proto, f"{pkts} Pakete", f"{nbytes} Bytes"]
+        return " - ".join(part for part in parts if part) or "Netflow"
+    if etype == "anomaly":
+        anomaly = _eve_dict(event, "anomaly")
+        an_type = str(anomaly.get("type") or "")
+        event_name = str(anomaly.get("event") or "")
+        text = ": ".join(part for part in (an_type, event_name) if part)
+        return text or "Anomalie"
+    if etype == "fileinfo":
+        fi = _eve_dict(event, "fileinfo")
+        filename = str(fi.get("filename") or fi.get("magic") or "")
+        size = fi.get("size")
+        parts = [filename]
+        if size not in (None, ""):
+            parts.append(f"{size} Bytes")
+        return " - ".join(part for part in parts if part) or "Datei"
+    if etype == "dhcp":
+        dhcp = _eve_dict(event, "dhcp")
+        dtype = str(_eve_first(dhcp, ("dhcp_type", "type"), ""))
+        hostname = str(dhcp.get("hostname") or "")
+        assigned = str(dhcp.get("assigned_ip") or dhcp.get("client_ip") or "")
+        parts = [dtype, hostname, assigned]
+        return " - ".join(part for part in parts if part) or "DHCP"
+    if etype == "ssh":
+        ssh = _eve_dict(event, "ssh")
+        client = ssh.get("client") if isinstance(ssh.get("client"), dict) else {}
+        server = ssh.get("server") if isinstance(ssh.get("server"), dict) else {}
+        cv = str(client.get("software_version") or client.get("proto_version") or "")
+        sv = str(server.get("software_version") or server.get("proto_version") or "")
+        parts = [f"client={cv}" if cv else "", f"server={sv}" if sv else ""]
+        return " - ".join(part for part in parts if part) or "SSH"
+    if etype == "smtp":
+        smtp = _eve_dict(event, "smtp")
+        helo = str(smtp.get("helo") or "")
+        mail_from = str(smtp.get("mail_from") or "")
+        rcpts = smtp.get("rcpt_to")
+        rcpt = ", ".join(str(item) for item in rcpts[:3]) if isinstance(rcpts, list) else ""
+        parts = [f"helo={helo}" if helo else "", f"from={mail_from}" if mail_from else "", f"to={rcpt}" if rcpt else ""]
+        return " - ".join(part for part in parts if part) or "SMTP"
+    if etype == "ftp":
+        ftp = _eve_dict(event, "ftp")
+        command = str(ftp.get("command") or "")
+        args = str(ftp.get("command_data") or ftp.get("arg") or "")
+        completion = str(ftp.get("completion_code") or "")
+        parts = [f"{command} {args}".strip() if command else "", completion]
+        return " - ".join(part for part in parts if part) or "FTP"
+    if etype == "nfs":
+        nfs = _eve_dict(event, "nfs")
+        proc = str(nfs.get("procedure") or nfs.get("rpc") or "")
+        return proc or "NFS"
+    if etype == "stats":
+        stats = _eve_dict(event, "stats")
+        uptime = stats.get("uptime")
+        decoder = _eve_dict(stats, "decoder")
+        pkts = decoder.get("pkts", "")
+        nbytes = decoder.get("bytes", "")
+        return f"uptime={uptime}s - {pkts} Pakete - {nbytes} Bytes"
+    return etype or "event"
+
+
+def format_eve_event(event: dict) -> dict:
+    """Prepare one raw EVE JSON event for the GUI."""
+    if not isinstance(event, dict):
+        event = {}
+    etype = str(event.get("event_type") or "event")
+    src_ip = str(event.get("src_ip") or "")
+    dst_ip = str(event.get("dest_ip") or event.get("dest_ip") or "")
+    src_port = event.get("src_port")
+    dst_port = event.get("dest_port")
+    try:
+        raw_json = json.dumps(event, ensure_ascii=False, indent=2)
+    except (TypeError, ValueError):
+        raw_json = str(event)
+    truncated = False
+    if len(raw_json) > EVE_RAW_LIMIT:
+        raw_json = raw_json[:EVE_RAW_LIMIT] + "\n... (gekuerzt)"
+        truncated = True
+    severity = ""
+    if etype == "alert":
+        alert = _eve_dict(event, "alert")
+        raw_sev = alert.get("severity", "")
+        severity = str(raw_sev)
+    return {
+        "time": str(event.get("timestamp") or ""),
+        "event_type": etype,
+        "severity": severity,
+        "src_ip": src_ip,
+        "src_port": src_port,
+        "dst_ip": dst_ip,
+        "dst_port": dst_port,
+        "src": _alert_endpoint(src_ip, src_port),
+        "dst": _alert_endpoint(dst_ip, dst_port),
+        "proto": str(event.get("proto") or ""),
+        "app_proto": str(event.get("app_proto") or ""),
+        "in_iface": str(event.get("in_iface") or event.get("interface") or ""),
+        "iface_source": "event" if (event.get("in_iface") or event.get("interface")) else "",
+        "summary": eve_event_summary(event),
+        "raw_json": raw_json,
+        "raw_truncated": truncated,
+    }
+
+
+def parse_eve_events(
+    text: str,
+    limit: int = 300,
+    event_type: str = "",
+    skip_stats: bool = True,
+) -> list[dict]:
+    """Parse the newest EVE events (all types by default, stats skipped)."""
+    try:
+        count = max(1, min(int(limit), 500))
+    except (TypeError, ValueError):
+        count = 300
+    wanted = str(event_type or "").strip().lower()
+    events: list[dict] = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        etype = str(event.get("event_type") or "").lower()
+        if wanted and etype != wanted:
+            continue
+        if skip_stats and not wanted and etype == "stats":
+            continue
+        events.append(format_eve_event(event))
+    return events[-count:][::-1]
+
+
+def filter_eve_events(
+    events: list[dict],
+    event_type: str = "",
+    src: str = "",
+    dst: str = "",
+    query: str = "",
+) -> list[dict]:
+    """Filter prepared EVE events by type, source, destination and free text."""
+    etype_q = str(event_type or "").strip().casefold()
+    query_q = str(query or "").strip().casefold()
+    result: list[dict] = []
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        if etype_q and str(event.get("event_type") or "").strip().casefold() != etype_q:
+            continue
+        if not _match_alert_ip(src, str(event.get("src_ip") or ""), str(event.get("src") or "")):
+            continue
+        if not _match_alert_ip(dst, str(event.get("dst_ip") or ""), str(event.get("dst") or "")):
+            continue
+        if query_q:
+            haystack = (
+                str(event.get("summary") or "")
+                + "\n"
+                + str(event.get("raw_json") or "")
+                + "\n"
+                + str(event.get("event_type") or "")
+                + "\n"
+                + str(event.get("app_proto") or "")
+            ).casefold()
+            if query_q not in haystack:
+                continue
+        result.append(event)
+    return result
 
 
 def resolve_alert_interfaces(alerts: list[dict], interfaces: list[dict] | None) -> list[dict]:

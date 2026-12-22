@@ -14,6 +14,7 @@
   <button class="tab {{ 'active' if active_tab == 'categories' }}" type="button" data-ids-tab="categories">Regelkategorien ({{ selected_drop_count }})</button>
   <button class="tab {{ 'active' if active_tab == 'sids' }}" type="button" data-ids-tab="sids">SID-Deaktivierung</button>
   <button class="tab {{ 'active' if active_tab == 'alerts' }}" type="button" data-ids-tab="alerts">Alerts</button>
+  <a class="tab {{ 'active' if active_tab == 'eve' }}" href="/ids?tab=eve" data-ids-tab="eve">EVE-Log</a>
 </div>
 
 <div data-ids-panel="status" {{ 'hidden' if active_tab and active_tab != 'status' }}>
@@ -472,6 +473,85 @@
     <p class="muted">Keine Alerts passen zu den aktuellen Filtern.</p>
   {% else %}
     <p class="muted">Keine Alerts in den letzten Logzeilen.</p>
+  {% endif %}
+</section>
+</div>
+
+<div data-ids-panel="eve" {{ 'hidden' if active_tab != 'eve' }}>
+<section class="card" id="ids-eve">
+  <div class="card-head">
+    <h2>Suricata EVE-Log</h2>
+    <span class="muted small">{{ eve_events|length }} von {{ eve_total }} Events (neueste zuerst, max. 300)</span>
+  </div>
+  {% if eve_error %}<div class="flash err">{{ eve_error }}</div>{% endif %}
+  <p class="muted small">
+    Aufbereitete Ansicht der neuesten Events aus <code>/var/log/suricata/eve.json</code> (Alerts, DNS, HTTP, TLS, Flow, Netflow, Anomalien, Dateien, SSH, SMTP, FTP, DHCP und optional Stats).
+    Das Roh-JSON jedes Events ist pro Zeile aufklappbar.
+  </p>
+  <form method="get" action="/ids" class="form-grid alert-filters">
+    <input type="hidden" name="tab" value="eve">
+    <label>Event-Typ
+      <select name="eve_type">
+        <option value="">alle (ohne stats)</option>
+        {% for etype in eve_types %}
+          <option value="{{ etype }}" {{ 'selected' if eve_type == etype }}>{{ etype }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Quelle (IP, CIDR oder Text)
+      <input name="eve_src" value="{{ eve_src }}" placeholder="z. B. 192.168.56.20">
+    </label>
+    <label>Ziel (IP, CIDR oder Text)
+      <input name="eve_dst" value="{{ eve_dst }}" placeholder="z. B. 1.1.1.1">
+    </label>
+    <label>Volltextsuche
+      <input name="eve_q" value="{{ eve_q }}" placeholder="Domain, Signatur, SNI, URL ...">
+    </label>
+    <div class="inline-row">
+      <button class="btn primary" type="submit">Filtern</button>
+      {% if eve_type or eve_src or eve_dst or eve_q %}
+      <a class="btn" href="/ids?tab=eve">Zurücksetzen</a>
+      {% endif %}
+    </div>
+  </form>
+  {% if eve_events %}
+  <div class="table-scroll" style="max-height: 680px; overflow: auto;">
+  <table class="table alerts">
+    <thead><tr><th>Zeit</th><th>Typ</th><th>Quelle</th><th>Ziel</th><th>Proto/App</th><th>Interface</th><th>Zusammenfassung</th></tr></thead>
+    <tbody>
+    {% for e in eve_events %}
+      <tr>
+        <td class="nowrap small">{{ e.time }}</td>
+        <td><span class="badge {{ 'bad' if e.event_type == 'alert' else ('warn' if e.event_type == 'anomaly' else '') }}">{{ e.event_type }}</span>{% if e.severity %}<br><span class="badge sev{{ e.severity }}">S{{ e.severity }}</span>{% endif %}</td>
+        <td class="small">{% if e.src_ip or e.src %}<code>{{ e.src_ip or e.src }}</code>{% if e.src_port %}<span class="muted">:{{ e.src_port }}</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td class="small">{% if e.dst_ip or e.dst %}<code>{{ e.dst_ip or e.dst }}</code>{% if e.dst_port %}<span class="muted">:{{ e.dst_port }}</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td class="small">{{ e.proto or '-' }}{% if e.app_proto %}<br><span class="muted">{{ e.app_proto }}</span>{% endif %}</td>
+        <td class="small">
+          {% set iface_name = e.in_iface or '' %}
+          {% if iface_name %}
+            <code title="{{ iface_name }}">{{ interface_labels.get(iface_name, iface_name) }}</code>{% if e.iface_source in ('subnet-src', 'subnet-dst') %}<span class="muted" title="Kein in_iface im EVE-Event; aus Quell-/Ziel-Subnetz abgeleitet">*</span>{% endif %}
+          {% else %}
+            <span class="muted">-</span>
+          {% endif %}
+        </td>
+        <td>
+          {{ e.summary or '-' }}
+          <details>
+            <summary class="muted small">JSON anzeigen</summary>
+            <pre class="code">{{ e.raw_json }}</pre>
+            {% if e.raw_truncated %}<span class="muted small">JSON gekürzt</span>{% endif %}
+          </details>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">* Interface aus Quell-/Ziel-Subnetz abgeleitet (Suricata-EVE enthält im NFQUEUE-/IPS-Modus oft kein <code>in_iface</code>).</p>
+  {% elif eve_total %}
+    <p class="muted">Keine EVE-Events passen zu den aktuellen Filtern.</p>
+  {% else %}
+    <p class="muted">Keine EVE-Events in den letzten Logzeilen.</p>
   {% endif %}
 </section>
 </div>

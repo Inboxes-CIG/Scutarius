@@ -83,11 +83,11 @@ def main() -> int:
     gui = Gui()
     _, login_html = gui.get("/login")
     check(
-        "Login zeigt Logo S, Hostname, Scutarius by Inboxes und 0.8.7",
+        "Login zeigt Logo S, Hostname, Scutarius by Inboxes und 0.8.8",
         '<div class="brand-mark big">S</div>' in login_html
         and "<h1>fw01</h1>" in login_html
         and "Scutarius by Inboxes" in login_html
-        and "0.8.7" in login_html
+        and "0.8.8" in login_html
         and "Router" not in login_html
         and "Firewall · VPN · IDS/IPS" not in login_html
         and LEGACY not in login_html.lower(),
@@ -99,13 +99,13 @@ def main() -> int:
         '<div class="brand-mark">S</div>' in dash_html
         and '<div class="brand-name">fw01</div>' in dash_html
         and '<div class="brand-sub">Scutarius by Inboxes</div>' in dash_html
-        and '<div class="brand-version">0.8.7</div>' in dash_html,
+        and '<div class="brand-version">0.8.8</div>' in dash_html,
     )
     check(
         "Dashboard ohne alte Tagline/Phasenfooter/Altbrand",
         "Router · Firewall · VPN" not in dash_html
         and "Phase 13" not in dash_html
-        and "Scutarius by Inboxes · 0.8.7" in dash_html
+        and "Scutarius by Inboxes · 0.8.8" in dash_html
         and LEGACY not in dash_html.lower(),
     )
 

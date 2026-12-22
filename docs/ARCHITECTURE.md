@@ -1195,6 +1195,24 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Aufbereitete EVE-Ansicht (Phase 48)
+
+- **Parser** (`suricata.py`): `EVE_EVENT_TYPES`; `eve_alert_record()` wird
+  von Alerts und EVE genutzt; `eve_event_summary()` erzeugt typspezifische
+  Zusammenfassungen; `format_eve_event()` liefert Endpunkte, Proto/App,
+  Interface, Summary und pretty `raw_json` (Limit 16 KB);
+  `parse_eve_events()`/`filter_eve_events()` für Typ, Quelle/Ziel und
+  Volltext.
+- **Root-Helfer**: `_eve_tail_events()` liest eve.json rückwärts in Chunks,
+  überspringt Stats-Zeilen vor dem JSON-Parsing und begrenzt auf 64 MB;
+  `suricata_alerts()` und `suricata_eve()` nutzen ihn; Aktion
+  `suricata-eve <limit> <event_type>`.
+- **GUI**: `/ids?tab=eve` (Link-Tab, damit die 300 Events nicht bei jedem
+  IDS-Aufruf geladen werden), Filter `eve_type`, `eve_src`, `eve_dst`,
+  `eve_q`; Tabelle mit aufklappbarem Roh-JSON und Interface-Fallback.
+- **Version**: `config.PRODUCT_VERSION = "0.8.8"`.
+- **Tests**: `tests/phase48_unit.py`, aktualisierte Phase-39-Tabs.
+
 ## Resolver-Verwaltung (Phase 47)
 
 - **Modul** `resolver.py`: `state_nameservers(state)` (WAN-DNS zuerst, dann

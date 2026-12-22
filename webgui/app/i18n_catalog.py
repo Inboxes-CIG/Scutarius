@@ -11,6 +11,21 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "EVE-Log": "EVE log",
+  "Suricata EVE-Log": "Suricata EVE log",
+  "§0§ von §1§ Events (neueste zuerst, max. 300)": "{0} of {1} events (newest first, max. 300)",
+  "Aufbereitete Ansicht der neuesten Events aus": "Prepared view of the newest events from",
+  "(Alerts, DNS, HTTP, TLS, Flow, Netflow, Anomalien, Dateien, SSH, SMTP, FTP, DHCP und optional Stats). Das Roh-JSON jedes Events ist pro Zeile aufklappbar.": "(alerts, DNS, HTTP, TLS, flow, netflow, anomalies, files, SSH, SMTP, FTP, DHCP and optional stats). The raw JSON of each event can be expanded per row.",
+  "Event-Typ": "Event type",
+  "alle (ohne stats)": "all (without stats)",
+  "Volltextsuche": "Full-text search",
+  "Domain, Signatur, SNI, URL ...": "domain, signature, SNI, URL ...",
+  "Proto/App": "Proto/App",
+  "JSON anzeigen": "Show JSON",
+  "JSON gekürzt": "JSON truncated",
+  "* Interface aus Quell-/Ziel-Subnetz abgeleitet (Suricata-EVE enthält im NFQUEUE-/IPS-Modus oft kein": "* Interface derived from source/destination subnet (Suricata EVE often has no",
+  "Keine EVE-Events passen zu den aktuellen Filtern.": "No EVE events match the current filters.",
+  "Keine EVE-Events in den letzten Logzeilen.": "No EVE events in the recent log lines.",
   "Bei aktiven Port-80-DNAT-Regeln (Firewall/NAT) werden diese während Ausstellung und Erneuerung automatisch kurz pausiert, damit HTTP-01 den lokalen certbot erreicht, und danach wiederhergestellt.": "With active port-80 DNAT rules (Firewall/NAT), they are briefly suspended automatically during issuance and renewal so HTTP-01 reaches the local certbot, and restored afterwards.",
   "z. B. Deutschland, Germany, CN": "e.g. Germany, Deutschland, CN",
   "Keine Länder gefunden.": "No countries found.",

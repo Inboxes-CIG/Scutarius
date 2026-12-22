@@ -2288,6 +2288,32 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 48 - Aufbereitete Suricata-EVE-Ansicht in der GUI
+
+- **EVE-Log-Tab** (`/ids?tab=eve`): liest die neuesten 300 Events aus
+  `/var/log/suricata/eve.json` (standardmäßig ohne `stats`, `stats` per
+  Event-Typ-Filter gezielt, dann max. 50) und zeigt Zeit, Typ, Quelle/Ziel,
+  Proto/App, Interface und eine menschenlesbare Zusammenfassung je Event-Typ
+  (Alert mit Signatur/SID/Aktion, DNS Query/Antwort, HTTP Methode/Host/URL/
+  Status, TLS SNI/Version, Flow/Netflow Pakete/Bytes, Anomalie, Datei, DHCP,
+  SSH, SMTP, FTP, Stats). Pro Zeile ist das pretty-gedruckte Roh-JSON
+  aufklappbar (bei >16 KB gekürzt).
+- **Filter**: Event-Typ, Quelle (IP/CIDR/Text), Ziel (IP/CIDR/Text) und
+  Volltextsuche über Zusammenfassung/Roh-JSON; Interface wird wie bei Alerts
+  aus Quell-/Ziel-Subnetz abgeleitet, wenn `in_iface` fehlt.
+- **Tail-Reader** (`roothelper._eve_tail_events`): liest rückwärts in
+  256-KB-Chunks (max. 64 MB), überspringt `stats`-Zeilen günstig vor dem
+  JSON-Parsing und stoppt bei genügend Treffern. Dadurch verstecken große
+  `stats`-Blöcke keine Alerts/Events mehr; auch `suricata-alerts` nutzt den
+  Reader.
+- **API/GUI**: Root-Helfer-Aktion `suricata-eve <limit> <event_type>`;
+  `suricata.py` mit `eve_event_summary()`, `format_eve_event()`,
+  `parse_eve_events()`, `filter_eve_events()`, `EVE_EVENT_TYPES`. Der
+  EVE-Tab wird als Link-Tab geladen, damit die Seite mit 300 Events nicht bei
+  jedem IDS-Aufruf mitgeladen wird.
+- **Version**: 0.8.8. **Tests**: `tests/phase48_unit.py`, aktualisierte
+  Phase-39-Tabs; VM-Live: EVE-Tab mit realem eve.json, Filter, JSON-Details.
+
 ## Phase 47 - systemd-resolved deaktivieren und /etc/resolv.conf verwalten
 
 - **Problem**: Ubuntu verlinkt `/etc/resolv.conf` auf den

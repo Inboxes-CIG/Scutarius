@@ -36,7 +36,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Current version: **0.8.7** (from now on only the last digit is incremented).
+Current version: **0.8.8** (from now on only the last digit is incremented).
 Alternatively, download and extract the repository archive from the
 [GitHub releases page](https://github.com/Inboxes-CIG/Scutarius/releases).
 

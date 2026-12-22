@@ -5994,8 +5994,12 @@ def ids(request: Request):
     alert_action = request.query_params.get("alert_action", "").strip()
     alert_src = request.query_params.get("alert_src", "").strip()
     alert_dst = request.query_params.get("alert_dst", "").strip()
+    eve_type = request.query_params.get("eve_type", "").strip().lower()
+    eve_src = request.query_params.get("eve_src", "").strip()
+    eve_dst = request.query_params.get("eve_dst", "").strip()
+    eve_q = request.query_params.get("eve_q", "").strip()
     tab_q = request.query_params.get("tab", "")
-    if tab_q in ("status", "rules", "categories", "sids", "alerts"):
+    if tab_q in ("status", "rules", "categories", "sids", "alerts", "eve"):
         active_tab = tab_q
     elif edit_rule_id:
         active_tab = "rules"
@@ -6003,6 +6007,8 @@ def ids(request: Request):
         active_tab = "sids"
     elif alert_action or alert_src or alert_dst:
         active_tab = "alerts"
+    elif eve_type or eve_src or eve_dst or eve_q:
+        active_tab = "eve"
     else:
         active_tab = "status"
     try:
@@ -6017,6 +6023,31 @@ def ids(request: Request):
     if alert_action and alert_action not in alert_actions:
         alert_actions.append(alert_action)
     alerts = surmod.filter_alerts(all_alerts, alert_action, alert_src, alert_dst)
+    eve_events: list[dict] = []
+    eve_total = 0
+    eve_error = ""
+    eve_types = list(surmod.EVE_EVENT_TYPES)
+    if active_tab == "eve":
+        try:
+            all_eve = json_call("suricata-eve", "300", eve_type, timeout=30)
+            if not isinstance(all_eve, list):
+                all_eve = []
+            eve_total = len(all_eve)
+            eve_events = surmod.filter_eve_events(
+                all_eve, eve_type, eve_src, eve_dst, eve_q
+            )
+            observed = {
+                str(item.get("event_type") or "")
+                for item in all_eve
+                if isinstance(item, dict) and item.get("event_type")
+            }
+            for etype in sorted(observed):
+                if etype not in eve_types:
+                    eve_types.append(etype)
+        except HelperError as exc:
+            eve_error = str(exc)
+    if eve_type and eve_type not in eve_types:
+        eve_types.append(eve_type)
     try:
         status = get_status()
     except HelperError as exc:
@@ -6103,6 +6134,14 @@ def ids(request: Request):
         alert_src=alert_src,
         alert_dst=alert_dst,
         alert_actions=alert_actions,
+        eve_events=eve_events,
+        eve_total=eve_total,
+        eve_error=eve_error,
+        eve_type=eve_type,
+        eve_src=eve_src,
+        eve_dst=eve_dst,
+        eve_q=eve_q,
+        eve_types=eve_types,
         categories=category_rows,
         categories_error=categories_error,
         selected_drop_count=len(selected_categories),

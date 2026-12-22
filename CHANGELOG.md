@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.8 - 2026-12-22
+
+### Aufbereitete Suricata-EVE-Ansicht in der GUI
+
+- Neuer Tab **EVE-Log** unter **IDS / IPS**: zeigt die neuesten Events aus
+  `/var/log/suricata/eve.json` (standardmäßig ohne `stats`, `stats` gezielt)
+  mit typspezifischer Zusammenfassung (Alert, DNS, HTTP, TLS, Flow, Netflow,
+  Anomalie, Datei, DHCP, SSH, SMTP, FTP, Stats), Quell-/Ziel-Endpunkten,
+  Interface und aufklappbarem Roh-JSON.
+- Filter nach Event-Typ, Quelle, Ziel (IP/CIDR/Text) und Volltextsuche;
+  Interface-Fallback aus Subnetzen wie bei Alerts.
+- Root-Helfer liest `eve.json` rückwärts in Chunks, überspringt Stats-Zeilen
+  vor dem JSON-Parsing und begrenzt auf 64 MB; auch die Alerts-Ansicht nutzt
+  diesen Reader und findet Alerts trotz großer Stats-Blöcke.
+- **Version**: 0.8.8 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase48_unit.py`, aktualisierte Phase-39-Tabs; VM-Live mit
+  realem eve.json.
+
 ## 0.8.7 - 2026-12-22
 
 ### systemd-resolved deaktiviert und /etc/resolv.conf statisch verwaltet

@@ -2074,22 +2074,97 @@ def ocserv_user_delete(username: str) -> dict:
 # --------------------------------------------------------------------------
 # suricata
 # --------------------------------------------------------------------------
-def suricata_alerts(limit: int = 100) -> list[dict]:
-    limit = max(1, min(limit, 500))
+def _eve_tail_events(
+    limit: int,
+    event_type: str = "",
+    skip_stats: bool = True,
+    chunk_size: int = 256 * 1024,
+    max_bytes: int = 64 * 1024 * 1024,
+) -> list[dict]:
+    """Read the newest matching raw EVE JSON events from the end of eve.json.
+
+    Reads backwards in chunks and stops once enough matching events are found
+    or max_bytes were inspected, so huge gaps caused by frequent stats events
+    do not hide alerts/events and do not scan an unbounded log. Stats lines
+    are skipped cheaply before JSON parsing. Returns events newest first.
+    """
+    wanted = str(event_type or "").strip().lower()
+    count = max(1, min(int(limit), 500))
     if not SURICATA_EVE.exists():
         return []
+    collected: list[dict] = []
+    scanned = 0
     with open(SURICATA_EVE, "rb") as handle:
         handle.seek(0, os.SEEK_END)
-        size = handle.tell()
-        handle.seek(max(0, size - 4_000_000))
-        raw = handle.read().decode("utf-8", "replace")
-    events = surmod.parse_eve_alerts(raw, limit)
+        pos = handle.tell()
+        carry = b""
+        while pos > 0 and len(collected) < count and scanned < max_bytes:
+            read_size = min(chunk_size, pos, max_bytes - scanned)
+            if read_size <= 0:
+                break
+            pos -= read_size
+            scanned += read_size
+            handle.seek(pos)
+            data = handle.read(read_size) + carry
+            lines = data.split(b"\n")
+            if pos > 0:
+                carry = lines[0]
+                lines = lines[1:]
+            else:
+                carry = b""
+            for raw_line in reversed(lines):
+                line = raw_line.strip()
+                if not line.startswith(b"{"):
+                    continue
+                if skip_stats and not wanted and b'"event_type":"stats"' in line:
+                    continue
+                try:
+                    event = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                etype = str(event.get("event_type") or "").lower()
+                if wanted and etype != wanted:
+                    continue
+                if skip_stats and not wanted and etype == "stats":
+                    continue
+                collected.append(event)
+                if len(collected) >= count:
+                    break
+    return collected
+
+
+def _eve_interfaces() -> list[dict]:
     try:
         raw_state = read_json(INTERFACES_FILE, {})
     except HelperError:
         raw_state = {}
-    interfaces = raw_state.get("interfaces", []) if isinstance(raw_state, dict) else []
-    return surmod.resolve_alert_interfaces(events, interfaces)
+    return raw_state.get("interfaces", []) if isinstance(raw_state, dict) else []
+
+
+def suricata_alerts(limit: int = 100) -> list[dict]:
+    limit = max(1, min(limit, 500))
+    raw_events = _eve_tail_events(limit, event_type="alert", skip_stats=True)
+    events = [
+        record
+        for record in (surmod.eve_alert_record(event) for event in raw_events)
+        if record is not None
+    ]
+    return surmod.resolve_alert_interfaces(events, _eve_interfaces())
+
+
+def suricata_eve(limit: int = 300, event_type: str = "") -> list[dict]:
+    limit = max(1, min(limit, 500))
+    wanted = str(event_type or "").strip().lower()
+    if wanted and not re.fullmatch(r"[a-z0-9_]{1,32}", wanted):
+        raise HelperError(f"Ungueltiger EVE-Event-Typ {event_type!r}")
+    skip_stats = wanted != "stats"
+    if wanted == "stats":
+        limit = min(limit, 50)
+    raw_events = _eve_tail_events(limit, event_type=wanted, skip_stats=skip_stats)
+    events = [surmod.format_eve_event(event) for event in raw_events]
+    return surmod.resolve_alert_interfaces(events, _eve_interfaces())
 
 
 def suricata_update() -> dict:
@@ -8720,6 +8795,11 @@ def main(argv: list[str]) -> int:
             result = interfaces_rollback_timer(args[0] if args else "")
         elif action == "suricata-alerts":
             result = suricata_alerts(int(args[0]) if args else 100)
+        elif action == "suricata-eve":
+            result = suricata_eve(
+                int(args[0]) if args else 300,
+                args[1] if len(args) > 1 else "",
+            )
         elif action == "suricata-categories":
             result = suricata_categories()
         elif action == "suricata-update":

@@ -122,6 +122,14 @@ lädt die Feeds manuell neu.
   Der Installer richtet das bei Neuinstallation und `--update` ein; jedes
   Netzwerk-Apply aktualisiert die Datei. `verify.sh` prüft den Zustand.
 
+## Suricata EVE-Log
+
+- Unter **IDS / IPS → EVE-Log** werden die neuesten Events aus
+  `/var/log/suricata/eve.json` aufbereitet angezeigt (Alerts, DNS, HTTP, TLS,
+  Flow, Netflow, Anomalien, Dateien, DHCP, SSH, SMTP, FTP, Stats). Filter nach
+  Event-Typ, Quelle, Ziel und Volltext; das Roh-JSON jedes Events ist
+  aufklappbar. Standardmäßig werden `stats` ausgeblendet (gezielt wählbar).
+
 ## IP-Blocklisten und Suricata-Regelkategorien
 
 - **Blocklisten** (`/blocklists`, Sidebar **Sicherheit → Blocklisten**):
@@ -156,8 +164,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.7**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.6` → `0.8.7` …).
+- **Version**: aktuell **0.8.8**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.8` …).
 
 ## Bestehende Installation aktualisieren
 
