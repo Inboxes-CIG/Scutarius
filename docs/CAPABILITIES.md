@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.8** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.9** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,17 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 49 - OpenConnect-Gruppenfilter im Input und VPN-DNS (umgesetzt)
+
+- **Gruppenfilter** wirken jetzt auch in der Input-Chain: explizite Regeln wie
+  UDP/TCP 53 auf eine Firewall-IP öffnen den Dienst für die Gruppe, auch bei
+  Default-Deny; Built-in SSH bleibt erhalten.
+- **dnsmasq** lauscht bei aktivem OpenConnect zusätzlich auf `vpns*`
+  (`interface=vpns*`, `bind-dynamic`) und wird bei jedem OpenConnect-Apply
+  aktualisiert.
+- **Version**: 0.8.9. **Tests**: `tests/phase49_unit.py`; VM-Live mit
+  Dummy-`vpns0`/Netns.
 
 ## Phase 48 - Aufbereitete Suricata-EVE-Ansicht (umgesetzt)
 

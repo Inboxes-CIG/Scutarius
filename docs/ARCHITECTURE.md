@@ -1195,6 +1195,21 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## OpenConnect-Gruppenfilter im Input und VPN-DNS (Phase 49)
+
+- **Firewall** (`rules.py`): `_render()` rendert `group_filter_lines` sowohl in
+  der Forward- als auch in der Input-Chain (Input nach Management/VPN-Basis,
+  vor managed Input). Explizite Gruppen-Accepts (z. B. UDP/TCP 53 auf eine
+  Firewall-IP) wirken damit auch für Dienste der Firewall selbst; Default-Deny
+  bleibt gruppenbezogen.
+- **dnsmasq** (`interfaces.render_dnsmasq(state, include_vpn=False)`): bei
+  aktivem OpenConnect `interface=vpns*`; `roothelper._dnsmasq_include_vpn()`
+  steuert Apply-/Plan-Pfade; `ocserv_apply()` validiert und schreibt die
+  dnsmasq-Konfiguration bei jedem OpenConnect-Apply und startet/stoppt dnsmasq
+  passend.
+- **Version**: `config.PRODUCT_VERSION = "0.8.9"`.
+- **Tests**: `tests/phase49_unit.py`; VM-Live Netns/`vpns0`-DNS-Query.
+
 ## Aufbereitete EVE-Ansicht (Phase 48)
 
 - **Parser** (`suricata.py`): `EVE_EVENT_TYPES`; `eve_alert_record()` wird

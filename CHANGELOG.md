@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.9 - 2026-12-22
+
+### OpenConnect: DNS-Server der Firewall über VPN erreichbar
+
+- OpenConnect-Gruppenfilterregeln gelten jetzt zusätzlich in der Input-Chain
+  (Traffic an die Firewall selbst). Damit funktioniert z. B. eine
+  Gruppen-Freigabe für UDP/TCP 53 auf eine Firewall-IP, auch bei
+  Standardaktion „verweigern“; SSH auf `vpns*` bleibt als Basisregel erhalten.
+- dnsmasq bindet bei aktivem OpenConnect automatisch auch an `vpns*`
+  (`interface=vpns*`) und wird bei jedem OpenConnect-Apply aktualisiert.
+- Hinweis im Gruppen-Filter der GUI aktualisiert.
+- **Version**: 0.8.9 (nur Patch-Stelle erhöht).
+- **Tests**: `tests/phase49_unit.py`; VM-Live mit Dummy-`vpns0`/Netns.
+
 ## 0.8.8 - 2026-12-22
 
 ### Aufbereitete Suricata-EVE-Ansicht in der GUI

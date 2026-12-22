@@ -437,9 +437,11 @@ Jede Gruppe hat eine **Standardaktion** und eine geordnete Liste von Regeln:
 - Standardaktion **verweigern**: nur explizit per `accept` erlaubte Regeln sind
   erlaubt; der Rest beider Gruppen-Pools (IPv4 und IPv6) wird verworfen
   (implizites DROP je Adressfamilie).
-- Der Filter gilt nur für ausgehenden Transit-Verkehr der VPN-Clients (IPv4 und
-  IPv6); er ersetzt nicht die Input-Regeln (SSH auf `vpns*` bleibt für alle
-  Gruppen erlaubt) und filtert keine eingehenden LAN→VPN-Verbindungen.
+- Die Regeln gelten für ausgehenden Transit-Verkehr der VPN-Clients (IPv4 und
+  IPv6) **und** für Traffic an die Firewall selbst (Input-Chain, z. B. DNS
+  UDP/TCP 53 auf eine Firewall-IP). Built-in SSH auf `vpns*` bleibt für alle
+  Gruppen erlaubt; eingehende LAN→VPN-Verbindungen werden nicht gefiltert.
+  Bei aktivem OpenConnect bindet dnsmasq zusätzlich an `interface=vpns*`.
 
 Beispiel (Gruppe `admins`, Pool `10.30.10.0/28`, Standard `verweigern`):
 
@@ -2287,6 +2289,34 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
+
+## Phase 49 - OpenConnect-Gruppenfilter und DNS-Zugriff auf die Firewall
+
+- **Problem**: Gruppen-Filterregeln wurden nur in der Forward-Chain gerendert.
+  Traffic von VPN-Clients an eine IP der Firewall selbst (z. B. DNS UDP/TCP 53
+  auf `192.168.88.1`) läuft aber durch die Input-Chain und wurde dort von der
+  Default-DROP-Policy verworfen, obwohl die Gruppe UDP 53 erlaubte. Zusätzlich
+  lauschte dnsmasq nur auf den LAN-/DMZ-Interfaces (`interface=br0`), nicht auf
+  den OpenConnect-TUN-Devices `vpns*`.
+- **Firewall**: `_render()` setzt die OpenConnect-Gruppenfilter (gleiche Regeln
+  inkl. Default-Deny-Drop) zusätzlich in der **Input-Chain** nach den
+  Management-/VPN-Basisregeln und vor den verwalteten Input-Regeln ein.
+  Built-in SSH auf `vpns*` bleibt weiterhin für alle Gruppen erlaubt; explizite
+  Gruppen-Regeln wie `accept udp dport 53 dest <Firewall-IP>` öffnen den Dienst
+  für die Gruppe, Default-Deny- Gruppen blockieren den Rest ihres Pools.
+- **dnsmasq**: `render_dnsmasq(state, include_vpn=False)` fügt bei aktiviertem
+  OpenConnect `interface=vpns*` hinzu (dnsmasq unterstützt Wildcard-Interfaces
+  mit `bind-dynamic`) und startet dnsmasq bei Bedarf auch ohne LAN-DNS/DHCP.
+  `roothelper` übergibt `include_vpn` in Apply-/Plan-Pfaden und
+  `ocserv_apply()` schreibt/startet die dnsmasq-Konfiguration bei jedem
+  OpenConnect-Apply neu (auch beim Enable/Disable). Das Ziel der Gruppe/Clients
+  muss eine Firewall-IP sein, auf der der DNS-Server aktiviert ist (z. B.
+  `192.168.88.1` im br0/DMZ-Interface).
+- **GUI**: Hinweis im Gruppen-Filter-Abschnitt, dass Regeln auch für Traffic an
+  die Firewall selbst gelten und dnsmasq auf `vpns*` lauscht.
+- **Version**: 0.8.9. **Tests**: `tests/phase49_unit.py`; VM-Live mit
+  Dummy-`vpns0`/Netns: UDP-53-Antwort von dnsmasq an `192.168.88.1` durch die
+  Input-Chain.
 
 ## Phase 48 - Aufbereitete Suricata-EVE-Ansicht in der GUI
 

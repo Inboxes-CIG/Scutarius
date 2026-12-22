@@ -155,8 +155,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.8**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.8` ...).
+- **Version**: currently **0.8.9**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.9` ...).
 
 ## Update an existing installation
 

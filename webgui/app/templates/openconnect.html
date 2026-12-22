@@ -274,6 +274,10 @@
   <section class="card">
     <h2>Filterregeln der Gruppe <code>{{ edit_group.id }}</code></h2>
     <p class="muted small">Diese Regeln gelten für Traffic, der von VPN-Clients dieser Gruppe (Quell-Pools <code>{{ edit_group.network }}</code>{% if edit_group.ipv6_network %} und <code>{{ edit_group.ipv6_network }}</code>{% endif %}) ausgeht, und werden vor den allgemeinen VPN-Forward-Regeln ausgewertet. Regeln ohne Ziel gelten für IPv4 und – sofern ein IPv6-Pool vorhanden ist – auch für IPv6; <code>icmp</code> gilt nur für IPv4, <code>icmpv6</code> nur für IPv6. Aktion <code>accept</code> erlaubt den Traffic sofort, <code>drop</code>/<code>reject</code> verwirft ihn. Bei Standardaktion <strong>verweigern</strong> wird nicht passender Traffic (IPv4 und IPv6) verworfen.</p>
+    <p class="muted small">
+      Die Regeln gelten für weitergeleiteten VPN-Traffic <strong>und</strong> für Traffic an die Firewall selbst (Input-Chain), z. B. DNS über UDP/TCP 53 auf eine Firewall-IP.
+      Der dnsmasq-DNS-Server lauscht bei aktivem OpenConnect automatisch auch auf <code>vpns*</code>; als DNS-Ziel der Gruppe/Clients eine Firewall-IP verwenden, auf der der DNS-Server aktiviert ist (z. B. <code>192.168.88.1</code>).
+    </p>
     {% if edit_group.filter_rules %}
     <table class="table">
       <thead><tr><th>Reihenfolge</th><th>Aktion</th><th>Proto</th><th>Ziel</th><th>Port</th><th>Beschreibung</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>

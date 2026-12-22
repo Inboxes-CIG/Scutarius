@@ -1520,6 +1520,9 @@ table inet fw {{
         # WireGuard + IPsec on the WAN interface
 {block(vpn_lines)}
 
+        # OpenConnect group filters also apply to traffic to the firewall itself
+{block(group_filter_lines)}
+
         # --- managed by WebGUI (input allow rules) ---
 {managed_input}
 

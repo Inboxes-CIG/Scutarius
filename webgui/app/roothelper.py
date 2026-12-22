@@ -1633,7 +1633,15 @@ def ocserv_apply() -> dict:
         group_text, passwd_text = _build_extrausers(
             groups_state, ldap_state, radius_state, normalised_entries
         )
-    except (ocmod.OpenConnectError, HelperError) as exc:
+        dnsmasq_update: tuple[str, int] | None = None
+        net_state = _load_network_state()
+        if net_state is not None:
+            dns_text, dns_active = ifaces.render_dnsmasq(
+                net_state, include_vpn=bool(settings["enabled"])
+            )
+            _dnsmasq_test(dns_text)
+            dnsmasq_update = (dns_text, dns_active)
+    except (ocmod.OpenConnectError, ifaces.InterfaceError, HelperError) as exc:
         return {"ok": False, "error": str(exc)}
 
     candidate = Path("/run/scutarius-ocserv.conf")
@@ -1687,6 +1695,18 @@ def ocserv_apply() -> dict:
             return {"ok": False, "error": f"ocserv startet nicht: {detail}"}
     else:
         run(["systemctl", "disable", "--now", "ocserv"], timeout=60)
+
+    if dnsmasq_update is not None:
+        dns_text, dns_active = dnsmasq_update
+        write_file(DNSMASQ_CONF, dns_text, 0o644)
+        if dns_active:
+            run(["systemctl", "enable", "dnsmasq"], timeout=30)
+            run(["systemctl", "restart", "dnsmasq"], timeout=60)
+            if not _wait_unit("dnsmasq", 20):
+                restore_old()
+                return {"ok": False, "error": "dnsmasq startet nicht"}
+        else:
+            run(["systemctl", "disable", "--now", "dnsmasq"], timeout=60)
 
     fw = apply_firewall()
     if not fw.get("ok"):
@@ -3093,6 +3113,18 @@ def _render_firewall_for(
     )
 
 
+def _dnsmasq_include_vpn() -> bool:
+    """Return True when OpenConnect is enabled and dnsmasq should bind vpns*."""
+    try:
+        raw = read_json(OPENCONNECT_FILE, None)
+        if raw is None:
+            return False
+        settings = ocmod.normalize_settings(raw)
+        return bool(settings.get("enabled"))
+    except (HelperError, ocmod.OpenConnectError):
+        return False
+
+
 def _apply_resolver_state(state: dict | None = None) -> dict:
     """Disable systemd-resolved and write a static /etc/resolv.conf."""
     state = state if isinstance(state, dict) else ifaces.default_state()
@@ -3161,7 +3193,9 @@ def _apply_network(
 
     try:
         netplan_text = ifaces.render_netplan(state)
-        dns_text, dns_active = ifaces.render_dnsmasq(state)
+        dns_text, dns_active = ifaces.render_dnsmasq(
+            state, include_vpn=_dnsmasq_include_vpn()
+        )
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
         firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
@@ -3475,7 +3509,7 @@ def interfaces_status() -> dict:
         if proposal:
             try:
                 result["proposal_netplan"] = ifaces.render_netplan(proposal)
-                result["proposal_dnsmasq"], _ = ifaces.render_dnsmasq(proposal)
+                result["proposal_dnsmasq"], _ = ifaces.render_dnsmasq(proposal, include_vpn=_dnsmasq_include_vpn())
             except Exception as exc:  # noqa: BLE001
                 errors.append(str(exc))
         else:
@@ -3511,7 +3545,7 @@ def installer_plan(raw_text: str) -> dict:
     cfg_updates = built["config_updates"]
     try:
         netplan_text = ifaces.render_netplan(state)
-        dns_text, _dns_active = ifaces.render_dnsmasq(state)
+        dns_text, _dns_active = ifaces.render_dnsmasq(state, include_vpn=_dnsmasq_include_vpn())
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
         firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
@@ -3563,7 +3597,9 @@ def interfaces_plan() -> dict:
     try:
         state = ifaces.normalize_state(raw, inv)
         netplan_text = ifaces.render_netplan(state)
-        dns_text, dns_active = ifaces.render_dnsmasq(state)
+        dns_text, dns_active = ifaces.render_dnsmasq(
+            state, include_vpn=_dnsmasq_include_vpn()
+        )
         radvd_text, radvd_count = ifaces.render_radvd(state)
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
         firewall_text = _render_firewall_for(state)

@@ -2111,7 +2111,7 @@ def _dhcp_tag(name: str) -> str:
     return "if_" + re.sub(r"[^a-z0-9]", "_", name.lower())
 
 
-def render_dnsmasq(state: dict) -> tuple[str, int]:
+def render_dnsmasq(state: dict, include_vpn: bool = False) -> tuple[str, int]:
     enslaved = enslaved_names(state.get("interfaces", []))
     dns_ifaces = [
         item for item in state["interfaces"]
@@ -2135,7 +2135,7 @@ def render_dnsmasq(state: dict) -> tuple[str, int]:
         "# Manual edits are overwritten on the next Interfaces apply.",
         "# ============================================================================",
     ]
-    if not active and not dns_static:
+    if not active and not dns_static and not include_vpn:
         lines.append("# no DHCP/DNS interfaces enabled")
         return "\n".join(lines) + "\n", 0
 
@@ -2152,6 +2152,10 @@ def render_dnsmasq(state: dict) -> tuple[str, int]:
 
     for name in sorted(active):
         lines.append(f"interface={name}")
+    if include_vpn:
+        # OpenConnect tun devices are named vpns0, vpns1, ... (ocserv device=vpns).
+        # Wildcard interfaces are supported by dnsmasq with bind-dynamic.
+        lines.append("interface=vpns*")
 
     for item in dhcp_ifaces:
         address = next(
@@ -2193,7 +2197,10 @@ def render_dnsmasq(state: dict) -> tuple[str, int]:
             parts.append(record["AAAA"])
         lines.append("host-record=" + ",".join(parts))
 
-    return "\n".join(lines) + "\n", len(active) if active else (1 if dns_static else 0)
+    return (
+        "\n".join(lines) + "\n",
+        len(active) if active else (1 if (dns_static or include_vpn) else 0),
+    )
 
 
 # --------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 48 (Version 0.8.8; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 49 (Version 0.8.9; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -33,7 +33,8 @@ Stand: nach Phase 48 (Version 0.8.8; Patch-Versionierung: nur die letzte Stelle 
 - **Phase 46 - Let's Encrypt mit aktivem Port-80-DNAT**: Ausstellung/Erneuerung pausiert passende TCP/80-DNAT-Regeln automatisch in der Live-Firewall, setzt temporär Input-Accept für HTTP-01 und stellt danach den unveränderten Firewall-State wieder her; GUI-Meldungen und PKI-Seite dokumentieren das. Produktversion 0.8.6.
 - **Phase 47 - systemd-resolved deaktivieren und /etc/resolv.conf verwalten**: systemd-resolved.service/.socket werden gestoppt/deaktiviert/maskiert, tmpfiles-Override verhindert den Stub-Symlink, /etc/resolv.conf wird statisch aus WAN-DNS bzw. DNS-Upstreams geschrieben; Installer/Update, Netzwerk-Apply und verify.sh integriert. Produktversion 0.8.7.
 - **Phase 48 - Aufbereitete Suricata-EVE-Ansicht**: neuer EVE-Log-Tab mit 300 neuesten Events aus eve.json (ohne stats, stats gezielt), typspezifischen Zusammenfassungen, Filtern nach Typ/Quelle/Ziel/Volltext und aufklappbarem Roh-JSON; rückwärts lesender Tail-Reader mit Stats-Skip und 64-MB-Limit auch für Alerts. Produktversion 0.8.8.
+- **Phase 49 - OpenConnect-Gruppenfilter und DNS-Zugriff**: Gruppen-Filterregeln zusätzlich in der Input-Chain (Firewall-eigene Dienste wie DNS UDP/TCP 53); dnsmasq bindet bei aktivem OpenConnect an vpns* und wird bei jedem OpenConnect-Apply aktualisiert; GUI-Hinweis. Produktversion 0.8.9.
 
-Die umgesetzten Phasen 0–48 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–49 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

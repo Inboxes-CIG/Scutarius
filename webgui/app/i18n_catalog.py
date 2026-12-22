@@ -11,6 +11,10 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "Die Regeln gelten für weitergeleiteten VPN-Traffic": "The rules apply to forwarded VPN traffic",
+  "für Traffic an die Firewall selbst (Input-Chain), z. B. DNS über UDP/TCP 53 auf eine Firewall-IP. Der dnsmasq-DNS-Server lauscht bei aktivem OpenConnect automatisch auch auf": "and to traffic to the firewall itself (input chain), e.g. DNS via UDP/TCP 53 to a firewall IP. With OpenConnect enabled, the dnsmasq DNS server also listens automatically on",
+  "; als DNS-Ziel der Gruppe/Clients eine Firewall-IP verwenden, auf der der DNS-Server aktiviert ist (z. B.": "; use a firewall IP where the DNS server is enabled as group/client DNS target (e.g.",
+  "192.168.88.1": "192.168.88.1",
   "EVE-Log": "EVE log",
   "Suricata EVE-Log": "Suricata EVE log",
   "§0§ von §1§ Events (neueste zuerst, max. 300)": "{0} of {1} events (newest first, max. 300)",
