@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import copy
 import fcntl
+import hmac
 import io
 import ipaddress
 import json
@@ -39,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acme as acmemod  # noqa: E402
 import automation as autmod  # noqa: E402
 import blocklog as blocklogmod  # noqa: E402
+import config as appconfig  # noqa: E402
 import configbackup as cfgmod  # noqa: E402
 import ddns as ddnsmod  # noqa: E402
 import diagnostics as diagmod  # noqa: E402
@@ -62,6 +64,7 @@ import routing  # noqa: E402
 import rules  # noqa: E402  (local module next to this file)
 import suricata as surmod  # noqa: E402
 import systemconf  # noqa: E402  (local module next to this file)
+import updater as updatermod  # noqa: E402  (local module next to this file)
 import wireguard as wgmod  # noqa: E402
 
 STATE = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
@@ -4591,6 +4594,306 @@ def gui_restart() -> dict:
     return {"ok": True, "scheduled": True}
 
 
+# --------------------------------------------------------------------------
+# system updates (GitHub main branch)
+# --------------------------------------------------------------------------
+def _write_update_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o755)
+    except OSError:
+        pass
+    write_file(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", 0o644)
+
+
+def _update_unit_active(unit: str) -> bool:
+    if not unit:
+        return False
+    proc = run(["systemctl", "is-active", unit], timeout=10)
+    return proc.stdout.strip() in ("active", "activating")
+
+
+def _update_log_tail(max_bytes: int = 16000) -> str:
+    try:
+        with open(updatermod.LOG_FILE, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - max_bytes))
+            return handle.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def update_check() -> dict:
+    current = appconfig.PRODUCT_VERSION
+    result = updatermod.check_for_update(current, timeout=20)
+    try:
+        _write_update_json(updatermod.CHECK_FILE, result)
+    except OSError as exc:
+        return {"ok": False, "error": f"Update-Pruefung konnte nicht gespeichert werden: {exc}"}
+    return {"ok": True, **result}
+
+
+def update_status() -> dict:
+    current = appconfig.PRODUCT_VERSION
+    try:
+        check = read_json(updatermod.CHECK_FILE, {})
+    except HelperError:
+        check = {}
+    if not isinstance(check, dict):
+        check = {}
+    try:
+        status = read_json(updatermod.STATUS_FILE, {})
+    except HelperError:
+        status = {}
+    if not isinstance(status, dict):
+        status = {}
+    if status.get("state") == "running":
+        unit = str(status.get("unit") or "")
+        started = int(status.get("started_at") or 0)
+        if not _update_unit_active(unit) and time.time() - started > 8:
+            status.update(
+                state="failed",
+                finished_at=int(time.time()),
+                exit_code=-1,
+                error="Update-Prozess nicht mehr aktiv (Log pruefen)",
+            )
+            try:
+                _write_update_json(updatermod.STATUS_FILE, status)
+            except OSError:
+                pass
+    available = False
+    if check.get("latest") and not check.get("error"):
+        try:
+            available = updatermod.is_newer(str(check.get("latest")), current)
+        except updatermod.UpdateError:
+            available = False
+    check = {
+        **check,
+        "current": current,
+        "update_available": available,
+    }
+    return {
+        "ok": True,
+        "current": current,
+        "check": check,
+        "status": status,
+        "running": status.get("state") == "running",
+        "update_available": available,
+        "log_tail": _update_log_tail() if status else "",
+    }
+
+
+def update_install(expected_version: str = "") -> dict:
+    if not shutil.which("systemd-run"):
+        return {"ok": False, "error": "systemd-run nicht gefunden"}
+    current = appconfig.PRODUCT_VERSION
+    try:
+        old_status = read_json(updatermod.STATUS_FILE, {})
+    except HelperError:
+        old_status = {}
+    if (
+        isinstance(old_status, dict)
+        and old_status.get("state") == "running"
+        and _update_unit_active(str(old_status.get("unit") or ""))
+    ):
+        return {"ok": False, "error": "Update laeuft bereits"}
+    try:
+        latest = updatermod.fetch_latest(timeout=20)
+    except updatermod.UpdateError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not updatermod.is_newer(latest, current):
+        return {
+            "ok": False,
+            "error": f"Keine neuere Version verfuegbar (installiert {current}, remote {latest})",
+        }
+    expected = str(expected_version or "").strip()
+    if expected:
+        try:
+            if updatermod.parse_version(expected) != updatermod.parse_version(latest):
+                return {
+                    "ok": False,
+                    "error": (
+                        f"Remote-Version hat sich geaendert ({expected} -> {latest}) - "
+                        "bitte erneut nach Updates suchen"
+                    ),
+                }
+        except updatermod.UpdateError:
+            return {"ok": False, "error": "Ungueltige erwartete Version"}
+    try:
+        downloaded = updatermod.download_and_extract(updatermod.SOURCE_DIR)
+    except updatermod.UpdateError as exc:
+        return {"ok": False, "error": str(exc)}
+    target = str(downloaded.get("version") or "")
+    if target != latest:
+        shutil.rmtree(updatermod.SOURCE_DIR, ignore_errors=True)
+        return {
+            "ok": False,
+            "error": f"Archiv-Version {target} passt nicht zur Remote-Version {latest}",
+        }
+    token = secrets.token_hex(12)
+    unit = f"scutarius-update-{token[:10]}"
+    now = int(time.time())
+    status = {
+        "state": "running",
+        "token": token,
+        "unit": unit,
+        "from_version": current,
+        "target_version": latest,
+        "installed_version": "",
+        "started_at": now,
+        "finished_at": 0,
+        "exit_code": None,
+        "error": "",
+        "source_dir": str(updatermod.SOURCE_DIR),
+        "log_path": str(updatermod.LOG_FILE),
+    }
+    try:
+        updatermod.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(updatermod.LOG_FILE, "w", encoding="utf-8") as handle:
+            handle.write(
+                f"Scutarius update {current} -> {latest} started at {now}\n"
+            )
+        os.chmod(updatermod.LOG_FILE, 0o644)
+        _write_update_json(updatermod.STATUS_FILE, status)
+    except OSError as exc:
+        shutil.rmtree(updatermod.SOURCE_DIR, ignore_errors=True)
+        return {"ok": False, "error": f"Update-Status/Log nicht schreibbar: {exc}"}
+    proc = run(
+        [
+            "systemd-run",
+            f"--unit={unit}",
+            "--collect",
+            "--description=Scutarius update",
+            "--property=TimeoutStartSec=infinity",
+            "/usr/local/sbin/scutarius-root",
+            "update-run",
+            token,
+        ],
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:500] or "systemd-run fehlgeschlagen"
+        status.update(
+            state="failed",
+            finished_at=int(time.time()),
+            exit_code=-1,
+            error=detail,
+        )
+        try:
+            _write_update_json(updatermod.STATUS_FILE, status)
+        except OSError:
+            pass
+        shutil.rmtree(updatermod.SOURCE_DIR, ignore_errors=True)
+        return {"ok": False, "error": detail}
+    try:
+        _write_update_json(
+            updatermod.CHECK_FILE,
+            {
+                "checked_at": now,
+                "current": current,
+                "latest": latest,
+                "update_available": True,
+                "error": "",
+            },
+        )
+    except OSError:
+        pass
+    return {
+        "ok": True,
+        "state": "running",
+        "from_version": current,
+        "target_version": latest,
+        "unit": unit,
+        "started_at": now,
+    }
+
+
+def update_run(token: str) -> dict:
+    try:
+        status = read_json(updatermod.STATUS_FILE, {})
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if (
+        not isinstance(status, dict)
+        or not token
+        or not hmac.compare_digest(str(status.get("token") or ""), str(token))
+    ):
+        return {"ok": False, "error": "Ungueltiger Update-Token"}
+    source = Path(str(status.get("source_dir") or updatermod.SOURCE_DIR))
+    log_path = Path(str(status.get("log_path") or updatermod.LOG_FILE))
+    error = ""
+    exit_code = 1
+    if not (source / "provision" / "install.sh").is_file():
+        error = "Update-Quellverzeichnis unvollstaendig"
+    else:
+        env = dict(
+            os.environ,
+            PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            LANG="C.UTF-8",
+            DEBIAN_FRONTEND="noninteractive",
+        )
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "wb") as handle:
+                proc = subprocess.run(
+                    ["bash", str(source / "provision" / "install.sh"), "--update"],
+                    cwd=str(source),
+                    stdout=handle,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    timeout=3600,
+                    env=env,
+                    check=False,
+                )
+            exit_code = proc.returncode
+            if exit_code != 0:
+                error = f"install.sh --update exit {exit_code}"
+        except subprocess.TimeoutExpired:
+            exit_code = 124
+            error = "Update-Zeitlimit (3600s) ueberschritten"
+        except OSError as exc:
+            error = f"Update-Ausfuehrung fehlgeschlagen: {exc}"
+    installed = ""
+    try:
+        installed = updatermod.extract_version_from_config(
+            Path("/opt/scutarius/app/config.py").read_text(encoding="utf-8", errors="replace")
+        )
+    except (OSError, updatermod.UpdateError):
+        installed = ""
+    if exit_code == 0 and status.get("target_version") and installed:
+        try:
+            if updatermod.parse_version(installed) != updatermod.parse_version(
+                str(status.get("target_version"))
+            ):
+                exit_code = 1
+                error = (
+                    f"Installierte Version {installed} weicht von Zielversion "
+                    f"{status.get('target_version')} ab"
+                )
+        except updatermod.UpdateError:
+            pass
+    status.update(
+        state="success" if exit_code == 0 else "failed",
+        finished_at=int(time.time()),
+        exit_code=exit_code,
+        error=error,
+        installed_version=installed,
+    )
+    try:
+        _write_update_json(updatermod.STATUS_FILE, status)
+    except OSError:
+        pass
+    shutil.rmtree(source, ignore_errors=True)
+    return {
+        "ok": exit_code == 0,
+        "state": status["state"],
+        "error": error,
+        "installed_version": installed,
+        "exit_code": exit_code,
+    }
+
+
 def service(unit: str, action: str) -> dict:
     if unit not in UNITS:
         raise HelperError("Unbekannte Unit")
@@ -9018,6 +9321,14 @@ def main(argv: list[str]) -> int:
             result = block_log(int(args[0]) if args else 1000)
         elif action == "gui-restart":
             result = gui_restart()
+        elif action == "update-check":
+            result = update_check()
+        elif action == "update-status":
+            result = update_status()
+        elif action == "update-install":
+            result = update_install(args[0] if args else "")
+        elif action == "update-run":
+            result = update_run(args[0] if args else "")
         else:
             raise HelperError(f"unbekannte Aktion: {action}")
     except (HelperError, ValueError) as exc:

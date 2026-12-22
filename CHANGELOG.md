@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.16 - 2026-12-22
+
+### GUI-Update: Versionsprüfung und Installation
+
+- Neuer Tab **System → Update**: **Nach Updates suchen** prüft die Remote-Version
+  im GitHub-Repository `Inboxes-CIG/Scutarius` (`main`) und zeigt verfügbare
+  Version, Prüfzeit und Fehler. Bei neuerer Version kann das Update direkt
+  gestartet werden.
+- Die Installation lädt/extrakts das GitHub-Archiv sicher (Größen-/Eintrags-
+  limits, keine Symlinks/Path-Traversal, Quell-/Versionsprüfung) und läuft als
+  unabhängige systemd-Unit im Hintergrund (`install.sh --update`), damit sie
+  einen WebGUI-Neustart überlebt. Status, Exit-Code, Fehler und Log-Auszug
+  werden in der GUI angezeigt; die Seite aktualisiert sich während des Laufs
+  automatisch. Konfiguration bleibt erhalten, der Installer erstellt vorher
+  ein Pre-Installationsbackup.
+- Fehler (keine Internetverbindung, falsche Archivversion, Installationsfehler)
+  werden angezeigt und auditiert; parallele Updates werden abgelehnt.
+- **Version**: 0.8.16 (nur letzte Stelle erhöht).
+- **Tests**: `tests/phase56_unit.py`; VM-Live Update-Check/Status.
+
 ## 0.8.15 - 2026-12-22
 
 ### Geo-IP nur für eingehende Verbindungen

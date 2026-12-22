@@ -221,7 +221,7 @@ def main() -> int:
         )
         == "TOTP: {0} entry/entries; required per group (TOTP tab)",
     )
-    check("product version is 0.8.15", config.PRODUCT_VERSION == "0.8.15", config.PRODUCT_VERSION)
+    check("product version is 0.8.16", config.PRODUCT_VERSION == "0.8.16", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

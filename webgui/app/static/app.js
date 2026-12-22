@@ -883,3 +883,9 @@
   window.setInterval(refreshTorch, 2000);
   refreshTorch();
 })();
+
+(function () {
+  if (document.querySelector("[data-update-running]")) {
+    window.setTimeout(function () { window.location.reload(); }, 5000);
+  }
+})();

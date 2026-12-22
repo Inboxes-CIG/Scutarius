@@ -76,6 +76,10 @@ sudo cat /var/lib/kea/kea-leases6.csv
   rules, policy, filter rule logging), source/destination/ports and search.
   Automatic drops are rate-limited to 60 entries/minute per rule.
 
+## GUI update
+
+Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius`, branch `main`) for a newer version and install it. The update runs in the background, shows status and log, creates a pre-installation backup and preserves configuration; the page refreshes automatically while running.
+
 ## IDS alerts and speaking interface names
 
 - On `/ids`, the **Alerts** tab groups Suricata events and can be filtered by
@@ -179,8 +183,8 @@ sudo cat /var/lib/kea/kea-leases6.csv
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.15**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.15` ...).
+- **Version**: currently **0.8.16**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.16` ...).
 
 ## Update an existing installation
 

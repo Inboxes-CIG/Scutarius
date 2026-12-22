@@ -3,6 +3,7 @@
 <div class="tabs" data-sys-tabs>
   <button class="tab {{ 'active' if active_tab == 'users' }}" type="button" data-sys-tab="users">Benutzer &amp; Rollen</button>
   <button class="tab {{ 'active' if active_tab == 'gui' }}" type="button" data-sys-tab="gui">GUI-Zugriff</button>
+  <button class="tab {{ 'active' if active_tab == 'update' }}" type="button" data-sys-tab="update">Update</button>
   <button class="tab {{ 'active' if active_tab == 'ntp' }}" type="button" data-sys-tab="ntp">NTP</button>
   <button class="tab {{ 'active' if active_tab == 'monitoring' }}" type="button" data-sys-tab="monitoring">Überwachung</button>
   <button class="tab {{ 'active' if active_tab == 'backup' }}" type="button" data-sys-tab="backup">Backup &amp; Restore</button>
@@ -158,6 +159,78 @@
         erreichbar; Login-Fehlversuche werden begrenzt. Für externe Zugriffe ein passendes
         TLS-Zertifikat (PKI oder ACME) verwenden.
       </p>
+    </section>
+  </div>
+</div>
+
+<div data-sys-panel="update" {% if active_tab != 'update' %}hidden{% endif %}>
+  {% if update_error %}<div class="flash err">Update-Status nicht verfügbar: {{ update_error }}</div>{% endif %}
+  {% set uc = update_info.check or {} %}
+  {% set us = update_info.status or {} %}
+  <div class="grid two">
+    <section class="card">
+      <h2>Software-Update</h2>
+      <dl class="kv">
+        <dt>Installierte Version</dt><dd><code>{{ update_info.current }}</code></dd>
+        <dt>Verfügbare Version</dt><dd>{% if uc.get('latest') %}<code>{{ uc.get('latest') }}</code>{% else %}-{% endif %}</dd>
+        <dt>Letzte Prüfung</dt><dd>{% if uc.get('checked_at') %}{{ uc.get('checked_at')|ts }}{% else %}-{% endif %}</dd>
+        <dt>Status</dt>
+        <dd>
+          {% if uc.get('error') %}<span class="badge bad">Fehler</span> <span class="small">{{ uc.get('error') }}</span>
+          {% elif update_info.update_available %}<span class="badge warn">Update verfügbar</span>
+          {% elif uc.get('latest') %}<span class="badge ok">aktuell</span>
+          {% else %}<span class="badge">nicht geprüft</span>{% endif %}
+        </dd>
+      </dl>
+      <form method="post" action="/system/update/check" class="inline" style="margin-top: 8px;">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn" type="submit" {% if update_info.running %}disabled{% endif %}>Nach Updates suchen</button>
+      </form>
+      {% if update_info.update_available and not update_info.running %}
+      <form method="post" action="/system/update/install" class="stack" style="margin-top: 14px;"
+            data-confirm="Update auf Version {{ uc.get('latest') }} jetzt installieren? Die Installation läuft im Hintergrund, erstellt ein Pre-Installationsbackup und startet Dienste/WebGUI neu.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="version" value="{{ uc.get('latest') }}">
+        <button class="btn primary" type="submit">Update auf {{ uc.get('latest') }} installieren</button>
+      </form>
+      {% endif %}
+      <p class="muted small" style="margin-top: 12px;">
+        Quelle ist das offizielle GitHub-Repository <code>Inboxes-CIG/Scutarius</code> (Zweig <code>main</code>).
+        Die Installation läuft im Hintergrund und ist auch bei einer kurz neu startenden WebGUI sicher;
+        bestehende Konfiguration und Dienste bleiben erhalten, der Installer erstellt vorher ein Backup.
+      </p>
+    </section>
+    <section class="card">
+      <h2>Update-Status</h2>
+      {% if us.get('state') %}
+      <dl class="kv">
+        <dt>Zustand</dt>
+        <dd>
+          {% if us.get('state') == 'running' %}<span class="badge warn">läuft</span>
+          {% elif us.get('state') == 'success' %}<span class="badge ok">erfolgreich</span>
+          {% else %}<span class="badge bad">fehlgeschlagen</span>{% endif %}
+        </dd>
+        <dt>Version</dt>
+        <dd>
+          <code>{{ us.get('from_version', '-') }}</code> → <code>{{ us.get('target_version', '-') }}</code>
+          {% if us.get('installed_version') %}(installiert: <code>{{ us.get('installed_version') }}</code>){% endif %}
+        </dd>
+        <dt>Start</dt><dd>{{ us.get('started_at')|ts }}</dd>
+        <dt>Ende</dt><dd>{% if us.get('finished_at') %}{{ us.get('finished_at')|ts }}{% else %}-{% endif %}</dd>
+        {% if us.get('error') %}<dt>Fehler</dt><dd>{{ us.get('error') }}</dd>{% endif %}
+      </dl>
+      {% else %}
+      <p class="muted">Noch kein Update über die GUI gestartet.</p>
+      {% endif %}
+      {% if update_info.running %}
+      <p class="muted small" data-update-running>Update läuft im Hintergrund – Seite aktualisiert sich automatisch.</p>
+      {% endif %}
+      {% if update_info.log_tail %}
+      <details style="margin-top: 12px;">
+        <summary class="btn tiny">Update-Log anzeigen</summary>
+        <pre class="code tall">{{ update_info.log_tail }}</pre>
+      </details>
+      {% endif %}
     </section>
   </div>
 </div>

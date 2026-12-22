@@ -5646,8 +5646,23 @@ def monitoring_load() -> tuple[dict, list[str]]:
 @app.get("/system", response_class=HTMLResponse)
 def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
-    if tab not in ("users", "gui", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+    if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
+    update_info: dict = {
+        "current": appconfig.PRODUCT_VERSION,
+        "check": {},
+        "status": {},
+        "running": False,
+        "update_available": False,
+        "log_tail": "",
+    }
+    update_error = ""
+    if tab == "update":
+        try:
+            update_info = json_call("update-status", timeout=20)
+            update_error = ""
+        except HelperError as exc:
+            update_error = str(exc)
     ntp_errors: list[str] = []
     try:
         raw_ntp = store.load("ntp.json", systemconf.default_ntp())
@@ -5704,6 +5719,8 @@ def system_page(request: Request):
         users=security.public_users(),
         roles=security.ROLES,
         gui_access=giamod.load_settings(),
+        update_info=update_info,
+        update_error=update_error,
         ntp_state=ntp_state,
         ntp_status=ntp_status_res,
         ntp_error=ntp_error,
@@ -5794,6 +5811,77 @@ async def system_gui_access(request: Request):
     )
     label = f"aktiv ({len(ips)} Quell-IPs/CIDRs)" if enabled else "deaktiviert"
     return back("/system?tab=gui", ok=f"Externer GUI-Zugriff {label}{restart_note}")
+
+
+@app.post("/system/update/check")
+async def system_update_check(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=update", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "update-check", timeout=40)
+    except HelperError as exc:
+        _audit_action(request, "system.update.check", f"error={str(exc)[:160]}")
+        return back("/system?tab=update", err=f"Update-Pruefung: {exc}")
+    if result.get("error"):
+        detail = str(result.get("error") or "")[:200]
+        _audit_action(request, "system.update.check", f"error={detail}")
+        return back("/system?tab=update", err=f"Update-Pruefung: {detail}")
+    _audit_action(
+        request,
+        "system.update.check",
+        f"current={result.get('current', '')} latest={result.get('latest', '')} "
+        f"available={int(bool(result.get('update_available')))}",
+    )
+    if result.get("update_available"):
+        return back(
+            "/system?tab=update",
+            ok=(
+                f"Neue Version verfuegbar: {result.get('latest')} "
+                f"(installiert: {result.get('current')})"
+            ),
+        )
+    return back(
+        "/system?tab=update",
+        ok=(
+            f"Keine neuere Version verfuegbar (installiert: {result.get('current')}, "
+            f"remote: {result.get('latest')})"
+        ),
+    )
+
+
+@app.post("/system/update/install")
+async def system_update_install(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=update", err="CSRF-Token ungueltig")
+    expected = str(form.get("version", "")).strip()
+    try:
+        result = await run_in_threadpool(
+            json_call, "update-install", expected, timeout=240
+        )
+    except HelperError as exc:
+        _audit_action(request, "system.update.install", f"error={str(exc)[:160]}")
+        return back("/system?tab=update", err=f"Update: {exc}")
+    if not isinstance(result, dict) or not result.get("ok"):
+        detail = str((result or {}).get("error") or "Update konnte nicht gestartet werden")[:200]
+        _audit_action(request, "system.update.install", f"error={detail}")
+        return back("/system?tab=update", err=f"Update: {detail}")
+    _audit_action(
+        request,
+        "system.update.install",
+        f"from={result.get('from_version', '')} target={result.get('target_version', '')} "
+        f"unit={result.get('unit', '')}",
+    )
+    return back(
+        "/system?tab=update",
+        ok=(
+            f"Update auf {result.get('target_version')} wird im Hintergrund "
+            f"installiert ({result.get('from_version')} -> {result.get('target_version')})"
+        ),
+    )
 
 
 @app.post("/system/users/add")

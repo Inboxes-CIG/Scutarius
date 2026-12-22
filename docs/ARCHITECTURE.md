@@ -1195,6 +1195,26 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## GUI-Update (Phase 56)
+
+- **Modul** (`updater.py`): `parse_version()`, `extract_version_from_config()`,
+  `is_newer()`, `fetch_latest()` (raw config main), `check_for_update()`,
+  `download_and_extract()` (limitiert 50 MB/5000 Einträge, lehnt Symlinks/
+  Path-Traversal ab, prüft Quellbaum und Version). Dateien:
+  `/var/lib/scutarius/update-check.json`, `update-status.json`,
+  `update-src/`, `/var/log/scutarius/update.log`.
+- **Root-Helfer**: `update-check`, `update-status`, `update-install`
+  (lädt/entpackt, prüft neuere Version + erwartete Version, startet
+  `systemd-run --unit=scutarius-update-<id> ... scutarius-root update-run <token>`),
+  `update-run` (führt `bash provision/install.sh --update` mit Log-Redirect aus,
+  prüft installierte Version, schreibt Status, räumt Quelle auf).
+- **GUI** (`system.html`, `main.py`, `app.js`): System-Tab **Update** mit
+  Prüf-/Installations-Buttons, Status/Log, Auto-Reload via
+  `data-update-running`; Routen `POST /system/update/check` und
+  `/system/update/install` (Admin/CSRF).
+- **Version**: `config.PRODUCT_VERSION = "0.8.16"`.
+- **Tests**: `tests/phase56_unit.py`; VM-Live Update-Check/Status.
+
 ## Geo-IP nur für eingehende Verbindungen (Phase 55)
 
 - **Regeln** (`rules._geoip_fragments()`): alle Geo-IP-Drop- und Log-Regeln

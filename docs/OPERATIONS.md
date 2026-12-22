@@ -2290,6 +2290,35 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 56 - GUI-Update: Versionsprüfung und Installation
+
+- **System → Update**:
+  - **Nach Updates suchen** fragt die Remote-Version aus
+    `webgui/app/config.py` im GitHub-Repository `Inboxes-CIG/Scutarius`
+    (Zweig `main`, raw.githubusercontent.com) ab und vergleicht sie mit der
+    installierten `PRODUCT_VERSION`. Ergebnis/Zeit/Fehler werden in
+    `/var/lib/scutarius/update-check.json` gespeichert.
+  - Bei neuerer Remote-Version erscheint **Update auf X installieren**.
+    Der Root-Helfer lädt das GitHub-main-Archiv, prüft Größe/Einträge
+    (nur regelmäßige Dateien/Ordner, kein Path-Traversal/Symlinks), entpackt
+    nach `/var/lib/scutarius/update-src` und prüft, dass
+    `webgui/app/config.py`/`provision/install.sh` vorhanden sind und die
+    Archivversion der Remote-Version entspricht.
+  - Installation läuft als unabhängige transient systemd-Unit
+    (`scutarius-update-*` → `scutarius-root update-run <token>`), damit sie
+    einen WebGUI-Neustart durch `install.sh --update` überlebt. Status/Log
+    liegen in `/var/lib/scutarius/update-status.json` und
+    `/var/log/scutarius/update.log`; die GUI zeigt Zustand, Versionen, Fehler,
+    Log-Auszug und aktualisiert die Seite während des Laufs automatisch.
+  - `install.sh --update` erstellt weiterhin das Pre-Installationsbackup,
+    behält Konfiguration/State bei und startet Dienste neu. Fehler werden als
+    Status `failed` mit Exit-Code/Log gemeldet; Quellverzeichnis wird danach
+    aufgeräumt.
+  - Voraussetzung: Internetzugang zu github.com/raw.githubusercontent.com;
+    GUI-Routen sind wie `/system` nur für Administratoren und CSRF-geschützt.
+- **Version**: 0.8.16. **Tests**: `tests/phase56_unit.py`; VM-Live:
+  `update-check`/`update-status`, kein Update bei gleicher Version, GUI-Tab.
+
 ## Phase 55 - Geo-IP nur für eingehende Verbindungen
 
 - **Regel-Semantik** (`rules._geoip_fragments()`): Geo-IP (Blocklist und
