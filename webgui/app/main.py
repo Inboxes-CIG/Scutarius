@@ -1901,27 +1901,67 @@ def _routing_load() -> tuple[dict | None, dict | None, list[str], str | None]:
         return None, None, names, str(exc)
 
 
-async def _routing_prepare(request: Request, tab: str):
+def _routing_edit_url(tab: str, param: str, value: str, anchor: str) -> str:
+    if not value:
+        return f"/routing?tab={tab}"
+    return f"/routing?tab={tab}&{param}={urllib.parse.quote(value, safe='')}#{anchor}"
+
+
+def _routing_error_url(
+    tab: str,
+    dialog: str = "",
+    form=None,
+    edit_field: str = "",
+    edit_param: str = "",
+    edit_anchor: str = "",
+) -> str:
+    if form is not None and edit_field and edit_param:
+        value = str(form.get(edit_field, "")).strip()
+        if value:
+            return _routing_edit_url(tab, edit_param, value, edit_anchor or edit_param.replace("_", "-"))
+    if dialog:
+        return f"/routing?tab={tab}&dialog={dialog}#{dialog}"
+    return f"/routing?tab={tab}"
+
+
+async def _routing_prepare(
+    request: Request,
+    tab: str,
+    dialog: str = "",
+    edit_field: str = "",
+    edit_param: str = "",
+    edit_anchor: str = "",
+):
     form = await request.form()
+    error_url = _routing_error_url(tab, dialog, form, edit_field, edit_param, edit_anchor)
     if not check_csrf(request.state.session, form):
-        return None, None, None, back(f"/routing?tab={tab}", err="CSRF-Token ungueltig")
+        return None, None, None, back(error_url, err="CSRF-Token ungueltig")
     state, before, names, error = _routing_load()
     if error or before is None:
-        return None, None, None, back(f"/routing?tab={tab}", err=error or "Routing-State ungueltig")
+        return None, None, None, back(error_url, err=error or "Routing-State ungueltig")
     return form, state, (before, names), None
 
 
-def _routing_finish(before: dict, candidate: dict, names: list[str], tab: str, ok_msg: str):
+def _routing_finish(
+    before: dict,
+    candidate: dict,
+    names: list[str],
+    tab: str,
+    ok_msg: str,
+    dialog: str = "",
+    error_url: str = "",
+):
+    err_target = error_url or f"/routing?tab={tab}" + (f"&dialog={dialog}#{dialog}" if dialog else "")
     try:
         normalized = routingmod.normalize_routing(candidate, names)
     except routingmod.RoutingError as exc:
-        return back(f"/routing?tab={tab}", err=str(exc))
+        return back(err_target, err=str(exc))
     store.save("routing.json", normalized)
     try:
         json_call("routing-apply", timeout=120)
     except HelperError as exc:
         store.save("routing.json", before)
-        return back(f"/routing?tab={tab}", err=f"FRR: {exc}")
+        return back(err_target, err=f"FRR: {exc}")
     return back(f"/routing?tab={tab}", ok=ok_msg)
 
 
@@ -1965,6 +2005,26 @@ def routing_page(request: Request):
     tab = request.query_params.get("tab", "bgp")
     if tab not in ("bgp", "ospf", "static", "kernel", "policies", "policy"):
         tab = "bgp"
+    open_dialog = request.query_params.get("dialog", "").strip()
+    dialog_tabs = {
+        "neighbor-add": "bgp",
+        "bgp-network-add": "bgp",
+        "bgp-redistribute-add": "bgp",
+        "ospf-network-add": "ospf",
+        "ospf-area-filter-add": "ospf",
+        "ospf-redistribute-add": "ospf",
+        "ospf6-interface-add": "ospf",
+        "ospf6-area-filter-add": "ospf",
+        "ospf6-redistribute-add": "ospf",
+        "static-add": "static",
+        "kernel-add": "kernel",
+        "prefix-list-add": "policies",
+        "community-list-add": "policies",
+        "route-map-add": "policies",
+        "pbr-add": "policy",
+    }
+    if open_dialog not in dialog_tabs:
+        open_dialog = ""
     names = network_interface_names()
     raw = store.load("routing.json", routingmod.default_routing())
     routing_error = ""
@@ -1992,6 +2052,8 @@ def routing_page(request: Request):
             tab = "policies"
         elif edit_neighbor_id:
             tab = "bgp"
+    if open_dialog:
+        tab = dialog_tabs[open_dialog]
 
     edit_static = next((e for e in state["static_routes"] if e.get("id") == edit_static_id), None)
     edit_prefix = next((e for e in state["prefix_lists"] if e.get("name") == edit_prefix_name), None)
@@ -2082,12 +2144,13 @@ def routing_page(request: Request):
         kernel_status=kernel_status,
         kernel_status_error=kernel_status_error,
         edit_kernel=edit_kernel,
+        open_dialog=open_dialog,
     )
 
 
 @app.post("/routing/static/add")
 async def routing_static_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "static")
+    form, state, extra, redirect = await _routing_prepare(request, "static", "static-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2101,19 +2164,20 @@ async def routing_static_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "static", "Statische Route gespeichert")
+    return _routing_finish(before, state, names, "static", "Statische Route gespeichert", "static-add")
 
 
 @app.post("/routing/static/update")
 async def routing_static_update(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "static")
+    form, state, extra, redirect = await _routing_prepare(request, "static", edit_field="id", edit_param="edit_static", edit_anchor="edit-static")
     if form is None:
         return redirect
     before, names = extra
+    edit_url = _routing_edit_url("static", "edit_static", str(form.get("id", "")).strip(), "edit-static")
     ident = str(form.get("id", ""))
     existing = next((e for e in state["static_routes"] if e.get("id") == ident), None)
     if existing is None:
-        return back("/routing?tab=static", err="Statische Route nicht gefunden")
+        return back(edit_url, err="Statische Route nicht gefunden")
     existing.update(
         {
             "prefix": str(form.get("prefix", "")),
@@ -2123,7 +2187,7 @@ async def routing_static_update(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "static", "Statische Route gespeichert")
+    return _routing_finish(before, state, names, "static", "Statische Route gespeichert", error_url=edit_url)
 
 
 @app.post("/routing/static/delete")
@@ -2182,21 +2246,21 @@ async def _kernel_routes_apply_commit(before: dict, normalized: dict) -> tuple[d
 async def routing_kernel_add(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
+        return back("/routing?tab=kernel&dialog=kernel-add#kernel-add", err="CSRF-Token ungueltig")
     interfaces = network_interface_names()
     before, errors = _kernel_routes_load(interfaces)
     if errors:
-        return back("/routing?tab=kernel", err=f"Kernel-Routen-State: {errors[0]}")
+        return back("/routing?tab=kernel&dialog=kernel-add#kernel-add", err=f"Kernel-Routen-State: {errors[0]}")
     candidate = copy.deepcopy(before)
     raw_new = _kernel_route_from_form(form)
     candidate["routes"].append(raw_new)
     try:
         normalized = kernmod.normalize_state(candidate, interfaces)
     except kernmod.KernelRoutesError as exc:
-        return back("/routing?tab=kernel", err=f"Kernel-Route: {exc}")
+        return back("/routing?tab=kernel&dialog=kernel-add#kernel-add", err=f"Kernel-Route: {exc}")
     result, error = await _kernel_routes_apply_commit(before, normalized)
     if error:
-        return back("/routing?tab=kernel", err=f"Kernel-Routen: {error}")
+        return back("/routing?tab=kernel&dialog=kernel-add#kernel-add", err=f"Kernel-Routen: {error}")
     record = kernmod.find_route(normalized, raw_new["id"]) or raw_new
     _audit_action(
         request,
@@ -2213,17 +2277,21 @@ async def routing_kernel_add(request: Request):
 @app.post("/routing/kernel/update")
 async def routing_kernel_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/routing?tab=kernel", err="CSRF-Token ungueltig")
     ident = str(form.get("id", "")).strip().lower()
-    error_url = f"/routing?tab=kernel&edit_kernel={urllib.parse.quote(ident)}"
+    error_url = (
+        _routing_edit_url("kernel", "edit_kernel", ident, "edit-kernel")
+        if ident
+        else "/routing?tab=kernel&dialog=kernel-add#kernel-add"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
     interfaces = network_interface_names()
     before, errors = _kernel_routes_load(interfaces)
     if errors:
-        return back("/routing?tab=kernel", err=f"Kernel-Routen-State: {errors[0]}")
+        return back(error_url, err=f"Kernel-Routen-State: {errors[0]}")
     existing = kernmod.find_route(before, ident)
     if existing is None:
-        return back("/routing?tab=kernel", err="Kernel-Route nicht gefunden")
+        return back(error_url, err="Kernel-Route nicht gefunden")
     candidate = copy.deepcopy(before)
     updated = _kernel_route_from_form(form, existing)
     candidate["routes"] = [updated if r["id"] == ident else r for r in candidate["routes"]]
@@ -2337,14 +2405,14 @@ async def routing_kernel_reapply(request: Request):
 
 @app.post("/routing/prefix-list/add")
 async def routing_prefix_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", "prefix-list-add")
     if form is None:
         return redirect
     before, names = extra
     try:
         entries = _parse_prefix_entries(str(form.get("entries", "")))
     except routingmod.RoutingError as exc:
-        return back("/routing?tab=policies", err=str(exc))
+        return back("/routing?tab=policies&dialog=prefix-list-add#prefix-list-add", err=str(exc))
     state["prefix_lists"].append(
         {
             "name": str(form.get("name", "")),
@@ -2353,27 +2421,28 @@ async def routing_prefix_add(request: Request):
             "entries": entries,
         }
     )
-    return _routing_finish(before, state, names, "policies", "Prefix-Liste gespeichert")
+    return _routing_finish(before, state, names, "policies", "Prefix-Liste gespeichert", "prefix-list-add")
 
 
 @app.post("/routing/prefix-list/update")
 async def routing_prefix_update(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="name", edit_param="edit_prefix", edit_anchor="edit-prefix")
     if form is None:
         return redirect
     before, names = extra
+    edit_url = _routing_edit_url("policies", "edit_prefix", str(form.get("name", "")).strip(), "edit-prefix")
     name = str(form.get("name", ""))
     existing = next((e for e in state["prefix_lists"] if e.get("name") == name), None)
     if existing is None:
-        return back("/routing?tab=policies", err="Prefix-Liste nicht gefunden")
+        return back(edit_url, err="Prefix-Liste nicht gefunden")
     try:
         entries = _parse_prefix_entries(str(form.get("entries", "")))
     except routingmod.RoutingError as exc:
-        return back("/routing?tab=policies", err=str(exc))
+        return back(edit_url, err=str(exc))
     existing.update(
         {"family": str(form.get("family", "ipv4")), "desc": str(form.get("desc", "")), "entries": entries}
     )
-    return _routing_finish(before, state, names, "policies", "Prefix-Liste gespeichert")
+    return _routing_finish(before, state, names, "policies", "Prefix-Liste gespeichert", error_url=edit_url)
 
 
 @app.post("/routing/prefix-list/delete")
@@ -2389,7 +2458,7 @@ async def routing_prefix_delete(request: Request):
 
 @app.post("/routing/community-list/add")
 async def routing_community_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", "community-list-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2401,19 +2470,20 @@ async def routing_community_add(request: Request):
             "entries": _split_entry_lines(str(form.get("entries", ""))),
         }
     )
-    return _routing_finish(before, state, names, "policies", "Community-Liste gespeichert")
+    return _routing_finish(before, state, names, "policies", "Community-Liste gespeichert", "community-list-add")
 
 
 @app.post("/routing/community-list/update")
 async def routing_community_update(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="name", edit_param="edit_community", edit_anchor="edit-community")
     if form is None:
         return redirect
     before, names = extra
+    edit_url = _routing_edit_url("policies", "edit_community", str(form.get("name", "")).strip(), "edit-community")
     name = str(form.get("name", ""))
     existing = next((e for e in state["community_lists"] if e.get("name") == name), None)
     if existing is None:
-        return back("/routing?tab=policies", err="Community-Liste nicht gefunden")
+        return back(edit_url, err="Community-Liste nicht gefunden")
     existing.update(
         {
             "type": str(form.get("type", "standard")),
@@ -2421,7 +2491,7 @@ async def routing_community_update(request: Request):
             "entries": _split_entry_lines(str(form.get("entries", ""))),
         }
     )
-    return _routing_finish(before, state, names, "policies", "Community-Liste gespeichert")
+    return _routing_finish(before, state, names, "policies", "Community-Liste gespeichert", error_url=edit_url)
 
 
 @app.post("/routing/community-list/delete")
@@ -2437,28 +2507,29 @@ async def routing_community_delete(request: Request):
 
 @app.post("/routing/route-map/add")
 async def routing_rm_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", "route-map-add")
     if form is None:
         return redirect
     before, names = extra
     state["route_maps"].append(
         {"name": str(form.get("name", "")), "desc": str(form.get("desc", "")), "entries": []}
     )
-    return _routing_finish(before, state, names, "policies", "Route-Map angelegt - jetzt Sequenzen hinzufuegen")
+    return _routing_finish(before, state, names, "policies", "Route-Map angelegt - jetzt Sequenzen hinzufuegen", "route-map-add")
 
 
 @app.post("/routing/route-map/update")
 async def routing_rm_update(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="name", edit_param="edit_route_map", edit_anchor="edit-route-map")
     if form is None:
         return redirect
     before, names = extra
+    edit_url = _routing_edit_url("policies", "edit_route_map", str(form.get("name", "")).strip(), "edit-route-map")
     name = str(form.get("name", ""))
     existing = next((e for e in state["route_maps"] if e.get("name") == name), None)
     if existing is None:
-        return back("/routing?tab=policies", err="Route-Map nicht gefunden")
+        return back(edit_url, err="Route-Map nicht gefunden")
     existing["desc"] = str(form.get("desc", ""))
-    return _routing_finish(before, state, names, "policies", "Route-Map gespeichert")
+    return _routing_finish(before, state, names, "policies", "Route-Map gespeichert", error_url=edit_url)
 
 
 @app.post("/routing/route-map/delete")
@@ -2474,14 +2545,15 @@ async def routing_rm_delete(request: Request):
 
 @app.post("/routing/route-map/seq/add")
 async def routing_rm_seq_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "policies")
+    form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="map_name", edit_param="edit_route_map", edit_anchor="edit-route-map")
     if form is None:
         return redirect
     before, names = extra
+    edit_url = _routing_edit_url("policies", "edit_route_map", str(form.get("map_name", "")).strip(), "edit-route-map")
     map_name = str(form.get("map_name", ""))
     route_map = next((e for e in state["route_maps"] if e.get("name") == map_name), None)
     if route_map is None:
-        return back("/routing?tab=policies", err="Route-Map nicht gefunden")
+        return back(edit_url, err="Route-Map nicht gefunden")
     route_map.setdefault("entries", []).append(
         {
             "seq": str(form.get("seq", "")),
@@ -2496,8 +2568,7 @@ async def routing_rm_seq_add(request: Request):
         }
     )
     return _routing_finish(
-        before, state, names, "policies", f"Sequenz fuer Route-Map {map_name} gespeichert"
-    )
+        before, state, names, "policies", f"Sequenz fuer Route-Map {map_name} gespeichert", error_url=edit_url)
 
 
 @app.post("/routing/route-map/seq/delete")
@@ -2529,7 +2600,7 @@ async def routing_bgp_settings(request: Request):
 
 @app.post("/routing/bgp/neighbor/add")
 async def routing_bgp_neighbor_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    form, state, extra, redirect = await _routing_prepare(request, "bgp", "neighbor-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2549,19 +2620,20 @@ async def routing_bgp_neighbor_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor gespeichert")
+    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor gespeichert", "neighbor-add")
 
 
 @app.post("/routing/bgp/neighbor/update")
 async def routing_bgp_neighbor_update(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    form, state, extra, redirect = await _routing_prepare(request, "bgp", edit_field="id", edit_param="edit_neighbor", edit_anchor="edit-neighbor")
     if form is None:
         return redirect
     before, names = extra
+    edit_url = _routing_edit_url("bgp", "edit_neighbor", str(form.get("id", "")).strip(), "edit-neighbor")
     ident = str(form.get("id", ""))
     existing = next((n for n in state["bgp"]["neighbors"] if n.get("id") == ident), None)
     if existing is None:
-        return back("/routing?tab=bgp", err="BGP-Neighbor nicht gefunden")
+        return back(edit_url, err="BGP-Neighbor nicht gefunden")
     password = str(form.get("password", ""))
     if form.get("clear_password") == "on":
         password = ""
@@ -2582,7 +2654,7 @@ async def routing_bgp_neighbor_update(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor gespeichert")
+    return _routing_finish(before, state, names, "bgp", "BGP-Neighbor gespeichert", error_url=edit_url)
 
 
 @app.post("/routing/bgp/neighbor/delete")
@@ -2598,7 +2670,7 @@ async def routing_bgp_neighbor_delete(request: Request):
 
 @app.post("/routing/bgp/network/add")
 async def routing_bgp_network_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    form, state, extra, redirect = await _routing_prepare(request, "bgp", "bgp-network-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2610,7 +2682,7 @@ async def routing_bgp_network_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "bgp", "BGP-Network gespeichert")
+    return _routing_finish(before, state, names, "bgp", "BGP-Network gespeichert", "bgp-network-add")
 
 
 @app.post("/routing/bgp/network/delete")
@@ -2626,7 +2698,7 @@ async def routing_bgp_network_delete(request: Request):
 
 @app.post("/routing/bgp/redistribute/add")
 async def routing_bgp_redist_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "bgp")
+    form, state, extra, redirect = await _routing_prepare(request, "bgp", "bgp-redistribute-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2639,7 +2711,7 @@ async def routing_bgp_redist_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "bgp", "BGP-Redistribution gespeichert")
+    return _routing_finish(before, state, names, "bgp", "BGP-Redistribution gespeichert", "bgp-redistribute-add")
 
 
 @app.post("/routing/bgp/redistribute/delete")
@@ -2667,7 +2739,7 @@ async def routing_ospf_settings(request: Request):
 
 @app.post("/routing/ospf/network/add")
 async def routing_ospf_network_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    form, state, extra, redirect = await _routing_prepare(request, "ospf", "ospf-network-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2679,7 +2751,7 @@ async def routing_ospf_network_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "ospf", "OSPF-Network gespeichert")
+    return _routing_finish(before, state, names, "ospf", "OSPF-Network gespeichert", "ospf-network-add")
 
 
 @app.post("/routing/ospf/network/delete")
@@ -2695,7 +2767,7 @@ async def routing_ospf_network_delete(request: Request):
 
 @app.post("/routing/ospf/redistribute/add")
 async def routing_ospf_redist_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    form, state, extra, redirect = await _routing_prepare(request, "ospf", "ospf-redistribute-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2707,7 +2779,7 @@ async def routing_ospf_redist_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "ospf", "OSPF-Redistribution gespeichert")
+    return _routing_finish(before, state, names, "ospf", "OSPF-Redistribution gespeichert", "ospf-redistribute-add")
 
 
 @app.post("/routing/ospf/redistribute/delete")
@@ -2723,7 +2795,7 @@ async def routing_ospf_redist_delete(request: Request):
 
 @app.post("/routing/ospf/area-filter/add")
 async def routing_ospf_area_filter_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    form, state, extra, redirect = await _routing_prepare(request, "ospf", "ospf-area-filter-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2737,7 +2809,7 @@ async def routing_ospf_area_filter_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "ospf", "OSPF-Area-Filter gespeichert")
+    return _routing_finish(before, state, names, "ospf", "OSPF-Area-Filter gespeichert", "ospf-area-filter-add")
 
 
 @app.post("/routing/ospf/area-filter/delete")
@@ -2766,7 +2838,7 @@ async def routing_ospf6_settings(request: Request):
 
 @app.post("/routing/ospf6/interface/add")
 async def routing_ospf6_iface_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    form, state, extra, redirect = await _routing_prepare(request, "ospf", "ospf6-interface-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2780,7 +2852,7 @@ async def routing_ospf6_iface_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "ospf", "OSPFv3-Interface gespeichert")
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Interface gespeichert", "ospf6-interface-add")
 
 
 @app.post("/routing/ospf6/interface/delete")
@@ -2796,7 +2868,7 @@ async def routing_ospf6_iface_delete(request: Request):
 
 @app.post("/routing/ospf6/redistribute/add")
 async def routing_ospf6_redist_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    form, state, extra, redirect = await _routing_prepare(request, "ospf", "ospf6-redistribute-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2808,7 +2880,7 @@ async def routing_ospf6_redist_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "ospf", "OSPFv3-Redistribution gespeichert")
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Redistribution gespeichert", "ospf6-redistribute-add")
 
 
 @app.post("/routing/ospf6/redistribute/delete")
@@ -2824,7 +2896,7 @@ async def routing_ospf6_redist_delete(request: Request):
 
 @app.post("/routing/ospf6/area-filter/add")
 async def routing_ospf6_area_filter_add(request: Request):
-    form, state, extra, redirect = await _routing_prepare(request, "ospf")
+    form, state, extra, redirect = await _routing_prepare(request, "ospf", "ospf6-area-filter-add")
     if form is None:
         return redirect
     before, names = extra
@@ -2838,7 +2910,7 @@ async def routing_ospf6_area_filter_add(request: Request):
             "enabled": form.get("enabled") == "on",
         }
     )
-    return _routing_finish(before, state, names, "ospf", "OSPFv3-Area-Filter gespeichert")
+    return _routing_finish(before, state, names, "ospf", "OSPFv3-Area-Filter gespeichert", "ospf6-area-filter-add")
 
 
 @app.post("/routing/ospf6/area-filter/delete")
@@ -3343,6 +3415,21 @@ def wireguard(request: Request):
             suggested = wgmod.suggest_interface(wg_state, cfg)
         except wgmod.WireGuardError:
             suggested = None
+    health = {"enabled": 0, "running": 0, "stopped": 0, "peers": len(enriched)}
+    for iface in intervals:
+        if iface.get("enabled"):
+            health["enabled"] += 1
+            if iface.get("running"):
+                health["running"] += 1
+            else:
+                health["stopped"] += 1
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("iface-add", "peer-add"):
+        open_dialog = ""
+    if open_dialog == "iface-add" and (not can_manage or suggested is None):
+        open_dialog = ""
+    if open_dialog == "peer-add" and not can_manage:
+        open_dialog = ""
     return page(
         request,
         "wireguard.html",
@@ -3354,6 +3441,8 @@ def wireguard(request: Request):
         edit_interface=edit_interface,
         edit_peer=edit_peer,
         suggested_interface=suggested,
+        open_dialog=open_dialog,
+        wg_health=health,
         wg_state=wg_state if can_manage else {},
         wg_errors=wg_errors,
         wg_error=wg_error,
@@ -3381,12 +3470,13 @@ async def wireguard_settings(request: Request):
 @app.post("/wireguard/interface/add")
 async def wireguard_interface_add(request: Request):
     form = await request.form()
+    add_target = "/wireguard?dialog=iface-add#iface-add"
     if not check_csrf(request.state.session, form):
-        return back("/wireguard", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     cfg = load_config()
     before, errors = _wg_load_state(cfg)
     if errors:
-        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+        return back(add_target, err=f"WireGuard-State: {errors[0]}")
     suggested = wgmod.suggest_interface(before, cfg)
     candidate = copy.deepcopy(before)
     try:
@@ -3394,10 +3484,10 @@ async def wireguard_interface_add(request: Request):
         candidate["interfaces"].append(raw_new)
         normalized = wgmod.normalize_state(candidate, cfg)
     except wgmod.WireGuardError as exc:
-        return back("/wireguard", err=f"WireGuard-Interface: {exc}")
+        return back(add_target, err=f"WireGuard-Interface: {exc}")
     _result, error = await _wg_apply_commit(before, normalized)
     if error:
-        return back("/wireguard", err=f"WireGuard-Interface: {error}")
+        return back(add_target, err=f"WireGuard-Interface: {error}")
     iface = wgmod.find_interface(normalized, raw_new["name"]) or raw_new
     _audit_action(
         request,
@@ -3410,17 +3500,21 @@ async def wireguard_interface_add(request: Request):
 @app.post("/wireguard/interface/update")
 async def wireguard_interface_update(request: Request):
     form = await request.form()
+    name = str(form.get("name", "")).strip().lower()
+    error_url = (
+        f"/wireguard?edit_iface={urllib.parse.quote(name)}#edit-iface"
+        if name
+        else "/wireguard"
+    )
     if not check_csrf(request.state.session, form):
-        return back("/wireguard", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     cfg = load_config()
     before, errors = _wg_load_state(cfg)
     if errors:
-        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
-    name = str(form.get("name", "")).strip().lower()
-    error_url = f"/wireguard?edit_iface={urllib.parse.quote(name)}"
+        return back(error_url, err=f"WireGuard-State: {errors[0]}")
     existing = wgmod.find_interface(before, name)
     if existing is None:
-        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+        return back(error_url, err="WireGuard-Interface nicht gefunden")
     try:
         updated = _wg_iface_from_form(form, existing=existing)
     except wgmod.WireGuardError as exc:
@@ -3610,22 +3704,23 @@ async def wireguard_import(request: Request):
 async def wireguard_add(request: Request):
     form = await request.form()
     session = request.state.session
+    add_target = "/wireguard?dialog=peer-add#peer-add"
     if not check_csrf(session, form):
-        return back("/wireguard", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
 
     cfg = load_config()
     name = fwrules.clean_desc(form.get("name"), "")
     if not name:
-        return back("/wireguard", err="Name fehlt")
+        return back(add_target, err="Name fehlt")
     before, errors = _wg_load_state(cfg)
     if errors:
-        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
+        return back(add_target, err=f"WireGuard-State: {errors[0]}")
     interface_name = str(form.get("interface") or "wg0").strip().lower()
     interface = wgmod.find_interface(before, interface_name)
     if interface is None:
-        return back("/wireguard", err="WireGuard-Interface nicht gefunden")
+        return back(add_target, err="WireGuard-Interface nicht gefunden")
     if not interface.get("enabled"):
-        return back("/wireguard", err=f"WireGuard-Interface {interface_name} ist deaktiviert")
+        return back(add_target, err=f"WireGuard-Interface {interface_name} ist deaktiviert")
     full_tunnel = form.get("full_tunnel") == "on"
     allowed_ips: list[str] = []
     dns: list[str] = []
@@ -3634,15 +3729,15 @@ async def wireguard_add(request: Request):
             allowed_ips = wgmod.build_split_routes(form.get("allowed_ips", ""), cfg, interface)
             dns = wgmod.parse_dns(form.get("dns", ""))
         except wgmod.WireGuardError as exc:
-            return back("/wireguard", err=f"Split-Tunnel: {exc}")
+            return back(add_target, err=f"Split-Tunnel: {exc}")
     address = wgmod.allocate_address(before, interface_name)
     if address is None:
-        return back("/wireguard", err=f"Keine freie VPN-Adresse in {interface['network']} mehr")
+        return back(add_target, err=f"Keine freie VPN-Adresse in {interface['network']} mehr")
     try:
         private, public = wg_keypair()
         psk = local_cmd(["wg", "genpsk"]) if form.get("use_psk") == "on" else ""
     except HelperError as exc:
-        return back("/wireguard", err=str(exc))
+        return back(add_target, err=str(exc))
 
     peer = {
         "id": uuid.uuid4().hex,
@@ -3662,10 +3757,10 @@ async def wireguard_add(request: Request):
     try:
         normalized = wgmod.normalize_state(candidate, cfg)
     except wgmod.WireGuardError as exc:
-        return back("/wireguard", err=f"WireGuard-Peer: {exc}")
+        return back(add_target, err=f"WireGuard-Peer: {exc}")
     _result, error = await _wg_apply_commit(before, normalized)
     if error:
-        return back("/wireguard", err=f"WireGuard-Uebernahme fehlgeschlagen: {error}")
+        return back(add_target, err=f"WireGuard-Uebernahme fehlgeschlagen: {error}")
     _audit_action(
         request,
         "wireguard.peer.add",
@@ -3678,17 +3773,21 @@ async def wireguard_add(request: Request):
 async def wireguard_peer_update(request: Request):
     form = await request.form()
     session = request.state.session
+    peer_id = str(form.get("id", "")).strip()
+    error_url = (
+        f"/wireguard?edit_peer={urllib.parse.quote(peer_id)}#edit-peer"
+        if peer_id
+        else "/wireguard"
+    )
     if not check_csrf(session, form):
-        return back("/wireguard", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     cfg = load_config()
     before, errors = _wg_load_state(cfg)
     if errors:
-        return back("/wireguard", err=f"WireGuard-State: {errors[0]}")
-    peer_id = str(form.get("id", "")).strip()
+        return back(error_url, err=f"WireGuard-State: {errors[0]}")
     existing = wgmod.find_peer(before, peer_id)
     if existing is None:
-        return back("/wireguard", err="Peer nicht gefunden")
-    error_url = f"/wireguard?edit_peer={urllib.parse.quote(peer_id)}#edit-peer"
+        return back(error_url, err="Peer nicht gefunden")
     name = fwrules.clean_desc(form.get("name"), "")
     if not name:
         return back(error_url, err="Name fehlt")
@@ -3937,6 +4036,15 @@ def ipsec(request: Request):
     ike_proposals = [p for p in proposals_view if p["kind"] == "ike"]
     esp_proposals = [p for p in proposals_view if p["kind"] == "esp"]
     profile_names = {p["id"]: p["name"] for p in profiles_view}
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("s2s-add", "proposal-add", "profile-add"):
+        open_dialog = ""
+    if open_dialog == "s2s-add" or edit_conn:
+        active_tab = "s2s"
+    if open_dialog in ("proposal-add", "profile-add") or edit_proposal or edit_profile:
+        active_tab = "profiles"
+    if open_dialog == "profile-add" and not (ike_proposals and esp_proposals):
+        open_dialog = ""
     return page(
         request,
         "ipsec.html",
@@ -3959,6 +4067,7 @@ def ipsec(request: Request):
         profile_names=profile_names,
         edit_proposal=edit_proposal,
         edit_profile=edit_profile,
+        open_dialog=open_dialog,
         default_local_id=appconfig.effective_fqdn(),
     )
 
@@ -4134,7 +4243,16 @@ def openconnect_page(request: Request):
     edit_group_id = request.query_params.get("edit_group", "")
     edit_group = next((g for g in groups_state["groups"] if g["id"] == edit_group_id), None)
     open_dialog = request.query_params.get("dialog", "").strip()
-    if open_dialog not in ("group-add", "user-add"):
+    if open_dialog not in (
+        "group-add",
+        "user-add",
+        "group-rule-add",
+        "ldap-user-add",
+        "radius-user-add",
+        "totp-add",
+    ):
+        open_dialog = ""
+    if open_dialog == "group-rule-add" and not edit_group:
         open_dialog = ""
     edit_group_rule_id = request.query_params.get("edit_rule", "").strip()
     edit_group_rule = None
@@ -4201,15 +4319,15 @@ def openconnect_page(request: Request):
     if active_tab not in ("server", "groups", "users", "sessions", "ldap", "radius", "totp"):
         active_tab = "server"
     if "tab" not in request.query_params:
-        if edit_group_id:
+        if edit_group_id or open_dialog == "group-rule-add":
             active_tab = "groups"
         elif edit_username:
             active_tab = "users"
-        elif edit_ldap_raw:
+        elif edit_ldap_raw or open_dialog == "ldap-user-add":
             active_tab = "ldap"
-        elif edit_radius_raw:
+        elif edit_radius_raw or open_dialog == "radius-user-add":
             active_tab = "radius"
-        elif edit_totp_raw:
+        elif edit_totp_raw or open_dialog == "totp-add":
             active_tab = "totp"
     used_networks = [g["network"] for g in groups_state["groups"]]
     suggested_network = ocmod.suggest_group_network(settings["network"], used_networks)
@@ -4584,17 +4702,23 @@ async def openconnect_group_delete(request: Request):
 @app.post("/openconnect/groups/filter/add")
 async def openconnect_group_filter_add(request: Request):
     form = await request.form()
+    gid_raw = str(form.get("id", "")).strip()
+    add_target = (
+        f"/openconnect?tab=groups&edit_group={urllib.parse.quote(gid_raw)}&rules=1&dialog=group-rule-add#group-rule-add"
+        if gid_raw
+        else "/openconnect?tab=groups"
+    )
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     try:
-        gid = ocmod.normalize_group_id(form.get("id", ""))
+        gid = ocmod.normalize_group_id(gid_raw)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=groups", err=str(exc))
+        return back(add_target, err=str(exc))
     existing = next((g for g in groups_state["groups"] if g["id"] == gid), None)
     if existing is None:
-        return back("/openconnect?tab=groups", err="Gruppe nicht gefunden")
+        return back(add_target, err="Gruppe nicht gefunden")
     candidate = {
         "id": uuid.uuid4().hex,
         "action": str(form.get("action", "accept")),
@@ -4614,14 +4738,17 @@ async def openconnect_group_filter_add(request: Request):
             {"groups": after_groups}, settings.get("ipv6_network", "")
         )
     except ocmod.OpenConnectError as exc:
-        return back(f"/openconnect?tab=groups&edit_group={gid}", err=str(exc))
+        return back(add_target, err=str(exc))
     error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
     if error:
         return back(
-            f"/openconnect?tab=groups&edit_group={gid}",
+            add_target,
             err=f"Filterregel konnte nicht angewendet werden: {error}",
         )
-    return back(f"/openconnect?tab=groups&edit_group={gid}", ok="Gruppen-Filterregel angelegt")
+    return back(
+        f"/openconnect?tab=groups&edit_group={gid}&rules=1#group-rules",
+        ok="Gruppen-Filterregel angelegt",
+    )
 
 
 @app.post("/openconnect/groups/filter/update")
@@ -4681,7 +4808,10 @@ async def openconnect_group_filter_update(request: Request):
             edit_url,
             err=f"Filterregel konnte nicht angewendet werden: {error}",
         )
-    return back(f"/openconnect?tab=groups&edit_group={gid}", ok="Gruppen-Filterregel gespeichert")
+    return back(
+        f"/openconnect?tab=groups&edit_group={gid}&rules=1#group-rules",
+        ok="Gruppen-Filterregel gespeichert",
+    )
 
 
 @app.post("/openconnect/groups/filter/reorder")
@@ -4829,9 +4959,10 @@ async def openconnect_ldap_test(request: Request):
 
 @app.post("/openconnect/ldap/users/add")
 async def openconnect_ldap_user_add(request: Request):
+    error_url = "/openconnect?tab=ldap&dialog=ldap-user-add#ldap-user-add"
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=ldap", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     current_ldap, _ = ocserv_ldap(groups_state)
@@ -4839,9 +4970,9 @@ async def openconnect_ldap_user_add(request: Request):
         username = ocmod.normalize_ldap_username(form.get("username", ""))
         group_id = ocmod.normalize_group_id(form.get("group", ""))
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=ldap", err=str(exc))
+        return back(error_url, err=str(exc))
     if not any(g["id"] == group_id for g in groups_state["groups"]):
-        return back("/openconnect?tab=ldap", err=f"Gruppe {group_id} existiert nicht")
+        return back(error_url, err=f"Gruppe {group_id} existiert nicht")
     candidate = dict(current_ldap)
     user_groups = {
         key: value
@@ -4853,10 +4984,10 @@ async def openconnect_ldap_user_add(request: Request):
     try:
         normalized = ocmod.normalize_ldap_settings(candidate, groups_state)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=ldap", err=str(exc))
+        return back(error_url, err=str(exc))
     error = await _apply_ocserv_file("openconnect-ldap.json", current_ldap, normalized)
     if error:
-        return back("/openconnect?tab=ldap", err=f"LDAP-Benutzer konnte nicht gespeichert werden: {error}")
+        return back(error_url, err=f"LDAP-Benutzer konnte nicht gespeichert werden: {error}")
     return back("/openconnect?tab=ldap", ok=f"LDAP-/AD-Benutzer {username} der Gruppe {group_id} zugeordnet")
 
 
@@ -4995,9 +5126,10 @@ async def openconnect_radius_test(request: Request):
 
 @app.post("/openconnect/radius/users/add")
 async def openconnect_radius_user_add(request: Request):
+    error_url = "/openconnect?tab=radius&dialog=radius-user-add#radius-user-add"
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=radius", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     settings, _ = ocserv_settings()
     groups_state, _ = ocserv_groups(settings)
     current, _ = ocserv_radius(groups_state)
@@ -5005,9 +5137,9 @@ async def openconnect_radius_user_add(request: Request):
         username = ocmod.normalize_radius_username(form.get("username", ""))
         group_id = ocmod.normalize_group_id(form.get("group", ""))
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=radius", err=str(exc))
+        return back(error_url, err=str(exc))
     if not any(g["id"] == group_id for g in groups_state["groups"]):
-        return back("/openconnect?tab=radius", err=f"Gruppe {group_id} existiert nicht")
+        return back(error_url, err=f"Gruppe {group_id} existiert nicht")
     candidate = dict(current)
     user_groups = {
         key: value
@@ -5019,10 +5151,10 @@ async def openconnect_radius_user_add(request: Request):
     try:
         normalized = ocmod.normalize_radius_settings(candidate, groups_state)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=radius", err=str(exc))
+        return back(error_url, err=str(exc))
     error = await _apply_ocserv_file("openconnect-radius.json", current, normalized)
     if error:
-        return back("/openconnect?tab=radius", err=f"RADIUS-Benutzer konnte nicht gespeichert werden: {error}")
+        return back(error_url, err=f"RADIUS-Benutzer konnte nicht gespeichert werden: {error}")
     return back("/openconnect?tab=radius", ok=f"RADIUS-Benutzer {username} der Gruppe {group_id} zugeordnet")
 
 
@@ -5111,24 +5243,25 @@ async def openconnect_radius_user_delete(request: Request):
 
 @app.post("/openconnect/totp/add")
 async def openconnect_totp_add(request: Request):
+    error_url = "/openconnect?tab=totp&dialog=totp-add#totp-add"
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=totp", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     current, _ = ocserv_totp()
     try:
         username = ocmod.normalize_totp_username(form.get("username", ""))
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=totp", err=str(exc))
+        return back(error_url, err=str(exc))
     if any(entry["username"].casefold() == username.casefold() for entry in current["entries"]):
         return back(
-            "/openconnect?tab=totp",
+            error_url,
             err=f"TOTP-Eintrag fuer {username} existiert bereits (neu erzeugen oder loeschen)",
         )
     raw_secret = str(form.get("secret", "")).strip()
     try:
         secret = ocmod.normalize_totp_secret(raw_secret) if raw_secret else ocmod.generate_totp_secret()
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=totp", err=str(exc))
+        return back(error_url, err=str(exc))
     candidate = {
         "entries": list(current["entries"])
         + [
@@ -5143,10 +5276,10 @@ async def openconnect_totp_add(request: Request):
     try:
         normalized = ocmod.normalize_totp_state(candidate)
     except ocmod.OpenConnectError as exc:
-        return back("/openconnect?tab=totp", err=str(exc))
+        return back(error_url, err=str(exc))
     error = await _apply_ocserv_file("openconnect-totp.json", current, normalized)
     if error:
-        return back("/openconnect?tab=totp", err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
+        return back(error_url, err=f"TOTP-Eintrag konnte nicht gespeichert werden: {error}")
     return back("/openconnect?tab=totp", ok=f"TOTP fuer {username} angelegt")
 
 
@@ -5342,8 +5475,17 @@ def interfaces_page(request: Request):
     active_tab = request.query_params.get("tab", "ifaces")
     if active_tab not in ("ifaces", "zones", "vrrp"):
         active_tab = "ifaces"
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("add-iface-panel", "vrrp-add", "zone-add"):
+        open_dialog = ""
     edit_name = request.query_params.get("edit", "")
     edit_vrrp_name = request.query_params.get("edit_vrrp", "")
+    if open_dialog == "add-iface-panel" and "tab" not in request.query_params:
+        active_tab = "ifaces"
+    if open_dialog == "vrrp-add" and "tab" not in request.query_params:
+        active_tab = "vrrp"
+    if open_dialog == "zone-add" and "tab" not in request.query_params:
+        active_tab = "zones"
     if edit_vrrp_name and "tab" not in request.query_params:
         active_tab = "vrrp"
 
@@ -5454,6 +5596,7 @@ def interfaces_page(request: Request):
         edit_extra4=edit_extra4,
         edit_extra6=edit_extra6,
         edit_vrrp=edit_vrrp,
+        open_dialog=open_dialog,
         edit_bridge_ports=edit_bridge_ports,
         bridges=bridges,
         vxlan_bridge_name=vxlan_bridge_name,
@@ -5535,14 +5678,15 @@ async def interfaces_rollback(request: Request):
 
 @app.post("/interfaces/zone/add")
 async def interfaces_zone_add(request: Request):
-    form, state = await _net_post(request)
+    error_url = "/interfaces?tab=zones&dialog=zone-add#zone-add"
+    form, state = await _net_post(request, error_url=error_url)
     if form is None:
         return state
     zid = str(form.get("id", "")).strip().lower()
     if not zid:
-        return back("/interfaces", err="Zonen-ID fehlt")
+        return back(error_url, err="Zonen-ID fehlt")
     if zid in state["zones"]:
-        return back("/interfaces", err=f"Zone {zid} existiert bereits")
+        return back(error_url, err=f"Zone {zid} existiert bereits")
     state["zones"][zid] = {
         "label": str(form.get("label", zid)),
         "color": str(form.get("color", "#94a3b8")),
@@ -5552,19 +5696,19 @@ async def interfaces_zone_add(request: Request):
     }
     error = net_save(state)
     if error:
-        return back("/interfaces", err=error)
-    return back("/interfaces", ok=f"Zone {zid} gespeichert")
+        return back(error_url, err=error)
+    return back("/interfaces?tab=zones", ok=f"Zone {zid} gespeichert")
 
 
 @app.post("/interfaces/zone/update")
 async def interfaces_zone_update(request: Request):
-    form, state = await _net_post(request)
+    form, state = await _net_post(request, error_url="/interfaces?tab=zones")
     if form is None:
         return state
     zid = str(form.get("id", "")).strip().lower()
     zone = state["zones"].get(zid)
     if not zone:
-        return back("/interfaces", err="Zone nicht gefunden")
+        return back("/interfaces?tab=zones", err="Zone nicht gefunden")
     zone["label"] = str(form.get("label", zone.get("label", zid)))
     zone["color"] = str(form.get("color", zone.get("color", "#94a3b8")))
     zone["outbound"] = form.get("outbound") == "on"
@@ -5577,24 +5721,25 @@ async def interfaces_zone_update(request: Request):
 
 @app.post("/interfaces/zone/delete")
 async def interfaces_zone_delete(request: Request):
-    form, state = await _net_post(request)
+    form, state = await _net_post(request, error_url="/interfaces?tab=zones")
     if form is None:
         return state
     zid = str(form.get("id", "")).strip().lower()
     if zid in ifaces.FIXED_ZONES:
-        return back("/interfaces", err="Feste Zonen koennen nicht geloescht werden")
+        return back("/interfaces?tab=zones", err="Feste Zonen koennen nicht geloescht werden")
     if any(i.get("zone") == zid for i in state.get("interfaces", [])):
-        return back("/interfaces", err="Zone ist noch Interfaces zugeordnet")
+        return back("/interfaces?tab=zones", err="Zone ist noch Interfaces zugeordnet")
     state["zones"].pop(zid, None)
     error = net_save(state)
     if error:
-        return back("/interfaces", err=error)
-    return back("/interfaces", ok=f"Zone {zid} geloescht")
+        return back("/interfaces?tab=zones", err=error)
+    return back("/interfaces?tab=zones", ok=f"Zone {zid} geloescht")
 
 
 @app.post("/interfaces/add")
 async def interfaces_add(request: Request):
-    form, state = await _net_post(request)
+    error_url = "/interfaces?tab=ifaces&dialog=add-iface-panel#add-iface-panel"
+    form, state = await _net_post(request, error_url=error_url)
     if form is None:
         return state
     kind = str(form.get("kind", "physical"))
@@ -5607,7 +5752,7 @@ async def interfaces_add(request: Request):
         name = str(form.get("name", "")).strip().lower()
         mac = parts[1] if len(parts) == 2 else ""
         if not name or not mac:
-            return back("/interfaces", err="Physische NIC und Name sind erforderlich")
+            return back(error_url, err="Physische NIC und Name sind erforderlich")
         extra = physical_l2_from_form(form)
         item = {
             "name": name,
@@ -5622,7 +5767,7 @@ async def interfaces_add(request: Request):
         try:
             vlan_id = int(form.get("id", ""))
         except (TypeError, ValueError):
-            return back("/interfaces", err="VLAN-ID fehlt")
+            return back(error_url, err="VLAN-ID fehlt")
         item = {
             "name": f"{link}.{vlan_id}",
             "kind": "vlan",
@@ -5635,10 +5780,10 @@ async def interfaces_add(request: Request):
     elif kind == "bridge":
         name = str(form.get("name", "")).strip().lower()
         if not name:
-            return back("/interfaces", err="Bridge-Name fehlt")
+            return back(error_url, err="Bridge-Name fehlt")
         bridge_fields, bridge_err = bridge_from_form(form)
         if bridge_err:
-            return back("/interfaces", err=bridge_err)
+            return back(error_url, err=bridge_err)
         item = {
             "name": name,
             "kind": "bridge",
@@ -5649,7 +5794,7 @@ async def interfaces_add(request: Request):
     elif kind == "bond":
         name = str(form.get("name", "")).strip().lower()
         if not name:
-            return back("/interfaces", err="Bond-Name fehlt")
+            return back(error_url, err="Bond-Name fehlt")
         item = {
             "name": name,
             "kind": "bond",
@@ -5663,7 +5808,7 @@ async def interfaces_add(request: Request):
         try:
             vni = int(form.get("id", ""))
         except (TypeError, ValueError):
-            return back("/interfaces", err="VXLAN-VNI fehlt")
+            return back(error_url, err="VXLAN-VNI fehlt")
         if not name:
             name = f"vxlan{vni}"
         item = {
@@ -5681,10 +5826,10 @@ async def interfaces_add(request: Request):
             **interface_service_defaults(form),
         }
     else:
-        return back("/interfaces", err="Unbekannter Interface-Typ")
+        return back(error_url, err="Unbekannter Interface-Typ")
 
     if any(i.get("name") == item["name"] for i in state.get("interfaces", [])):
-        return back("/interfaces", err=f"Interface {item['name']} existiert bereits")
+        return back(error_url, err=f"Interface {item['name']} existiert bereits")
     state.setdefault("interfaces", []).append(item)
     if kind == "vxlan":
         bridge_name = str(form.get("bridge", "")).strip()
@@ -5693,10 +5838,10 @@ async def interfaces_add(request: Request):
                 state, item["name"], bridge_name, str(form.get("bridge_pvid", "")).strip()
             )
             if bridge_err:
-                return back("/interfaces", err=bridge_err)
+                return back(error_url, err=bridge_err)
     error = net_save(state)
     if error:
-        return back("/interfaces", err=error)
+        return back(error_url, err=error)
     return back("/interfaces", ok=f"Interface {item['name']} gespeichert - jetzt anwenden")
 
 
@@ -5762,14 +5907,15 @@ async def interfaces_delete(request: Request):
 
 @app.post("/interfaces/vrrp/add")
 async def interfaces_vrrp_add(request: Request):
-    form, state = await _net_post(request, "vrrp")
+    error_url = "/interfaces?tab=vrrp&dialog=vrrp-add#vrrp-add"
+    form, state = await _net_post(request, error_url=error_url)
     if form is None:
         return state
     item = vrrp_from_form(form)
     state.setdefault("vrrp", []).append(item)
     error = net_save(state)
     if error:
-        return back("/interfaces?tab=vrrp", err=error)
+        return back(error_url, err=error)
     return back(
         "/interfaces?tab=vrrp",
         ok=f"VRRP {item.get('name') or '?'} gespeichert - jetzt anwenden",
@@ -5817,14 +5963,15 @@ async def interfaces_vrrp_delete(request: Request):
 @app.post("/dhcp/static/add")
 @app.post("/interfaces/dhcp-static/add")
 async def interfaces_dhcp_static_add(request: Request):
-    form, state = await _net_post(request, error_url="/dhcp?tab=static")
+    add_target = "/dhcp?tab=static&dialog=dhcp-static-add#dhcp-static-add"
+    form, state = await _net_post(request, error_url=add_target)
     if form is None:
         return state
     item = dhcp_static_from_form(form)
     state.setdefault("dhcp_static", []).append(item)
     error = net_save(state)
     if error:
-        return back("/dhcp?tab=static", err=error)
+        return back(add_target, err=error)
     return back(
         "/dhcp?tab=static",
         ok=f"Statische DHCP-Lease {item.get('ip') or ''} gespeichert - jetzt anwenden",
@@ -5834,7 +5981,14 @@ async def interfaces_dhcp_static_add(request: Request):
 @app.post("/dhcp/static/update")
 @app.post("/interfaces/dhcp-static/update")
 async def interfaces_dhcp_static_update(request: Request):
-    form, state = await _net_post(request, error_url="/dhcp?tab=static")
+    pre_form = await request.form()
+    ident_pre = str(pre_form.get("id", "")).strip()
+    error_url = (
+        f"/dhcp?tab=static&edit_lease={urllib.parse.quote(ident_pre)}#edit-lease"
+        if ident_pre
+        else "/dhcp?tab=static"
+    )
+    form, state = await _net_post(request, error_url=error_url)
     if form is None:
         return state
     ident = str(form.get("id", "")).strip()
@@ -5843,7 +5997,7 @@ async def interfaces_dhcp_static_update(request: Request):
         None,
     )
     if existing is None:
-        return back("/dhcp?tab=static", err="Statische DHCP-Lease nicht gefunden")
+        return back(error_url, err="Statische DHCP-Lease nicht gefunden")
     updated = dhcp_static_from_form(form, existing)
     updated["id"] = ident
     state["dhcp_static"] = [
@@ -5852,7 +6006,7 @@ async def interfaces_dhcp_static_update(request: Request):
     ]
     error = net_save(state)
     if error:
-        return back("/dhcp?tab=static", err=error)
+        return back(error_url, err=error)
     return back(
         "/dhcp?tab=static",
         ok=f"Statische DHCP-Lease {updated.get('ip') or ''} gespeichert - jetzt anwenden",
@@ -5880,14 +6034,15 @@ async def interfaces_dhcp_static_delete(request: Request):
 
 @app.post("/interfaces/dns-static/add")
 async def interfaces_dns_static_add(request: Request):
-    form, state = await _net_post(request, "dns", "/dns?tab=server")
+    add_target = "/dns?tab=server&dialog=dns-static-add#dns-static-add"
+    form, state = await _net_post(request, "dns", add_target)
     if form is None:
         return state
     item = dns_static_from_form(form)
     state.setdefault("dns_static", []).append(item)
     error = net_save(state)
     if error:
-        return back("/dns?tab=server", err=error)
+        return back(add_target, err=error)
     return back(
         "/dns?tab=server",
         ok=f"Statischer DNS-Eintrag {item.get('name') or ''} gespeichert - jetzt anwenden",
@@ -5896,7 +6051,14 @@ async def interfaces_dns_static_add(request: Request):
 
 @app.post("/interfaces/dns-static/update")
 async def interfaces_dns_static_update(request: Request):
-    form, state = await _net_post(request, "dns", "/dns?tab=server")
+    pre_form = await request.form()
+    ident_pre = str(pre_form.get("id", "")).strip()
+    error_url = (
+        f"/dns?tab=server&edit_dns={urllib.parse.quote(ident_pre)}#edit-dns"
+        if ident_pre
+        else "/dns?tab=server"
+    )
+    form, state = await _net_post(request, "dns", error_url)
     if form is None:
         return state
     ident = str(form.get("id", "")).strip()
@@ -5905,7 +6067,7 @@ async def interfaces_dns_static_update(request: Request):
         None,
     )
     if existing is None:
-        return back("/dns?tab=server", err="Statischer DNS-Eintrag nicht gefunden")
+        return back(error_url, err="Statischer DNS-Eintrag nicht gefunden")
     updated = dns_static_from_form(form, existing)
     updated["id"] = ident
     state["dns_static"] = [
@@ -5914,7 +6076,7 @@ async def interfaces_dns_static_update(request: Request):
     ]
     error = net_save(state)
     if error:
-        return back("/dns?tab=server", err=error)
+        return back(error_url, err=error)
     return back(
         "/dns?tab=server",
         ok=f"Statischer DNS-Eintrag {updated.get('name') or ''} gespeichert - jetzt anwenden",
@@ -6007,6 +6169,15 @@ def system_page(request: Request):
         return RedirectResponse("/logs?tab=audit", status_code=303)
     if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("users-add", "pki-ca-add", "pki-issue-add", "add-cert-panel"):
+        open_dialog = ""
+    if open_dialog == "users-add":
+        tab = "users"
+    elif open_dialog in ("pki-ca-add", "pki-issue-add"):
+        tab = "pki"
+    elif open_dialog == "add-cert-panel":
+        tab = "certs"
     update_info: dict = {
         "current": appconfig.PRODUCT_VERSION,
         "check": {},
@@ -6103,6 +6274,7 @@ def system_page(request: Request):
         pki_cert_types=pkimod.CERT_TYPES,
         certificates=certificates,
         cert_error=cert_error,
+        open_dialog=open_dialog,
     )
 
 
@@ -6246,18 +6418,19 @@ async def system_update_install(request: Request):
 async def system_user_add(request: Request):
     form = await request.form()
     session = request.state.session
+    add_target = "/system?tab=users&dialog=users-add#users-add"
     if not check_csrf(session, form):
-        return back("/system?tab=users", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     username = str(form.get("username", ""))
     role = str(form.get("role", "readonly"))
     password = str(form.get("password", ""))
     confirm = str(form.get("password_confirm", ""))
     if password != confirm:
-        return back("/system?tab=users", err="Passwoerter stimmen nicht ueberein")
+        return back(add_target, err="Passwoerter stimmen nicht ueberein")
     try:
         security.create_user(username, password, role)
     except ValueError as exc:
-        return back("/system?tab=users", err=str(exc))
+        return back(add_target, err=str(exc))
     security.audit_log(session.get("u", "-"), "system.user.add", f"user={username} role={role}",
                        ip=request.client.host if request.client else "")
     return back("/system?tab=users", ok=f"Benutzer {username} angelegt ({role})")
@@ -6404,8 +6577,9 @@ async def system_ntp_apply(request: Request):
 async def system_cert_generate(request: Request):
     form = await request.form()
     session = request.state.session
+    add_target = "/system?tab=certs&dialog=add-cert-panel#add-cert-panel"
     if not check_csrf(session, form):
-        return back("/system?tab=certs", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     payload = {
         "name": str(form.get("name", "")),
         "cn": str(form.get("cn", "")),
@@ -6413,13 +6587,13 @@ async def system_cert_generate(request: Request):
         "days": str(form.get("days", "825")),
     }
     if len(payload["name"]) > 80 or len(payload["sans"]) > 1024:
-        return back("/system?tab=certs", err="Eingaben zu lang")
+        return back(add_target, err="Eingaben zu lang")
     try:
         result = await run_in_threadpool(
             json_call, "cert-generate", timeout=120, input_text=json.dumps(payload)
         )
     except HelperError as exc:
-        return back("/system?tab=certs", err=f"Zertifikat konnte nicht erzeugt werden: {exc}")
+        return back(add_target, err=f"Zertifikat konnte nicht erzeugt werden: {exc}")
     security.audit_log(
         session.get("u", "-"),
         "system.cert.generate",
@@ -6433,8 +6607,9 @@ async def system_cert_generate(request: Request):
 async def system_cert_import(request: Request):
     form = await request.form()
     session = request.state.session
+    add_target = "/system?tab=certs&dialog=add-cert-panel#add-cert-panel"
     if not check_csrf(session, form):
-        return back("/system?tab=certs", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     payload = {
         "name": str(form.get("name", "")),
         "csr_pem": str(form.get("csr_pem", "")),
@@ -6446,17 +6621,17 @@ async def system_cert_import(request: Request):
         len(payload[key]) > 65536
         for key in ("cert_pem", "key_pem", "csr_pem", "chain_pem")
     ):
-        return back("/system?tab=certs", err="Zertifikat, Key, CSR oder Intermediate ist zu gross (max. 64 KiB)")
+        return back(add_target, err="Zertifikat, Key, CSR oder Intermediate ist zu gross (max. 64 KiB)")
     if not payload["csr_pem"].strip():
-        return back("/system?tab=certs", err="CSR (PEM) fehlt")
+        return back(add_target, err="CSR (PEM) fehlt")
     if not payload["chain_pem"].strip():
-        return back("/system?tab=certs", err="Intermediate-Zertifikat (PEM) fehlt")
+        return back(add_target, err="Intermediate-Zertifikat (PEM) fehlt")
     try:
         result = await run_in_threadpool(
             json_call, "cert-import", timeout=60, input_text=json.dumps(payload)
         )
     except HelperError as exc:
-        return back("/system?tab=certs", err=f"Import fehlgeschlagen: {exc}")
+        return back(add_target, err=f"Import fehlgeschlagen: {exc}")
     security.audit_log(
         session.get("u", "-"),
         "system.cert.import",
@@ -6788,14 +6963,14 @@ async def ids_mode(request: Request):
 
 @app.post("/ids/rules/add")
 async def ids_rule_add(request: Request):
+    add_target = "/ids?tab=rules&dialog=rule-add#rule-add"
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/ids?tab=rules", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, names, _ = suricata_load()
     candidate = copy.deepcopy(before)
     rule = _suricata_rule_from_form(form)
     candidate["rules"].append(rule)
-    add_target = "/ids?tab=rules&dialog=rule-add#rule-add"
     normalized, error = await _suricata_commit(before, candidate, names, add_target)
     if error:
         return error
@@ -7181,6 +7356,11 @@ def _render_diagnose(request: Request, active_tab: str = "terminal", **extra):
     edit_monitor = next(
         (m for m in ctx["monitors"] if m["id"] == edit_monitor_id), None
     )
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("netwatch-add",):
+        open_dialog = ""
+    if edit_monitor or open_dialog == "netwatch-add":
+        active_tab = "netwatch"
     script_names = {item["id"]: item["name"] for item in ctx["scripts"]}
     return page(
         request,
@@ -7188,6 +7368,7 @@ def _render_diagnose(request: Request, active_tab: str = "terminal", **extra):
         "Diagnose",
         "diagnose",
         active_tab=active_tab,
+        open_dialog=open_dialog,
         interfaces=diagnostics_interfaces(),
         terminal_commands=diagmod.TERMINAL_COMMANDS,
         journal_units=diagmod.JOURNAL_UNITS,
@@ -7385,8 +7566,9 @@ async def _netwatch_commit(
 @app.post("/diagnose/netwatch/add")
 async def diagnose_netwatch_add(request: Request):
     form = await request.form()
+    add_target = "/diagnose?tab=netwatch&dialog=netwatch-add#netwatch-add"
     if not check_csrf(request.state.session, form):
-        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     scripts_state, _ = scripts_load()
     script_ids = {item["id"] for item in scripts_state["scripts"]}
     before, _ = netwatch_load(script_ids)
@@ -7394,7 +7576,7 @@ async def diagnose_netwatch_add(request: Request):
     monitor = _monitor_from_form(form)
     candidate["monitors"].append(monitor)
     normalized, error = await _netwatch_commit(
-        before, candidate, script_ids, "/diagnose?tab=netwatch"
+        before, candidate, script_ids, add_target
     )
     if error:
         return error
@@ -7409,21 +7591,25 @@ async def diagnose_netwatch_add(request: Request):
 @app.post("/diagnose/netwatch/update")
 async def diagnose_netwatch_update(request: Request):
     form = await request.form()
+    ident = str(form.get("id", "")).strip()
+    error_url = (
+        f"/diagnose?tab=netwatch&edit_monitor={urllib.parse.quote(ident)}#edit-monitor"
+        if ident
+        else "/diagnose?tab=netwatch"
+    )
     if not check_csrf(request.state.session, form):
-        return back("/diagnose?tab=netwatch", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     scripts_state, _ = scripts_load()
     script_ids = {item["id"] for item in scripts_state["scripts"]}
     before, _ = netwatch_load(script_ids)
-    ident = str(form.get("id", "")).strip()
     existing = next((m for m in before["monitors"] if m["id"] == ident), None)
     if existing is None:
-        return back("/diagnose?tab=netwatch", err="Netwatch-Monitor nicht gefunden")
+        return back(error_url, err="Netwatch-Monitor nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["monitors"] = [
         _monitor_from_form(form, existing) if m["id"] == ident else m
         for m in candidate["monitors"]
     ]
-    error_url = f"/diagnose?tab=netwatch&edit_monitor={urllib.parse.quote(ident)}"
     normalized, error = await _netwatch_commit(before, candidate, script_ids, error_url)
     if error:
         return error
@@ -7526,6 +7712,9 @@ def _render_scripts(request: Request, **extra):
     edit_job_id = request.query_params.get("edit_job", "")
     edit_script = next((s for s in state["scripts"] if s["id"] == edit_script_id), None)
     edit_job = next((j for j in state["jobs"] if j["id"] == edit_job_id), None)
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("script-add", "job-add"):
+        open_dialog = ""
     return page(
         request,
         "scripts.html",
@@ -7539,6 +7728,7 @@ def _render_scripts(request: Request, **extra):
         scripts_errors=errors + ([runtime_error] if runtime_error else []),
         edit_script=edit_script,
         edit_job=edit_job,
+        open_dialog=open_dialog,
         **extra,
     )
 
@@ -7565,8 +7755,9 @@ async def _scripts_commit(before: dict, candidate: dict, error_url: str):
 @app.post("/scripts/script/add")
 async def scripts_script_add(request: Request):
     form = await request.form()
+    add_target = "/scripts?dialog=script-add#script-add"
     if not check_csrf(request.state.session, form):
-        return back("/scripts", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, _ = scripts_load()
     now = int(time.time())
     script = {
@@ -7580,7 +7771,7 @@ async def scripts_script_add(request: Request):
     }
     candidate = copy.deepcopy(before)
     candidate["scripts"].append(script)
-    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    normalized, error = await _scripts_commit(before, candidate, add_target)
     if error:
         return error
     _audit_action(
@@ -7593,13 +7784,18 @@ async def scripts_script_add(request: Request):
 @app.post("/scripts/script/update")
 async def scripts_script_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/scripts", err="CSRF-Token ungueltig")
-    before, _ = scripts_load()
     ident = str(form.get("id", "")).strip()
+    error_url = (
+        f"/scripts?edit_script={urllib.parse.quote(ident)}#edit-script"
+        if ident
+        else "/scripts"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
     existing = next((s for s in before["scripts"] if s["id"] == ident), None)
     if existing is None:
-        return back("/scripts", err="Skript nicht gefunden")
+        return back(error_url, err="Skript nicht gefunden")
     candidate = copy.deepcopy(before)
     updated = {
         **existing,
@@ -7612,7 +7808,6 @@ async def scripts_script_update(request: Request):
     candidate["scripts"] = [
         updated if item["id"] == ident else item for item in candidate["scripts"]
     ]
-    error_url = f"/scripts?edit_script={urllib.parse.quote(ident)}"
     normalized, error = await _scripts_commit(before, candidate, error_url)
     if error:
         return error
@@ -7654,8 +7849,9 @@ async def scripts_script_delete(request: Request):
 @app.post("/scripts/job/add")
 async def scripts_job_add(request: Request):
     form = await request.form()
+    add_target = "/scripts?dialog=job-add#job-add"
     if not check_csrf(request.state.session, form):
-        return back("/scripts", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, _ = scripts_load()
     job = {
         "id": uuid.uuid4().hex[:12],
@@ -7667,7 +7863,7 @@ async def scripts_job_add(request: Request):
     }
     candidate = copy.deepcopy(before)
     candidate["jobs"].append(job)
-    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    normalized, error = await _scripts_commit(before, candidate, add_target)
     if error:
         return error
     _audit_action(
@@ -7680,13 +7876,18 @@ async def scripts_job_add(request: Request):
 @app.post("/scripts/job/update")
 async def scripts_job_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/scripts", err="CSRF-Token ungueltig")
-    before, _ = scripts_load()
     ident = str(form.get("id", "")).strip()
+    error_url = (
+        f"/scripts?edit_job={urllib.parse.quote(ident)}#edit-job"
+        if ident
+        else "/scripts"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _ = scripts_load()
     existing = next((j for j in before["jobs"] if j["id"] == ident), None)
     if existing is None:
-        return back("/scripts", err="Cron-Job nicht gefunden")
+        return back(error_url, err="Cron-Job nicht gefunden")
     candidate = copy.deepcopy(before)
     updated = {
         **existing,
@@ -7699,7 +7900,6 @@ async def scripts_job_update(request: Request):
     candidate["jobs"] = [
         updated if item["id"] == ident else item for item in candidate["jobs"]
     ]
-    error_url = f"/scripts?edit_job={urllib.parse.quote(ident)}"
     normalized, error = await _scripts_commit(before, candidate, error_url)
     if error:
         return error
@@ -7845,6 +8045,21 @@ def dns_page(request: Request):
         dns_status = json_call("dns-filter-status", timeout=20)
     except HelperError as exc:
         dns_status = {"ok": False, "error": str(exc)}
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in (
+        "dns-static-add",
+        "dnsfilter-block-add",
+        "dnsfilter-allow-add",
+        "dnsfilter-source-add",
+        "ddns-add",
+    ):
+        open_dialog = ""
+    if open_dialog == "dns-static-add":
+        active_tab = "server"
+    if open_dialog in ("dnsfilter-block-add", "dnsfilter-allow-add", "dnsfilter-source-add"):
+        active_tab = "filter"
+    if open_dialog == "ddns-add":
+        active_tab = "ddns"
     ddns_ctx = _ddns_context(request)
     return page(
         request,
@@ -7852,6 +8067,7 @@ def dns_page(request: Request):
         "DNS",
         "dns",
         active_tab=active_tab,
+        open_dialog=open_dialog,
         status=status,
         server_error=server_error,
         dns_static=dns_static,
@@ -7897,6 +8113,17 @@ def dhcp_page(request: Request):
         active_tab = "v4"
     edit_lease_id = request.query_params.get("edit_lease", "")
     if edit_lease_id and "tab" not in request.query_params:
+        active_tab = "static"
+    edit_dhcp = request.query_params.get("edit_dhcp", "").strip().lower()
+    edit_dhcp6 = request.query_params.get("edit_dhcp6", "").strip().lower()
+    if edit_dhcp and "tab" not in request.query_params:
+        active_tab = "v4"
+    if edit_dhcp6 and "tab" not in request.query_params:
+        active_tab = "ipv6"
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("dhcp-static-add",):
+        open_dialog = ""
+    if open_dialog == "dhcp-static-add":
         active_tab = "static"
     try:
         status = json_call("interfaces-status", timeout=60)
@@ -7962,12 +8189,22 @@ def dhcp_page(request: Request):
         wan_interfaces=wan_interfaces,
         leases_status=leases_status,
         leases_error=leases_error,
+        edit_dhcp=edit_dhcp,
+        edit_dhcp6=edit_dhcp6,
+        open_dialog=open_dialog,
     )
 
 
 @app.post("/dhcp/interface")
 async def dhcp_interface_update(request: Request):
-    form, state = await _net_post(request, error_url="/dhcp?tab=v4")
+    pre_form = await request.form()
+    name_pre = str(pre_form.get("iface", "")).strip().lower()
+    error_url = (
+        f"/dhcp?tab=v4&edit_dhcp={urllib.parse.quote(name_pre)}#edit-dhcp-{name_pre.replace('.', '-')}"
+        if name_pre
+        else "/dhcp?tab=v4"
+    )
+    form, state = await _net_post(request, error_url=error_url)
     if form is None:
         return state
     name = str(form.get("iface", "")).strip().lower()
@@ -7976,11 +8213,11 @@ async def dhcp_interface_update(request: Request):
         None,
     )
     if item is None:
-        return back("/dhcp?tab=v4", err=f"Interface {name} nicht gefunden")
+        return back(error_url, err=f"Interface {name} nicht gefunden")
     item["dhcp_server"] = dhcp_from_form(form)
     error = net_save(state)
     if error:
-        return back("/dhcp?tab=v4", err=error)
+        return back(error_url, err=error)
     return back(
         "/dhcp?tab=v4",
         ok=f"DHCP-Server für {name} gespeichert - jetzt anwenden",
@@ -8429,23 +8666,28 @@ async def dnsfilter_settings(request: Request):
 @app.post("/dnsfilter/custom/add")
 async def dnsfilter_custom_add(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
     kind = str(form.get("kind", "block")).strip().lower()
     if kind not in ("block", "allow"):
         return back("/dns?tab=filter", err="Listentyp muss block oder allow sein")
+    add_target = (
+        "/dns?tab=filter&dialog=dnsfilter-block-add#dnsfilter-block-add"
+        if kind == "block"
+        else "/dns?tab=filter&dialog=dnsfilter-allow-add#dnsfilter-allow-add"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(add_target, err="CSRF-Token ungueltig")
     try:
         domains = dnsfmod.parse_domain_input(
             form.get("domains", ""),
             "Blockdomain" if kind == "block" else "Allow-Domain",
         )
     except dnsfmod.DnsFilterError as exc:
-        return back("/dns?tab=filter", err=str(exc))
+        return back(add_target, err=str(exc))
     before, _ = _dnsfilter_load()
     key = "custom_block" if kind == "block" else "custom_allow"
     candidate = copy.deepcopy(before)
     candidate[key] = sorted(set(candidate[key]) | set(domains))
-    normalized, error = await _dnsfilter_commit(before, candidate)
+    normalized, error = await _dnsfilter_commit(before, candidate, add_target)
     if error:
         return error
     _audit_action(
@@ -8485,8 +8727,9 @@ async def dnsfilter_custom_delete(request: Request):
 @app.post("/dnsfilter/source/add")
 async def dnsfilter_source_add(request: Request):
     form = await request.form()
+    add_target = "/dns?tab=filter&dialog=dnsfilter-source-add#dnsfilter-source-add"
     if not check_csrf(request.state.session, form):
-        return back("/dns?tab=filter", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, _ = _dnsfilter_load()
     source = {
         "id": uuid.uuid4().hex[:12],
@@ -8500,7 +8743,7 @@ async def dnsfilter_source_add(request: Request):
     }
     candidate = copy.deepcopy(before)
     candidate["sources"].append(source)
-    normalized, error = await _dnsfilter_commit(before, candidate)
+    normalized, error = await _dnsfilter_commit(before, candidate, add_target)
     if error:
         return error
     _audit_action(
@@ -9149,8 +9392,9 @@ def _pki_certs_for_forms() -> list[dict]:
 @app.post("/system/pki/ca")
 async def system_pki_ca_create(request: Request):
     form = await request.form()
+    add_target = "/system?tab=pki&dialog=pki-ca-add#pki-ca-add"
     if not check_csrf(request.state.session, form):
-        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     payload = json.dumps(
         {
             "common_name": str(form.get("common_name", "")),
@@ -9162,7 +9406,7 @@ async def system_pki_ca_create(request: Request):
         result = await run_in_threadpool(json_call, "pki-ca-create", timeout=240, input_text=payload)
     except HelperError as exc:
         _audit_action(request, "system.pki.ca.create", f"error={str(exc)[:160]}")
-        return back("/system?tab=pki", err=f"CA erstellen: {exc}")
+        return back(add_target, err=f"CA erstellen: {exc}")
     _audit_action(request, "system.pki.ca.create", f"cn={(result.get('ca') or {}).get('common_name', '')[:80]}")
     return back("/system?tab=pki", ok="CA erstellt (Zertifikat und Schlüssel unter /etc/scutarius/pki/ca)")
 
@@ -9170,11 +9414,17 @@ async def system_pki_ca_create(request: Request):
 @app.post("/system/pki/issue")
 async def system_pki_issue(request: Request):
     form = await request.form()
+    existing_id = str(form.get("id", "")).strip()
+    error_url = (
+        "/system?tab=pki"
+        if existing_id
+        else "/system?tab=pki&dialog=pki-issue-add#pki-issue-add"
+    )
     if not check_csrf(request.state.session, form):
-        return back("/system?tab=pki", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     mode = str(form.get("mode", "direct")).strip().lower()
     if mode not in ("direct", "csr-create", "csr-sign"):
-        return back("/system?tab=pki", err="Ungültiger Ausstellungsmodus")
+        return back(error_url, err="Ungültiger Ausstellungsmodus")
     payload_data: dict = {
         "mode": mode,
         "name": str(form.get("name", "")),
@@ -9185,7 +9435,6 @@ async def system_pki_issue(request: Request):
         "key_bits": str(form.get("key_bits", "2048") or "2048"),
     }
     if mode == "csr-sign":
-        existing_id = str(form.get("id", "")).strip()
         if existing_id:
             payload_data["id"] = existing_id
         else:
@@ -9196,7 +9445,7 @@ async def system_pki_issue(request: Request):
         )
     except HelperError as exc:
         _audit_action(request, "system.pki.issue", f"mode={mode} error={str(exc)[:160]}")
-        return back("/system?tab=pki", err=f"Ausstellen: {exc}")
+        return back(error_url, err=f"Ausstellen: {exc}")
     record = result.get("certificate") or {}
     _audit_action(
         request,
@@ -9355,13 +9604,14 @@ def _s2s_load() -> tuple[dict, dict]:
 @app.post("/ipsec/s2s/add")
 async def ipsec_s2s_add(request: Request):
     form = await request.form()
+    add_target = "/ipsec?dialog=s2s-add#s2s-add"
     if not check_csrf(request.state.session, form):
-        return back("/ipsec", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, _raw = _s2s_load()
     conn = _s2s_from_form(form)
     candidate = copy.deepcopy(before)
     candidate["connections"].append(conn)
-    normalized, error = await _s2s_commit(before, candidate)
+    normalized, error = await _s2s_commit(before, candidate, add_target)
     if error:
         return error
     _audit_action(request, "ipsec.s2s.add", f"id={conn['id']} name={conn['name'][:60]} remote={conn['remote_host'][:80]}")
@@ -9371,19 +9621,23 @@ async def ipsec_s2s_add(request: Request):
 @app.post("/ipsec/s2s/update")
 async def ipsec_s2s_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/ipsec", err="CSRF-Token ungueltig")
-    before, _raw = _s2s_load()
     ident = str(form.get("id", "")).strip()
+    error_url = (
+        f"/ipsec?edit_conn={urllib.parse.quote(ident)}#edit-s2s"
+        if ident
+        else "/ipsec"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _raw = _s2s_load()
     existing = next((c for c in before["connections"] if c["id"] == ident), None)
     if existing is None:
-        return back("/ipsec", err="Verbindung nicht gefunden")
+        return back(error_url, err="Verbindung nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["connections"] = [
         _s2s_from_form(form, existing) if c["id"] == ident else c
         for c in candidate["connections"]
     ]
-    error_url = f"/ipsec?edit_conn={urllib.parse.quote(ident)}"
     normalized, error = await _s2s_commit(before, candidate, error_url)
     if error:
         return error
@@ -9509,25 +9763,26 @@ async def _profiles_commit(
 @app.post("/ipsec/proposals/add")
 async def ipsec_proposal_add(request: Request):
     form = await request.form()
+    add_target = "/ipsec?tab=profiles&dialog=proposal-add#proposal-add"
     if not check_csrf(request.state.session, form):
-        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     try:
         before = _profiles_state_load()
     except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
-        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+        return back(add_target, err=f"IPsec-Profile: {exc}")
     candidate = copy.deepcopy(before)
     raw_new = _proposal_from_form(form)
     candidate["proposals"].append(raw_new)
     try:
         normalized = ipsecprofmod.normalize_state(candidate)
     except ipsecprofmod.IpsecProfilesError as exc:
-        return back("/ipsec?tab=profiles", err=f"Proposal: {exc}")
+        return back(add_target, err=f"Proposal: {exc}")
     added = ipsecprofmod.find_proposal(normalized, raw_new["id"]) or raw_new
     return await _profiles_commit(
         request,
         before,
         normalized,
-        "/ipsec?tab=profiles",
+        add_target,
         "/ipsec?tab=profiles",
         f"Proposal {added['name']} ({added['kind']}) angelegt",
         "ipsec.proposal.add",
@@ -9538,17 +9793,21 @@ async def ipsec_proposal_add(request: Request):
 @app.post("/ipsec/proposals/update")
 async def ipsec_proposal_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
     ident = str(form.get("id", "")).strip().lower()
-    error_url = f"/ipsec?tab=profiles&edit_proposal={urllib.parse.quote(ident)}"
+    error_url = (
+        f"/ipsec?tab=profiles&edit_proposal={urllib.parse.quote(ident)}#edit-proposal"
+        if ident
+        else "/ipsec?tab=profiles"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
     try:
         before = _profiles_state_load()
     except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
         return back(error_url, err=f"IPsec-Profile: {exc}")
     existing = ipsecprofmod.find_proposal(before, ident)
     if existing is None:
-        return back("/ipsec?tab=profiles", err="Proposal nicht gefunden")
+        return back(error_url, err="Proposal nicht gefunden")
     updated = _proposal_from_form(form, existing)
     candidate = copy.deepcopy(before)
     candidate["proposals"] = [
@@ -9615,25 +9874,26 @@ async def ipsec_proposal_delete(request: Request):
 @app.post("/ipsec/profiles/add")
 async def ipsec_profile_add(request: Request):
     form = await request.form()
+    add_target = "/ipsec?tab=profiles&dialog=profile-add#profile-add"
     if not check_csrf(request.state.session, form):
-        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     try:
         before = _profiles_state_load()
     except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
-        return back("/ipsec?tab=profiles", err=f"IPsec-Profile: {exc}")
+        return back(add_target, err=f"IPsec-Profile: {exc}")
     candidate = copy.deepcopy(before)
     raw_new = _profile_from_form(form)
     candidate["profiles"].append(raw_new)
     try:
         normalized = ipsecprofmod.normalize_state(candidate)
     except ipsecprofmod.IpsecProfilesError as exc:
-        return back("/ipsec?tab=profiles", err=f"Profil: {exc}")
+        return back(add_target, err=f"Profil: {exc}")
     added = ipsecprofmod.find_profile(normalized, raw_new["id"]) or raw_new
     return await _profiles_commit(
         request,
         before,
         normalized,
-        "/ipsec?tab=profiles",
+        add_target,
         "/ipsec?tab=profiles",
         f"Profil {added.get('name', '')} angelegt",
         "ipsec.profile.add",
@@ -9644,17 +9904,21 @@ async def ipsec_profile_add(request: Request):
 @app.post("/ipsec/profiles/update")
 async def ipsec_profile_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/ipsec?tab=profiles", err="CSRF-Token ungueltig")
     ident = str(form.get("id", "")).strip().lower()
-    error_url = f"/ipsec?tab=profiles&edit_profile={urllib.parse.quote(ident)}"
+    error_url = (
+        f"/ipsec?tab=profiles&edit_profile={urllib.parse.quote(ident)}#edit-profile"
+        if ident
+        else "/ipsec?tab=profiles"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
     try:
         before = _profiles_state_load()
     except (store.StateError, ipsecprofmod.IpsecProfilesError) as exc:
         return back(error_url, err=f"IPsec-Profile: {exc}")
     existing = ipsecprofmod.find_profile(before, ident)
     if existing is None:
-        return back("/ipsec?tab=profiles", err="Profil nicht gefunden")
+        return back(error_url, err="Profil nicht gefunden")
     updated = _profile_from_form(form, existing)
     candidate = copy.deepcopy(before)
     candidate["profiles"] = [
@@ -9862,20 +10126,26 @@ def _pbr_load() -> tuple[dict, dict, list[str]]:
         return pbrmod.default_state(), mw_state, errors
 
 
-async def _pbr_commit(request: Request, candidate: dict, audit_action: str, audit_detail: str):
+async def _pbr_commit(
+    request: Request,
+    candidate: dict,
+    audit_action: str,
+    audit_detail: str,
+    error_url: str = "/routing?tab=policy",
+):
     before, mw_state, _errors = _pbr_load()
     names = network_interface_names()
     provider_ids = {str(p["id"]) for p in mw_state.get("providers") or []}
     try:
         normalized = pbrmod.normalize_state(candidate, provider_ids, names)
     except pbrmod.PbrError as exc:
-        return None, back("/routing?tab=policy", err=str(exc))
+        return None, back(error_url, err=str(exc))
     store.save(pbrmod.STATE_FILE, normalized)
     try:
         await run_in_threadpool(json_call, "pbr-apply", timeout=300)
     except HelperError as exc:
         store.save(pbrmod.STATE_FILE, before)
-        return None, back("/routing?tab=policy", err=f"Policy-Routing: {exc}")
+        return None, back(error_url, err=f"Policy-Routing: {exc}")
     _audit_action(request, audit_action, audit_detail)
     return normalized, None
 
@@ -9902,15 +10172,20 @@ def _pbr_rule_from_form(form, existing: dict | None = None, index: int = 0) -> d
 
 @app.post("/routing/policy/add")
 async def routing_policy_add(request: Request):
+    error_url = "/routing?tab=policy&dialog=pbr-add#edit-pbr"
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/routing?tab=policy", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     before, _mw, _errs = _pbr_load()
     rule = _pbr_rule_from_form(form, None, len(before["rules"]))
     candidate = copy.deepcopy(before)
     candidate["rules"].append(rule)
     normalized, error = await _pbr_commit(
-        request, candidate, "routing.policy.add", f"id={rule['id']} name={rule['name'][:60]}"
+        request,
+        candidate,
+        "routing.policy.add",
+        f"id={rule['id']} name={rule['name'][:60]}",
+        error_url=error_url,
     )
     if error:
         return error
@@ -9920,19 +10195,30 @@ async def routing_policy_add(request: Request):
 @app.post("/routing/policy/update")
 async def routing_policy_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/routing?tab=policy", err="CSRF-Token ungueltig")
-    before, _mw, _errs = _pbr_load()
     ident = str(form.get("id", "")).strip()
+    error_url = (
+        _routing_edit_url("policy", "edit_pbr", ident, "edit-pbr")
+        if ident
+        else "/routing?tab=policy&dialog=pbr-add#edit-pbr"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _mw, _errs = _pbr_load()
     existing = next((r for r in before["rules"] if r["id"] == ident), None)
     if existing is None:
-        return back("/routing?tab=policy", err="PBR-Regel nicht gefunden")
+        return back(error_url, err="PBR-Regel nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["rules"] = [
         _pbr_rule_from_form(form, existing, index) if r["id"] == ident else r
         for index, r in enumerate(candidate["rules"])
     ]
-    normalized, error = await _pbr_commit(request, candidate, "routing.policy.update", f"id={ident}")
+    normalized, error = await _pbr_commit(
+        request,
+        candidate,
+        "routing.policy.update",
+        f"id={ident}",
+        error_url=error_url,
+    )
     if error:
         return error
     return back("/routing?tab=policy", ok="PBR-Regel gespeichert und angewendet")
@@ -10204,17 +10490,22 @@ async def multiwan_check(request: Request):
 async def interfaces_ipv6_server(request: Request):
     form = await request.form()
     session = request.state.session
+    name = str(form.get("iface", "")).strip().lower()
+    error_url = (
+        f"/dhcp?tab=ipv6&edit_dhcp6={urllib.parse.quote(name)}#edit-dhcp6-{name.replace('.', '-')}"
+        if name
+        else "/dhcp?tab=ipv6"
+    )
     if not check_csrf(session, form):
-        return back("/dhcp?tab=ipv6", err="CSRF-Token ungueltig")
+        return back(error_url, err="CSRF-Token ungueltig")
     guard = net_mutation_guard()
     if guard:
-        return back("/dhcp?tab=ipv6", err=guard)
-    name = str(form.get("iface", "")).strip().lower()
+        return back(error_url, err=guard)
     before = net_state()
     candidate = copy.deepcopy(before)
     item = next((i for i in candidate.get("interfaces", []) if i.get("name") == name), None)
     if item is None:
-        return back("/dhcp?tab=ipv6", err=f"Interface {name} nicht gefunden")
+        return back(error_url, err=f"Interface {name} nicht gefunden")
     item["ipv6_server"] = {
         "enabled": form.get("enabled") == "on",
         "mode": str(form.get("mode", "slaac")),
@@ -10229,12 +10520,12 @@ async def interfaces_ipv6_server(request: Request):
     }
     error = net_save(candidate)
     if error:
-        return back("/dhcp?tab=ipv6", err=f"IPv6-Server: {error}")
+        return back(error_url, err=f"IPv6-Server: {error}")
     try:
         result = await run_in_threadpool(json_call, "interfaces-apply", timeout=300)
     except HelperError as exc:
         store.save("interfaces.json", before)
-        return back("/dhcp?tab=ipv6", err=f"IPv6-Server anwenden: {exc}")
+        return back(error_url, err=f"IPv6-Server anwenden: {exc}")
     security.audit_log(
         str(session.get("u", "-")),
         "interfaces.ipv6_server",
@@ -10357,22 +10648,23 @@ def ddns_page(request: Request):
 @app.post("/ddns/add")
 async def ddns_add(request: Request):
     form = await request.form()
+    add_target = "/dns?tab=ddns&dialog=ddns-add#ddns-add"
     if not check_csrf(request.state.session, form):
-        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     interfaces = network_interface_names()
     before, errors = _ddns_load_state(interfaces)
     if errors:
-        return back("/dns?tab=ddns", err=f"DDNS-State: {errors[0]}")
+        return back(add_target, err=f"DDNS-State: {errors[0]}")
     candidate = copy.deepcopy(before)
     raw_new = _ddns_from_form(form)
     candidate["entries"].append(raw_new)
     try:
         normalized = ddnsmod.normalize_state(candidate, interfaces)
     except ddnsmod.DdnsError as exc:
-        return back("/dns?tab=ddns", err=f"DDNS: {exc}")
+        return back(add_target, err=f"DDNS: {exc}")
     apply_error = await _ddns_apply_or_rollback(before, normalized)
     if apply_error:
-        return back("/dns?tab=ddns", err=f"DDNS anwenden: {apply_error}")
+        return back(add_target, err=f"DDNS anwenden: {apply_error}")
     entry = ddnsmod.find_entry(normalized, raw_new["id"]) or raw_new
     _audit_action(
         request,
@@ -10385,17 +10677,21 @@ async def ddns_add(request: Request):
 @app.post("/ddns/update")
 async def ddns_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/dns?tab=ddns", err="CSRF-Token ungueltig")
     ident = str(form.get("id", "")).strip().lower()
-    error_url = f"/dns?tab=ddns&edit={urllib.parse.quote(ident)}"
+    error_url = (
+        f"/dns?tab=ddns&edit={urllib.parse.quote(ident)}#edit-ddns"
+        if ident
+        else "/dns?tab=ddns"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
     interfaces = network_interface_names()
     before, errors = _ddns_load_state(interfaces)
     if errors:
-        return back("/dns?tab=ddns", err=f"DDNS-State: {errors[0]}")
+        return back(error_url, err=f"DDNS-State: {errors[0]}")
     existing = ddnsmod.find_entry(before, ident)
     if existing is None:
-        return back("/dns?tab=ddns", err="DDNS-Eintrag nicht gefunden")
+        return back(error_url, err="DDNS-Eintrag nicht gefunden")
     candidate = copy.deepcopy(before)
     updated = _ddns_from_form(form, existing)
     candidate["entries"] = [

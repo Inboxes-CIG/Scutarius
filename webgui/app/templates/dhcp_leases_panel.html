@@ -1,17 +1,19 @@
 {% if leases_error %}
-<div class="flash err">Leases nicht verfügbar: {{ leases_error }}</div>
+{{ ui.feedback('err', 'Leases nicht verfügbar: ' ~ leases_error, False) }}
 {% endif %}
 {% if leases_status %}
 {% set svc = leases_status.services or {} %}
 {% set src4 = leases_status.sources.dnsmasq or {} %}
 {% set src6 = leases_status.sources.kea or {} %}
-<section class="card" id="dhcp-leases">
-  <div class="card-head">
+<section class="card ds-card" id="dhcp-leases">
+  <div class="ds-section-head">
     <h2>Aktuelle Leases</h2>
-    <div class="inline-row">
-      <span class="badge {{ 'ok' if svc.dnsmasq == 'active' else '' }}">dnsmasq {{ svc.dnsmasq or 'unbekannt' }}</span>
-      <span class="badge {{ 'ok' if svc.kea_dhcp6 == 'active' else '' }}">Kea DHCPv6 {{ svc.kea_dhcp6 or 'unbekannt' }}</span>
-      <a class="btn tiny" href="/dhcp?tab=leases">Aktualisieren</a>
+    <div class="ds-inline">
+      {% if svc.dnsmasq == 'active' %}{{ ui.status('ok', 'dnsmasq aktiv', 'check-circle') }}
+      {% else %}{{ ui.status('unknown', 'dnsmasq ' ~ (svc.dnsmasq or 'unbekannt'), 'help-circle') }}{% endif %}
+      {% if svc.kea_dhcp6 == 'active' %}{{ ui.status('ok', 'Kea DHCPv6 aktiv', 'check-circle') }}
+      {% else %}{{ ui.status('unknown', 'Kea DHCPv6 ' ~ (svc.kea_dhcp6 or 'unbekannt'), 'help-circle') }}{% endif %}
+      <a class="ds-btn ds-btn--sm" href="/dhcp?tab=leases">{{ ui.icon('refresh', 13) }} Aktualisieren</a>
     </div>
   </div>
   <p class="muted small">
@@ -21,21 +23,28 @@
   </p>
 </section>
 
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>IPv4-Leases (dnsmasq)</h2>
     <span class="muted small">{{ leases_status.ipv4|length }} aktiv</span>
   </div>
   {% if src4.error %}
-    <div class="flash err">Lease-Datei nicht lesbar: {{ src4.error }}</div>
+    {{ ui.feedback('err', 'Lease-Datei nicht lesbar: ' ~ src4.error, False) }}
   {% endif %}
   {% if leases_status.ipv4 %}
-  <div class="table-scroll">
-  <table class="table">
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="lease-v4-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="lease-v4-search" type="search" placeholder="IP, MAC, Hostname, Interface..." data-ds-table-search="dhcp-leases-v4"></div>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="dhcp-leases-v4"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="dhcp-leases-v4">
     <thead><tr><th>Interface</th><th>IP-Adresse</th><th>MAC</th><th>Hostname</th><th>Ablauf</th><th>Restlaufzeit</th></tr></thead>
     <tbody>
     {% for lease in leases_status.ipv4 %}
-      <tr>
+      <tr data-ds-row>
         <td>{% if lease.interface %}<strong>{{ lease.interface }}</strong>{% else %}<span class="muted">-</span>{% endif %}</td>
         <td><code>{{ lease.address }}</code></td>
         <td><code>{{ lease.mac }}</code></td>
@@ -44,31 +53,43 @@
         <td>{{ 'unbegrenzt' if lease.infinite else (lease.remaining_s|duration) }}</td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="6" class="ds-table-empty-row">Keine IPv4-Leases passen zur Suche.</td></tr>
     </tbody>
   </table>
   </div>
   {% elif not src4.exists %}
-    <p class="muted small">Keine Lease-Datei vorhanden (<code>{{ src4.path }}</code>). DHCPv4 wurde auf diesem System noch nicht genutzt.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('logs', 22) }}</span>
+      <span class="ds-empty-title">Keine Lease-Datei vorhanden</span>
+      <span class="ds-empty-text"><code>{{ src4.path }}</code> – DHCPv4 wurde auf diesem System noch nicht genutzt.</span>
+    </div>
   {% else %}
-    <p class="muted">Keine aktiven IPv4-Leases.</p>
+    <div class="ds-empty"><span class="ds-empty-title">Keine aktiven IPv4-Leases.</span></div>
   {% endif %}
 </section>
 
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>IPv6-Leases (Kea DHCPv6)</h2>
     <span class="muted small">{{ leases_status.ipv6|length }} aktiv</span>
   </div>
   {% if src6.error %}
-    <div class="flash err">Lease-Datei nicht lesbar: {{ src6.error }}</div>
+    {{ ui.feedback('err', 'Lease-Datei nicht lesbar: ' ~ src6.error, False) }}
   {% endif %}
   {% if leases_status.ipv6 %}
-  <div class="table-scroll">
-  <table class="table">
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="lease-v6-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="lease-v6-search" type="search" placeholder="Adresse, Hostname, DUID, MAC..." data-ds-table-search="dhcp-leases-v6"></div>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="dhcp-leases-v6"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="dhcp-leases-v6">
     <thead><tr><th>Interface</th><th>Adresse</th><th>Hostname</th><th>DUID</th><th>MAC / HWAddr</th><th>IAID</th><th>Ablauf</th><th>Restlaufzeit</th></tr></thead>
     <tbody>
     {% for lease in leases_status.ipv6 %}
-      <tr>
+      <tr data-ds-row>
         <td>{% if lease.interface %}<strong>{{ lease.interface }}</strong>{% else %}<span class="muted">-</span>{% endif %}</td>
         <td><code>{{ lease.address }}</code>{% if lease.prefix_len %}<span class="muted small">/{{ lease.prefix_len }}</span>{% endif %}</td>
         <td>{{ lease.hostname or '-' }}</td>
@@ -79,17 +100,22 @@
         <td>{{ 'unbegrenzt' if lease.infinite else (lease.remaining_s|duration) }}</td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine IPv6-Leases passen zur Suche.</td></tr>
     </tbody>
   </table>
   </div>
   {% elif not src6.exists %}
-    <p class="muted small">Keine Lease-Datei vorhanden (<code>{{ src6.path }}</code>). Kea DHCPv6 wurde auf diesem System noch nicht genutzt.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('logs', 22) }}</span>
+      <span class="ds-empty-title">Keine Lease-Datei vorhanden</span>
+      <span class="ds-empty-text"><code>{{ src6.path }}</code> – Kea DHCPv6 wurde auf diesem System noch nicht genutzt.</span>
+    </div>
   {% else %}
-    <p class="muted">Keine aktiven IPv6-Leases.</p>
+    <div class="ds-empty"><span class="ds-empty-title">Keine aktiven IPv6-Leases.</span></div>
   {% endif %}
 </section>
 {% else %}
 {% if not leases_error %}
-<section class="card"><p class="muted">Keine Lease-Daten verfügbar.</p></section>
+<section class="card ds-card"><p class="muted">Keine Lease-Daten verfügbar.</p></section>
 {% endif %}
 {% endif %}

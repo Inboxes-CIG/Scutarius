@@ -50,12 +50,14 @@ the corresponding VPN port rules are absent.
   accents; gradients, glows and decorative animations are gone. The sidebar
   has one flat Firewall entry; IPv4/IPv6 and Filter/NAT/Address lists are
   switched inside the Firewall page.
-- **Migrated reference pages**: Firewall, OpenConnect, Dashboard, Interfaces,
-  IDS/IPS, Logs, Blocklists, Geo-IP, Multi-WAN, QoS and Account use the shared
-  page header, dialogs/drawers, link tabs, filter bars and table components.
-  Other pages (Routing, DHCP, DNS, WireGuard, IPsec, System, Scripts,
-  Diagnostics) use the shared shell/CSS but are not yet individually migrated
-  to the new page layout.
+- **Migrated pages**: Firewall, OpenConnect (including LDAP/RADIUS/TOTP and
+  group rules), Dashboard, Interfaces (including the interface add assistant,
+  VRRP and zones), IDS/IPS, Logs, Blocklists, Geo-IP, Multi-WAN, QoS, Account,
+  WireGuard, IPsec, DHCP, DNS, Scripts & Cron, Diagnostics, System and Routing
+  use the shared page header, dialogs/drawers, link tabs, filter bars and table
+  components. All `<details class="add-rule">` add panels are gone; dialogs and
+  drawers open via `?dialog=…` without JavaScript, and tables scroll
+  horizontally on small screens.
 - **Interactions**: native dialogs/drawers with Esc, focus return and unsaved-
   change protection; full-screen on smartphones; confirmation dialogs name the
   concrete object; native `alert`/`confirm` calls are gone. Pending network

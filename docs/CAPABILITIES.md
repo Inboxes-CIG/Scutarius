@@ -1273,32 +1273,36 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
 
-## Phase 65 - Konsolidiertes Designsystem und Referenzseiten (umgesetzt)
+## Phase 65 - Konsolidiertes Designsystem und vollständig migrierte WebGUI (umgesetzt)
 
 - **Ein Stylesheet** (`webgui/app/static/style.css`, `design-system.css`
   entfernt): semantische Light/Dark-Tokens, flache Flächen/Trennlinien, kompakte
   Typografie, Statusfarben, Komponenten für Buttons/Status/Formulare/Tabellen/
   Tabs/native Dialoge/Side Drawer/Feedback/Banner/Toasts; Inline-SVG-Icons in
   `_ui.html`; keine CDN-/SPA-/Framework-Abhängigkeiten.
-- **Shell und Referenzseiten**: flacher Firewall-Einstieg mit In-Page-
+- **Shell und konsolidierte Seiten**: flacher Firewall-Einstieg mit In-Page-
   Familienumschaltung; gemeinsamer Seitenkopf; **Firewall**, **OpenConnect**,
   **Dashboard**, **Interfaces**, **IDS/IPS**, **Logs**, **Blocklisten**,
-  **Geo-IP**, **Multi-WAN**, **QoS** und **Konto** konsolidiert
-  (Dialoge/Drawer, Link-Tabs, Filterleisten/Tabellen, eingeklappte Hilfe,
-  operative Dashboard-Reihenfolge, Follow-Pause). Blocklisten/Geo-IP/Multi-WAN/
-  QoS/Konto nutzen einheitliche Status-Metadaten; Multi-WAN-Provider liegen in
-  Side Drawern, QoS-Interfaces in einer Detailansicht mit Klassen-Drawern.
+  **Geo-IP**, **Multi-WAN**, **QoS**, **Konto**, **WireGuard**, **IPsec**,
+  **DHCP**, **DNS**, **Skripte & Cron**, **Diagnose**, **System** und
+  **Routing** nutzen native Dialoge/Side Drawer (mit `?dialog=…`-Fallback),
+  Link-Tabs, Filterleisten/Tabellen und eingeklappte Hilfe. Sämtliche
+  `<details class="add-rule">`-Add-Panels wurden entfernt; Zuordnungen und
+  Filterregeln unter OpenConnect sowie Interface-/VRRP-/Zonen-Formulare sind
+  einbezogen. Tabellen sind für mobile Darstellung in `.ds-table-wrap`
+  gekapselt.
 - **Interaktionen** (`ui.js`): Dirty-Dialog-Schutz, mobile Vollbild-Dialoge/
   Drawer, Feld-/Zusammenfassungsvalidierung, Entwurfswiederherstellung,
-  Doppel-Submit-Schutz, Bestätigungsdialoge mit Objektnamen, Toasts,
-  Pending-/Rollback-Banner mit Countdown.
-- **Offen**: übrige Seiten (Routing, DHCP, DNS, WireGuard, IPsec, System,
-  Skripte, Diagnose) nutzen die gemeinsame Shell/CSS, sind aber noch nicht
-  einzeln migriert; OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der
-  Interface-Add-Assistent bleiben Add-Panels.
+  Doppel-Submit-Schutz, Bestätigungsdialoge mit Objektnamen (nicht in Dialogen/
+  Drawern verschachtelt), Toasts, Pending-/Rollback-Banner mit Countdown.
+- **Offene Punkte**: keine aus der Designsystem-Migration; alle Seiten sind
+  migriert.
 - **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
-  `tests/phase65_consolidation_unit.py`; Browser-Checks (Headless Chrome) und
-  VM-Live/verify.sh.
+  `tests/phase65_consolidation_unit.py`; lokal 59 Tests bestanden (5 optionale
+  Abhängigkeiten übersprungen), VM 64 Tests bestanden; Browser-Checks (Headless
+  Chrome, 66 Routen/Tabs, Desktop/Mobil, Light/Dark, DE/EN) ohne Überlauf oder
+  Konsolenfehler; VM-Live/verify.sh 0 Fehler/0 Warnungen und
+  `install.sh --update`.
 
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl (umgesetzt)
 

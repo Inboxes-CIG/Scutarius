@@ -1195,7 +1195,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
-## Konsolidiertes Designsystem und Referenzseiten (Phase 65)
+## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
 
 - **Stylesheet** (`static/style.css`, einzige Quelle; frühere
   `design-system.css` entfernt): semantische Tokens (`--ds-*`) für Dark/Light,
@@ -1216,25 +1216,32 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   (Suche/Filter/Sortierung/No-Match), Pending-Countdown, Feld-/Summary-
   Validierung, Entwurfswiederherstellung, Doppel-Submit-Schutz und
   `initLegacyTabs` in `app.js` für alle Tab-Gruppen.
-- **Migrierte Seiten**: `firewall.html` (Dialoge, Tabellen, Filterleisten),
-  `openconnect.html` (Benutzer-Dialoge, Gruppen-Drawer, getrennte
-  Gruppenregel-Ansicht, eingeklappte Hilfe), `dashboard.html` (operative
-  Priorisierung, reale Alert-/Pending-/VPN-Daten), `interfaces.html`
-  (Drawer für Interface/VRRP, Pending-Banner), `ids.html` (Regel-Dialoge,
-  Link-Tabs), `logs.html` (Filter/Tabellen, Follow-Pause), `blocklists.html`
-  (Dialog `bl-add`, Filter/Tabelle, eingeklappte Hinweise), `geoip.html`
-  (Status/Warnungen, Ländersuche, eingeklappte Hinweise), `multiwan.html`
-  (Provider-Tabelle, Statuszählung, Drawer `provider-add`/`edit-provider`),
-  `qos.html` (Listen-/Detailansicht, Dialog `qos-add`, Drawer
-  `class-add`/`edit-class`), `account.html` (Kopf/Status, Passwortformular).
-  **Nicht migriert**: Routing, DHCP, DNS, WireGuard, IPsec, System, Skripte
-  und Diagnose nutzen Shell/CSS, aber noch nicht das neue Seitenlayout.
-- **Route-Fallbacks**: `main.py` liefert `open_dialog` für Firewall,
-  OpenConnect, IDS, Blocklisten, Multi-WAN und QoS; Fehler-Redirects öffnen
-  die jeweiligen Dialoge/Drawer erneut (`bl-add`, `provider-add`,
-  `qos-add`, `class-add`).
+- **Migrierte Seiten**: `firewall.html`, `openconnect.html` (inkl. LDAP/RADIUS/
+  TOTP-Dialoge und Gruppenregeln), `dashboard.html`, `interfaces.html` (inkl.
+  `add-iface-panel`, `vrrp-add`, `zone-add`), `ids.html`, `logs.html`,
+  `blocklists.html`, `geoip.html`, `multiwan.html`, `qos.html`, `account.html`,
+  `wireguard.html`/`wireguard_peer.html`, `ipsec.html` mit S2S-/Proposal-/
+  Profilformularen, `dhcp.html` mit `dhcp_v4_panel.html`,
+  `dhcp_ipv6_panel.html`, `dhcp_static_panel.html`, `dhcp_leases_panel.html`,
+  `dns.html` mit `dns_server_panel.html`, `dnsfilter_panel.html`,
+  `ddns_panel.html`/`ddns_form.html`, `scripts.html`, `diagnose.html`,
+  `system.html` und `routing.html`. Alle Anlege-/Bearbeiterformulare liegen in
+  nativen Dialogen/Drawern; `<details class="add-rule">` kommt nicht mehr vor.
+- **Route-Fallbacks**: `main.py` liefert `open_dialog` und erzwingt den
+  passenden Tab für Firewall, OpenConnect, Interfaces, WireGuard, IPsec, DHCP,
+  DNS, Skripte, Diagnose, System, Routing, IDS, Blocklisten, Multi-WAN und QoS;
+  Fehler-Redirects öffnen die jeweiligen Dialoge/Drawer bzw. Tabs erneut.
+  `?dialog=…`-URLs rendern das Formular serverseitig geöffnet (Fallback ohne
+  JavaScript); `app.js` setzt die Typauswahl für Interface-/Zertifikats-Drawer
+  auch nach dem Schließen zurück.
+- **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
+  (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
+  Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
 - **Version**: `config.PRODUCT_VERSION = "0.8.25"`.
-- **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`.
+- **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
+  sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
+  optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung
+  66 Routen/Tabs (Desktop/Mobil, Light/Dark, DE/EN) und `verify.sh` 0/0.
 
 ## Firewall-Regeln nach Familien und optionale OpenConnect-Gruppenauswahl (Phase 64)
 

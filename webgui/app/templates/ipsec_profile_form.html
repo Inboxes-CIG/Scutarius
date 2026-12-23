@@ -1,47 +1,55 @@
 {% set editing = p is not none %}
-<label>Name
-  <input name="name" value="{{ p.name if p else '' }}" maxlength="48" required placeholder="z. B. Site-to-Site IKEv2">
-</label>
-<label>Beschreibung (optional)
-  <input name="description" value="{{ p.description if p else '' }}" maxlength="200" placeholder="optional">
-</label>
-<label>IKE-Version
-  <select name="version" required>
+<div class="ds-field">
+  <label for="ipsec-prof-name">Name</label>
+  <input id="ipsec-prof-name" name="name" value="{{ p.name if p else '' }}" maxlength="48" required placeholder="z. B. Site-to-Site IKEv2">
+</div>
+<div class="ds-field">
+  <label for="ipsec-prof-desc">Beschreibung (optional)</label>
+  <input id="ipsec-prof-desc" name="description" value="{{ p.description if p else '' }}" maxlength="200" placeholder="optional">
+</div>
+<div class="ds-field">
+  <label for="ipsec-prof-version">IKE-Version</label>
+  <select id="ipsec-prof-version" name="version" required>
     <option value="2" {% if not p or p.version == 2 %}selected{% endif %}>IKEv2</option>
     <option value="1" {% if p and p.version == 1 %}selected{% endif %}>IKEv1</option>
   </select>
-</label>
-<label>IKE-Proposal
-  <select name="ike_proposal_id" required>
+</div>
+<div class="ds-field">
+  <label for="ipsec-prof-ike">IKE-Proposal</label>
+  <select id="ipsec-prof-ike" name="ike_proposal_id" required>
     <option value="">- Proposal wählen -</option>
     {% for prop in ike_proposals %}
       <option value="{{ prop.id }}" {% if p and p.ike_proposal_id == prop.id %}selected{% endif %}>{{ prop.name }} ({{ prop.value }})</option>
     {% endfor %}
   </select>
-</label>
-<label class="span2">ESP-Proposal
-  <select name="esp_proposal_id" required>
+</div>
+<div class="ds-field ds-field--wide">
+  <label for="ipsec-prof-esp">ESP-Proposal</label>
+  <select id="ipsec-prof-esp" name="esp_proposal_id" required>
     <option value="">- Proposal wählen -</option>
     {% for prop in esp_proposals %}
       <option value="{{ prop.id }}" {% if p and p.esp_proposal_id == prop.id %}selected{% endif %}>{{ prop.name }} ({{ prop.value }})</option>
     {% endfor %}
   </select>
-</label>
-<label>DPD-Verzögerung (z. B. 30s)
-  <input name="dpd_delay" value="{{ p.dpd_delay if p else '30s' }}" maxlength="8" required>
-</label>
-<label>DPD-Aktion
-  <select name="dpd_action">
+</div>
+<div class="ds-field">
+  <label for="ipsec-prof-dpd-delay">DPD-Verzögerung (z. B. 30s)</label>
+  <input id="ipsec-prof-dpd-delay" name="dpd_delay" value="{{ p.dpd_delay if p else '30s' }}" maxlength="8" required>
+</div>
+<div class="ds-field">
+  <label for="ipsec-prof-dpd-action">DPD-Aktion</label>
+  <select id="ipsec-prof-dpd-action" name="dpd_action">
     {% for a in ('restart','clear','trap') %}<option value="{{ a }}" {% if (p and p.dpd_action == a) or (not p and a == 'restart') %}selected{% endif %}>{{ a }}</option>{% endfor %}
   </select>
-</label>
-<label>Start-Aktion
-  <select name="start_action">
+</div>
+<div class="ds-field">
+  <label for="ipsec-prof-start-action">Start-Aktion</label>
+  <select id="ipsec-prof-start-action" name="start_action">
     {% for a in ('trap','none','start') %}<option value="{{ a }}" {% if (p and p.start_action == a) or (not p and a == 'trap') %}selected{% endif %}>{{ a }}</option>{% endfor %}
   </select>
-</label>
-<label class="check"><input type="checkbox" name="mobike" {% if not p or p.mobike %}checked{% endif %}> MOBIKE (nur IKEv2)</label>
-<div class="span2 right">
-  {% if p %}<a class="btn" href="/ipsec?tab=profiles">Abbrechen</a>{% endif %}
-  <button class="btn primary" type="submit">{{ 'Profil speichern' if p else 'Profil anlegen' }}</button>
+</div>
+<label class="ds-check ds-field--wide"><input type="checkbox" name="mobike" {% if not p or p.mobike %}checked{% endif %}> MOBIKE (nur IKEv2)</label>
+<div class="ds-form-foot ds-field--wide">
+  <a class="ds-btn" data-dialog-close href="/ipsec?tab=profiles">Abbrechen</a>
+  <button class="ds-btn ds-btn--primary" type="submit">{{ 'Profil speichern' if p else 'Profil anlegen' }}</button>
 </div>

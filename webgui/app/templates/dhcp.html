@@ -1,14 +1,28 @@
 {% extends "base.html" %}
+{% block page_description %}
+<p class="ds-page-desc">DHCPv4, IPv6/SLAAC, statische MAC→IP-Zuordnungen und aktuelle Leases verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if status_error %}{{ ui.status('warn', 'Netzwerkstatus eingeschränkt', 'alert-triangle') }}
+  {% elif leases_status and leases_status.services %}
+    {% if leases_status.services.dnsmasq == 'active' %}{{ ui.status('ok', 'dnsmasq aktiv', 'check-circle') }}
+    {% else %}{{ ui.status('unknown', 'dnsmasq ' ~ (leases_status.services.dnsmasq or 'unbekannt'), 'help-circle') }}{% endif %}
+  {% else %}{{ ui.status('unknown', 'DHCP-Status unbekannt', 'help-circle') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('dhcp', 12) }} <span>Statische Leases:</span> {{ dhcp_static|length }}</span>
+  {% if status and status.pending %}{{ ui.status('pending', 'Netzwerkänderung wartet auf Bestätigung', 'clock') }}{% endif %}
+</div>
+{% endblock %}
 {% block content %}
-{% if status_error %}<div class="flash err">Netzwerkstatus nicht verfügbar: {{ status_error }}</div>{% endif %}
+{% if status_error %}{{ ui.feedback('err', 'Netzwerkstatus nicht verfügbar: ' ~ status_error, False) }}{% endif %}
 {% include "_pending_banner.html" %}
 
-<div class="tabs" data-dhcp-tabs data-initial-tab="{{ active_tab or 'v4' }}">
-  <button class="tab {{ 'active' if active_tab == 'v4' }}" type="button" data-dhcp-tab="v4">DHCPv4-Server</button>
-  <button class="tab {{ 'active' if active_tab == 'ipv6' }}" type="button" data-dhcp-tab="ipv6">IPv6-Server (SLAAC/DHCPv6)</button>
-  <button class="tab {{ 'active' if active_tab == 'static' }}" type="button" data-dhcp-tab="static">Statische Leases</button>
-  <button class="tab {{ 'active' if active_tab == 'leases' }}" type="button" data-dhcp-tab="leases">Aktuelle Leases</button>
-</div>
+<nav class="tabs ds-tabs" data-dhcp-tabs data-initial-tab="{{ active_tab or 'v4' }}" aria-label="DHCP-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'v4' }}" href="/dhcp?tab=v4" data-dhcp-tab="v4">DHCPv4-Server</a>
+  <a class="tab {{ 'active' if active_tab == 'ipv6' }}" href="/dhcp?tab=ipv6" data-dhcp-tab="ipv6">IPv6-Server (SLAAC/DHCPv6)</a>
+  <a class="tab {{ 'active' if active_tab == 'static' }}" href="/dhcp?tab=static" data-dhcp-tab="static">Statische Leases</a>
+  <a class="tab {{ 'active' if active_tab == 'leases' }}" href="/dhcp?tab=leases" data-dhcp-tab="leases">Aktuelle Leases</a>
+</nav>
 
 <div data-dhcp-panel="v4" {{ 'hidden' if active_tab != 'v4' }}>
   {% include "dhcp_v4_panel.html" %}

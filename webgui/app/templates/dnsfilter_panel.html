@@ -1,18 +1,15 @@
-{% for e in dns_errors %}<div class="flash err">DNS-Filter-State: {{ e }}</div>{% endfor %}
-{% if not dns_status.ok %}<div class="flash err">DNS-Filter-Status: {{ dns_status.error }}</div>{% endif %}
+{% for e in dns_errors %}{{ ui.feedback('err', 'DNS-Filter-State: ' ~ e, False) }}{% endfor %}
+{% if not dns_status.ok %}{{ ui.feedback('err', 'DNS-Filter-Status: ' ~ dns_status.error, False) }}{% endif %}
 
 <div class="grid two">
-  <section class="card">
-    <div class="card-head">
+  <section class="card ds-card">
+    <div class="ds-section-head">
       <h2>DNS-Filter (dnsmasq)</h2>
       <span class="muted small">Blocklisten, Allowlist und Custom-Regeln</span>
     </div>
     <dl class="kv">
       <dt>Status</dt>
-      <dd>
-        {% if dns_state.enabled %}<span class="badge ok">aktiv</span>
-        {% else %}<span class="badge warn">deaktiviert</span>{% endif %}
-      </dd>
+      <dd>{% if dns_state.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</dd>
       <dt>Modus</dt>
       <dd><code>{{ dns_state.mode }}</code> <span class="muted small">{{ modes.get(dns_state.mode, '') }}</span></dd>
       <dt>Wirksame Sperrdomains</dt>
@@ -22,39 +19,47 @@
       <dd>{{ dns_summary.custom_allow }} Eintrag/Einträge <span class="muted small">(gewinnt gegen Blockliste)</span></dd>
       <dt>Quellen</dt>
       <dd>{{ dns_summary.sources }} gesamt, {{ dns_summary.sources_enabled }} aktiv
-        {% if dns_summary.error_sources %}<span class="badge warn">{{ dns_summary.error_sources }} Fehler</span>{% endif %}
+        {% if dns_summary.error_sources %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>{{ dns_summary.error_sources }} Fehler</span></span>{% endif %}
       </dd>
       <dt>dnsmasq</dt>
       <dd>
-        {% if dns_status.ok and dns_status.dnsmasq == 'active' %}<span class="badge ok">aktiv</span>
-        {% else %}<span class="badge warn">{{ dns_status.dnsmasq if dns_status.ok else 'unbekannt' }}</span>{% endif %}
-        {% if dns_status.ok and not dns_status.config_exists %}<span class="badge warn">Drop-in fehlt</span>{% endif %}
+        {% if dns_status.ok and dns_status.dnsmasq == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}
+        {% else %}{{ ui.status('unknown', dns_status.dnsmasq if dns_status.ok else 'unbekannt', 'help-circle') }}{% endif %}
+        {% if dns_status.ok and not dns_status.config_exists %}{{ ui.status('warn', 'Drop-in fehlt', 'alert-triangle') }}{% endif %}
       </dd>
       <dt>Konfigurationsdatei</dt>
       <dd><code>/etc/dnsmasq.d/scutarius-filter.conf</code> <span class="muted small">(generiert, root 0644)</span></dd>
     </dl>
-    <p class="muted small">
-      Der Filter wird als dnsmasq-Drop-in erzeugt und mit <code>dnsmasq --test</code> geprüft; bei aktiven Änderungen startet
-      dnsmasq neu (Backup unter <code>/etc/scutarius/backups/dnsfilter-*</code>, Rollback bei Fehler). Filterregeln wirken auf alle
-      DNS-Clients, die dnsmasq nutzen (LAN/DMZ/VPN). Modus <strong>nullip</strong> antwortet mit <code>0.0.0.0</code>/<code>::</code>,
-      <strong>nxdomain</strong> mit NXDOMAIN. Allowlist-Einträge haben Vorrang und werden als <code>server=/domain/#</code> gerendert.
-      Ist dnsmasq nicht aktiv (kein DHCP/DNS-Interface konfiguriert), wird die Datei nur geschrieben.
-    </p>
+    <details class="ds-help">
+      <summary>Hinweise zu Filtermodus, Drop-in und Rollback</summary>
+      <p class="muted small">
+        Der Filter wird als dnsmasq-Drop-in erzeugt und mit <code>dnsmasq --test</code> geprüft; bei aktiven Änderungen startet
+        dnsmasq neu (Backup unter <code>/etc/scutarius/backups/dnsfilter-*</code>, Rollback bei Fehler). Filterregeln wirken auf alle
+        DNS-Clients, die dnsmasq nutzen (LAN/DMZ/VPN). Modus <strong>nullip</strong> antwortet mit <code>0.0.0.0</code>/<code>::</code>,
+        <strong>nxdomain</strong> mit NXDOMAIN. Allowlist-Einträge haben Vorrang und werden als <code>server=/domain/#</code> gerendert.
+        Ist dnsmasq nicht aktiv (kein DHCP/DNS-Interface konfiguriert), wird die Datei nur geschrieben.
+      </p>
+    </details>
   </section>
 
-  <section class="card">
-    <h2>Einstellungen</h2>
-    <form method="post" action="/dnsfilter/settings" class="stack" data-confirm="DNS-Filter-Einstellungen speichern und anwenden?">
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Einstellungen</h2>
+    </div>
+    <form method="post" action="/dnsfilter/settings" class="ds-form-grid" data-confirm="DNS-Filter-Einstellungen speichern und anwenden?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label class="check"><input type="checkbox" name="enabled" {% if dns_state.enabled %}checked{% endif %}> DNS-Filter aktiv</label>
-      <label>Blockmodus
-        <select name="mode">
+      <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if dns_state.enabled %}checked{% endif %}> DNS-Filter aktiv</label>
+      <div class="ds-field">
+        <label for="dnsfilter-mode">Blockmodus</label>
+        <select id="dnsfilter-mode" name="mode">
           {% for key, label in modes.items() %}
             <option value="{{ key }}" {% if dns_state.mode == key %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
-      </label>
-      <button class="btn primary" type="submit">Speichern &amp; anwenden</button>
+      </div>
+      <div class="ds-form-foot ds-field--wide">
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Speichern &amp; anwenden</button>
+      </div>
     </form>
     <p class="muted small">
       Deaktivieren entfernt alle Sperr- und Allow-Regeln aus dem Drop-in (Listen bleiben im State erhalten). Jede Änderung wird
@@ -69,150 +74,220 @@
 </div>
 
 <div class="grid two">
-  <section class="card">
-    <h2>Custom-Blockliste</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Custom-Blockliste</h2>
+      <a class="ds-btn ds-btn--sm" href="/dns?tab=filter&amp;dialog=dnsfilter-block-add#dnsfilter-block-add" data-dialog-open="dnsfilter-block-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
     <p class="muted small">Eigene Domains sperren (eine pro Zeile oder kommagetrennt; Subdomains werden mitgesperrt; max. 5000 Einträge).</p>
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/dnsfilter/custom/add" class="stack" data-confirm="Domain(s) zur Blockliste hinzufügen und anwenden?">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="kind" value="block">
-      <label>Domain(s)
-        <textarea name="domains" rows="4" placeholder="z. B. ads.example.com&#10;tracker.example.org" required style="font-family: Consolas, monospace; font-size: 12px;"></textarea>
-      </label>
-      <button class="btn primary" type="submit">Zur Blockliste hinzufügen</button>
-    </form>
-    </details>
     {% if dns_state.custom_block %}
-    <div class="table-scroll" style="margin-top: 12px;">
-    <table class="table">
-      <thead><tr><th>Domain</th><th class="right">Aktion</th></tr></thead>
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="dnsfilter-block-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="dnsfilter-block-search" type="search" placeholder="Domain..." data-ds-table-search="dnsfilter-block"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="dnsfilter-block"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="dnsfilter-block">
+      <thead><tr><th>Domain</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
       <tbody>
       {% for domain in dns_state.custom_block %}
-        <tr>
+        <tr data-ds-row>
           <td><code>{{ domain }}</code></td>
-          <td class="right">
-            <form method="post" action="/dnsfilter/custom/delete" class="inline">
+          <td class="ds-col-actions">
+            <form method="post" action="/dnsfilter/custom/delete" class="inline" data-confirm="Domain {{ domain }} aus der Blockliste entfernen?" data-confirm-tone="danger">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="kind" value="block">
               <input type="hidden" name="domain" value="{{ domain }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="2" class="ds-table-empty-row">Keine Einträge passen zur Suche.</td></tr>
       </tbody>
     </table>
     </div>
     {% else %}
-      <p class="muted" style="margin-top: 10px;">Keine Custom-Blockeinträge.</p>
+      <div class="ds-empty">
+        <span class="ds-empty-icon">{{ ui.icon('shield', 22) }}</span>
+        <span class="ds-empty-title">Keine Custom-Blockeinträge</span>
+      </div>
     {% endif %}
   </section>
 
-  <section class="card">
-    <h2>Allowlist (Ausnahmen)</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Allowlist (Ausnahmen)</h2>
+      <a class="ds-btn ds-btn--sm" href="/dns?tab=filter&amp;dialog=dnsfilter-allow-add#dnsfilter-allow-add" data-dialog-open="dnsfilter-allow-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
     <p class="muted small">Diese Domains (inkl. Subdomains) werden nie gesperrt und umgehen auch übergeordnete Blockeinträge (max. 5000).</p>
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/dnsfilter/custom/add" class="stack" data-confirm="Domain(s) zur Allowlist hinzufügen und anwenden?">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="kind" value="allow">
-      <label>Domain(s)
-        <textarea name="domains" rows="4" placeholder="z. B. www.example.com" required style="font-family: Consolas, monospace; font-size: 12px;"></textarea>
-      </label>
-      <button class="btn primary" type="submit">Zur Allowlist hinzufügen</button>
-    </form>
-    </details>
     {% if dns_state.custom_allow %}
-    <div class="table-scroll" style="margin-top: 12px;">
-    <table class="table">
-      <thead><tr><th>Domain</th><th class="right">Aktion</th></tr></thead>
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="dnsfilter-allow-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="dnsfilter-allow-search" type="search" placeholder="Domain..." data-ds-table-search="dnsfilter-allow"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="dnsfilter-allow"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="dnsfilter-allow">
+      <thead><tr><th>Domain</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
       <tbody>
       {% for domain in dns_state.custom_allow %}
-        <tr>
+        <tr data-ds-row>
           <td><code>{{ domain }}</code></td>
-          <td class="right">
-            <form method="post" action="/dnsfilter/custom/delete" class="inline">
+          <td class="ds-col-actions">
+            <form method="post" action="/dnsfilter/custom/delete" class="inline" data-confirm="Domain {{ domain }} aus der Allowlist entfernen?" data-confirm-tone="danger">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="kind" value="allow">
               <input type="hidden" name="domain" value="{{ domain }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="2" class="ds-table-empty-row">Keine Einträge passen zur Suche.</td></tr>
       </tbody>
     </table>
     </div>
     {% else %}
-      <p class="muted" style="margin-top: 10px;">Keine Allowlist-Einträge.</p>
+      <div class="ds-empty">
+        <span class="ds-empty-icon">{{ ui.icon('shield-check', 22) }}</span>
+        <span class="ds-empty-title">Keine Allowlist-Einträge</span>
+      </div>
     {% endif %}
   </section>
 </div>
 
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>Blocklist-Quellen</h2>
-    <form method="post" action="/dnsfilter/update" class="inline" data-confirm="Alle aktiven Blocklist-Quellen jetzt herunterladen und anwenden?">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn primary" type="submit" {% if not dns_state.sources %}disabled{% endif %}>Quellen aktualisieren</button>
-    </form>
+    <div class="ds-inline">
+      <form method="post" action="/dnsfilter/update" class="inline" data-confirm="Alle aktiven Blocklist-Quellen jetzt herunterladen und anwenden?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn ds-btn--sm" type="submit" {% if not dns_state.sources %}disabled{% endif %}>{{ ui.icon('refresh', 13) }} Quellen aktualisieren</button>
+      </form>
+      <a class="ds-btn ds-btn--sm" href="/dns?tab=filter&amp;dialog=dnsfilter-source-add#dnsfilter-source-add" data-dialog-open="dnsfilter-source-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
   </div>
-  <p class="muted small">
-    Quellen werden per HTTP/HTTPS geladen (max. 2 MB, Timeout 15 s, max. 25.000 Domains je Quelle, 50.000 insgesamt; Format:
-    Hosts-Datei wie <code>0.0.0.0 domain</code>, einfache Domainliste oder Adblock-Zeilen <code>||domain^</code>). Nur aktive Quellen
-    werden beim Aktualisieren geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains bleiben erhalten. Verarbeitung
-    erfolgt über den Root-Helfer (<code>dns-filter-fetch</code>).
-  </p>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu Format, Grenzen und Aktualisierung der Quellen</summary>
+    <p class="muted small">
+      Quellen werden per HTTP/HTTPS geladen (max. 2 MB, Timeout 15 s, max. 25.000 Domains je Quelle, 50.000 insgesamt; Format:
+      Hosts-Datei wie <code>0.0.0.0 domain</code>, einfache Domainliste oder Adblock-Zeilen <code>||domain^</code>). Nur aktive Quellen
+      werden beim Aktualisieren geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains bleiben erhalten. Verarbeitung
+      erfolgt über den Root-Helfer (<code>dns-filter-fetch</code>).
+    </p>
+  </details>
   {% if dns_state.sources %}
-  <div class="table-scroll">
-  <table class="table">
-    <thead><tr><th>Name</th><th>URL</th><th>Status</th><th class="right">Domains</th><th>Aktualisiert</th><th>Fehler</th><th class="right">Aktion</th></tr></thead>
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="dnsfilter-source-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="dnsfilter-source-search" type="search" placeholder="Name, URL..." data-ds-table-search="dnsfilter-sources"></div>
+    </div>
+    <div class="ds-field">
+      <label for="dnsfilter-source-status">Status</label>
+      <select id="dnsfilter-source-status" data-ds-table-filter="dnsfilter-sources" data-ds-filter-field="enabled">
+        <option value="">Alle</option>
+        <option value="true">aktiv</option>
+        <option value="false">aus</option>
+      </select>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="dnsfilter-sources"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="dnsfilter-sources">
+    <thead>
+      <tr><th>Name</th><th>URL</th><th>Status</th><th class="right">Domains</th><th>Aktualisiert</th><th>Fehler</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr>
+    </thead>
     <tbody>
     {% for s in dns_state.sources %}
-      <tr>
+      <tr data-ds-row data-filter-enabled="{{ 'true' if s.enabled else 'false' }}">
         <td><strong>{{ s.name }}</strong>{% if s.description %}<br><span class="muted small">{{ s.description }}</span>{% endif %}<br><code class="small">{{ s.id }}</code></td>
         <td class="small"><code style="word-break: break-all;">{{ s.url }}</code></td>
-        <td><span class="badge {{ 'ok' if s.enabled else 'bad' }}">{{ 'aktiv' if s.enabled else 'aus' }}</span></td>
+        <td>{% if s.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
         <td class="right">{{ s.domains|length }}</td>
         <td class="small">{% if s.updated_at %}{{ s.updated_at|ts }}{% else %}-{% endif %}</td>
-        <td class="small">{% if s.error %}<span class="badge warn">Fehler</span> {{ s.error }}{% else %}-{% endif %}</td>
-        <td class="right nowrap">
-          <form method="post" action="/dnsfilter/source/toggle" class="inline">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ s.id }}">
-            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if s.enabled else 'Aktivieren' }}</button>
-          </form>
-          <form method="post" action="/dnsfilter/source/delete" class="inline" data-confirm="Quelle {{ s.name }} wirklich löschen?">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ s.id }}">
-            <button class="btn tiny danger" type="submit">Löschen</button>
-          </form>
+        <td class="small">{% if s.error %}{{ ui.status('warn', 'Fehler', 'alert-triangle') }} {{ s.error }}{% else %}-{% endif %}</td>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <form method="post" action="/dnsfilter/source/toggle" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ s.id }}">
+              <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if s.enabled else 'Aktivieren' }}</button>
+            </form>
+            <form method="post" action="/dnsfilter/source/delete" class="inline" data-confirm="Quelle {{ s.name }} wirklich löschen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ s.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="7" class="ds-table-empty-row">Keine Quellen passen zu Filter oder Suche.</td></tr>
     </tbody>
   </table>
   </div>
   {% else %}
-    <p class="muted" style="margin-top: 10px;">Noch keine Blocklist-Quellen angelegt.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('list', 22) }}</span>
+      <span class="ds-empty-title">Noch keine Blocklist-Quellen angelegt.</span>
+    </div>
   {% endif %}
-
-  <details class="add-rule">
-    <summary class="btn primary">+ Hinzufügen</summary>
-    <form method="post" action="/dnsfilter/source/add" class="form-grid" data-confirm="Neue Blocklist-Quelle speichern?">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Name
-        <input name="name" maxlength="64" placeholder="z. B. StevenBlack Ads" required>
-      </label>
-      <label>URL (http/https, max. 500 Zeichen)
-        <input name="url" type="url" maxlength="500" placeholder="https://example.org/hosts.txt" required>
-      </label>
-      <label class="span2">Beschreibung (optional)
-        <input name="description" maxlength="160">
-      </label>
-      <label class="check"><input type="checkbox" name="enabled" checked> Quelle aktiv (beim Aktualisieren laden)</label>
-      <div class="span2 right"><button class="btn primary" type="submit">Quelle anlegen</button></div>
-    </form>
-  </details>
 </section>
+
+{% call ui.dialog('dnsfilter-block-add', 'Custom-Blockeinträge hinzufügen', open=(open_dialog == 'dnsfilter-block-add'), size='md', close_href='/dns?tab=filter', subtitle='Eigene Domains sperren (eine pro Zeile oder kommagetrennt).') %}
+  <form method="post" action="/dnsfilter/custom/add" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="block">
+    <div class="ds-field ds-field--wide">
+      <label for="dnsfilter-block-domains">Domain(s)</label>
+      <textarea id="dnsfilter-block-domains" name="domains" rows="4" placeholder="z. B. ads.example.com&#10;tracker.example.org" required style="font-family: var(--ds-font-mono); font-size: 12px;"></textarea>
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dns?tab=filter">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('shield', 14) }} Zur Blockliste hinzufügen</button>
+    </div>
+  </form>
+{% endcall %}
+
+{% call ui.dialog('dnsfilter-allow-add', 'Allowlist-Einträge hinzufügen', open=(open_dialog == 'dnsfilter-allow-add'), size='md', close_href='/dns?tab=filter', subtitle='Ausnahmen, die nie gesperrt werden (inkl. Subdomains).') %}
+  <form method="post" action="/dnsfilter/custom/add" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="allow">
+    <div class="ds-field ds-field--wide">
+      <label for="dnsfilter-allow-domains">Domain(s)</label>
+      <textarea id="dnsfilter-allow-domains" name="domains" rows="4" placeholder="z. B. www.example.com" required style="font-family: var(--ds-font-mono); font-size: 12px;"></textarea>
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dns?tab=filter">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('shield-check', 14) }} Zur Allowlist hinzufügen</button>
+    </div>
+  </form>
+{% endcall %}
+
+{% call ui.dialog('dnsfilter-source-add', 'Blocklist-Quelle hinzufügen', open=(open_dialog == 'dnsfilter-source-add'), size='md', close_href='/dns?tab=filter', subtitle='HTTP/HTTPS-Quelle für Domain-Blocklisten anlegen.') %}
+  <form method="post" action="/dnsfilter/source/add" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="ds-field">
+      <label for="dnsfilter-source-name">Name</label>
+      <input id="dnsfilter-source-name" name="name" maxlength="64" placeholder="z. B. StevenBlack Ads" required>
+    </div>
+    <div class="ds-field ds-field--wide">
+      <label for="dnsfilter-source-url">URL (http/https, max. 500 Zeichen)</label>
+      <input id="dnsfilter-source-url" name="url" type="url" maxlength="500" placeholder="https://example.org/hosts.txt" required>
+    </div>
+    <div class="ds-field ds-field--wide">
+      <label for="dnsfilter-source-description">Beschreibung (optional)</label>
+      <input id="dnsfilter-source-description" name="description" maxlength="160">
+    </div>
+    <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" checked> Quelle aktiv (beim Aktualisieren laden)</label>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dns?tab=filter">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Quelle anlegen</button>
+    </div>
+  </form>
+{% endcall %}

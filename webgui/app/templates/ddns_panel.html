@@ -1,8 +1,8 @@
-{% for e in ddns_errors %}<div class="flash err">Dynamic-DNS-State: {{ e }}</div>{% endfor %}
-{% if ddns_status_error %}<div class="flash err">Dynamic-DNS-Status nicht verfügbar: {{ ddns_status_error }}</div>{% endif %}
+{% for e in ddns_errors %}{{ ui.feedback('err', 'Dynamic-DNS-State: ' ~ e, False) }}{% endfor %}
+{% if ddns_status_error %}{{ ui.feedback('err', 'Dynamic-DNS-Status nicht verfügbar: ' ~ ddns_status_error, False) }}{% endif %}
 
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>Dynamic DNS</h2>
     <span class="muted small">DuckDNS, IPv64.net, DynDNS2 / No-IP und Custom-URL mit automatischem Timer</span>
   </div>
@@ -11,98 +11,129 @@
     <dd>{{ ddns_state.entries|length }} gesamt &middot; {{ ddns_status.summary.enabled if ddns_status.summary is defined and ddns_status.summary.enabled is defined else '-' }} aktiv</dd>
     <dt>Timer</dt>
     <dd>
-      {% if ddns_status.timer %}<span class="badge {{ 'ok' if ddns_status.timer == 'active' else 'warn' }}">{{ ddns_status.timer }}</span>
+      {% if ddns_status.timer %}{% if ddns_status.timer == 'active' %}{{ ui.status('ok', 'aktiv', 'clock') }}{% else %}{{ ui.status('warn', ddns_status.timer, 'alert-triangle') }}{% endif %}
       <span class="muted small"><code>scutarius-ddns.timer</code> (alle 300 s, Boot +60 s)</span>{% else %}-{% endif %}
     </dd>
     <dt>Letzter Lauf</dt>
     <dd>{% if ddns_runtime.get('last_run') %}{{ ddns_runtime.get('last_run')|ts }}{% else %}<span class="muted">noch nicht ausgeführt</span>{% endif %}</dd>
   </dl>
-  <div class="inline-row">
+  <div class="ds-inline">
     <form method="post" action="/ddns/run" class="inline" data-confirm="Alle aktivierten Dynamic-DNS-Einträge jetzt aktualisieren?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn primary" type="submit" {% if not ddns_state.entries %}disabled{% endif %}>Alle jetzt aktualisieren</button>
+      <button class="ds-btn" type="submit" {% if not ddns_state.entries %}disabled{% endif %}>{{ ui.icon('refresh', 14) }} Alle jetzt aktualisieren</button>
     </form>
     <span class="muted small">Der Timer aktualisiert nur bei geänderter IP; manuelle Updates werden immer gesendet.</span>
   </div>
 </section>
 
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>Einträge</h2>
-    <span class="muted small">Geheimnisse (Token/Passwort) werden in der GUI nicht angezeigt</span>
+    <div class="ds-inline">
+      <span class="muted small">Geheimnisse (Token/Passwort) werden in der GUI nicht angezeigt</span>
+      <a class="ds-btn ds-btn--primary ds-btn--sm" href="/dns?tab=ddns&amp;dialog=ddns-add#ddns-add" data-drawer-open="ddns-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
   </div>
   {% if entries %}
-  <div class="table-scroll">
-  <table class="table">
-    <thead><tr><th>Name</th><th>Provider / Ziel</th><th>IP-Quelle</th><th>Status</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="ddns-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="ddns-search" type="search" placeholder="Name, Provider, Hostname..." data-ds-table-search="ddns-entries"></div>
+    </div>
+    <div class="ds-field">
+      <label for="ddns-filter-status">Status</label>
+      <select id="ddns-filter-status" data-ds-table-filter="ddns-entries" data-ds-filter-field="status">
+        <option value="">Alle</option>
+        <option value="ok">OK</option>
+        <option value="error">Fehler</option>
+        <option value="unknown">noch nicht aktualisiert</option>
+      </select>
+    </div>
+    <div class="ds-field">
+      <label for="ddns-filter-enabled">Aktiv</label>
+      <select id="ddns-filter-enabled" data-ds-table-filter="ddns-entries" data-ds-filter-field="enabled">
+        <option value="">Alle</option>
+        <option value="true">aktiv</option>
+        <option value="false">aus</option>
+      </select>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="ddns-entries"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="ddns-entries">
+    <thead>
+      <tr><th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th><th>Provider / Ziel</th><th>IP-Quelle</th><th>Status</th><th>Aktiv</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr>
+    </thead>
     <tbody>
     {% for e in entries %}
       {% set rt = e.runtime %}
-      <tr>
+      {% set st = rt.get('status') if rt.get('status') in ('ok', 'error') else 'unknown' %}
+      <tr data-ds-row data-filter-status="{{ st }}" data-filter-enabled="{{ 'true' if e.enabled else 'false' }}" data-sort-name="{{ e.name }}">
         <td><strong>{{ e.name }}</strong><br><code class="small">{{ e.id }}</code></td>
         <td>
-          <span class="badge {{ 'ok' if e.provider == 'duckdns' else 'warn' }}">{{ provider_labels.get(e.provider, e.provider) }}</span>
-          {% if e.provider == 'duckdns' %}<br><code>{{ e.hostname }}</code>
-          {% else %}<br><code>{{ e.hostname }}</code>{% if e.url_display %}<br><span class="muted small">{{ e.url_display }}</span>{% endif %}{% endif %}
+          <span class="ds-badge {{ 'ds-badge--ok' if e.provider == 'duckdns' else 'ds-badge--warn' }}">{{ provider_labels.get(e.provider, e.provider) }}</span>
+          <br><code>{{ e.hostname }}</code>{% if e.provider != 'duckdns' and e.url_display %}<br><span class="muted small">{{ e.url_display }}</span>{% endif %}
         </td>
+        <td class="small">{% if e.interface %}<code>{{ e.interface }}</code>{% else %}<code>{{ e.ip_url }}</code>{% endif %}</td>
         <td class="small">
-          {% if e.interface %}<code>{{ e.interface }}</code>{% else %}<code>{{ e.ip_url }}</code>{% endif %}
-        </td>
-        <td class="small">
-          {% if rt.get('status') == 'ok' %}<span class="badge ok">OK</span>
-          {% elif rt.get('status') == 'error' %}<span class="badge bad">Fehler</span>
-          {% else %}<span class="badge warn">noch nicht aktualisiert</span>{% endif %}
+          {% if st == 'ok' %}{{ ui.status('ok', 'OK', 'check-circle') }}
+          {% elif st == 'error' %}{{ ui.status('danger', 'Fehler', 'x-circle') }}
+          {% else %}{{ ui.status('unknown', 'noch nicht aktualisiert', 'help-circle') }}{% endif %}
           {% if rt.get('ip') %}<br><code>{{ rt.get('ip') }}</code>{% endif %}
           {% if rt.get('last_success') %}<br><span class="muted">Erfolg {{ rt.get('last_success')|ts }}</span>
           {% elif rt.get('last_check') %}<br><span class="muted">geprüft {{ rt.get('last_check')|ts }}</span>{% endif %}
           {% if rt.get('message') %}<br><span class="muted">{{ (rt.get('message') or '')[:120] }}</span>{% endif %}
           {% if rt.get('last_error') %}<br><span class="muted">{{ (rt.get('last_error') or '')[:240] }}</span>{% endif %}
         </td>
-        <td><span class="badge {{ 'ok' if e.enabled else 'bad' }}">{{ 'aktiv' if e.enabled else 'aus' }}</span></td>
-        <td class="right nowrap">
-          <form method="post" action="/ddns/run" class="inline" data-confirm="Diesen Dynamic-DNS-Eintrag jetzt aktualisieren?">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ e.id }}">
-            <button class="btn tiny" type="submit">Jetzt aktualisieren</button>
-          </form>
-          <form method="post" action="/ddns/toggle" class="inline">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ e.id }}">
-            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if e.enabled else 'Aktivieren' }}</button>
-          </form>
-          <a class="btn tiny" href="/dns?tab=ddns&amp;edit={{ e.id|urlencode }}#edit-ddns">Bearbeiten</a>
-          <form method="post" action="/ddns/delete" class="inline" data-confirm="DDNS-Eintrag {{ e.name }} wirklich löschen?">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ e.id }}">
-            <button class="btn tiny danger" type="submit">Löschen</button>
-          </form>
+        <td>{% if e.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <form method="post" action="/ddns/run" class="inline" data-confirm="Diesen Dynamic-DNS-Eintrag jetzt aktualisieren?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ e.id }}">
+              <button class="ds-btn ds-btn--sm" type="submit">Jetzt aktualisieren</button>
+            </form>
+            <form method="post" action="/ddns/toggle" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ e.id }}">
+              <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if e.enabled else 'Aktivieren' }}</button>
+            </form>
+            <a class="ds-btn ds-btn--sm" href="/dns?tab=ddns&amp;edit={{ e.id|urlencode }}#edit-ddns">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/ddns/delete" class="inline" data-confirm="DDNS-Eintrag {{ e.name }} wirklich löschen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ e.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="6" class="ds-table-empty-row">Keine DDNS-Einträge passen zu Filter oder Suche.</td></tr>
     </tbody>
   </table>
   </div>
   {% else %}
-    <p class="muted">Noch keine Dynamic-DNS-Einträge angelegt.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('logs', 22) }}</span>
+      <span class="ds-empty-title">Noch keine Dynamic-DNS-Einträge angelegt.</span>
+    </div>
   {% endif %}
-
-  {% if edit_entry %}
-  <section class="card edit-card" id="edit-ddns">
-    <h2>Eintrag bearbeiten: {{ edit_entry.name }}</h2>
-    <form method="post" action="/ddns/update" class="form-grid" data-ddns-form data-confirm="DDNS-Eintrag speichern und Timer aktualisieren?">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="id" value="{{ edit_entry.id }}">
-      {% include "ddns_form.html" %}
-    </form>
-  </section>
-  {% endif %}
-
-  <details class="add-rule">
-    <summary class="btn primary">+ Hinzufügen</summary>
-    <form method="post" action="/ddns/add" class="form-grid" data-ddns-form>
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      {% set edit_entry = none %}
-      {% include "ddns_form.html" %}
-    </form>
-  </details>
 </section>
+
+{% if edit_entry %}
+{% call ui.drawer('edit-ddns', 'Eintrag bearbeiten: ' ~ edit_entry.name, open=True, wide=True, close_href='/dns?tab=ddns', subtitle='Geheimnisse werden nie angezeigt; leer lassen behält das bestehende Secret.') %}
+  <form method="post" action="/ddns/update" class="form-grid" data-ddns-form>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ edit_entry.id }}">
+    {% include "ddns_form.html" %}
+  </form>
+{% endcall %}
+{% endif %}
+
+{% call ui.drawer('ddns-add', 'Dynamic-DNS-Eintrag hinzufügen', open=(open_dialog == 'ddns-add'), wide=True, close_href='/dns?tab=ddns', subtitle='Provider, Ziel und IP-Quelle konfigurieren.') %}
+  <form method="post" action="/ddns/add" class="form-grid" data-ddns-form>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% set edit_entry = none %}
+    {% include "ddns_form.html" %}
+  </form>
+{% endcall %}

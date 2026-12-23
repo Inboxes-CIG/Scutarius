@@ -1,7 +1,7 @@
-{% if server_error %}<div class="flash err">DNS-Server-Status nicht verfügbar: {{ server_error }}</div>{% endif %}
+{% if server_error %}{{ ui.feedback('err', 'DNS-Server-Status nicht verfügbar: ' ~ server_error, False) }}{% endif %}
 
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>DNS-Server (dnsmasq)</h2>
     <span class="muted small">Globale Upstreams und lokale DNS-Einträge</span>
   </div>
@@ -9,141 +9,177 @@
   {% if status %}
   <form method="post" action="/interfaces/dns" class="inline-form" data-confirm="DNS-Upstreams speichern und Netzwerk-Konfiguration anwenden?">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Server (Komma-getrennt)
-      <input name="upstream" value="{{ status.dns.upstream|join(', ') }}">
+    <label for="dns-upstream">Server (Komma-getrennt)
+      <input id="dns-upstream" name="upstream" value="{{ status.dns.upstream|join(', ') }}">
     </label>
-    <button class="btn primary" type="submit">Speichern</button>
+    <button class="ds-btn" type="submit">{{ ui.icon('save', 14) }} Speichern</button>
   </form>
   {% else %}
   <p class="muted">DNS-Upstreams können erst nach Übernahme der Interfaces geändert werden.</p>
   {% endif %}
-  <p class="muted small">dnsmasq nutzt <code>no-resolv</code> und ausschließlich diese Upstreams. Ohne aktivierten DNS-Server auf einem Interface erhalten DHCP-Clients die Upstreams direkt. Die Änderung wird über den Netzwerk-Apply-Fluss (Bestätigung/Rollback) angewendet.</p>
+  <details class="ds-help">
+    <summary>Hinweise zu dnsmasq und Upstreams</summary>
+    <p class="muted small">dnsmasq nutzt <code>no-resolv</code> und ausschließlich diese Upstreams. Ohne aktivierten DNS-Server auf einem Interface erhalten DHCP-Clients die Upstreams direkt. Die Änderung wird über den Netzwerk-Apply-Fluss (Bestätigung/Rollback) angewendet.</p>
+  </details>
 </section>
 
-<section class="card" id="dns-interfaces">
-  <div class="card-head">
+<section class="card ds-card" id="dns-interfaces">
+  <div class="ds-section-head">
     <h2>DNS-Server pro Interface</h2>
     <span class="muted small">Per-Interface-Aktivierung für dnsmasq</span>
   </div>
-  <p class="muted small">
-    DNS wird nur auf Interfaces mit statischer Adresse außerhalb der WAN-Zone angeboten.
-    Bridge-Ports und Bond-Slaves sind ausgenommen. DHCP-Clients auf einem Interface mit
-    aktiviertem DNS-Server erhalten die Interface-Adresse als DNS-Server, sonst die globalen Upstreams.
-    Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.
-  </p>
-  <div class="table-scroll">
-  <table class="table">
-    <thead><tr><th>Interface</th><th>Zone</th><th>Adresse</th><th>DNS-Server</th><th class="right">Aktion</th></tr></thead>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu DNS pro Interface</summary>
+    <p class="muted small">
+      DNS wird nur auf Interfaces mit statischer Adresse außerhalb der WAN-Zone angeboten.
+      Bridge-Ports und Bond-Slaves sind ausgenommen. DHCP-Clients auf einem Interface mit
+      aktiviertem DNS-Server erhalten die Interface-Adresse als DNS-Server, sonst die globalen Upstreams.
+      Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.
+    </p>
+  </details>
+  <div class="ds-table-wrap">
+  <table class="ds-table">
+    <thead><tr><th>Interface</th><th>Zone</th><th>Adresse</th><th>DNS-Server</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
     <tbody>
     {% if status and dns_interfaces %}
       {% for i in dns_interfaces %}
         {% set dns = i.dns or {} %}
         <tr>
           <td><strong>{{ i.label or i.name }}</strong>{% if i.label %}<br><span class="muted small">{{ i.name }}</span>{% endif %}</td>
-          <td><span class="badge">{{ i.zone }}</span></td>
+          <td><span class="ds-badge">{{ i.zone }}</span></td>
           <td><code>{{ i.addresses|join(', ') }}</code></td>
-          <td>
-            {% if dns.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge">aus</span>{% endif %}
-          </td>
-          <td class="right nowrap">
-            <form method="post" action="/dns/interface" class="inline-row"
+          <td>{% if dns.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
+          <td class="ds-col-actions">
+            <form method="post" action="/dns/interface" class="ds-row-actions"
                   data-confirm="DNS-Server-Einstellung für {{ i.name }} speichern? Die Änderung wird erst nach Netzwerk-Apply aktiv.">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="iface" value="{{ i.name }}">
-              <label class="check"><input type="checkbox" name="dns_enabled" {{ 'checked' if dns.enabled }}> aktiv</label>
-              <button class="btn tiny primary" type="submit">Speichern</button>
+              <label class="ds-check"><input type="checkbox" name="dns_enabled" {{ 'checked' if dns.enabled }}> aktiv</label>
+              <button class="ds-btn ds-btn--sm" type="submit">Speichern</button>
             </form>
           </td>
         </tr>
       {% endfor %}
     {% elif status %}
-      <tr><td colspan="5" class="muted">Keine geeigneten Interfaces mit statischer Adresse vorhanden.</td></tr>
+      <tr><td colspan="5" class="ds-table-empty-row">Keine geeigneten Interfaces mit statischer Adresse vorhanden.</td></tr>
     {% else %}
-      <tr><td colspan="5" class="muted">Keine Daten verfügbar.</td></tr>
+      <tr><td colspan="5" class="ds-table-empty-row">Keine Daten verfügbar.</td></tr>
     {% endif %}
     </tbody>
   </table>
   </div>
 </section>
 
-<section class="card" id="dns-static">
-  <div class="card-head">
+<section class="card ds-card" id="dns-static">
+  <div class="ds-section-head">
     <h2>Statische DNS-Einträge</h2>
-    <span class="muted small">Lokale A/AAAA/CNAME-Einträge für dnsmasq</span>
-  </div>
-  <p class="muted small">Lokale A/AAAA/CNAME-Einträge (<code>host-record</code>/<code>cname</code>) werden auf Interfaces mit aktiviertem DNS beantwortet; pro Name sind ein A- und ein AAAA-Eintrag (oder alternativ ein CNAME) möglich. Die Per-Interface-Aktivierung liegt oben unter <a href="/dns?tab=server#dns-interfaces">DNS-Server pro Interface</a>.</p>
-  <table class="table">
-    <thead><tr><th>Name</th><th>Typ</th><th>Wert</th><th class="right">Aktion</th></tr></thead>
-    <tbody>
     {% if status %}
+    <a class="ds-btn ds-btn--primary ds-btn--sm" href="/dns?tab=server&amp;dialog=dns-static-add#dns-static-add" data-dialog-open="dns-static-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    {% endif %}
+  </div>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu lokalen A/AAAA/CNAME-Einträgen</summary>
+    <p class="muted small">Lokale A/AAAA/CNAME-Einträge (<code>host-record</code>/<code>cname</code>) werden auf Interfaces mit aktiviertem DNS beantwortet; pro Name sind ein A- und ein AAAA-Eintrag (oder alternativ ein CNAME) möglich. Die Per-Interface-Aktivierung liegt oben unter <a href="/dns?tab=server#dns-interfaces">DNS-Server pro Interface</a>.</p>
+  </details>
+  {% if status %}
+    {% if dns_static %}
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="dns-static-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="dns-static-search" type="search" placeholder="Name, Typ, Wert..." data-ds-table-search="dns-static"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="dns-static"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="dns-static">
+      <thead><tr><th>Name</th><th>Typ</th><th>Wert</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+      <tbody>
       {% for entry in dns_static %}
-        <tr>
+        <tr data-ds-row>
           <td><strong>{{ entry.name }}</strong></td>
-          <td><span class="badge">{{ entry.type }}</span></td>
+          <td><span class="ds-badge">{{ entry.type }}</span></td>
           <td><code>{{ entry.value }}</code></td>
-          <td class="right nowrap">
-            <a class="btn tiny" href="/dns?tab=server&amp;edit_dns={{ entry.id|urlencode }}#edit-dns">Bearbeiten</a>
-            <form method="post" action="/interfaces/dns-static/delete" class="inline"
-                  data-confirm="Statischen DNS-Eintrag {{ entry.name }} ({{ entry.type }}) entfernen? Die Änderung wird erst nach Apply aktiv.">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="id" value="{{ entry.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
-            </form>
+          <td class="ds-col-actions">
+            <div class="ds-row-actions">
+              <a class="ds-btn ds-btn--sm" href="/dns?tab=server&amp;edit_dns={{ entry.id|urlencode }}#edit-dns">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+              <form method="post" action="/interfaces/dns-static/delete" class="inline"
+                    data-confirm="Statischen DNS-Eintrag {{ entry.name }} ({{ entry.type }}) entfernen? Die Änderung wird erst nach Apply aktiv." data-confirm-tone="danger">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="id" value="{{ entry.id }}">
+                <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Entfernen</button>
+              </form>
+            </div>
           </td>
         </tr>
-      {% else %}
-        <tr><td colspan="4" class="muted">Keine statischen DNS-Einträge konfiguriert.</td></tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="4" class="ds-table-empty-row">Keine DNS-Einträge passen zur Suche.</td></tr>
+      </tbody>
+    </table>
+    </div>
     {% else %}
-      <tr><td colspan="4" class="muted">Keine Daten verfügbar.</td></tr>
+      <div class="ds-empty">
+        <span class="ds-empty-icon">{{ ui.icon('dns', 22) }}</span>
+        <span class="ds-empty-title">Keine statischen DNS-Einträge konfiguriert.</span>
+      </div>
     {% endif %}
-    </tbody>
-  </table>
-  {% if status %}
-  <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/interfaces/dns-static/add" class="form-grid">
+  {% else %}
+    <div class="ds-empty"><span class="ds-empty-title">Keine Daten verfügbar.</span></div>
+  {% endif %}
+</section>
+
+{% if status %}
+{% call ui.dialog('dns-static-add', 'Statischen DNS-Eintrag hinzufügen', open=(open_dialog == 'dns-static-add'), size='md', close_href='/dns?tab=server', subtitle='Lokalen A/AAAA/CNAME-Eintrag für dnsmasq anlegen.') %}
+  <form method="post" action="/interfaces/dns-static/add" class="ds-form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Name (Hostname/FQDN) <input name="name" placeholder="printer.lab" required></label>
-    <label>Typ
-      <select name="type">
+    <div class="ds-field ds-field--wide">
+      <label for="dns-add-name">Name (Hostname/FQDN)</label>
+      <input id="dns-add-name" name="name" placeholder="printer.lab" required>
+    </div>
+    <div class="ds-field">
+      <label for="dns-add-type">Typ</label>
+      <select id="dns-add-type" name="type">
         <option value="A">A (IPv4)</option>
         <option value="AAAA">AAAA (IPv6)</option>
         <option value="CNAME">CNAME (Alias)</option>
       </select>
-    </label>
-    <label class="span2">Wert (IPv4/IPv6 oder Zielname bei CNAME)
-      <input name="value" placeholder="192.168.88.50 / fd00:88::50 / ziel.lab" required>
-    </label>
-    <div class="span2 right">
-      <button class="btn primary" type="submit">DNS-Eintrag speichern</button>
+    </div>
+    <div class="ds-field">
+      <label for="dns-add-value">Wert (IPv4/IPv6 oder Zielname bei CNAME)</label>
+      <input id="dns-add-value" name="value" placeholder="192.168.88.50 / fd00:88::50 / ziel.lab" required>
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dns?tab=server">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} DNS-Eintrag speichern</button>
     </div>
   </form>
-    </details>
-  {% endif %}
-</section>
+{% endcall %}
+{% endif %}
 
 {% if edit_dns %}
-<section class="card edit-card" id="edit-dns">
-  <h2>Statischen DNS-Eintrag {{ edit_dns.name }} ({{ edit_dns.type }}) bearbeiten</h2>
-  <form method="post" action="/interfaces/dns-static/update" class="form-grid">
+{% call ui.dialog('edit-dns', 'Statischen DNS-Eintrag ' ~ edit_dns.name ~ ' (' ~ edit_dns.type ~ ') bearbeiten', open=True, size='md', close_href='/dns?tab=server', subtitle='Änderungen werden erst nach Apply aktiv.') %}
+  <form method="post" action="/interfaces/dns-static/update" class="ds-form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="id" value="{{ edit_dns.id }}">
-    <label>Name <input name="name" value="{{ edit_dns.name }}" required></label>
-    <label>Typ
-      <select name="type">
+    <div class="ds-field ds-field--wide">
+      <label for="dns-edit-name">Name</label>
+      <input id="dns-edit-name" name="name" value="{{ edit_dns.name }}" required>
+    </div>
+    <div class="ds-field">
+      <label for="dns-edit-type">Typ</label>
+      <select id="dns-edit-type" name="type">
         <option value="A" {{ 'selected' if edit_dns.type == 'A' }}>A (IPv4)</option>
         <option value="AAAA" {{ 'selected' if edit_dns.type == 'AAAA' }}>AAAA (IPv6)</option>
         <option value="CNAME" {{ 'selected' if edit_dns.type == 'CNAME' }}>CNAME (Alias)</option>
       </select>
-    </label>
-    <label class="span2">Wert
-      <input name="value" value="{{ edit_dns.value }}" required>
-    </label>
-    <div class="span2 right">
-      <a class="btn" href="/dns?tab=server">Abbrechen</a>
-      <button class="btn primary" type="submit">Speichern</button>
+    </div>
+    <div class="ds-field">
+      <label for="dns-edit-value">Wert</label>
+      <input id="dns-edit-value" name="value" value="{{ edit_dns.value }}" required>
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dns?tab=server">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Speichern</button>
     </div>
   </form>
-</section>
+{% endcall %}
 {% endif %}

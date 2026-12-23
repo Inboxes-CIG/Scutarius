@@ -1,79 +1,125 @@
 {% if not status %}
-<section class="card"><p class="muted">Keine DHCP-Daten verfügbar.</p></section>
+<section class="card ds-card"><p class="muted">Keine DHCP-Daten verfügbar.</p></section>
 {% else %}
-<section class="card" id="dhcp-static">
-  <h2>Statische DHCP-Leases</h2>
-  <p class="muted small">Feste MAC→IP-Zuordnungen (<code>dhcp-host</code> in dnsmasq). Die IP muss im Subnetz des gewählten Interfaces mit aktivem DHCP-Server liegen. Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.</p>
-  <table class="table">
-    <thead><tr><th>Interface</th><th>MAC</th><th>IP</th><th>Hostname</th><th></th></tr></thead>
+<section class="card ds-card" id="dhcp-static">
+  <div class="ds-section-head">
+    <h2>Statische DHCP-Leases</h2>
+    {% if dhcp_server_interfaces %}
+    <a class="ds-btn ds-btn--primary ds-btn--sm" href="/dhcp?tab=static&amp;dialog=dhcp-static-add#dhcp-static-add" data-dialog-open="dhcp-static-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    {% endif %}
+  </div>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu statischen Leases</summary>
+    <p class="muted small">Feste MAC→IP-Zuordnungen (<code>dhcp-host</code> in dnsmasq). Die IP muss im Subnetz des gewählten Interfaces mit aktivem DHCP-Server liegen. Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.</p>
+  </details>
+  {% if dhcp_static %}
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="dhcp-static-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="dhcp-static-search" type="search" placeholder="Interface, MAC, IP, Hostname..." data-ds-table-search="dhcp-static"></div>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="dhcp-static"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="dhcp-static">
+    <thead><tr><th>Interface</th><th>MAC</th><th>IP</th><th>Hostname</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
     <tbody>
     {% for lease in dhcp_static %}
-      <tr>
+      <tr data-ds-row>
         <td><strong>{{ lease.interface }}</strong></td>
         <td><code>{{ lease.mac }}</code></td>
         <td><code>{{ lease.ip }}</code></td>
         <td>{{ lease.hostname or '-' }}</td>
-        <td class="right nowrap">
-          <a class="btn tiny" href="/dhcp?tab=static&amp;edit_lease={{ lease.id|urlencode }}#edit-lease">Bearbeiten</a>
-          <form method="post" action="/dhcp/static/delete" class="inline"
-                data-confirm="Statische DHCP-Lease {{ lease.ip }} entfernen? Die Änderung wird erst nach Apply aktiv.">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ lease.id }}">
-            <button class="btn tiny danger" type="submit">Entfernen</button>
-          </form>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/dhcp?tab=static&amp;edit_lease={{ lease.id|urlencode }}#edit-lease">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/dhcp/static/delete" class="inline"
+                  data-confirm="Statische DHCP-Lease {{ lease.ip }} entfernen? Die Änderung wird erst nach Apply aktiv." data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ lease.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Entfernen</button>
+            </form>
+          </div>
         </td>
       </tr>
-    {% else %}
-      <tr><td colspan="5" class="muted">Keine statischen DHCP-Leases konfiguriert.</td></tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="5" class="ds-table-empty-row">Keine statischen Leases passen zur Suche.</td></tr>
     </tbody>
   </table>
-  <details class="add-rule">
-    <summary class="btn primary">+ Hinzufügen</summary>
+  </div>
+  {% else %}
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('dhcp', 22) }}</span>
+      <span class="ds-empty-title">Keine statischen DHCP-Leases konfiguriert.</span>
+      {% if not dhcp_server_interfaces %}<span class="ds-empty-text">Zuerst den DHCP-Server auf einem Interface mit statischer IPv4-Adresse aktivieren.</span>{% endif %}
+    </div>
+  {% endif %}
+</section>
+
+{% call ui.dialog('dhcp-static-add', 'Statische Lease hinzufügen', open=(open_dialog == 'dhcp-static-add'), size='md', close_href='/dhcp?tab=static', subtitle='Feste MAC→IP-Zuordnung für ein Interface mit aktivem DHCP-Server.') %}
   {% if dhcp_server_interfaces %}
-  <form method="post" action="/dhcp/static/add" class="form-grid">
+  <form method="post" action="/dhcp/static/add" class="ds-form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Interface
-      <select name="interface">
+    <div class="ds-field">
+      <label for="dhcp-static-interface">Interface</label>
+      <select id="dhcp-static-interface" name="interface">
         {% for i in dhcp_server_interfaces %}
           <option value="{{ i.name }}">{{ i.name }} ({{ i.addresses|ipv4 }}, Pool {{ i.dhcp_server.start }}–{{ i.dhcp_server.end }})</option>
         {% endfor %}
       </select>
-    </label>
-    <label>MAC-Adresse <input name="mac" placeholder="08:00:27:aa:bb:cc" pattern="[0-9A-Fa-f:]{17}" required></label>
-    <label>IP-Adresse (IPv4) <input name="ip" placeholder="192.168.88.50" required></label>
-    <label>Hostname (optional) <input name="hostname" placeholder="printer"></label>
-    <div class="span2 right">
-      <button class="btn primary" type="submit">Statische Lease speichern</button>
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-static-mac">MAC-Adresse</label>
+      <input id="dhcp-static-mac" name="mac" placeholder="08:00:27:aa:bb:cc" pattern="[0-9A-Fa-f:]{17}" required>
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-static-ip">IP-Adresse (IPv4)</label>
+      <input id="dhcp-static-ip" name="ip" placeholder="192.168.88.50" required>
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-static-hostname">Hostname (optional)</label>
+      <input id="dhcp-static-hostname" name="hostname" placeholder="printer">
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dhcp?tab=static">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Statische Lease speichern</button>
     </div>
   </form>
   {% else %}
     <p class="muted small">Zuerst den DHCP-Server auf einem Interface mit statischer IPv4-Adresse aktivieren.</p>
   {% endif %}
-  </details>
-</section>
+{% endcall %}
 
 {% if edit_lease %}
-<section class="card edit-card" id="edit-lease">
-  <h2>Statische DHCP-Lease {{ edit_lease.ip }} bearbeiten</h2>
-  <form method="post" action="/dhcp/static/update" class="form-grid">
+{% call ui.dialog('edit-lease', 'Statische DHCP-Lease ' ~ edit_lease.ip ~ ' bearbeiten', open=True, size='md', close_href='/dhcp?tab=static', subtitle='Änderungen werden erst nach Apply aktiv.') %}
+  <form method="post" action="/dhcp/static/update" class="ds-form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="id" value="{{ edit_lease.id }}">
-    <label>Interface
-      <select name="interface">
+    <div class="ds-field">
+      <label for="dhcp-edit-interface">Interface</label>
+      <select id="dhcp-edit-interface" name="interface">
         {% for i in dhcp_server_interfaces %}
           <option value="{{ i.name }}" {{ 'selected' if i.name == edit_lease.interface }}>{{ i.name }} ({{ i.addresses|ipv4 }})</option>
         {% endfor %}
       </select>
-    </label>
-    <label>MAC-Adresse <input name="mac" value="{{ edit_lease.mac }}" pattern="[0-9A-Fa-f:]{17}" required></label>
-    <label>IP-Adresse (IPv4) <input name="ip" value="{{ edit_lease.ip }}" required></label>
-    <label>Hostname (optional) <input name="hostname" value="{{ edit_lease.hostname or '' }}"></label>
-    <div class="span2 right">
-      <a class="btn" href="/dhcp?tab=static">Abbrechen</a>
-      <button class="btn primary" type="submit">Speichern</button>
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-edit-mac">MAC-Adresse</label>
+      <input id="dhcp-edit-mac" name="mac" value="{{ edit_lease.mac }}" pattern="[0-9A-Fa-f:]{17}" required>
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-edit-ip">IP-Adresse (IPv4)</label>
+      <input id="dhcp-edit-ip" name="ip" value="{{ edit_lease.ip }}" required>
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-edit-hostname">Hostname (optional)</label>
+      <input id="dhcp-edit-hostname" name="hostname" value="{{ edit_lease.hostname or '' }}">
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dhcp?tab=static">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Speichern</button>
     </div>
   </form>
-</section>
+{% endcall %}
 {% endif %}
 {% endif %}

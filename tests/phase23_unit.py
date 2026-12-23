@@ -128,53 +128,51 @@ for name, text in templates.items():
 check("Alle Add-Panels standardmäßig geschlossen", not bad_open and not bad_condition, str(bad_open + bad_condition))
 check("Alle Add-Panels haben einheitlichen Button + Hinzufügen", not bad_summary, str(bad_summary))
 check("Alle Add-Panels enthalten ein Formular", not bad_form, str(bad_form))
-check("Add-Panel-Anzahl plausibel", total_blocks >= 40, str(total_blocks))
-
-expected_markers = {
-    "ddns_panel.html": ["/ddns/add"],
-    "diagnose.html": ["'/diagnose/netwatch/add'"],
-    "dns_server_panel.html": ["/interfaces/dns-static/add"],
-    "dnsfilter_panel.html": ["/dnsfilter/custom/add", "/dnsfilter/source/add"],
-    "dhcp_static_panel.html": ["/dhcp/static/add"],
-    "interfaces.html": [
-        "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add",
-    ],
-    "ipsec.html": ["/ipsec/s2s/add", "/ipsec/proposals/add", "/ipsec/profiles/add"],
-    "openconnect.html": [
-        "/openconnect/groups/filter/add",
-        "/openconnect/ldap/users/add", "/openconnect/radius/users/add", "/openconnect/totp/add",
-    ],
-    "routing.html": [
-        "/routing/bgp/neighbor/add", "/routing/bgp/network/add", "/routing/bgp/redistribute/add",
-        "/routing/ospf/network/add", "/routing/ospf/redistribute/add",
-        "/routing/ospf6/interface/add", "/routing/ospf6/redistribute/add",
-        "/routing/static/add", "/routing/kernel/add", "/routing/prefix-list/add",
-        "/routing/community-list/add", "/routing/route-map/add", "/routing/route-map/seq/add",
-        "'/routing/policy/add'",
-    ],
-    "scripts.html": ["/scripts/script/add", "/scripts/job/add"],
-    "system.html": [
-        "/system/users/add", "/system/certificates/generate", "/system/certificates/import",
-        "/system/pki/ca", "/system/pki/issue",
-    ],
-    "wireguard.html": ["/wireguard/interface/add", "/wireguard/add"],
-}
-missing: list[str] = []
-for name, markers in expected_markers.items():
-    blocks = blocks_by_file.get(name, [])
-    for marker in markers:
-        if not any(marker in body for body in blocks):
-            missing.append(f"{name}:{marker}")
-check("Alle Anlegeformulare liegen in geschlossenen Add-Panels", not missing, ", ".join(missing[:6]))
+check("Alle migrierten Seiten nutzen Dialoge/Drawer statt Add-Panels", total_blocks == 0, f"verbleibend={total_blocks}")
 check(
-    "DNS-Filter hat zwei Custom-Add-Panels (Block + Allow)",
-    sum(1 for body in blocks_by_file.get("dnsfilter_panel.html", []) if "/dnsfilter/custom/add" in body) == 2,
+    "Alle Anlegeformulare sind weiterhin in nativen Dialogen/Drawern erreichbar",
+    all(marker in templates["interfaces.html"] for marker in ("/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add"))
+    and all(marker in templates["openconnect.html"] for marker in ("/openconnect/groups/filter/add", "/openconnect/ldap/users/add", "/openconnect/radius/users/add", "/openconnect/totp/add"))
+    and all(marker in templates["routing.html"] for marker in ("/routing/bgp/neighbor/add", "/routing/bgp/network/add", "/routing/bgp/redistribute/add", "/routing/ospf/network/add", "/routing/ospf/redistribute/add", "/routing/ospf6/interface/add", "/routing/ospf6/redistribute/add", "/routing/static/add", "/routing/kernel/add", "/routing/prefix-list/add", "/routing/community-list/add", "/routing/route-map/add", "/routing/route-map/seq/add", "'/routing/policy/add'"))
+    and all(marker in templates["system.html"] for marker in ("/system/users/add", "/system/certificates/generate", "/system/certificates/import", "/system/pki/ca", "/system/pki/issue"))
+    and all(marker in templates["scripts.html"] for marker in ("/scripts/script/add", "/scripts/job/add"))
+    and all(marker in templates["diagnose.html"] for marker in ('"/diagnose/netwatch/add"',))
+    and all(marker in templates["dhcp_static_panel.html"] for marker in ("/dhcp/static/add",))
+    and all(marker in templates["ddns_panel.html"] for marker in ("/ddns/add",))
+    and all(marker in templates["dns_server_panel.html"] for marker in ("/interfaces/dns-static/add",))
+    and all(marker in templates["dnsfilter_panel.html"] for marker in ("/dnsfilter/custom/add", "/dnsfilter/source/add")),
+)
+check(
+    "DNS-Filter hat zwei Custom-Dialoge (Block + Allow)",
+    "dnsfilter_panel.html" not in blocks_by_file
+    and templates["dnsfilter_panel.html"].count('action="/dnsfilter/custom/add"') == 2
+    and "ui.dialog('dnsfilter-block-add'" in templates["dnsfilter_panel.html"]
+    and "ui.dialog('dnsfilter-allow-add'" in templates["dnsfilter_panel.html"],
 )
 check(
     "Konsolidierte Seiten nutzen native Dialoge/Drawer statt Add-Panels",
     "blocklists.html" not in blocks_by_file
     and "multiwan.html" not in blocks_by_file
     and "qos.html" not in blocks_by_file
+    and "wireguard.html" not in blocks_by_file
+    and "ipsec.html" not in blocks_by_file
+    and "dhcp_static_panel.html" not in blocks_by_file
+    and "dns_server_panel.html" not in blocks_by_file
+    and "dnsfilter_panel.html" not in blocks_by_file
+    and "ddns_panel.html" not in blocks_by_file
+    and "scripts.html" not in blocks_by_file
+    and "diagnose.html" not in blocks_by_file
+    and "ui.drawer('script-add'" in templates["scripts.html"]
+    and "ui.drawer('job-add'" in templates["scripts.html"]
+    and "ui.drawer('netwatch-add'" in templates["diagnose.html"]
+    and "ui.dialog('dhcp-static-add'" in templates["dhcp_static_panel.html"]
+    and "ui.dialog('dns-static-add'" in templates["dns_server_panel.html"]
+    and "ui.drawer('ddns-add'" in templates["ddns_panel.html"]
+    and "ui.drawer('iface-add'" in templates["wireguard.html"]
+    and "ui.drawer('peer-add'" in templates["wireguard.html"]
+    and "ui.drawer('s2s-add'" in templates["ipsec.html"]
+    and "ui.dialog('proposal-add'" in templates["ipsec.html"]
+    and "ui.drawer('profile-add'" in templates["ipsec.html"]
     and "ui.dialog('bl-add'" in templates["blocklists.html"]
     and 'action="/blocklists/add"' in templates["blocklists.html"]
     and "ui.drawer('provider-add'" in templates["multiwan.html"]
@@ -189,16 +187,17 @@ check(
 
 interfaces_html = templates["interfaces.html"]
 check(
-    "Interfaces: einheitliches Add-Panel mit Typauswahl statt Dialog",
-    '<details class="add-rule" id="add-iface-panel">' in interfaces_html
-    and '<summary class="btn primary">+ Hinzufügen</summary>' in interfaces_html
+    "Interfaces: nativer Add-Drawer mit Typauswahl",
+    "ui.drawer('add-iface-panel'" in interfaces_html
     and "data-add-chooser" in interfaces_html
-    and interfaces_html.count("data-add-form=") >= 5,
+    and interfaces_html.count("data-add-form=") >= 5
+    and "ui.drawer('vrrp-add'" in interfaces_html
+    and "ui.dialog('zone-add'" in interfaces_html,
 )
 system_html = templates["system.html"]
 check(
-    "Zertifikate: einheitliches Add-Panel mit Typauswahl statt Dialog",
-    '<details class="add-rule" id="add-cert-panel">' in system_html
+    "Zertifikate: nativer Add-Drawer mit Typauswahl",
+    "ui.drawer('add-cert-panel'" in system_html
     and "data-cert-chooser" in system_html
     and 'data-cert-open="selfsigned"' in system_html
     and 'data-cert-open="own"' in system_html

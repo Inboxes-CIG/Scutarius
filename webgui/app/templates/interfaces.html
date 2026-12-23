@@ -3,6 +3,15 @@
 {% block page_description %}
 <p class="ds-page-desc">Netzwerkschnittstellen, Zonen und VRRP verwalten; Änderungen werden erst nach Bestätigung aktiv.</p>
 {% endblock %}
+{% block actions %}
+{% if (active_tab or 'ifaces') == 'ifaces' %}
+<a class="ds-btn ds-btn--primary" href="/interfaces?tab=ifaces&amp;dialog=add-iface-panel#add-iface-panel" data-drawer-open="add-iface-panel">{{ ui.icon('plus', 14) }} Interface hinzufügen</a>
+{% elif active_tab == 'vrrp' %}
+<a class="ds-btn ds-btn--primary" href="/interfaces?tab=vrrp&amp;dialog=vrrp-add#vrrp-add" data-drawer-open="vrrp-add">{{ ui.icon('plus', 14) }} VRRP hinzufügen</a>
+{% elif active_tab == 'zones' %}
+<a class="ds-btn ds-btn--primary" href="/interfaces?tab=zones&amp;dialog=zone-add#zone-add" data-dialog-open="zone-add">{{ ui.icon('plus', 14) }} Zone hinzufügen</a>
+{% endif %}
+{% endblock %}
 {% block page_status %}
 <div class="ds-page-meta">
   {% if status and status.pending %}{{ ui.status('pending', 'Netzwerkänderung wartet auf Bestätigung', 'clock') }}
@@ -453,9 +462,7 @@
     </dialog>
     {% endif %}
 
-    <details class="add-rule" id="add-iface-panel">
-      <summary class="btn primary">+ Hinzufügen</summary>
-
+    {% call ui.drawer('add-iface-panel', 'Interface hinzufügen', open=(open_dialog == 'add-iface-panel'), wide=True, close_href='/interfaces?tab=ifaces', subtitle='Typ wählen und Parameter konfigurieren.') %}
       <div data-add-chooser>
         <p class="muted">Welchen Typ möchtest du anlegen?</p>
         <div class="add-type-grid">
@@ -690,7 +697,7 @@
           <button class="btn primary" type="submit">VXLAN speichern</button>
         </div>
       </form>
-    </details>
+    {% endcall %}
   </section>
 
   <!-- ------------------------------------------------------------------ vrrp -->
@@ -799,8 +806,7 @@
     </dialog>
     {% endif %}
 
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
+    {% call ui.drawer('vrrp-add', 'VRRP-Instanz hinzufügen', open=(open_dialog == 'vrrp-add'), wide=True, close_href='/interfaces?tab=vrrp', subtitle='VRRPv2/v3-Instanz für ein Interface anlegen.') %}
       <form method="post" action="/interfaces/vrrp/add" class="form-grid" data-vrrp-form>
         <input type="hidden" name="csrf" value="{{ csrf }}">
         {% if not vrrp_interfaces %}
@@ -844,10 +850,11 @@
           <textarea name="vips" rows="2" required placeholder="192.168.56.250/24"></textarea>
         </label>
         <div class="span2 right">
+          <a class="ds-btn" data-dialog-close href="/interfaces?tab=vrrp">Abbrechen</a>
           <button class="btn primary" type="submit">VRRP speichern</button>
         </div>
       </form>
-    </details>
+    {% endcall %}
   </section>
 
   <!-- ----------------------------------------------------------------- zones -->
@@ -883,8 +890,7 @@
       {% endfor %}
     </div>
 
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
+    {% call ui.dialog('zone-add', 'Zone hinzufügen', open=(open_dialog == 'zone-add'), size='md', close_href='/interfaces?tab=zones', subtitle='Neue Zone mit Label, Farbe und Freigaben anlegen.') %}
       <form method="post" action="/interfaces/zone/add" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>ID <input name="id" placeholder="iot" pattern="[a-z][a-z0-9_-]{1,15}" required></label>
@@ -892,10 +898,13 @@
         <label>Farbe <input type="color" name="color" value="#a78bfa"></label>
         <label class="check"><input type="checkbox" name="outbound" checked> Outbound ins Internet + NAT</label>
         <label class="check"><input type="checkbox" name="management"> Management (SSH/GUI)</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Zone anlegen</button></div>
+        <div class="span2 right">
+          <a class="ds-btn" data-dialog-close href="/interfaces?tab=zones">Abbrechen</a>
+          <button class="btn primary" type="submit">Zone anlegen</button>
+        </div>
       </form>
       <p class="muted small">Neue Zonen haben Outbound standardmaessig aktiv; Management ist standardmaessig aus.</p>
-    </details>
+    {% endcall %}
   </section>
 
   <!-- ---------------------------------------------------------- preview/apply -->

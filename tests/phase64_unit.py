@@ -226,7 +226,7 @@ def main() -> int:
         and "data-reorder-group=\"{{ edit_group.id }}\"" in oc_html
         and "edit_rule={{ r.id|urlencode }}" in oc_html
         and "action=\"/openconnect/groups/filter/update\"" in oc_html
-        and "id=\"edit-group-rule\"" in oc_html
+        and "ui.dialog('edit-group-rule'" in oc_html
         and "edit_group_rule" in main_py
         and '@app.post("/openconnect/groups/filter/update")' in main_py
         and '@app.post("/openconnect/groups/filter/reorder")' in main_py

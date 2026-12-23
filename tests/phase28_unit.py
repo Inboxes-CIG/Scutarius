@@ -177,8 +177,11 @@ check(
     and 'href="/wireguard?edit_peer={{ peer.id|urlencode }}#edit-peer"' in peer_html,
 )
 check(
-    "existing add-rule panels and key field markup preserved",
-    len(re.findall(r'<details class="add-rule"', wireguard_html)) == 2
+    "add-rule panels migrated to drawers while key field markup is preserved",
+    len(re.findall(r'<details class="add-rule"', wireguard_html)) == 0
+    and "ui.drawer('iface-add'" in wireguard_html
+    and "ui.drawer('peer-add'" in wireguard_html
+    and "ui.drawer('edit-iface'" in wireguard_html
     and wireguard_html.count('name="public_key"') == 2
     and wireguard_html.count('name="private_key"') == 2
     and "value=\"{{ edit_interface.public_key or '' }}\"" in wireguard_html

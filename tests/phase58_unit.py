@@ -35,23 +35,24 @@ def main() -> int:
     i18n_catalog = load("i18n_catalog")
     html = (APP / "templates" / "system.html").read_text(encoding="utf-8")
     users_panel = html.split('data-sys-panel="users"', 1)[1].split('data-sys-panel="gui"', 1)[0]
-    details_pos = users_panel.find('<details class="add-rule">')
-    table_pos = users_panel.find('<table class="table">')
+    trigger_pos = users_panel.find('data-dialog-open="users-add"')
+    table_pos = users_panel.find('<table')
+    dialog_pos = users_panel.find("ui.dialog('users-add'")
     form_pos = users_panel.find('action="/system/users/add"')
     password_pos = users_panel.find("Passwort zurücksetzen")
     check(
-        "User add panel is inside the users table card above the table",
-        details_pos >= 0
-        and table_pos > details_pos
-        and form_pos > details_pos
+        "User add trigger is inside the users table card above the table",
+        trigger_pos >= 0
+        and table_pos > trigger_pos
+        and dialog_pos > table_pos
+        and form_pos > dialog_pos
         and password_pos > table_pos
         and users_panel.count('action="/system/users/add"') == 1,
-        str((details_pos, form_pos, table_pos, password_pos)),
+        str((trigger_pos, dialog_pos, form_pos, table_pos, password_pos)),
     )
     check(
-        "User add panel keeps unified collapsed + Hinzufügen details form",
-        '<details class="add-rule">' in users_panel
-        and '<summary class="btn primary">+ Hinzufügen</summary>' in users_panel
+        "User add uses native dialog with form fields",
+        "ui.dialog('users-add'" in users_panel
         and 'name="username"' in users_panel
         and 'name="password_confirm"' in users_panel
         and 'action="/system/users/add" class="form-grid"' in users_panel,
@@ -59,8 +60,8 @@ def main() -> int:
     check(
         "No separate add-button card remains before password reset",
         users_panel.find('<div class="grid two">') == -1
-        and users_panel.count('<details class="add-rule">') == 1
-        and users_panel.count('<section class="card">') == 2,
+        and users_panel.count('<details class="add-rule">') == 0
+        and users_panel.count('<section class="card ds-card">') == 2,
     )
     check(
         "All template keys are still translated",

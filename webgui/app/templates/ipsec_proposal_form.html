@@ -1,24 +1,28 @@
 {% set editing = p is not none %}
-<label>Typ
-  <select name="kind" required>
+<div class="ds-field">
+  <label for="ipsec-prop-kind">Typ</label>
+  <select id="ipsec-prop-kind" name="kind" required>
     <option value="ike" {% if not p or p.kind == 'ike' %}selected{% endif %}>IKE</option>
     <option value="esp" {% if p and p.kind == 'esp' %}selected{% endif %}>ESP</option>
   </select>
-</label>
-<label>Name
-  <input name="name" value="{{ p.name if p else '' }}" maxlength="48" required placeholder="z. B. IKEv2 Modern">
-</label>
-<label class="span2">Proposal (strongSwan-Syntax, Alternativen kommagetrennt)
-  <input name="value" value="{{ p.value if p else '' }}" maxlength="200" required placeholder="{{ 'aes256gcm16-prfsha384-ecp384,aes256-sha256-prfsha256-modp2048' if not p or p.kind == 'ike' else 'aes256gcm16-ecp384,aes256-sha256-modp2048' }}">
-</label>
-<label class="span2">Beschreibung (optional)
-  <input name="description" value="{{ p.description if p else '' }}" maxlength="200" placeholder="optional">
-</label>
-<p class="muted small span2">
+</div>
+<div class="ds-field">
+  <label for="ipsec-prop-name">Name</label>
+  <input id="ipsec-prop-name" name="name" value="{{ p.name if p else '' }}" maxlength="48" required placeholder="z. B. IKEv2 Modern">
+</div>
+<div class="ds-field ds-field--wide">
+  <label for="ipsec-prop-value">Proposal (strongSwan-Syntax, Alternativen kommagetrennt)</label>
+  <input id="ipsec-prop-value" name="value" value="{{ p.value if p else '' }}" maxlength="200" required placeholder="{{ 'aes256gcm16-prfsha384-ecp384,aes256-sha256-prfsha256-modp2048' if not p or p.kind == 'ike' else 'aes256gcm16-ecp384,aes256-sha256-modp2048' }}">
+</div>
+<div class="ds-field ds-field--wide">
+  <label for="ipsec-prop-desc">Beschreibung (optional)</label>
+  <input id="ipsec-prop-desc" name="description" value="{{ p.description if p else '' }}" maxlength="200" placeholder="optional">
+</div>
+<p class="muted small ds-field--wide">
   IKE-Beispiele: <code>aes256gcm16-prfsha384-ecp384</code>, <code>aes256-sha256-prfsha256-modp2048</code> &middot;
   ESP-Beispiele: <code>aes256gcm16-ecp384</code>, <code>aes256-sha256-modp2048</code>
 </p>
-<div class="span2 right">
-  {% if p %}<a class="btn" href="/ipsec?tab=profiles">Abbrechen</a>{% endif %}
-  <button class="btn primary" type="submit">{{ 'Proposal speichern' if p else 'Proposal anlegen' }}</button>
+<div class="ds-form-foot ds-field--wide">
+  <a class="ds-btn" data-dialog-close href="/ipsec?tab=profiles">Abbrechen</a>
+  <button class="ds-btn ds-btn--primary" type="submit">{{ 'Proposal speichern' if p else 'Proposal anlegen' }}</button>
 </div>

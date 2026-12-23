@@ -118,7 +118,8 @@ def main() -> int:
         and "data-ds-table=\"oc-sessions\"" in openconnect
         and "data-ds-table=\"oc-groups\"" in openconnect
         and openconnect.count("<details class=\"ds-help\"") >= 4
-        and "open_dialog not in (\"group-add\", \"user-add\")" in main_py
+        and "open_dialog not in (" in main_py
+        and "\"group-rule-add\"," in main_py
         and "data-confirm=" not in openconnect.split("id=\"group-drawer\"", 1)[1].split("</dialog>", 1)[0]
         and "data-confirm=" not in openconnect.split("ui.dialog('edit-user'", 1)[1].split("{% endcall %}", 1)[0],
     )
@@ -252,6 +253,25 @@ def main() -> int:
         and "edit_target = _firewall_url(family, \"filter\", edit_rule=rule_id)" in main_py
         and "error_target = \"/openconnect?tab=users&dialog=user-add#user-add\"" in main_py
         and "add_target = \"/ids?tab=rules&dialog=rule-add#rule-add\"" in main_py,
+    )
+    check(
+        "All remaining pages and add panels are migrated to dialogs/drawers",
+        not any(
+            '<details class="add-rule"' in (APP / "templates" / name).read_text(encoding="utf-8")
+            for name in (
+                "wireguard.html", "ipsec.html", "dhcp_static_panel.html", "dns_server_panel.html",
+                "dnsfilter_panel.html", "ddns_panel.html", "scripts.html", "diagnose.html",
+                "system.html", "routing.html", "interfaces.html", "openconnect.html",
+            )
+        )
+        and "ui.drawer('add-iface-panel'" in interfaces
+        and "ui.dialog('zone-add'" in interfaces
+        and "ui.dialog('edit-ldap-user'" in openconnect
+        and "ui.dialog('group-rule-add'" in openconnect
+        and "ui.drawer('add-cert-panel'" in (APP / "templates" / "system.html").read_text(encoding="utf-8")
+        and "ui.drawer('edit-pbr'" in (APP / "templates" / "routing.html").read_text(encoding="utf-8")
+        and "ui.drawer('script-add'" in (APP / "templates" / "scripts.html").read_text(encoding="utf-8")
+        and "ui.drawer('netwatch-add'" in (APP / "templates" / "diagnose.html").read_text(encoding="utf-8"),
     )
     check(
         "No external network resources or new frameworks were introduced",

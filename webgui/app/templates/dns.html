@@ -1,10 +1,24 @@
 {% extends "base.html" %}
-{% block content %}
-<div class="tabs" data-dns-tabs>
-  <button class="tab {{ 'active' if active_tab == 'server' }}" type="button" data-dns-tab="server">DNS-Server</button>
-  <button class="tab {{ 'active' if active_tab == 'filter' }}" type="button" data-dns-tab="filter">DNS-Filter</button>
-  <button class="tab {{ 'active' if active_tab == 'ddns' }}" type="button" data-dns-tab="ddns">Dynamic DNS</button>
+{% block page_description %}
+<p class="ds-page-desc">DNS-Upstreams, lokale Einträge, DNS-Filter und Dynamic DNS zentral verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if server_error %}{{ ui.status('warn', 'DNS-Server-Status eingeschränkt', 'alert-triangle') }}
+  {% elif dns_status.ok and dns_status.dnsmasq == 'active' %}{{ ui.status('ok', 'dnsmasq aktiv', 'check-circle') }}
+  {% else %}{{ ui.status('unknown', 'dnsmasq-Status unbekannt', 'help-circle') }}{% endif %}
+  {% if dns_state.enabled %}{{ ui.status('ok', 'DNS-Filter aktiv', 'shield') }}
+  {% else %}{{ ui.status('disabled', 'DNS-Filter deaktiviert', 'minus-circle') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('dns', 12) }} <span>Statische Einträge:</span> {{ dns_static|length }}</span>
+  <span class="ds-badge">{{ ui.icon('logs', 12) }} <span>DDNS-Einträge:</span> {{ ddns_state.entries|length }}</span>
 </div>
+{% endblock %}
+{% block content %}
+<nav class="tabs ds-tabs" data-dns-tabs data-initial-tab="{{ active_tab }}" aria-label="DNS-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'server' }}" href="/dns?tab=server" data-dns-tab="server">DNS-Server</a>
+  <a class="tab {{ 'active' if active_tab == 'filter' }}" href="/dns?tab=filter" data-dns-tab="filter">DNS-Filter</a>
+  <a class="tab {{ 'active' if active_tab == 'ddns' }}" href="/dns?tab=ddns" data-dns-tab="ddns">Dynamic DNS</a>
+</nav>
 
 <div data-dns-panel="server" {% if active_tab != 'server' %}hidden{% endif %}>
   {% include "dns_server_panel.html" %}

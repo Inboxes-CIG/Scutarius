@@ -27,7 +27,7 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 check(
     "LDAP mapping: edit link + edit form + update route",
     'edit_ldap_user={{ username|urlencode }}#edit-ldap-user' in oc
-    and 'id="edit-ldap-user"' in oc
+    and "ui.dialog('edit-ldap-user'" in oc
     and 'action="/openconnect/ldap/users/update"' in oc
     and 'name="original_username" value="{{ edit_ldap_user.username }}"' in oc
     and 'name="username" value="{{ edit_ldap_user.username }}"' in oc
@@ -38,7 +38,7 @@ check(
 check(
     "RADIUS mapping: edit link + edit form + update route",
     'edit_radius_user={{ username|urlencode }}#edit-radius-user' in oc
-    and 'id="edit-radius-user"' in oc
+    and "ui.dialog('edit-radius-user'" in oc
     and 'action="/openconnect/radius/users/update"' in oc
     and 'name="original_username" value="{{ edit_radius_user.username }}"' in oc
     and 'name="username" value="{{ edit_radius_user.username }}"' in oc
@@ -49,7 +49,7 @@ check(
 check(
     "TOTP entry: edit link + edit form + update route",
     'edit_totp={{ e.username|urlencode }}#edit-totp' in oc
-    and 'id="edit-totp"' in oc
+    and "ui.dialog('edit-totp'" in oc
     and 'action="/openconnect/totp/update"' in oc
     and 'name="original_username" value="{{ edit_totp.username }}"' in oc
     and 'name="username" value="{{ edit_totp.username }}"' in oc
@@ -80,8 +80,12 @@ check(
     and 'if "tab" not in request.query_params:' in main,
 )
 check(
-    "Existing add panels count unchanged (6 add-rule blocks)",
-    len(re.findall(r'<details class="add-rule"', oc)) == 4,
+    "OpenConnect add panels migrated to dialogs",
+    len(re.findall(r'<details class="add-rule"', oc)) == 0
+    and "ui.dialog('ldap-user-add'" in oc
+    and "ui.dialog('radius-user-add'" in oc
+    and "ui.dialog('totp-add'" in oc
+    and "ui.dialog('group-rule-add'" in oc,
 )
 check(
     "openconnect.html tags remain balanced",

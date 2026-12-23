@@ -1,141 +1,136 @@
 {% extends "base.html" %}
-{% block content %}
-{% for e in wg_errors %}<div class="flash err">WireGuard-State: {{ e }}</div>{% endfor %}
-{% if wg_error %}<div class="flash err">WireGuard-Status nicht verfügbar: {{ wg_error }}</div>{% endif %}
-{% if not can_manage %}
-<div class="flash"><strong>Read-only-Ansicht:</strong> Schlüssel-Felder, Client-Konfigurationen, Export und Änderungsaktionen sind ausgeblendet.</div>
+{% block page_description %}
+<p class="ds-page-desc">WireGuard-Interfaces und Peers verwalten; Schlüssel, Endpunkte, Split-Tunnel und Client-Konfigurationen.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if wg_errors or wg_error %}{{ ui.status('warn', 'WireGuard-Status eingeschränkt', 'alert-triangle') }}
+  {% elif wg_health.stopped %}{{ ui.status('degraded', wg_health.stopped ~ ' Interface(s) nicht aktiv', 'alert-triangle') }}
+  {% elif wg_health.running %}{{ ui.status('ok', wg_health.running ~ ' Interface(s) aktiv', 'check-circle') }}
+  {% else %}{{ ui.status('disabled', 'Kein Interface aktiv', 'minus-circle') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('wireguard', 12) }} <span>Interfaces:</span> {{ interfaces|length }}</span>
+  <span class="ds-badge">{{ ui.icon('network', 12) }} <span>Peers:</span> {{ peers|length }}</span>
+  {% if not can_manage %}{{ ui.status('info', 'Nur Lesen', 'lock') }}{% endif %}
+</div>
+{% endblock %}
+{% block actions %}
+{% if can_manage %}
+  {% if suggested_interface %}
+  <a class="ds-btn ds-btn--primary" href="/wireguard?dialog=iface-add#iface-add" data-drawer-open="iface-add">{{ ui.icon('plus', 14) }} Interface hinzufügen</a>
+  {% endif %}
+  {% if enabled_interfaces %}
+  <a class="ds-btn {{ 'ds-btn--primary' if not suggested_interface }}" href="/wireguard?dialog=peer-add#peer-add" data-drawer-open="peer-add">{{ ui.icon('plus', 14) }} Peer hinzufügen</a>
+  {% endif %}
 {% endif %}
-<div class="grid two">
-  <section class="card">
-    <div class="card-head">
+{% endblock %}
+{% block content %}
+{% for e in wg_errors %}{{ ui.feedback('err', 'WireGuard-State: ' ~ e, False) }}{% endfor %}
+{% if wg_error %}{{ ui.feedback('err', 'WireGuard-Status nicht verfügbar: ' ~ wg_error, False) }}{% endif %}
+{% if not can_manage %}
+  <div class="ds-feedback ds-feedback--info" role="status">
+    <span class="ds-feedback-icon">{{ ui.icon('lock', 16) }}</span>
+    <div class="ds-feedback-body"><strong>Read-only-Ansicht:</strong> Schlüssel-Felder, Client-Konfigurationen, Export und Änderungsaktionen sind ausgeblendet.</div>
+  </div>
+{% endif %}
+
+<section class="card ds-card">
+    <div class="ds-section-head">
       <h2>WireGuard-Interfaces</h2>
       <span class="muted small">Mehrere Interfaces (<code>wg0</code>…<code>wg999</code>), je eigenes Netz/Port/Endpoint</span>
     </div>
-    <p class="muted small">Jedes Interface läuft als eigener Dienst <code>wg-quick@&lt;Name&gt;</code> mit eigenem Schlüssel unter <code>/etc/wireguard/</code>. Firewall/NAT werden automatisch für alle Interfaces erzeugt.</p>
+    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <summary>Hinweise zu Interfaces, Diensten und Firewall</summary>
+      <p class="muted small">Jedes Interface läuft als eigener Dienst <code>wg-quick@&lt;Name&gt;</code> mit eigenem Schlüssel unter <code>/etc/wireguard/</code>. Firewall/NAT werden automatisch für alle Interfaces erzeugt.</p>
+    </details>
     {% if interfaces %}
-    <div class="table-scroll">
-    <table class="table">
-      <thead><tr><th>Interface</th><th>Netz / Server</th><th>Port</th><th>Endpoint</th><th>Peers</th><th>Status</th><th class="right">Aktion</th></tr></thead>
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="wg-iface-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="wg-iface-search" type="search" placeholder="Name, Netz, Endpoint..." data-ds-table-search="wg-interfaces"></div>
+      </div>
+      <div class="ds-field">
+        <label for="wg-iface-status">Status</label>
+        <select id="wg-iface-status" data-ds-table-filter="wg-interfaces" data-ds-filter-field="status">
+          <option value="">Alle</option>
+          <option value="ok">aktiv</option>
+          <option value="down">nicht aktiv</option>
+          <option value="disabled">deaktiviert</option>
+        </select>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="wg-interfaces"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="wg-interfaces">
+      <thead>
+        <tr>
+          <th><button type="button" class="ds-th-sort" data-ds-sort="name">Interface {{ ui.icon('chevron-down', 12) }}</button></th>
+          <th>Netz / Server</th>
+          <th>Port</th>
+          <th>Endpoint</th>
+          <th class="right">Peers</th>
+          <th>Status</th>
+          <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
+        </tr>
+      </thead>
       <tbody>
       {% for i in interfaces %}
-        <tr>
+        {% set st = 'disabled' if not i.enabled else ('ok' if i.running else 'down') %}
+        <tr data-ds-row data-filter-status="{{ st }}" data-sort-name="{{ i.name }}">
           <td><strong>{{ i.name }}</strong><br><span class="muted small">wg-quick@{{ i.name }}</span></td>
           <td><code>{{ i.network }}</code>{% if i.mtu %}<br><span class="muted small">MTU {{ i.mtu }}</span>{% else %}<br><span class="muted small">MTU automatisch</span>{% endif %}</td>
           <td><code>{{ i.port }}/udp</code></td>
           <td><code>{{ i.endpoint }}:{{ i.port }}</code></td>
-          <td>{{ i.peer_count }}</td>
+          <td class="right">{{ i.peer_count }}</td>
           <td>
-            {% if not i.enabled %}<span class="badge warn">deaktiviert</span>
-            {% elif i.running %}<span class="badge ok">aktiv</span>
-            {% else %}<span class="badge bad">nicht aktiv</span>{% endif %}
+            {% if not i.enabled %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}
+            {% elif i.running %}{{ ui.status('ok', 'aktiv', 'check-circle') }}
+            {% else %}{{ ui.status('down', 'nicht aktiv', 'x-circle') }}{% endif %}
           </td>
-          <td class="right nowrap">
+          <td class="ds-col-actions">
             {% if can_manage %}
-            <a class="btn tiny" href="/wireguard?edit_iface={{ i.name|urlencode }}#edit-iface">Bearbeiten</a>
-            <form method="post" action="/wireguard/interface/toggle" class="inline">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="name" value="{{ i.name }}">
-              <button class="btn tiny" type="submit">{{ 'Deaktivieren' if i.enabled else 'Aktivieren' }}</button>
-            </form>
-            <form method="post" action="/wireguard/interface/rotate-key" class="inline" data-confirm="Neues Schlüsselpaar für Interface {{ i.name }} erzeugen? Bestehende Client-Konfigurationen werden ungültig.">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="name" value="{{ i.name }}">
-              <button class="btn tiny" type="submit">Schlüssel rotieren</button>
-            </form>
-            {% if i.name != 'wg0' %}
-            <form method="post" action="/wireguard/interface/delete" class="inline" data-confirm="WireGuard-Interface {{ i.name }} wirklich löschen?">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="name" value="{{ i.name }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
-            </form>
-            {% endif %}
+            <div class="ds-row-actions">
+              <a class="ds-btn ds-btn--sm" href="/wireguard?edit_iface={{ i.name|urlencode }}#edit-iface">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+              <form method="post" action="/wireguard/interface/toggle" class="inline">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="name" value="{{ i.name }}">
+                <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if i.enabled else 'Aktivieren' }}</button>
+              </form>
+              <form method="post" action="/wireguard/interface/rotate-key" class="inline" data-confirm="Neues Schlüsselpaar für Interface {{ i.name }} erzeugen? Bestehende Client-Konfigurationen werden ungültig.">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="name" value="{{ i.name }}">
+                <button class="ds-btn ds-btn--sm" type="submit">{{ ui.icon('refresh', 13) }} Schlüssel rotieren</button>
+              </form>
+              {% if i.name != 'wg0' %}
+              <form method="post" action="/wireguard/interface/delete" class="inline" data-confirm="WireGuard-Interface {{ i.name }} wirklich löschen?" data-confirm-tone="danger">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="name" value="{{ i.name }}">
+                <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+              </form>
+              {% endif %}
+            </div>
             {% else %}<span class="muted small">nur Ansicht</span>{% endif %}
           </td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="7" class="ds-table-empty-row">Keine Interfaces passen zu Filter oder Suche.</td></tr>
       </tbody>
     </table>
     </div>
     {% else %}
-      <p class="muted">Keine WireGuard-Interfaces konfiguriert.</p>
+      <div class="ds-empty">
+        <span class="ds-empty-icon">{{ ui.icon('wireguard', 22) }}</span>
+        <span class="ds-empty-title">Keine WireGuard-Interfaces konfiguriert.</span>
+      </div>
     {% endif %}
-
-    {% if can_manage and edit_interface %}
-    <section class="card edit-card" id="edit-iface">
-      <h2>Interface {{ edit_interface.name }} bearbeiten</h2>
-      <form method="post" action="/wireguard/interface/update" class="form-grid" data-confirm="WireGuard-Interface {{ edit_interface.name }} speichern und neu laden?">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="name" value="{{ edit_interface.name }}">
-        <label>Name
-          <input value="{{ edit_interface.name }}" disabled>
-        </label>
-        <label>Listen-Port (UDP, 1-65535)
-          <input name="port" type="number" min="1" max="65535" value="{{ edit_interface.port }}" required>
-        </label>
-        <label>MTU (optional, 576-65535; leer = automatisch)
-          <input name="mtu" type="number" min="576" max="65535" value="{{ edit_interface.mtu if edit_interface.mtu is defined else '' }}" placeholder="leer = automatisch">
-        </label>
-        <label>VPN-Netz (IPv4 CIDR, z. B. 10.11.0.0/24)
-          <input name="network" value="{{ edit_interface.network }}" maxlength="32" required {% if edit_interface.peer_count %}readonly{% endif %}>
-        </label>
-        <label>Endpoint (öffentliche IP/DDNS für Client-Configs)
-          <input name="endpoint" value="{{ edit_interface.endpoint }}" maxlength="120" required>
-        </label>
-        <label>Public Key (Base64, 44 Zeichen; muss zum Private Key passen)
-          <input name="public_key" value="{{ edit_interface.public_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
-        </label>
-        <label>Private Key (Base64, 44 Zeichen)
-          <input name="private_key" value="{{ edit_interface.private_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
-        </label>
-        <p class="muted small span2">Beide Schlüssel leer lassen behält die aktuellen Dateien bei. Nur Private Key ändern leitet den Public Key automatisch ab; Public und Private Key müssen zusammenpassen.</p>
-        <label class="check"><input type="checkbox" name="enabled" {% if edit_interface.enabled %}checked{% endif %}> Interface aktiv</label>
-        {% if edit_interface.peer_count %}<p class="muted small span2">Das Netz kann nicht geändert werden, solange {{ edit_interface.peer_count }} Peer(s) zugeordnet sind.</p>{% endif %}
-        <div class="span2 right">
-          <a class="btn" href="/wireguard">Abbrechen</a>
-          <button class="btn primary" type="submit">Interface speichern</button>
-        </div>
-      </form>
-    </section>
+    {% if can_manage and not suggested_interface and interfaces|length >= 1000 %}
+      <p class="muted small">Maximale Anzahl WireGuard-Interfaces erreicht.</p>
     {% endif %}
+</section>
 
-    {% if can_manage and suggested_interface %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/wireguard/interface/add" class="form-grid" data-confirm="Neues WireGuard-Interface anlegen und starten?">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Name (wg0 bis wg999)
-          <input name="name" value="{{ suggested_interface.name }}" pattern="wg[0-9]{1,3}" maxlength="5" required>
-        </label>
-        <label>Listen-Port (UDP, eindeutig)
-          <input name="port" type="number" min="1" max="65535" value="{{ suggested_interface.port }}" required>
-        </label>
-        <label>MTU (optional, 576-65535; leer = automatisch)
-          <input name="mtu" type="number" min="576" max="65535" value="" placeholder="leer = automatisch">
-        </label>
-        <label>VPN-Netz (IPv4 CIDR, eindeutig, /8 bis /30)
-          <input name="network" value="{{ suggested_interface.network }}" maxlength="32" placeholder="z. B. 10.11.0.0/24" required>
-        </label>
-        <label>Endpoint (öffentliche IP/DDNS für Client-Configs)
-          <input name="endpoint" value="{{ suggested_interface.endpoint }}" maxlength="120" required>
-        </label>
-        <label>Public Key (optional; Base64, 44 Zeichen)
-          <input name="public_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
-        </label>
-        <label>Private Key (optional; Base64, 44 Zeichen)
-          <input name="private_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
-        </label>
-        <label class="check"><input type="checkbox" name="enabled" checked> Interface aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Interface anlegen</button></div>
-        <p class="muted small span2">Das VPN-Netz darf weder LAN-/IPsec-Netz noch andere WireGuard-Netze überlappen. Ports müssen eindeutig sein, da alle Interfaces auf UDP lauschen. MTU optional (576-65535; leer = automatisch). Beide Schlüssel leer = neues Schlüsselpaar automatisch; Private Key ohne Public Key leitet den Public Key ab, beide müssen zusammenpassen.</p>
-      </form>
-    </details>
-    {% elif can_manage %}
-    <p class="muted small">Maximale Anzahl WireGuard-Interfaces erreicht.</p>
-    {% endif %}
-  </section>
-
-  <section class="card">
-    <h2>Standard-Endpoint (für neue Interfaces)</h2>
+<section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Standard-Endpoint (für neue Interfaces)</h2>
+    </div>
     <dl class="kv">
       <dt>VPN-Netz (Legacy/Default)</dt><dd><code>{{ config.wg_net }}</code></dd>
       <dt>Listen-Port (Legacy/Default)</dt><dd><code>{{ config.wg_port }}/udp</code></dd>
@@ -144,107 +139,111 @@
     {% if can_manage %}
     <form method="post" action="/wireguard/settings" class="inline-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Standard-Endpoint (öffentliche IP oder DDNS-Name)
-        <input name="endpoint" value="{{ config.wg_endpoint }}" required>
+      <label for="wg-default-endpoint">Standard-Endpoint (öffentliche IP oder DDNS-Name)
+        <input id="wg-default-endpoint" name="endpoint" value="{{ config.wg_endpoint }}" required>
       </label>
-      <button class="btn" type="submit">Speichern</button>
+      <button class="ds-btn" type="submit">{{ ui.icon('save', 14) }} Speichern</button>
     </form>
     {% else %}
     <p class="muted small">Änderungen sind mit der Read-only-Rolle nicht möglich.</p>
     {% endif %}
     <p class="muted small">Der Standard-Endpoint wird für neue Interfaces vorgeschlagen; bestehende Interfaces haben einen eigenen Endpoint. UDP-Ports werden in der Firewall für alle aktiven Interfaces freigegeben.</p>
-  </section>
-</div>
+</section>
 
-<section class="card">
-  <h2>Peers</h2>
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>Peers</h2>
+    <span class="ds-badge">{{ ui.icon('network', 12) }} <span>Peers:</span> {{ peers|length }}</span>
+  </div>
   {% if peers %}
-  <div class="table-scroll">
-  <table class="table">
-    <thead><tr><th>Name</th><th>Interface</th><th>Adresse</th><th>Modus / DNS</th><th>Endpoint</th><th>Handshake</th><th>Traffic</th><th class="right">Aktion</th></tr></thead>
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="wg-peer-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="wg-peer-search" type="search" placeholder="Name, Adresse, Interface..." data-ds-table-search="wg-peers"></div>
+    </div>
+    <div class="ds-field">
+      <label for="wg-peer-mode">Modus</label>
+      <select id="wg-peer-mode" data-ds-table-filter="wg-peers" data-ds-filter-field="mode">
+        <option value="">Alle</option>
+        <option value="full">Full Tunnel</option>
+        <option value="split">Split Tunnel</option>
+      </select>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="wg-peers"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="wg-peers">
+    <thead>
+      <tr>
+        <th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th>Interface</th>
+        <th>Adresse</th>
+        <th>Modus / DNS</th>
+        <th>Endpoint</th>
+        <th>Handshake</th>
+        <th>Traffic</th>
+        <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
+      </tr>
+    </thead>
     <tbody>
     {% for p in peers %}
-      <tr>
+      <tr data-ds-row data-filter-mode="{{ 'full' if p.full_tunnel else 'split' }}" data-sort-name="{{ p.name }}">
         <td><a href="/wireguard/peer/{{ p.id }}">{{ p.name }}</a></td>
         <td><code>{{ p.interface }}</code></td>
         <td><code>{{ p.address }}</code></td>
         <td class="small">
-          <span class="badge {{ 'warn' if not p.full_tunnel else '' }}">{{ 'Full Tunnel' if p.full_tunnel else 'Split Tunnel' }}</span>
+          <span class="ds-badge {{ 'ds-badge--warn' if not p.full_tunnel else 'ds-badge--info' }}">{{ 'Full Tunnel' if p.full_tunnel else 'Split Tunnel' }}</span>
           {% if not p.full_tunnel and p.allowed_ips %}<br><span class="muted">{{ p.allowed_ips|join(', ') }}</span>{% endif %}
           <br><span class="muted">DNS {{ (p.dns or ['1.1.1.1'])|join(', ') }}</span>
         </td>
         <td>{{ p.endpoint or '-' }}</td>
         <td>
           {% if p.handshake %}
-            <span class="badge ok">aktiv</span> {{ p.handshake|ts }}
+            {{ ui.status('ok', 'aktiv', 'check-circle') }} <span class="small">{{ p.handshake|ts }}</span>
           {% else %}
-            <span class="badge warn">nie</span>
+            {{ ui.status('unknown', 'nie', 'help-circle') }}
           {% endif %}
         </td>
         <td class="muted small">↓ {{ p.rx|bytes }} · ↑ {{ p.tx|bytes }}</td>
-        <td class="right nowrap">
+        <td class="ds-col-actions">
           {% if can_manage %}
-          <a class="btn tiny" href="/wireguard/peer/{{ p.id }}">Konfiguration</a>
-          <a class="btn tiny" href="/wireguard?edit_peer={{ p.id|urlencode }}#edit-peer">Bearbeiten</a>
-          <form method="post" action="/wireguard/peer/rotate-key" class="inline" data-confirm="Neues Schlüsselpaar für Peer {{ p.name }} erzeugen? Client-Konfiguration muss neu importiert werden.">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ p.id }}">
-            <button class="btn tiny" type="submit">Schlüssel rotieren</button>
-          </form>
-          <form method="post" action="/wireguard/delete" class="inline" data-confirm="Peer {{ p.name }} wirklich löschen?">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ p.id }}">
-            <button class="btn tiny danger" type="submit">Löschen</button>
-          </form>
+          <div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/wireguard/peer/{{ p.id }}">Konfiguration</a>
+            <a class="ds-btn ds-btn--sm" href="/wireguard?edit_peer={{ p.id|urlencode }}#edit-peer">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/wireguard/peer/rotate-key" class="inline" data-confirm="Neues Schlüsselpaar für Peer {{ p.name }} erzeugen? Client-Konfiguration muss neu importiert werden.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ p.id }}">
+              <button class="ds-btn ds-btn--sm" type="submit">{{ ui.icon('refresh', 13) }} Schlüssel rotieren</button>
+            </form>
+            <form method="post" action="/wireguard/delete" class="inline" data-confirm="Peer {{ p.name }} wirklich löschen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ p.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+            </form>
+          </div>
           {% else %}<span class="muted small">nur Ansicht</span>{% endif %}
         </td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Peers passen zu Filter oder Suche.</td></tr>
     </tbody>
   </table>
   </div>
   {% else %}
-    <p class="muted">Noch keine Peers angelegt.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('network', 22) }}</span>
+      <span class="ds-empty-title">Noch keine Peers angelegt.</span>
+      {% if can_manage and enabled_interfaces %}<a class="ds-btn ds-btn--sm" href="/wireguard?dialog=peer-add#peer-add" data-drawer-open="peer-add">{{ ui.icon('plus', 14) }} Peer hinzufügen</a>{% endif %}
+    </div>
   {% endif %}
-    {% if can_manage %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-    {% if enabled_interfaces %}
-    <form method="post" action="/wireguard/add" class="stack" data-wg-peer-form>
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Name
-        <input name="name" maxlength="64" placeholder="laptop-max" required>
-      </label>
-      <label>WireGuard-Interface
-        <select name="interface" required>
-          {% for i in enabled_interfaces %}<option value="{{ i.name }}">{{ i.name }} ({{ i.network }}, UDP {{ i.port }})</option>{% endfor %}
-        </select>
-      </label>
-      <label class="check"><input type="checkbox" name="full_tunnel" data-wg-full checked> Gesamten Traffic über VPN (Full Tunnel: <code>0.0.0.0/0, ::/0</code>)</label>
-      <div class="stack" data-wg-split hidden>
-        <label>Split-Tunnel-Netze (CIDR, kommagetrennt oder pro Zeile; leer = LAN + Interface-Netz; das VPN-Netz wird automatisch ergänzt)
-          <textarea name="allowed_ips" rows="3" placeholder="{{ config.lan_net }}, {{ enabled_interfaces[0].network }}"></textarea>
-        </label>
-        <label>DNS-Server (IPv4/IPv6, kommagetrennt; leer = Standard <code>1.1.1.1</code>)
-          <input name="dns" maxlength="256" placeholder="z. B. 10.10.0.1, 192.168.56.10">
-        </label>
-        <p class="muted small">Manuelle Netze und DNS gelten nur im Split-Tunnel (Full Tunnel deaktiviert). Default-Routen (<code>0.0.0.0/0</code>/<code>::/0</code>) sind hier nicht erlaubt.</p>
-      </div>
-      <label class="check"><input type="checkbox" name="use_psk" checked> Zusätzlicher Pre-Shared-Key</label>
-      <button class="btn primary" type="submit">Peer erzeugen</button>
-    </form>
-    {% else %}
-      <p class="muted">Kein aktives WireGuard-Interface vorhanden - bitte zuerst ein Interface aktivieren oder anlegen.</p>
-    {% endif %}
-    </details>
-    {% else %}
-    <p class="muted small">Read-only-Ansicht: Peers können nicht angelegt oder geändert werden.</p>
-    {% endif %}
+  {% if not can_manage %}
+  <p class="muted small">Read-only-Ansicht: Peers können nicht angelegt oder geändert werden.</p>
+  {% endif %}
 </section>
 
 {% if can_manage %}
-<section class="card" id="wg-transfer">
-  <div class="card-head">
+<section class="card ds-card" id="wg-transfer">
+  <div class="ds-section-head">
     <h2>Import / Export</h2>
     <span class="muted small">JSON-Sicherung aller Interfaces und Peers</span>
   </div>
@@ -252,25 +251,136 @@
     <div class="stack">
       <h3>Export</h3>
       <p class="muted small">Lädt die vollständige WireGuard-Konfiguration als JSON herunter. <strong>Achtung: enthält private Schlüssel und Preshared Keys</strong> – Datei sicher aufbewahren und nicht ungeschützt weitergeben.</p>
-      <a class="btn" href="/wireguard/export">Konfiguration exportieren (JSON)</a>
+      <a class="ds-btn" href="/wireguard/export">{{ ui.icon('arrow-down', 14) }} Konfiguration exportieren (JSON)</a>
     </div>
-    <form method="post" action="/wireguard/import" enctype="multipart/form-data" class="stack" data-confirm="WireGuard-Konfiguration aus Datei importieren? Bestehende Interfaces und Peers werden ersetzt und WireGuard neu geladen.">
+    <form method="post" action="/wireguard/import" enctype="multipart/form-data" class="ds-form-grid" data-confirm="WireGuard-Konfiguration aus Datei importieren? Bestehende Interfaces und Peers werden ersetzt und WireGuard neu geladen.">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <h3>Import</h3>
-      <label>Exportdatei (<code>.json</code>, max. 2&nbsp;MB)
-        <input type="file" name="import_file" accept=".json,application/json" required>
-      </label>
-      <p class="muted small">Die Datei wird vollständig validiert (Format, Schlüssel, Netze, Ports, Adressen) und erst nach erfolgreicher Prüfung übernommen; bei einem Fehler bleibt die bestehende Konfiguration erhalten.</p>
-      <button class="btn" type="submit">Konfiguration importieren</button>
+      <h3 class="ds-field--wide">Import</h3>
+      <div class="ds-field ds-field--wide">
+        <label for="wg-import-file">Exportdatei (<code>.json</code>, max. 2&nbsp;MB)</label>
+        <input id="wg-import-file" type="file" name="import_file" accept=".json,application/json" required>
+      </div>
+      <p class="muted small ds-field--wide">Die Datei wird vollständig validiert (Format, Schlüssel, Netze, Ports, Adressen) und erst nach erfolgreicher Prüfung übernommen; bei einem Fehler bleibt die bestehende Konfiguration erhalten.</p>
+      <div class="ds-form-foot ds-field--wide">
+        <button class="ds-btn" type="submit">{{ ui.icon('arrow-up', 14) }} Konfiguration importieren</button>
+      </div>
     </form>
   </div>
 </section>
 {% endif %}
 
+{% if can_manage and edit_interface %}
+{% call ui.drawer('edit-iface', 'Interface ' ~ edit_interface.name ~ ' bearbeiten', open=True, wide=True, close_href='/wireguard', subtitle='Änderungen werden beim Speichern angewendet und WireGuard neu geladen.') %}
+  <form method="post" action="/wireguard/interface/update" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="name" value="{{ edit_interface.name }}">
+    <label>Name
+      <input value="{{ edit_interface.name }}" disabled>
+    </label>
+    <label>Listen-Port (UDP, 1-65535)
+      <input name="port" type="number" min="1" max="65535" value="{{ edit_interface.port }}" required>
+    </label>
+    <label>MTU (optional, 576-65535; leer = automatisch)
+      <input name="mtu" type="number" min="576" max="65535" value="{{ edit_interface.mtu if edit_interface.mtu is defined else '' }}" placeholder="leer = automatisch">
+    </label>
+    <label>VPN-Netz (IPv4 CIDR, z. B. 10.11.0.0/24)
+      <input name="network" value="{{ edit_interface.network }}" maxlength="32" required {% if edit_interface.peer_count %}readonly{% endif %}>
+    </label>
+    <label>Endpoint (öffentliche IP/DDNS für Client-Configs)
+      <input name="endpoint" value="{{ edit_interface.endpoint }}" maxlength="120" required>
+    </label>
+    <label>Public Key (Base64, 44 Zeichen; muss zum Private Key passen)
+      <input name="public_key" value="{{ edit_interface.public_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+    </label>
+    <label>Private Key (Base64, 44 Zeichen)
+      <input name="private_key" value="{{ edit_interface.private_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+    </label>
+    <p class="muted small span2">Beide Schlüssel leer lassen behält die aktuellen Dateien bei. Nur Private Key ändern leitet den Public Key automatisch ab; Public und Private Key müssen zusammenpassen.</p>
+    <label class="check"><input type="checkbox" name="enabled" {% if edit_interface.enabled %}checked{% endif %}> Interface aktiv</label>
+    {% if edit_interface.peer_count %}<p class="muted small span2">Das Netz kann nicht geändert werden, solange {{ edit_interface.peer_count }} Peer(s) zugeordnet sind.</p>{% endif %}
+    <div class="ds-form-foot span2">
+      <a class="ds-btn" data-dialog-close href="/wireguard">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Interface speichern</button>
+    </div>
+  </form>
+{% endcall %}
+{% endif %}
+
+{% if can_manage and suggested_interface %}
+{% call ui.drawer('iface-add', 'WireGuard-Interface hinzufügen', open=(open_dialog == 'iface-add'), wide=True, close_href='/wireguard', subtitle='Neues Interface mit eigenem Netz, Port, Endpoint und Schlüsselpaar anlegen.') %}
+  <form method="post" action="/wireguard/interface/add" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name (wg0 bis wg999)
+      <input name="name" value="{{ suggested_interface.name }}" pattern="wg[0-9]{1,3}" maxlength="5" required>
+    </label>
+    <label>Listen-Port (UDP, eindeutig)
+      <input name="port" type="number" min="1" max="65535" value="{{ suggested_interface.port }}" required>
+    </label>
+    <label>MTU (optional, 576-65535; leer = automatisch)
+      <input name="mtu" type="number" min="576" max="65535" value="" placeholder="leer = automatisch">
+    </label>
+    <label>VPN-Netz (IPv4 CIDR, eindeutig, /8 bis /30)
+      <input name="network" value="{{ suggested_interface.network }}" maxlength="32" placeholder="z. B. 10.11.0.0/24" required>
+    </label>
+    <label>Endpoint (öffentliche IP/DDNS für Client-Configs)
+      <input name="endpoint" value="{{ suggested_interface.endpoint }}" maxlength="120" required>
+    </label>
+    <label>Public Key (optional; Base64, 44 Zeichen)
+      <input name="public_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+    </label>
+    <label>Private Key (optional; Base64, 44 Zeichen)
+      <input name="private_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+    </label>
+    <label class="check"><input type="checkbox" name="enabled" checked> Interface aktiv</label>
+    <p class="muted small span2">Das VPN-Netz darf weder LAN-/IPsec-Netz noch andere WireGuard-Netze überlappen. Ports müssen eindeutig sein, da alle Interfaces auf UDP lauschen. MTU optional (576-65535; leer = automatisch). Beide Schlüssel leer = neues Schlüsselpaar automatisch; Private Key ohne Public Key leitet den Public Key ab, beide müssen zusammenpassen.</p>
+    <div class="ds-form-foot span2">
+      <a class="ds-btn" data-dialog-close href="/wireguard">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Interface anlegen</button>
+    </div>
+  </form>
+{% endcall %}
+{% elif can_manage %}
+<p class="muted small">Maximale Anzahl WireGuard-Interfaces erreicht.</p>
+{% endif %}
+
+{% if can_manage %}
+{% call ui.drawer('peer-add', 'Peer hinzufügen', open=(open_dialog == 'peer-add'), wide=True, close_href='/wireguard', subtitle='Neuen Client-Peer mit Schlüsselpaar und optionalem Preshared Key erzeugen.') %}
+  {% if enabled_interfaces %}
+  <form method="post" action="/wireguard/add" class="form-grid" data-wg-peer-form>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name
+      <input name="name" maxlength="64" placeholder="laptop-max" required>
+    </label>
+    <label>WireGuard-Interface
+      <select name="interface" required>
+        {% for i in enabled_interfaces %}<option value="{{ i.name }}">{{ i.name }} ({{ i.network }}, UDP {{ i.port }})</option>{% endfor %}
+      </select>
+    </label>
+    <label class="check span2"><input type="checkbox" name="full_tunnel" data-wg-full checked> Gesamten Traffic über VPN (Full Tunnel: <code>0.0.0.0/0, ::/0</code>)</label>
+    <div class="span2" data-wg-split hidden>
+      <label>Split-Tunnel-Netze (CIDR, kommagetrennt oder pro Zeile; leer = LAN + Interface-Netz; das VPN-Netz wird automatisch ergänzt)
+        <textarea name="allowed_ips" rows="3" placeholder="{{ config.lan_net }}, {{ enabled_interfaces[0].network }}"></textarea>
+      </label>
+      <label>DNS-Server (IPv4/IPv6, kommagetrennt; leer = Standard <code>1.1.1.1</code>)
+        <input name="dns" maxlength="256" placeholder="z. B. 10.10.0.1, 192.168.56.10">
+      </label>
+      <p class="muted small">Manuelle Netze und DNS gelten nur im Split-Tunnel (Full Tunnel deaktiviert). Default-Routen (<code>0.0.0.0/0</code>/<code>::/0</code>) sind hier nicht erlaubt.</p>
+    </div>
+    <label class="check span2"><input type="checkbox" name="use_psk" checked> Zusätzlicher Pre-Shared-Key</label>
+    <div class="ds-form-foot span2">
+      <a class="ds-btn" data-dialog-close href="/wireguard">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('plus', 14) }} Peer erzeugen</button>
+    </div>
+  </form>
+  {% else %}
+    <p class="muted">Kein aktives WireGuard-Interface vorhanden - bitte zuerst ein Interface aktivieren oder anlegen.</p>
+  {% endif %}
+{% endcall %}
+{% endif %}
+
 {% if can_manage and edit_peer %}
-<section class="card edit-card" id="edit-peer">
-  <h2>Peer {{ edit_peer.name }} bearbeiten</h2>
-  <form method="post" action="/wireguard/peer/update" class="form-grid" data-wg-peer-form data-confirm="Peer {{ edit_peer.name }} speichern und WireGuard neu laden?">
+{% call ui.drawer('edit-peer', 'Peer ' ~ edit_peer.name ~ ' bearbeiten', open=True, wide=True, close_href='/wireguard', subtitle='Schlüssel, Tunnelmodus und Adresse des Peers anpassen.') %}
+  <form method="post" action="/wireguard/peer/update" class="form-grid" data-wg-peer-form>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="id" value="{{ edit_peer.id }}">
     <label>Name
@@ -286,8 +396,8 @@
     <label>Adresse (IPv4 /32)
       <input name="address" value="{{ edit_peer.address }}" placeholder="10.10.0.3/32" maxlength="18" required>
     </label>
-    <label class="check"><input type="checkbox" name="full_tunnel" data-wg-full {% if edit_peer.full_tunnel %}checked{% endif %}> Gesamten Traffic über VPN (Full Tunnel: <code>0.0.0.0/0, ::/0</code>)</label>
-    <div class="stack span2" data-wg-split {% if edit_peer.full_tunnel %}hidden{% endif %}>
+    <label class="check span2"><input type="checkbox" name="full_tunnel" data-wg-full {% if edit_peer.full_tunnel %}checked{% endif %}> Gesamten Traffic über VPN (Full Tunnel: <code>0.0.0.0/0, ::/0</code>)</label>
+    <div class="span2" data-wg-split {% if edit_peer.full_tunnel %}hidden{% endif %}>
       <label>Split-Tunnel-Netze (CIDR, kommagetrennt oder pro Zeile; leer = LAN + Interface-Netz; das VPN-Netz wird automatisch ergänzt)
         <textarea name="allowed_ips" rows="3" placeholder="{{ config.lan_net }}, 10.10.0.0/24">{{ edit_peer.allowed_ips|join(', ') }}</textarea>
       </label>
@@ -297,20 +407,20 @@
       <p class="muted small">Manuelle Netze und DNS gelten nur im Split-Tunnel (Full Tunnel deaktiviert). Default-Routen (<code>0.0.0.0/0</code>/<code>::/0</code>) sind hier nicht erlaubt.</p>
     </div>
     <label>Public Key (Base64, 44 Zeichen)
-      <input name="pubkey" value="{{ edit_peer.pubkey }}" maxlength="44" required autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
+      <input name="pubkey" value="{{ edit_peer.pubkey }}" maxlength="44" required autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
     </label>
     <label>Private Key (Base64, 44 Zeichen)
-      <input name="private" value="{{ edit_peer.private }}" maxlength="44" required autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
+      <input name="private" value="{{ edit_peer.private }}" maxlength="44" required autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
     </label>
     <label class="span2">Preshared Key (optional; leer = entfernen)
-      <input name="preshared" value="{{ edit_peer.preshared or '' }}" maxlength="44" autocomplete="off" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px;">
+      <input name="preshared" value="{{ edit_peer.preshared or '' }}" maxlength="44" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
     </label>
-    <div class="span2 right">
-      <a class="btn" href="/wireguard">Abbrechen</a>
-      <button class="btn primary" type="submit">Peer speichern</button>
+    <p class="muted small span2">Private Key ändern und Public Key leer lassen leitet den Public Key automatisch ab; Public und Private Key müssen zusammenpassen. Ein neues Interface setzt die Peer-Adresse im Netz des gewählten Interfaces voraus.</p>
+    <div class="ds-form-foot span2">
+      <a class="ds-btn" data-dialog-close href="/wireguard">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Peer speichern</button>
     </div>
   </form>
-  <p class="muted small">Private Key ändern und Public Key leer lassen leitet den Public Key automatisch ab; Public und Private Key müssen zusammenpassen. Ein neues Interface setzt die Peer-Adresse im Netz des gewählten Interfaces voraus.</p>
-</section>
+{% endcall %}
 {% endif %}
 {% endblock %}

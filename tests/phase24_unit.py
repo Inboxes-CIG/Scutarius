@@ -140,7 +140,7 @@ check(
 check(
     "Peer-Bearbeiten-Formular vorhanden",
     'action="/wireguard/peer/update"' in wireguard_html
-    and 'id="edit-peer"' in wireguard_html
+    and "ui.drawer('edit-peer'" in wireguard_html
     and 'name="pubkey"' in wireguard_html
     and 'name="private"' in wireguard_html
     and 'name="preshared"' in wireguard_html
@@ -193,9 +193,14 @@ for name, text in (("wireguard.html", wireguard_html), ("wireguard_peer.html", p
         and text.count("<details") == text.count("</details>"),
     )
 check(
-    "Phase-23-Add-Panels bleiben unveraendert",
-    len(re.findall(r'<details class="add-rule"', wireguard_html)) == 2
-    and len(re.findall(r'<details class="add-rule"', oc_html)) == 4,
+    "WireGuard- und OpenConnect-Add-Panels in Dialoge/Drawer migriert",
+    len(re.findall(r'<details class="add-rule"', wireguard_html)) == 0
+    and "ui.drawer('iface-add'" in wireguard_html
+    and "ui.drawer('peer-add'" in wireguard_html
+    and len(re.findall(r'<details class="add-rule"', oc_html)) == 0
+    and "ui.dialog('ldap-user-add'" in oc_html
+    and "ui.dialog('radius-user-add'" in oc_html
+    and "ui.dialog('totp-add'" in oc_html,
 )
 
 print()

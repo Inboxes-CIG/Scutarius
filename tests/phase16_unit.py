@@ -30,7 +30,7 @@ check("9 System-Panels vorhanden", [name for name, _ in starts] == panel_expecte
 chunks: dict[str, str] = {}
 valid_panels = True
 for index, (name, start) in enumerate(starts):
-    end = starts[index + 1][1] if index + 1 < len(starts) else template.index("{% endblock %}")
+    end = starts[index + 1][1] if index + 1 < len(starts) else template.rindex("{% endblock %}")
     chunk = template[start:end]
     depth = 0
     close_at = None
@@ -59,20 +59,19 @@ check(
 
 certs = chunks.get("certs", "")
 check(
-    "Zertifikate-Panel hat einheitlichen Hinzufügen-Button und beide Typ-Buttons",
-    '<details class="add-rule" id="add-cert-panel">' in certs
-    and '<summary class="btn primary">+ Hinzufügen</summary>' in certs
+    "Zertifikate-Panel hat nativen Add-Drawer und beide Typ-Buttons",
+    "ui.drawer('add-cert-panel'" in certs
     and 'data-cert-open="selfsigned"' in certs
     and 'data-cert-open="own"' in certs,
 )
 check(
-    "Zertifikate-Formulare liegen im geschlossenen Add-Panel",
-    '<details class="add-rule" id="add-cert-panel">' in certs
+    "Zertifikate-Formulare liegen im Add-Drawer",
+    "ui.drawer('add-cert-panel'" in certs
     and 'data-cert-form="selfsigned"' in certs
     and 'data-cert-form="own"' in certs
     and '<dialog' not in certs,
 )
-visible_part = certs.split('<details class="add-rule" id="add-cert-panel">', 1)[0]
+visible_part = certs.split("ui.drawer('add-cert-panel'", 1)[0]
 check(
     "keine dauerhaft sichtbaren Zertifikatsformulare in der Liste",
     'action="/system/certificates/generate"' not in visible_part

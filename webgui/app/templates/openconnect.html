@@ -310,7 +310,10 @@
   <section class="card ds-card" id="group-rules">
     <div class="ds-section-head">
       <div><h2>Filterregeln der Gruppe <code>{{ edit_group.id }}</code></h2></div>
-      <a class="ds-btn ds-btn--sm" href="/openconnect?tab=groups">{{ ui.icon('x', 13) }} Schließen</a>
+      <div class="ds-inline">
+        <a class="ds-btn ds-btn--primary ds-btn--sm" href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;rules=1&amp;dialog=group-rule-add#group-rule-add" data-dialog-open="group-rule-add">{{ ui.icon('plus', 14) }} Filterregel hinzufügen</a>
+        <a class="ds-btn ds-btn--sm" href="/openconnect?tab=groups">{{ ui.icon('x', 13) }} Schließen</a>
+      </div>
     </div>
     <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
       <summary>Hinweise zu Gruppen-Filterregeln</summary>
@@ -367,9 +370,8 @@
       <div class="ds-empty"><span class="ds-empty-icon">{{ ui.icon('filter', 26) }}</span><div class="ds-empty-title">Noch keine Filterregeln in dieser Gruppe</div></div>
     {% endif %}
     {% if edit_group_rule %}
-    <section class="card edit-card" id="edit-group-rule">
-      <h2>Filterregel bearbeiten</h2>
-      <form method="post" action="/openconnect/groups/filter/update" class="ds-form-grid" data-confirm="Filterregel speichern und Firewall anwenden?" data-confirm-title="Filterregel speichern" data-confirm-tone="primary" data-confirm-action="Filterregel speichern">
+    {% call ui.dialog('edit-group-rule', 'Filterregel bearbeiten', open=True, size='lg', close_href='/openconnect?tab=groups&edit_group=' ~ edit_group.id ~ '&rules=1#group-rules', subtitle='Gruppen-Filterregel anpassen und Firewall anwenden.') %}
+      <form method="post" action="/openconnect/groups/filter/update" class="ds-form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="group" value="{{ edit_group.id }}">
         <input type="hidden" name="rule" value="{{ edit_group_rule.id }}">
@@ -400,15 +402,14 @@
         </label>
         <label class="check"><input type="checkbox" name="enabled" {% if edit_group_rule.enabled %}checked{% endif %}> Regel aktiv</label>
         <div class="ds-form-foot ds-field--wide">
-          <a class="ds-btn" href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;rules=1#group-rules">Abbrechen</a>
+          <a class="ds-btn" data-dialog-close href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;rules=1#group-rules">Abbrechen</a>
           <button class="ds-btn ds-btn--primary" type="submit">Filterregel speichern</button>
         </div>
       </form>
-    </section>
+    {% endcall %}
     {% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/openconnect/groups/filter/add" class="ds-form-grid" data-confirm="Filterregel speichern und Firewall anwenden?" data-confirm-title="Filterregel speichern" data-confirm-tone="primary" data-confirm-action="Filterregel speichern">
+  {% call ui.dialog('group-rule-add', 'Filterregel hinzufügen', open=(open_dialog == 'group-rule-add'), size='lg', close_href='/openconnect?tab=groups&edit_group=' ~ edit_group.id ~ '&rules=1#group-rules', subtitle='Gruppen-Filterregel anlegen und Firewall anwenden.') %}
+    <form method="post" action="/openconnect/groups/filter/add" class="ds-form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_group.id }}">
       <label>Aktion
@@ -437,9 +438,12 @@
         <input name="desc" maxlength="48" placeholder="z. B. LAN-Zugriff">
       </label>
       <label class="check"><input type="checkbox" name="enabled" checked> Regel aktiv</label>
-      <div class="ds-form-foot ds-field--wide"><button class="ds-btn ds-btn--primary" type="submit">Filterregel hinzufügen</button></div>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;rules=1#group-rules">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">Filterregel hinzufügen</button>
+      </div>
     </form>
-    </details>
+  {% endcall %}
   </section>
   {% endif %}
 
@@ -655,12 +659,14 @@
   </section>
 
   <section class="card">
-    <h2>LDAP-/AD-Benutzerzuordnungen</h2>
+    <div class="ds-section-head">
+      <h2>LDAP-/AD-Benutzerzuordnungen</h2>
+      <a class="ds-btn ds-btn--sm" href="/openconnect?tab=ldap&amp;dialog=ldap-user-add#ldap-user-add" data-dialog-open="ldap-user-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
     <p class="muted small">Explizite Zuordnung <code>Benutzername → VPN-Gruppe</code> hat Vorrang vor dem LDAP-Gruppen-Mapping der Gruppen. Sie gilt auch, wenn LDAP-Gruppen nicht ausgelesen werden können.</p>
     {% if edit_ldap_user %}
-    <section class="card edit-card" id="edit-ldap-user">
-      <h2>LDAP-/AD-Benutzerzuordnung {{ edit_ldap_user.username }} bearbeiten</h2>
-      <form method="post" action="/openconnect/ldap/users/update" class="form-grid" data-confirm="LDAP-/AD-Benutzerzuordnung speichern und OpenConnect neu laden?">
+    {% call ui.dialog('edit-ldap-user', 'LDAP-/AD-Benutzerzuordnung ' ~ edit_ldap_user.username ~ ' bearbeiten', open=True, size='md', close_href='/openconnect?tab=ldap') %}
+      <form method="post" action="/openconnect/ldap/users/update" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="original_username" value="{{ edit_ldap_user.username }}">
         <label>LDAP-/AD-Benutzername (Login-Name, z. B. sAMAccountName oder UPN)
@@ -675,11 +681,11 @@
         </label>
         <p class="muted small span2">Benutzername und Gruppe sind &auml;nderbar; die Zuordnung wird case-insensitiv gepr&uuml;ft.</p>
         <div class="span2 right">
-          <a class="ds-btn" href="/openconnect?tab=ldap">Abbrechen</a>
+          <a class="ds-btn" data-dialog-close href="/openconnect?tab=ldap">Abbrechen</a>
           <button class="ds-btn ds-btn--primary" type="submit">Zuordnung speichern</button>
         </div>
       </form>
-    </section>
+    {% endcall %}
     {% endif %}
 
     {% if ldap.user_groups %}
@@ -705,9 +711,9 @@
     {% else %}
       <p class="muted">Keine expliziten LDAP-/AD-Benutzerzuordnungen.</p>
     {% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/openconnect/ldap/users/add" class="stack" data-confirm="LDAP-/AD-Benutzerzuordnung speichern?">
+  </section>
+  {% call ui.dialog('ldap-user-add', 'LDAP-/AD-Benutzerzuordnung hinzufügen', open=(open_dialog == 'ldap-user-add'), size='md', close_href='/openconnect?tab=ldap', subtitle='Login-Name einer VPN-Gruppe zuordnen.') %}
+    <form method="post" action="/openconnect/ldap/users/add" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>LDAP-/AD-Benutzername (Login-Name, z. B. sAMAccountName oder UPN)
         <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. jdoe oder jdoe@example.local" required autocomplete="off">
@@ -719,10 +725,12 @@
           {% endfor %}
         </select>
       </label>
-      <button class="ds-btn ds-btn--primary" type="submit">Benutzer zuordnen</button>
+      <div class="ds-form-foot">
+        <a class="ds-btn" data-dialog-close href="/openconnect?tab=ldap">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">Benutzer zuordnen</button>
+      </div>
     </form>
-    </details>
-  </section>
+  {% endcall %}
 </div>
 
 <div data-oc-panel="radius" {% if active_tab != 'radius' %}hidden{% endif %}>
@@ -783,12 +791,14 @@
   </section>
 
   <section class="card">
-    <h2>RADIUS-Benutzerzuordnungen</h2>
+    <div class="ds-section-head">
+      <h2>RADIUS-Benutzerzuordnungen</h2>
+      <a class="ds-btn ds-btn--sm" href="/openconnect?tab=radius&amp;dialog=radius-user-add#radius-user-add" data-dialog-open="radius-user-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
     <p class="muted small">Explizite Zuordnung <code>Benutzername → VPN-Gruppe</code> hat Vorrang vor <code>Filter-Id</code>/<code>Class</code> und Standardgruppe. Benutzernamen werden ohne Beachtung der Groß-/Kleinschreibung verglichen.</p>
     {% if edit_radius_user %}
-    <section class="card edit-card" id="edit-radius-user">
-      <h2>RADIUS-Benutzerzuordnung {{ edit_radius_user.username }} bearbeiten</h2>
-      <form method="post" action="/openconnect/radius/users/update" class="form-grid" data-confirm="RADIUS-Benutzerzuordnung speichern und OpenConnect neu laden?">
+    {% call ui.dialog('edit-radius-user', 'RADIUS-Benutzerzuordnung ' ~ edit_radius_user.username ~ ' bearbeiten', open=True, size='md', close_href='/openconnect?tab=radius') %}
+      <form method="post" action="/openconnect/radius/users/update" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="original_username" value="{{ edit_radius_user.username }}">
         <label>RADIUS-Benutzername (Login-Name)
@@ -803,11 +813,11 @@
         </label>
         <p class="muted small span2">Benutzername und Gruppe sind &auml;nderbar; die Zuordnung wird case-insensitiv gepr&uuml;ft.</p>
         <div class="span2 right">
-          <a class="ds-btn" href="/openconnect?tab=radius">Abbrechen</a>
+          <a class="ds-btn" data-dialog-close href="/openconnect?tab=radius">Abbrechen</a>
           <button class="ds-btn ds-btn--primary" type="submit">Zuordnung speichern</button>
         </div>
       </form>
-    </section>
+    {% endcall %}
     {% endif %}
 
     {% if radius.user_groups %}
@@ -833,9 +843,9 @@
     {% else %}
       <p class="muted">Keine expliziten RADIUS-Benutzerzuordnungen.</p>
     {% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/openconnect/radius/users/add" class="form-grid">
+  </section>
+  {% call ui.dialog('radius-user-add', 'RADIUS-Benutzerzuordnung hinzufügen', open=(open_dialog == 'radius-user-add'), size='md', close_href='/openconnect?tab=radius', subtitle='Login-Name einer VPN-Gruppe zuordnen.') %}
+    <form method="post" action="/openconnect/radius/users/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>RADIUS-Benutzername (Login-Name)
         <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. jdoe oder jdoe@example.local" required autocomplete="off">
@@ -845,15 +855,20 @@
           {% for g in groups %}<option value="{{ g.id }}">{{ g.label }} ({{ g.id }})</option>{% endfor %}
         </select>
       </label>
-      <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">RADIUS-Benutzer zuordnen</button></div>
+      <div class="ds-form-foot span2">
+        <a class="ds-btn" data-dialog-close href="/openconnect?tab=radius">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">RADIUS-Benutzer zuordnen</button>
+      </div>
     </form>
-    </details>
-  </section>
+  {% endcall %}
 </div>
 
 <div data-oc-panel="totp" {% if active_tab != 'totp' %}hidden{% endif %}>
   <section class="card">
-    <h2>TOTP als zweiter Faktor</h2>
+    <div class="ds-section-head">
+      <h2>TOTP als zweiter Faktor</h2>
+      <a class="ds-btn ds-btn--sm" href="/openconnect?tab=totp&amp;dialog=totp-add#totp-add" data-dialog-open="totp-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+    </div>
     <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
       <summary>Hinweise zu TOTP (RFC 6238, Gruppenpflicht, Secret-Speicherung)</summary>
       <p class="muted small">
@@ -866,9 +881,8 @@
       </p>
     </details>
     {% if edit_totp %}
-    <section class="card edit-card" id="edit-totp">
-      <h2>TOTP-Eintrag {{ edit_totp.username }} bearbeiten</h2>
-      <form method="post" action="/openconnect/totp/update" class="form-grid" data-confirm="TOTP-Eintrag speichern und OpenConnect neu laden?">
+    {% call ui.dialog('edit-totp', 'TOTP-Eintrag ' ~ edit_totp.username ~ ' bearbeiten', open=True, size='md', close_href='/openconnect?tab=totp') %}
+      <form method="post" action="/openconnect/totp/update" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="original_username" value="{{ edit_totp.username }}">
         <label>Benutzername (lokal, LDAP/AD oder RADIUS)
@@ -882,11 +896,11 @@
         </label>
         <p class="muted small span2">Benutzername und Beschreibung sind &auml;nderbar. Ein neues Secret ersetzt das bisherige; leer lassen beh&auml;lt es bei. Zum Neuerzeugen eines Zufalls-Secrets bleibt der Button <strong>Neu erzeugen</strong> in der Tabelle.</p>
         <div class="span2 right">
-          <a class="ds-btn" href="/openconnect?tab=totp">Abbrechen</a>
+          <a class="ds-btn" data-dialog-close href="/openconnect?tab=totp">Abbrechen</a>
           <button class="ds-btn ds-btn--primary" type="submit">TOTP-Eintrag speichern</button>
         </div>
       </form>
-    </section>
+    {% endcall %}
     {% endif %}
 
     {% if totp_entries %}
@@ -929,9 +943,9 @@
     {% else %}
       <p class="muted">Noch keine TOTP-Secrets hinterlegt.</p>
     {% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/openconnect/totp/add" class="form-grid">
+  </section>
+  {% call ui.dialog('totp-add', 'TOTP-Eintrag hinzufügen', open=(open_dialog == 'totp-add'), size='md', close_href='/openconnect?tab=totp', subtitle='TOTP-Secret für einen Benutzer hinterlegen oder automatisch erzeugen.') %}
+    <form method="post" action="/openconnect/totp/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Benutzername (lokal, LDAP/AD oder RADIUS)
         <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. max.mustermann" required autocomplete="off">
@@ -939,12 +953,14 @@
       <label>Secret (Base32, optional; leer = automatisch erzeugen)
         <input name="secret" maxlength="128" placeholder="leer lassen für 160-Bit-Zufallswert" autocomplete="off">
       </label>
-      <label>Beschreibung (optional)
+      <label class="span2">Beschreibung (optional)
         <input name="desc" maxlength="64" placeholder="z. B. Mobilgerät">
       </label>
-      <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">TOTP anlegen</button></div>
+      <div class="ds-form-foot span2">
+        <a class="ds-btn" data-dialog-close href="/openconnect?tab=totp">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">TOTP anlegen</button>
+      </div>
     </form>
-    </details>
-  </section>
+  {% endcall %}
 </div>
 {% endblock %}

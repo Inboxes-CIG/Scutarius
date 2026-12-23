@@ -94,7 +94,7 @@
 </label>
 <label class="check"><input type="checkbox" name="mobike" data-s2s-field="mobike" {% if not c or c.mobike %}checked{% endif %}> MOBIKE (nur IKEv2)</label>
 <label class="check"><input type="checkbox" name="enabled" {% if not c or c.enabled %}checked{% endif %}> Verbindung aktiv</label>
-<div class="span2 right">
-  {% if c %}<a class="btn" href="/ipsec">Abbrechen</a>{% endif %}
-  <button class="btn primary" type="submit">{{ 'Verbindung speichern' if c else 'Verbindung anlegen' }}</button>
+<div class="ds-form-foot span2">
+  <a class="ds-btn" data-dialog-close href="/ipsec">Abbrechen</a>
+  <button class="ds-btn ds-btn--primary" type="submit">{{ 'Verbindung speichern' if c else 'Verbindung anlegen' }}</button>
 </div>

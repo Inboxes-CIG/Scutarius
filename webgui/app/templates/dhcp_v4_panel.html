@@ -1,74 +1,104 @@
 {% if not status %}
-<section class="card"><p class="muted">Keine DHCP-Daten verfügbar.</p></section>
+<section class="card ds-card"><p class="muted">Keine DHCP-Daten verfügbar.</p></section>
 {% else %}
 {% set dnsmasq_state = (leases_status.services.dnsmasq if leases_status and leases_status.services else 'unbekannt') %}
-<section class="card" id="dhcp-v4">
-  <div class="card-head">
+<section class="card ds-card" id="dhcp-v4">
+  <div class="ds-section-head">
     <h2>DHCPv4-Server pro Interface</h2>
-    <span class="badge {{ 'ok' if dnsmasq_state == 'active' else '' }}">dnsmasq {{ dnsmasq_state }}</span>
+    {% if dnsmasq_state == 'active' %}{{ ui.status('ok', 'dnsmasq aktiv', 'check-circle') }}
+    {% else %}{{ ui.status('unknown', 'dnsmasq ' ~ dnsmasq_state, 'help-circle') }}{% endif %}
   </div>
-  <p class="muted small">
-    DHCPv4 wird über <code>dnsmasq</code> bereitgestellt. Konfigurierbar sind Interfaces mit
-    statischer IPv4-Adresse außerhalb der WAN-Zone; Bridge-Ports und Bond-Slaves sind ausgenommen.
-    Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.
-  </p>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu DHCPv4, Pool und Apply</summary>
+    <p class="muted small">
+      DHCPv4 wird über <code>dnsmasq</code> bereitgestellt. Konfigurierbar sind Interfaces mit
+      statischer IPv4-Adresse außerhalb der WAN-Zone; Bridge-Ports und Bond-Slaves sind ausgenommen.
+      Änderungen werden erst über <a href="/interfaces#apply">Interfaces &rarr; Vorschau und Anwenden</a> aktiv.
+    </p>
+  </details>
   {% if status.pending %}
     <div class="flash err">Es läuft noch eine Bestätigung. <a href="/interfaces">Zur Bestätigung / zum Rollback</a>.</div>
   {% endif %}
   {% if dhcp_config_interfaces %}
-  <div class="grid two">
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="dhcp-v4-interfaces">
+    <thead>
+      <tr><th>Interface</th><th>Adresse</th><th>Status</th><th>Pool / Lease</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr>
+    </thead>
+    <tbody>
     {% for i in dhcp_config_interfaces %}
       {% set dhcp = i.dhcp_server or {} %}
-      <section class="card">
-        <div class="card-head">
-          <h2>{{ i.label or i.name }} <span class="badge">{{ i.zone }}</span></h2>
-          {% if i.label %}<span class="muted small">{{ i.name }}</span>{% endif %}
-          <span class="badge {{ 'ok' if dhcp.enabled else '' }}">{{ 'aktiv' if dhcp.enabled else 'aus' }}</span>
-        </div>
-        <p class="muted small">
-          Statische Adresse: <code>{{ i.addresses|ipv4 }}</code>
-          {% if dhcp.enabled %} &middot; Pool {{ dhcp.start }} – {{ dhcp.end }} ({{ dhcp.lease or '12h' }}){% endif %}
-        </p>
-        <form method="post" action="/dhcp/interface" class="form-grid"
-              data-confirm="DHCPv4-Server für {{ i.name }} speichern? Die Änderung wird erst nach Netzwerk-Apply aktiv.">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="iface" value="{{ i.name }}">
-          <label class="check span2">
-            <input type="checkbox" name="dhcp_enabled" {{ 'checked' if dhcp.enabled }}> DHCPv4-Server aktiv
-          </label>
-          <label>Start (IPv4)
-            <input name="dhcp_start" value="{{ dhcp.start or '' }}" placeholder="192.168.88.100">
-          </label>
-          <label>Ende (IPv4)
-            <input name="dhcp_end" value="{{ dhcp.end or '' }}" placeholder="192.168.88.200">
-          </label>
-          <label>Lease (z. B. 12h)
-            <input name="dhcp_lease" value="{{ dhcp.lease or '12h' }}" placeholder="12h">
-          </label>
-          <label>DNS-Server (IPv4, kommagetrennt; leer = automatisch)
-            <input name="dhcp_dns_servers" value="{{ (dhcp.dns_servers or [])|join(', ') }}" placeholder="z. B. 192.168.88.1, 9.9.9.9">
-          </label>
-          <label>NTP-Server (IPv4, kommagetrennt; optional)
-            <input name="dhcp_ntp_servers" value="{{ (dhcp.ntp_servers or [])|join(', ') }}" placeholder="z. B. 192.168.88.1">
-          </label>
-          <label>Gateway/Router (IPv4, optional; leer = Interface-IP)
-            <input name="dhcp_gateway" value="{{ dhcp.gateway or '' }}" placeholder="{{ i.addresses|ipv4 }}">
-          </label>
-          <label>Domain (optional)
-            <input name="dhcp_domain" value="{{ dhcp.domain or '' }}" placeholder="z. B. lan.example.internal" maxlength="253">
-          </label>
-          <label>MTU (optional, 576–9000)
-            <input name="dhcp_mtu" type="number" min="576" max="9000" value="{{ dhcp.mtu or '' }}" placeholder="z. B. 1500">
-          </label>
-          <div class="span2 right">
-            <button class="btn primary" type="submit">Speichern</button>
+      <tr data-ds-row>
+        <td><strong>{{ i.label or i.name }}</strong> {% if i.label %}<span class="muted small">{{ i.name }}</span>{% endif %}<br><span class="ds-badge">{{ i.zone }}</span></td>
+        <td><code>{{ i.addresses|ipv4 }}</code></td>
+        <td>{% if dhcp.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
+        <td class="small">{% if dhcp.enabled %}<code>{{ dhcp.start }} – {{ dhcp.end }}</code><br><span class="muted">{{ dhcp.lease or '12h' }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/dhcp?tab=v4&amp;edit_dhcp={{ i.name|urlencode }}#edit-dhcp-{{ i.name|replace('.', '-') }}" data-drawer-open="edit-dhcp-{{ i.name|replace('.', '-') }}">{{ ui.icon('edit', 13) }} Bearbeiten</a>
           </div>
-        </form>
-      </section>
+        </td>
+      </tr>
     {% endfor %}
+    </tbody>
+  </table>
   </div>
   {% else %}
-  <p class="muted small">Keine geeigneten Interfaces mit statischer IPv4-Adresse vorhanden. Zuerst unter <a href="/interfaces">Interfaces</a> ein Interface mit statischer IPv4-Adresse außerhalb der WAN-Zone anlegen.</p>
+  <div class="ds-empty">
+    <span class="ds-empty-icon">{{ ui.icon('dhcp', 22) }}</span>
+    <span class="ds-empty-title">Keine geeigneten Interfaces mit statischer IPv4-Adresse vorhanden.</span>
+    <span class="ds-empty-text">Zuerst unter <a href="/interfaces">Interfaces</a> ein Interface mit statischer IPv4-Adresse außerhalb der WAN-Zone anlegen.</span>
+  </div>
   {% endif %}
 </section>
+
+{% for i in dhcp_config_interfaces %}
+{% set dhcp = i.dhcp_server or {} %}
+{% set did = 'edit-dhcp-' ~ (i.name|replace('.', '-')) %}
+{% call ui.drawer(did, 'DHCPv4-Server für ' ~ (i.label or i.name), open=(edit_dhcp == i.name), wide=True, close_href='/dhcp?tab=v4', subtitle='Änderungen werden erst nach Netzwerk-Apply aktiv.') %}
+  <form method="post" action="/dhcp/interface" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="iface" value="{{ i.name }}">
+    <label class="ds-check ds-field--wide">
+      <input type="checkbox" name="dhcp_enabled" {{ 'checked' if dhcp.enabled }}> DHCPv4-Server aktiv
+    </label>
+    <div class="ds-field">
+      <label for="dhcp-start-{{ i.name|replace('.', '-') }}">Start (IPv4)</label>
+      <input id="dhcp-start-{{ i.name|replace('.', '-') }}" name="dhcp_start" value="{{ dhcp.start or '' }}" placeholder="192.168.88.100">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-end-{{ i.name|replace('.', '-') }}">Ende (IPv4)</label>
+      <input id="dhcp-end-{{ i.name|replace('.', '-') }}" name="dhcp_end" value="{{ dhcp.end or '' }}" placeholder="192.168.88.200">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-lease-{{ i.name|replace('.', '-') }}">Lease (z. B. 12h)</label>
+      <input id="dhcp-lease-{{ i.name|replace('.', '-') }}" name="dhcp_lease" value="{{ dhcp.lease or '12h' }}" placeholder="12h">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-dns-{{ i.name|replace('.', '-') }}">DNS-Server (IPv4, kommagetrennt; leer = automatisch)</label>
+      <input id="dhcp-dns-{{ i.name|replace('.', '-') }}" name="dhcp_dns_servers" value="{{ (dhcp.dns_servers or [])|join(', ') }}" placeholder="z. B. 192.168.88.1, 9.9.9.9">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-ntp-{{ i.name|replace('.', '-') }}">NTP-Server (IPv4, kommagetrennt; optional)</label>
+      <input id="dhcp-ntp-{{ i.name|replace('.', '-') }}" name="dhcp_ntp_servers" value="{{ (dhcp.ntp_servers or [])|join(', ') }}" placeholder="z. B. 192.168.88.1">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-gateway-{{ i.name|replace('.', '-') }}">Gateway/Router (IPv4, optional; leer = Interface-IP)</label>
+      <input id="dhcp-gateway-{{ i.name|replace('.', '-') }}" name="dhcp_gateway" value="{{ dhcp.gateway or '' }}" placeholder="{{ i.addresses|ipv4 }}">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-domain-{{ i.name|replace('.', '-') }}">Domain (optional)</label>
+      <input id="dhcp-domain-{{ i.name|replace('.', '-') }}" name="dhcp_domain" value="{{ dhcp.domain or '' }}" placeholder="z. B. lan.example.internal" maxlength="253">
+    </div>
+    <div class="ds-field">
+      <label for="dhcp-mtu-{{ i.name|replace('.', '-') }}">MTU (optional, 576–9000)</label>
+      <input id="dhcp-mtu-{{ i.name|replace('.', '-') }}" name="dhcp_mtu" type="number" min="576" max="9000" value="{{ dhcp.mtu or '' }}" placeholder="z. B. 1500">
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/dhcp?tab=v4">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Speichern</button>
+    </div>
+  </form>
+{% endcall %}
+{% endfor %}
 {% endif %}

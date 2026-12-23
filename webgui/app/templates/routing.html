@@ -1,19 +1,49 @@
 {% extends "base.html" %}
-{% block content %}
-{% if routing_error %}<div class="flash err">Routing-State ungueltig: {{ routing_error }}</div>{% endif %}
-<p class="muted small">Hinweis Firewall: Die INPUT-Policy ist DROP. Fuer eingehende BGP-/OSPF-Sessions passende Filterregeln unter <a href="/firewall">Firewall</a> anlegen (BGP: TCP 179; OSPF/OSPFv3: Protokoll <code>OSPF/OSPFv3 (IP-Protokoll 89)</code>). Multi-WAN / Policy-Routing (Failover/Balance) findest du unter <a href="/multiwan">Multi-WAN</a>.</p>
-<div class="tabs" data-fw-tabs>
-  <button class="tab {{ 'active' if active_tab == 'bgp' }}" type="button" data-fw-tab="bgp">BGP</button>
-  <button class="tab {{ 'active' if active_tab == 'ospf' }}" type="button" data-fw-tab="ospf">OSPF / OSPFv3</button>
-  <button class="tab {{ 'active' if active_tab == 'static' }}" type="button" data-fw-tab="static">Statische Routen (FRR)</button>
-  <button class="tab {{ 'active' if active_tab == 'kernel' }}" type="button" data-fw-tab="kernel">Kernel-Routen</button>
-  <button class="tab {{ 'active' if active_tab == 'policies' }}" type="button" data-fw-tab="policies">Listen &amp; Route-Maps</button>
-  <button class="tab {{ 'active' if active_tab == 'policy' }}" type="button" data-fw-tab="policy">Policy-Routing</button>
+{% block page_description %}
+<p class="ds-page-desc">BGP, OSPF/OSPFv3, statische und Kernel-Routen, Prefix-/Community-Listen, Route-Maps und Policy-Routing verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if routing_error or pbr_error or live_error or kernel_status_error %}{{ ui.status('warn', 'Routing-Status eingeschränkt', 'alert-triangle') }}
+  {% else %}{{ ui.status('ok', 'Routing-Konfiguration verfügbar', 'check-circle') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('routing', 12) }} <span>BGP-Nachbarn:</span> {{ routing.bgp.neighbors|length }}</span>
+  <span class="ds-badge">{{ ui.icon('routing', 12) }} <span>Statisch:</span> {{ routing.static_routes|length }}</span>
+  <span class="ds-badge">{{ ui.icon('routing', 12) }} <span>PBR-Regeln:</span> {{ pbr_state.rules|length }}</span>
 </div>
+{% endblock %}
+{% block actions %}
+{% if active_tab == 'bgp' %}
+<a class="ds-btn ds-btn--primary" href="/routing?tab=bgp&amp;dialog=neighbor-add#neighbor-add" data-drawer-open="neighbor-add">{{ ui.icon('plus', 14) }} Neighbor hinzufügen</a>
+{% elif active_tab == 'ospf' %}
+<a class="ds-btn ds-btn--primary" href="/routing?tab=ospf&amp;dialog=ospf-network-add#ospf-network-add" data-dialog-open="ospf-network-add">{{ ui.icon('plus', 14) }} OSPF-Network hinzufügen</a>
+{% elif active_tab == 'static' %}
+<a class="ds-btn ds-btn--primary" href="/routing?tab=static&amp;dialog=static-add#static-add" data-dialog-open="static-add">{{ ui.icon('plus', 14) }} Route hinzufügen</a>
+{% elif active_tab == 'kernel' %}
+<a class="ds-btn ds-btn--primary" href="/routing?tab=kernel&amp;dialog=kernel-add#kernel-add" data-drawer-open="kernel-add">{{ ui.icon('plus', 14) }} Kernel-Route hinzufügen</a>
+{% elif active_tab == 'policies' %}
+<a class="ds-btn ds-btn--primary" href="/routing?tab=policies&amp;dialog=prefix-list-add#prefix-list-add" data-drawer-open="prefix-list-add">{{ ui.icon('plus', 14) }} Prefix-Liste hinzufügen</a>
+{% elif active_tab == 'policy' %}
+<a class="ds-btn ds-btn--primary" href="/routing?tab=policy&amp;dialog=pbr-add#edit-pbr" data-drawer-open="edit-pbr">{{ ui.icon('plus', 14) }} Regel hinzufügen</a>
+{% endif %}
+{% endblock %}
+{% block content %}
+{% if routing_error %}{{ ui.feedback('err', 'Routing-State ungueltig: ' ~ routing_error, False) }}{% endif %}
+<nav class="tabs ds-tabs" data-fw-tabs data-initial-tab="{{ active_tab }}" aria-label="Routing-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'bgp' }}" href="/routing?tab=bgp" data-fw-tab="bgp">BGP</a>
+  <a class="tab {{ 'active' if active_tab == 'ospf' }}" href="/routing?tab=ospf" data-fw-tab="ospf">OSPF / OSPFv3</a>
+  <a class="tab {{ 'active' if active_tab == 'static' }}" href="/routing?tab=static" data-fw-tab="static">Statische Routen (FRR)</a>
+  <a class="tab {{ 'active' if active_tab == 'kernel' }}" href="/routing?tab=kernel" data-fw-tab="kernel">Kernel-Routen</a>
+  <a class="tab {{ 'active' if active_tab == 'policies' }}" href="/routing?tab=policies" data-fw-tab="policies">Listen &amp; Route-Maps</a>
+  <a class="tab {{ 'active' if active_tab == 'policy' }}" href="/routing?tab=policy" data-fw-tab="policy">Policy-Routing</a>
+</nav>
+<details class="ds-help" style="margin-bottom:10px;">
+  <summary>Hinweis zur Firewall und zu Multi-WAN</summary>
+  <p class="muted small">Hinweis Firewall: Die INPUT-Policy ist DROP. Fuer eingehende BGP-/OSPF-Sessions passende Filterregeln unter <a href="/firewall">Firewall</a> anlegen (BGP: TCP 179; OSPF/OSPFv3: Protokoll <code>OSPF/OSPFv3 (IP-Protokoll 89)</code>). Multi-WAN / Policy-Routing (Failover/Balance) findest du unter <a href="/multiwan">Multi-WAN</a>.</p>
+</details>
 
 <!-- -------------------------------------------------------------------- BGP -->
 <section data-fw-panel="bgp" {{ 'hidden' if active_tab != 'bgp' }}>
-  <section class="card">
+  <section class="card ds-card">
     <h2>BGP (FRR)</h2>
     <form method="post" action="/routing/bgp/settings" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -24,16 +54,16 @@
       <label>Router-ID (IPv4, optional = automatisch)
         <input name="router_id" value="{{ routing.bgp.router_id }}" placeholder="192.168.56.10">
       </label>
-      <div class="span2 right"><button class="btn primary" type="submit">BGP-Einstellungen speichern</button></div>
+      <div class="span2 right"><button class="ds-btn" type="submit">BGP-Einstellungen speichern</button></div>
     </form>
     <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert. Prefix-Listen werden direkt pro Neighbor als <strong>Prefix-Liste eingehend/ausgehend</strong> angewendet (eingehend filtert empfangene Routen, ausgehend filtert an den Peer annoncierte Routen). Alternativ oder zusaetzlich koennen Route-Maps mit Match-Prefix-Liste verwendet werden, um Attribute wie local-pref, MED, Community oder Next-Hop zu setzen. Die Prefix-Liste muss zur Adressfamilie des Neighbors passen.</p>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>BGP-Neighbors</h2>
     {% if routing.bgp.neighbors %}
-    <div class="table-scroll">
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Adresse</th><th>Remote-AS</th><th>Beschreibung</th><th>Update-Source</th><th>eBGP-Multihop</th><th>Filter in/out</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for n in routing.bgp.neighbors %}
@@ -53,11 +83,11 @@
           </td>
           <td><span class="badge {{ 'ok' if n.enabled else 'bad' }}">{{ 'aktiv' if n.enabled else 'aus' }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=bgp&amp;edit_neighbor={{ n.id|urlencode }}#edit-neighbor">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=bgp&amp;edit_neighbor={{ n.id|urlencode }}#edit-neighbor">Bearbeiten</a>
             <form method="post" action="/routing/bgp/neighbor/delete" class="inline" data-confirm="BGP-Neighbor {{ n.address }} loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ n.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
@@ -67,55 +97,12 @@
     </div>
     {% else %}<p class="muted">Keine BGP-Neighbors.</p>{% endif %}
 
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/bgp/neighbor/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Adresse (IPv4/IPv6) <input name="address" placeholder="192.168.56.11" required></label>
-        <label>Remote-AS <input name="remote_as" type="number" min="1" max="4294967295" required></label>
-        <label>Beschreibung <input name="description" maxlength="64"></label>
-        <label>Update-Source
-          <select name="update_source">
-            <option value="">automatisch</option>
-            {% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Passwort (TCP-MD5, optional) <input name="password" type="password" autocomplete="new-password"></label>
-        <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="0"></label>
-        <label>Prefix-Liste eingehend (empfangene Routen filtern)
-          <select name="prefix_list_in">
-            <option value="">- keine -</option>
-            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
-          </select>
-        </label>
-        <label>Prefix-Liste ausgehend (annoncierte Routen filtern)
-          <select name="prefix_list_out">
-            <option value="">- keine -</option>
-            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
-          </select>
-        </label>
-        <label>Route-Map eingehend
-          <select name="route_map_in">
-            <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Route-Map ausgehend
-          <select name="route_map_out">
-            <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Neighbor speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=bgp&amp;dialog=neighbor-add#neighbor-add" data-drawer-open="neighbor-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
   {% if edit_neighbor %}
-  <section class="card edit-card" id="edit-neighbor">
-    <h2>BGP-Neighbor {{ edit_neighbor.address }} bearbeiten</h2>
-    <form method="post" action="/routing/bgp/neighbor/update" class="form-grid">
+  {% call ui.drawer('edit-neighbor', 'BGP-Neighbor {{ edit_neighbor.address }} bearbeiten', open=True, wide=True, close_href='/routing?tab=bgp') %}
+<form method="post" action="/routing/bgp/neighbor/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_neighbor.id }}">
       <label>Adresse (IPv4/IPv6) <input name="address" value="{{ edit_neighbor.address }}" required></label>
@@ -156,17 +143,18 @@
       </label>
       <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_neighbor.enabled }}> aktiv</label>
       <div class="span2 right">
-        <a class="btn" href="/routing?tab=bgp">Abbrechen</a>
-        <button class="btn primary" type="submit">Speichern</button>
+        <a class="ds-btn" href="/routing?tab=bgp">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">Speichern</button>
       </div>
     </form>
-  </section>
+  {% endcall %}
   {% endif %}
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>BGP-Networks</h2>
     {% if routing.bgp.networks %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Prefix</th><th>Familie</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for n in routing.bgp.networks %}
@@ -179,35 +167,23 @@
             <form method="post" action="/routing/bgp/network/delete" class="inline" data-confirm="BGP-Network {{ n.prefix }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ n.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine BGP-Networks.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/bgp/network/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" placeholder="192.168.56.0/24" required></label>
-        <label>Route-Map (optional)
-          <select name="route_map">
-            <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Network speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=bgp&amp;dialog=bgp-network-add#bgp-network-add" data-dialog-open="bgp-network-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>BGP-Redistribution</h2>
     {% if routing.bgp.redistribute %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Familie</th><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for r in routing.bgp.redistribute %}
@@ -220,45 +196,22 @@
             <form method="post" action="/routing/bgp/redistribute/delete" class="inline" data-confirm="BGP-Redistribution {{ r.source }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine BGP-Redistribution.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/bgp/redistribute/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Adressfamilie
-          <select name="family"><option value="ipv4">IPv4 unicast</option><option value="ipv6">IPv6 unicast</option></select>
-        </label>
-        <label>Quelle
-          <select name="source">
-            <option value="connected">connected</option>
-            <option value="static">static</option>
-            <option value="ospf">ospf (nur IPv4)</option>
-            <option value="ospf6">ospf6 (nur IPv6)</option>
-          </select>
-        </label>
-        <label>Route-Map (optional)
-          <select name="route_map">
-            <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Redistribution speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=bgp&amp;dialog=bgp-redistribute-add#bgp-redistribute-add" data-dialog-open="bgp-redistribute-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 </section>
 
 <!-- ------------------------------------------------------------- OSPF/OSPFv3 -->
 <section data-fw-panel="ospf" {{ 'hidden' if active_tab != 'ospf' }}>
-  <section class="card">
+  <section class="card ds-card">
     <h2>OSPFv2 (IPv4)</h2>
     <form method="post" action="/routing/ospf/settings" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -274,11 +227,12 @@
           {% endfor %}
         </div>
       </div>
-      <div class="span2 right"><button class="btn primary" type="submit">OSPFv2-Einstellungen speichern</button></div>
+      <div class="span2 right"><button class="ds-btn" type="submit">OSPFv2-Einstellungen speichern</button></div>
     </form>
 
     {% if routing.ospf.networks %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Network</th><th>Area</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for n in routing.ospf.networks %}
@@ -290,31 +244,24 @@
             <form method="post" action="/routing/ospf/network/delete" class="inline" data-confirm="OSPF-Network {{ n.prefix }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ n.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine OSPF-Networks.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/ospf/network/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Prefix (IPv4 CIDR) <input name="prefix" placeholder="192.168.56.0/24" required></label>
-        <label>Area <input name="area" value="0.0.0.0" required></label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Network speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=ospf&amp;dialog=ospf-network-add#ospf-network-add" data-dialog-open="ospf-network-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>OSPFv2 Area-Filter (Prefix-Liste)</h2>
     <p class="muted small">Area-Filter wirken auf einem ABR auf die Type-3-Summary-LSAs zwischen Areas. <strong>Ausgehend (out)</strong> filtert Netze, die aus dieser Area in andere Areas annonciert werden &ndash; z.&nbsp;B. Area <code>0.0.0.0</code> ausgehend, um private Netze nicht in andere Areas weiterzugeben. <strong>Eingehend (in)</strong> filtert Netze, die von anderen Areas in diese Area annonciert werden. Die Prefix-Liste muss IPv4 sein: <code>permit</code> erlaubt, <code>deny</code> verwirft; nicht passende Prefixe werden verworfen. Fuer extern in OSPF redistribuierte Routen (connected/static/bgp) stattdessen eine Route-Map mit Match-Prefix-Liste bei der Redistribution verwenden.</p>
     {% if routing.ospf.area_filters %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Area</th><th>Richtung</th><th>Prefix-Liste</th><th>Beschreibung</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for f in routing.ospf.area_filters %}
@@ -328,43 +275,24 @@
             <form method="post" action="/routing/ospf/area-filter/delete" class="inline" data-confirm="OSPF-Area-Filter {{ f.area }} {{ f.direction }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ f.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine OSPFv2-Area-Filter.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/ospf/area-filter/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Area <input name="area" value="0.0.0.0" required></label>
-        <label>Richtung
-          <select name="direction">
-            <option value="out">out &ndash; aus dieser Area in andere Areas</option>
-            <option value="in">in &ndash; von anderen Areas in diese Area</option>
-          </select>
-        </label>
-        <label>Prefix-Liste (IPv4)
-          <select name="prefix_list" required>
-            <option value="">- waehlen -</option>
-            {% for pl in routing.prefix_lists %}{% if pl.family == 'ipv4' %}<option value="{{ pl.name }}">{{ pl.name }}</option>{% endif %}{% endfor %}
-          </select>
-        </label>
-        <label>Beschreibung <input name="desc" maxlength="64" placeholder="z. B. keine privaten Netze aus Area 0"></label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Area-Filter speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=ospf&amp;dialog=ospf-area-filter-add#ospf-area-filter-add" data-dialog-open="ospf-area-filter-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>OSPFv2-Redistribution</h2>
     <p class="muted small">Externe Routen (connected/static/bgp) werden nur in OSPF uebernommen, wenn die hier gewaehlte Route-Map sie per Match-Prefix-Liste erlaubt. Fuer die Filterung der zwischen Areas annoncierten Intra-Area-Netze die Area-Filter oben verwenden.</p>
     {% if routing.ospf.redistribute %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for r in routing.ospf.redistribute %}
@@ -376,34 +304,19 @@
             <form method="post" action="/routing/ospf/redistribute/delete" class="inline" data-confirm="OSPF-Redistribution {{ r.source }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine OSPF-Redistribution.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/ospf/redistribute/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Quelle
-          <select name="source"><option value="connected">connected</option><option value="static">static</option><option value="bgp">bgp</option></select>
-        </label>
-        <label>Route-Map (optional)
-          <select name="route_map">
-            <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Redistribution speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=ospf&amp;dialog=ospf-redistribute-add#ospf-redistribute-add" data-dialog-open="ospf-redistribute-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>OSPFv3 (IPv6)</h2>
     <form method="post" action="/routing/ospf6/settings" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -411,10 +324,11 @@
       <label>Router-ID (IPv4, optional)
         <input name="router_id" value="{{ routing.ospf6.router_id }}" placeholder="192.168.56.10">
       </label>
-      <div class="span2 right"><button class="btn primary" type="submit">OSPFv3-Einstellungen speichern</button></div>
+      <div class="span2 right"><button class="ds-btn" type="submit">OSPFv3-Einstellungen speichern</button></div>
     </form>
     {% if routing.ospf6.interfaces %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Interface</th><th>Area</th><th>Cost</th><th>Passive</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for i in routing.ospf6.interfaces %}
@@ -428,35 +342,24 @@
             <form method="post" action="/routing/ospf6/interface/delete" class="inline" data-confirm="OSPFv3-Interface {{ i.name }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ i.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine OSPFv3-Interfaces.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/ospf6/interface/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Interface
-          <select name="name">{% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}</select>
-        </label>
-        <label>Area <input name="area" value="0.0.0.0" required></label>
-        <label>Cost (0 = auto) <input name="cost" type="number" min="0" max="65535" value="0"></label>
-        <label class="check"><input type="checkbox" name="passive"> passiv</label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Interface speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=ospf&amp;dialog=ospf6-interface-add#ospf6-interface-add" data-dialog-open="ospf6-interface-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>OSPFv3 Area-Filter (Prefix-Liste)</h2>
     <p class="muted small">Filtert Type-3-Summary-LSAs zwischen OSPFv3-Areas auf einem ABR. <strong>Ausgehend (out)</strong> filtert Netze aus dieser Area, <strong>eingehend (in)</strong> filtert Netze in diese Area. Die Prefix-Liste muss IPv6 sein (<code>permit</code>/<code>deny</code>; nicht passende Prefixe werden verworfen). Fuer extern redistribuierte Routen Route-Map mit Match-Prefix-Liste verwenden.</p>
     {% if routing.ospf6.area_filters %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Area</th><th>Richtung</th><th>Prefix-Liste</th><th>Beschreibung</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for f in routing.ospf6.area_filters %}
@@ -470,43 +373,24 @@
             <form method="post" action="/routing/ospf6/area-filter/delete" class="inline" data-confirm="OSPFv3-Area-Filter {{ f.area }} {{ f.direction }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ f.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine OSPFv3-Area-Filter.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/ospf6/area-filter/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Area <input name="area" value="0.0.0.0" required></label>
-        <label>Richtung
-          <select name="direction">
-            <option value="out">out &ndash; aus dieser Area in andere Areas</option>
-            <option value="in">in &ndash; von anderen Areas in diese Area</option>
-          </select>
-        </label>
-        <label>Prefix-Liste (IPv6)
-          <select name="prefix_list" required>
-            <option value="">- waehlen -</option>
-            {% for pl in routing.prefix_lists %}{% if pl.family == 'ipv6' %}<option value="{{ pl.name }}">{{ pl.name }}</option>{% endif %}{% endfor %}
-          </select>
-        </label>
-        <label>Beschreibung <input name="desc" maxlength="64" placeholder="z. B. keine ULA-Prefixe aus Area 0"></label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Area-Filter speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=ospf&amp;dialog=ospf6-area-filter-add#ospf6-area-filter-add" data-dialog-open="ospf6-area-filter-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>OSPFv3-Redistribution</h2>
     <p class="muted small">Externe Routen werden nur uebernommen, wenn die gewaehlte Route-Map sie per Match-Prefix-Liste (IPv6) erlaubt. Fuer Area-uebergreifende Summary-Filter die Area-Filter oben verwenden.</p>
     {% if routing.ospf6.redistribute %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Quelle</th><th>Route-Map</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for r in routing.ospf6.redistribute %}
@@ -518,42 +402,27 @@
             <form method="post" action="/routing/ospf6/redistribute/delete" class="inline" data-confirm="OSPFv3-Redistribution {{ r.source }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine OSPFv3-Redistribution.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/ospf6/redistribute/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Quelle
-          <select name="source"><option value="connected">connected</option><option value="static">static</option><option value="bgp">bgp</option></select>
-        </label>
-        <label>Route-Map (optional)
-          <select name="route_map">
-            <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Redistribution speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=ospf&amp;dialog=ospf6-redistribute-add#ospf6-redistribute-add" data-dialog-open="ospf6-redistribute-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 </section>
 
 <!-- ---------------------------------------------------------- statische Routen -->
 <section data-fw-panel="static" {{ 'hidden' if active_tab != 'static' }}>
-  <section class="card">
+  <section class="card ds-card">
     <h2>Statische Routen (FRR staticd)</h2>
     <p class="muted small">IPv4- und IPv6-Routen werden in <code>/etc/frr/frr.conf</code> gerendert und von FRR/staticd im Kernel installiert.</p>
     {% if routing.static_routes %}
-    <div class="table-scroll">
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Prefix</th><th>Next-Hop</th><th>Distanz</th><th>Beschreibung</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for r in routing.static_routes %}
@@ -564,11 +433,11 @@
           <td>{{ r.desc }}</td>
           <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=static&amp;edit_static={{ r.id|urlencode }}#edit-static">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=static&amp;edit_static={{ r.id|urlencode }}#edit-static">Bearbeiten</a>
             <form method="post" action="/routing/static/delete" class="inline" data-confirm="Statische Route {{ r.prefix }} entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
@@ -577,24 +446,12 @@
     </table>
     </div>
     {% else %}<p class="muted">Keine statischen Routen.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/static/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" placeholder="192.0.2.0/24" required></label>
-        <label>Next-Hop (IPv4/IPv6) <input name="via" placeholder="192.168.56.1" required></label>
-        <label>Distanz (1-255) <input name="distance" type="number" min="1" max="255" value="1"></label>
-        <label>Beschreibung <input name="desc" maxlength="64"></label>
-        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Route speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=static&amp;dialog=static-add#static-add" data-dialog-open="static-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
   {% if edit_static %}
-  <section class="card edit-card" id="edit-static">
-    <h2>Statische Route {{ edit_static.prefix }} bearbeiten</h2>
-    <form method="post" action="/routing/static/update" class="form-grid">
+  {% call ui.drawer('edit-static', 'Statische Route {{ edit_static.prefix }} bearbeiten', open=True, wide=True, close_href='/routing?tab=static') %}
+<form method="post" action="/routing/static/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_static.id }}">
       <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" value="{{ edit_static.prefix }}" required></label>
@@ -603,18 +460,18 @@
       <label>Beschreibung <input name="desc" value="{{ edit_static.desc }}" maxlength="64"></label>
       <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_static.enabled }}> aktiv</label>
       <div class="span2 right">
-        <a class="btn" href="/routing?tab=static">Abbrechen</a>
-        <button class="btn primary" type="submit">Speichern</button>
+        <a class="ds-btn" href="/routing?tab=static">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">Speichern</button>
       </div>
     </form>
-  </section>
+  {% endcall %}
   {% endif %}
 </section>
 
 <!-- --------------------------------------------------- Kernel-Routen (main) -->
 <section data-fw-panel="kernel" {{ 'hidden' if active_tab != 'kernel' }}>
-  <section class="card">
-    <div class="card-head">
+  <section class="card ds-card">
+    <div class="ds-section-head">
       <h2>Kernel-Routen (main-Tabelle)</h2>
       <span class="muted small">Direkt per <code>ip route replace</code>; inkl. Default-Routen; unabhängig von FRR staticd</span>
     </div>
@@ -638,7 +495,7 @@
     </dl>
     <form method="post" action="/routing/kernel/reapply" class="inline" data-confirm="Alle aktivierten Kernel-Routen jetzt auf die main-Tabelle anwenden?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn" type="submit">Jetzt anwenden</button>
+      <button class="ds-btn" type="submit">Jetzt anwenden</button>
     </form>
     <p class="muted small" style="margin-top:10px">
       Kernel-Routen werden mit <code>ip route replace &lt;Ziel&gt; [via &lt;Gateway&gt;] [dev &lt;Interface&gt;] [onlink] metric &lt;Metrik&gt;</code>
@@ -647,8 +504,8 @@
       <strong>Default-Routen</strong> (<code>0.0.0.0/0</code>/<code>::/0</code>): Vorsicht, sie können die bestehende Standardroute ersetzen, wenn dieselbe Metrik benutzt wird.
     </p>
     {% if kernel_state.routes %}
-    <div class="table-scroll">
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Ziel</th><th>Gateway</th><th>Interface</th><th>Metrik</th><th>Optionen</th><th>Beschreibung</th><th>Status</th><th class="right">Aktion</th></tr></thead>
       <tbody>
       {% for r in kernel_state.routes %}
@@ -661,16 +518,16 @@
           <td class="small">{{ r.description or '-' }}</td>
           <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=kernel&amp;edit_kernel={{ r.id|urlencode }}#edit-kernel">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=kernel&amp;edit_kernel={{ r.id|urlencode }}#edit-kernel">Bearbeiten</a>
             <form method="post" action="/routing/kernel/toggle" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
+              <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
             </form>
             <form method="post" action="/routing/kernel/delete" class="inline" data-confirm="Kernel-Route {{ r.destination }} (Metrik {{ r.metric }}) entfernen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
@@ -681,28 +538,20 @@
     {% else %}<p class="muted">Keine Kernel-Routen.</p>{% endif %}
 
     {% if edit_kernel %}
-    <section class="card edit-card" id="edit-kernel">
-      <h2>Kernel-Route {{ edit_kernel.destination }} (Metrik {{ edit_kernel.metric }}) bearbeiten</h2>
-      <form method="post" action="/routing/kernel/update" class="form-grid" data-confirm="Kernel-Route speichern und sofort anwenden?">
+    {% call ui.drawer('edit-kernel', 'Kernel-Route {{ edit_kernel.destination }} (Metrik {{ edit_kernel.metric }}) bearbeiten', open=True, wide=True, close_href='/routing?tab=kernel') %}
+<form method="post" action="/routing/kernel/update" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="id" value="{{ edit_kernel.id }}">
         {% include "kernel_route_form.html" %}
       </form>
-    </section>
+  {% endcall %}
     {% endif %}
 
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/kernel/add" class="form-grid" data-confirm="Kernel-Route anlegen und sofort anwenden?">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% set edit_kernel = none %}
-        {% include "kernel_route_form.html" %}
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=kernel&amp;dialog=kernel-add#kernel-add" data-drawer-open="kernel-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
-  <section class="card" id="current-kernel-routes">
-    <div class="card-head">
+  <section class="card ds-card" id="current-kernel-routes">
+    <div class="ds-section-head">
       <h2>Aktuelle Kernel-Routen (main-Tabelle, nur lesen)</h2>
       <span class="badge">schreibgeschützt</span>
     </div>
@@ -721,8 +570,8 @@
         <span class="badge warn">{{ cur.counts.unmanaged }} System/dynamisch</span>
       </p>
       {% if cur.routes %}
-      <div class="table-scroll">
-      <table class="table">
+      <div class="ds-table-wrap">
+      <table class="ds-table">
         <thead><tr><th>Familie</th><th>Ziel</th><th>Gateway</th><th>Interface</th><th>Metrik</th><th>Protokoll / Typ</th><th>Quelle / Pref</th><th>Status / Flags</th></tr></thead>
         <tbody>
         {% for r in cur.routes %}
@@ -754,11 +603,12 @@
 
 <!-- ------------------------------------------------ Listen & Route-Maps -->
 <section data-fw-panel="policies" {{ 'hidden' if active_tab != 'policies' }}>
-  <section class="card">
+  <section class="card ds-card">
     <h2>Prefix-Listen</h2>
     <p class="muted small">Prefix-Listen anwenden: bei <strong>BGP-Neighbors</strong> als Prefix-Liste eingehend/ausgehend, in <strong>Route-Maps</strong> als Match-Prefix-Liste (fuer Attribute/Redistribution) sowie in <strong>OSPF-/OSPFv3-Area-Filtern</strong> (Richtung in/out) zur Steuerung der zwischen Areas annoncierten Netze.</p>
     {% if routing.prefix_lists %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Name</th><th>Familie</th><th>Eintraege</th><th>Beschreibung</th><th></th></tr></thead>
       <tbody>
       {% for pl in routing.prefix_lists %}
@@ -768,37 +618,25 @@
           <td class="small"><code>{% for e in pl.entries %}{{ e.seq }} {{ e.action }} {{ e.prefix }}{% if e.ge is not none %} ge {{ e.ge }}{% endif %}{% if e.le is not none %} le {{ e.le }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</code></td>
           <td>{{ pl.desc }}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=policies&amp;edit_prefix={{ pl.name|urlencode }}#edit-prefix">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;edit_prefix={{ pl.name|urlencode }}#edit-prefix">Bearbeiten</a>
             <form method="post" action="/routing/prefix-list/delete" class="inline" data-confirm="Prefix-Liste {{ pl.name }} loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="name" value="{{ pl.name }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine Prefix-Listen.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/prefix-list/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="pl_allow" required></label>
-        <label>Familie <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select></label>
-        <label class="span2">Eintraege (eine Zeile: <code>seq action prefix [ge N] [le N]</code>)
-          <textarea name="entries" rows="4" placeholder="10 permit 10.0.0.0/8 le 24&#10;20 deny 0.0.0.0/0 le 32" required></textarea>
-        </label>
-        <label class="span2">Beschreibung <input name="desc" maxlength="64"></label>
-        <div class="span2 right"><button class="btn primary" type="submit">Prefix-Liste speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;dialog=prefix-list-add#prefix-list-add" data-drawer-open="prefix-list-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
   {% if edit_prefix %}
-  <section class="card edit-card" id="edit-prefix">
-    <h2>Prefix-Liste {{ edit_prefix.name }} bearbeiten</h2>
-    <form method="post" action="/routing/prefix-list/update" class="form-grid">
+  {% call ui.drawer('edit-prefix', 'Prefix-Liste {{ edit_prefix.name }} bearbeiten', open=True, wide=True, close_href='/routing?tab=policies') %}
+<form method="post" action="/routing/prefix-list/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="name" value="{{ edit_prefix.name }}">
       <label>Name <input value="{{ edit_prefix.name }}" disabled></label>
@@ -807,15 +645,16 @@
         <textarea name="entries" rows="5" required>{{ edit_prefix_text }}</textarea>
       </label>
       <label class="span2">Beschreibung <input name="desc" value="{{ edit_prefix.desc }}" maxlength="64"></label>
-      <div class="span2 right"><a class="btn" href="/routing?tab=policies">Abbrechen</a><button class="btn primary" type="submit">Speichern</button></div>
+      <div class="span2 right"><a class="ds-btn" href="/routing?tab=policies">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">Speichern</button></div>
     </form>
-  </section>
+  {% endcall %}
   {% endif %}
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>Community-Listen</h2>
     {% if routing.community_lists %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Name</th><th>Typ</th><th>Eintraege</th><th>Beschreibung</th><th></th></tr></thead>
       <tbody>
       {% for cl in routing.community_lists %}
@@ -825,37 +664,25 @@
           <td class="small"><code>{{ cl.entries|join(', ') }}</code></td>
           <td>{{ cl.desc }}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=policies&amp;edit_community={{ cl.name|urlencode }}#edit-community">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;edit_community={{ cl.name|urlencode }}#edit-community">Bearbeiten</a>
             <form method="post" action="/routing/community-list/delete" class="inline" data-confirm="Community-Liste {{ cl.name }} loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="name" value="{{ cl.name }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine Community-Listen.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/community-list/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="cl_peer" required></label>
-        <label>Typ <select name="type"><option value="standard">standard</option><option value="expanded">expanded</option></select></label>
-        <label class="span2">Eintraege (eine Zeile/Komma; z. B. <code>65001:100</code>, <code>no-export</code> oder Regex bei expanded)
-          <textarea name="entries" rows="3" placeholder="65001:100&#10;no-export" required></textarea>
-        </label>
-        <label class="span2">Beschreibung <input name="desc" maxlength="64"></label>
-        <div class="span2 right"><button class="btn primary" type="submit">Community-Liste speichern</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;dialog=community-list-add#community-list-add" data-dialog-open="community-list-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
   {% if edit_community %}
-  <section class="card edit-card" id="edit-community">
-    <h2>Community-Liste {{ edit_community.name }} bearbeiten</h2>
-    <form method="post" action="/routing/community-list/update" class="form-grid">
+  {% call ui.drawer('edit-community', 'Community-Liste {{ edit_community.name }} bearbeiten', open=True, wide=True, close_href='/routing?tab=policies') %}
+<form method="post" action="/routing/community-list/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="name" value="{{ edit_community.name }}">
       <label>Name <input value="{{ edit_community.name }}" disabled></label>
@@ -864,15 +691,16 @@
         <textarea name="entries" rows="4" required>{{ edit_community.entries|join('\n') }}</textarea>
       </label>
       <label class="span2">Beschreibung <input name="desc" value="{{ edit_community.desc }}" maxlength="64"></label>
-      <div class="span2 right"><a class="btn" href="/routing?tab=policies">Abbrechen</a><button class="btn primary" type="submit">Speichern</button></div>
+      <div class="span2 right"><a class="ds-btn" href="/routing?tab=policies">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">Speichern</button></div>
     </form>
-  </section>
+  {% endcall %}
   {% endif %}
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>Route-Maps</h2>
     {% if routing.route_maps %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Name</th><th>Beschreibung</th><th>Sequenzen</th><th></th></tr></thead>
       <tbody>
       {% for rm in routing.route_maps %}
@@ -885,43 +713,36 @@
             {% else %}<span class="badge warn">leer</span>{% endif %}
           </td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=policies&amp;edit_route_map={{ rm.name|urlencode }}#edit-route-map">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;edit_route_map={{ rm.name|urlencode }}#edit-route-map">Bearbeiten</a>
             <form method="post" action="/routing/route-map/delete" class="inline" data-confirm="Route-Map {{ rm.name }} loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="name" value="{{ rm.name }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Keine Route-Maps.</p>{% endif %}
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/routing/route-map/add" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="rm_peer" required></label>
-        <label>Beschreibung <input name="desc" maxlength="64"></label>
-        <div class="span2 right"><button class="btn primary" type="submit">Route-Map anlegen</button></div>
-      </form>
-    </details>
+    <div class="ds-inline" style="justify-content:flex-end;"><a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;dialog=route-map-add#route-map-add" data-dialog-open="route-map-add">{{ ui.icon('plus', 14) }} Hinzufügen</a></div>
   </section>
 
   {% if edit_route_map %}
-  <section class="card edit-card" id="edit-route-map">
-    <h2>Route-Map {{ edit_route_map.name }} bearbeiten</h2>
-    <form method="post" action="/routing/route-map/update" class="form-grid">
+  {% call ui.drawer('edit-route-map', 'Route-Map {{ edit_route_map.name }} bearbeiten', open=True, wide=True, close_href='/routing?tab=policies') %}
+<form method="post" action="/routing/route-map/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="name" value="{{ edit_route_map.name }}">
       <label>Name <input value="{{ edit_route_map.name }}" disabled></label>
       <label>Beschreibung <input name="desc" value="{{ edit_route_map.desc }}" maxlength="64"></label>
-      <div class="span2 right"><button class="btn" type="submit">Beschreibung speichern</button></div>
+      <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Beschreibung speichern</button></div>
     </form>
 
     <h3 class="subhead">Sequenzen</h3>
     {% if edit_route_map.entries %}
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Seq</th><th>Aktion</th><th>Match</th><th>Set</th><th></th></tr></thead>
       <tbody>
       {% for e in edit_route_map.entries %}
@@ -941,21 +762,22 @@
             {% if e.set_local_pref is none and e.set_metric is none and not e.set_community and not e.set_next_hop %}<span class="muted">-</span>{% endif %}
           </td>
           <td class="right">
-            <form method="post" action="/routing/route-map/seq/delete" class="inline" data-confirm="Sequenz {{ e.seq }} entfernen?">
+            <form method="post" action="/routing/route-map/seq/delete" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
               <input type="hidden" name="seq" value="{{ e.seq }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}<p class="muted">Diese Route-Map hat noch keine Sequenzen und wird nicht gerendert, bis eine Sequenz existiert.</p>{% endif %}
 
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
+    <div class="ds-form-block">
+<h3 class="subhead">Sequenz hinzufügen</h3>
       <form method="post" action="/routing/route-map/seq/add" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
@@ -978,18 +800,18 @@
         <label>Set Community (Komma/Leerzeichen, optional) <input name="set_community" placeholder="65001:200, 65001:300"></label>
         <label>Set Next-Hop (optional) <input name="set_next_hop" placeholder="192.168.56.1 / fd00:56::1"></label>
         <label class="check"><input type="checkbox" name="set_community_additive"> Community additive</label>
-        <div class="span2 right"><button class="btn primary" type="submit">Sequenz speichern</button></div>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Sequenz speichern</button></div>
       </form>
-    </details>
-  </section>
+</div>
+  {% endcall %}
   {% endif %}
 </section>
 
 <section data-fw-panel="policy" {{ 'hidden' if active_tab != 'policy' }}>
   {% if pbr_error %}<div class="flash err">Policy-Routing-State: {{ pbr_error }}</div>{% endif %}
   {% if mw_error_pbr %}<div class="flash err">Multi-WAN-State: {{ mw_error_pbr }}</div>{% endif %}
-  <section class="card">
-    <div class="card-head">
+  <section class="card ds-card">
+    <div class="ds-section-head">
       <h2>Policy-Based Routing (Regeln → Tabellen)</h2>
       <span class="muted small">Ziele: Multi-WAN-Provider-Tabellen oder eigene Gateway-Tabellen</span>
     </div>
@@ -1014,8 +836,8 @@
     {% endif %}
 
     {% if pbr_state.rules %}
-    <div class="table-scroll">
-    <table class="table">
+    <div class="ds-table-wrap">
+    <table class="ds-table">
       <thead><tr><th>Priorität</th><th>Name</th><th>Match (Quelle → Ziel)</th><th>Interface / Port</th><th>Ziel</th><th>Tabelle / Regel</th><th>Status</th><th class="right">Aktion</th></tr></thead>
       <tbody>
       {% for r in pbr_state.rules %}
@@ -1031,16 +853,16 @@
           <td class="small">Tabelle {{ r.table_id }} · ip rule {{ 5000 + r.priority }}</td>
           <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/routing?tab=policy&amp;edit_pbr={{ r.id|urlencode }}#edit-pbr">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=policy&amp;edit_pbr={{ r.id|urlencode }}#edit-pbr">Bearbeiten</a>
             <form method="post" action="/routing/policy/toggle" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
+              <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
             </form>
             <form method="post" action="/routing/policy/delete" class="inline" data-confirm="PBR-Regel {{ r.name }} wirklich löschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="id" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Löschen</button>
             </form>
           </td>
         </tr>
@@ -1053,11 +875,253 @@
     {% endif %}
   </section>
 
-  <section class="card" id="edit-pbr">
-    <details class="add-rule" {% if edit_pbr %}open{% endif %}>
-      <summary class="btn primary">+ Hinzufügen</summary>
-      {% if edit_pbr %}<h2>Regel bearbeiten: {{ edit_pbr.name }}</h2>{% endif %}
-    <form method="post" action="{{ '/routing/policy/update' if edit_pbr else '/routing/policy/add' }}" class="form-grid" data-confirm="PBR-Regel speichern und Policy-Routing anwenden?">
+  <div class="ds-inline" style="justify-content:flex-end;">
+    <a class="ds-btn ds-btn--sm" href="/routing?tab=policy&amp;dialog=pbr-add#edit-pbr" data-drawer-open="edit-pbr">{{ ui.icon('plus', 14) }} Regel hinzufügen</a>
+  </div>
+</section>
+
+<section class="card ds-card">
+  <h2>FRR-Status</h2>
+  {% if live_error %}<div class="flash err">{{ live_error }}</div>{% endif %}
+  {% if live %}
+    <p class="muted small">FRR-Dienst: <span class="badge {{ 'ok' if live.service == 'active' else 'bad' }}">{{ live.service }}</span></p>
+    {% for key, label in [('bgp_summary','BGP IPv4 Summary'),('bgp_v6_summary','BGP IPv6 Summary'),('ospf_neighbors','OSPF Neighbors'),('ospf6_neighbors','OSPFv3 Neighbors'),('routes_v4','IPv4-Routen'),('routes_v6','IPv6-Routen')] %}
+      <details>
+        <summary>{{ label }}</summary>
+        <pre class="code">{{ live.outputs.get(key) or '(keine Ausgabe)' }}</pre>
+      </details>
+    {% endfor %}
+  {% endif %}
+  <p class="muted small">Konfiguration: <code>/etc/frr/frr.conf</code> (generiert); Validierung mit <code>vtysh -C -f</code> vor jedem Apply, Rollback bei Fehler.</p>
+</section>
+{% call ui.drawer('neighbor-add', 'BGP-Neighbor hinzufügen', open=(open_dialog == 'neighbor-add'), wide=True, close_href='/routing?tab=bgp') %}
+<form method="post" action="/routing/bgp/neighbor/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Adresse (IPv4/IPv6) <input name="address" placeholder="192.168.56.11" required></label>
+        <label>Remote-AS <input name="remote_as" type="number" min="1" max="4294967295" required></label>
+        <label>Beschreibung <input name="description" maxlength="64"></label>
+        <label>Update-Source
+          <select name="update_source">
+            <option value="">automatisch</option>
+            {% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Passwort (TCP-MD5, optional) <input name="password" type="password" autocomplete="new-password"></label>
+        <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="0"></label>
+        <label>Prefix-Liste eingehend (empfangene Routen filtern)
+          <select name="prefix_list_in">
+            <option value="">- keine -</option>
+            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Prefix-Liste ausgehend (annoncierte Routen filtern)
+          <select name="prefix_list_out">
+            <option value="">- keine -</option>
+            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Route-Map eingehend
+          <select name="route_map_in">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Route-Map ausgehend
+          <select name="route_map_out">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Neighbor speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('bgp-network-add', 'BGP-Network hinzufügen', open=(open_dialog == 'bgp-network-add'), size='sm', close_href='/routing?tab=bgp') %}
+<form method="post" action="/routing/bgp/network/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" placeholder="192.168.56.0/24" required></label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Network speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('bgp-redistribute-add', 'BGP-Redistribution hinzufügen', open=(open_dialog == 'bgp-redistribute-add'), size='sm', close_href='/routing?tab=bgp') %}
+<form method="post" action="/routing/bgp/redistribute/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Adressfamilie
+          <select name="family"><option value="ipv4">IPv4 unicast</option><option value="ipv6">IPv6 unicast</option></select>
+        </label>
+        <label>Quelle
+          <select name="source">
+            <option value="connected">connected</option>
+            <option value="static">static</option>
+            <option value="ospf">ospf (nur IPv4)</option>
+            <option value="ospf6">ospf6 (nur IPv6)</option>
+          </select>
+        </label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Redistribution speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('ospf-network-add', 'OSPF-Network hinzufügen', open=(open_dialog == 'ospf-network-add'), size='sm', close_href='/routing?tab=ospf') %}
+<form method="post" action="/routing/ospf/network/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Prefix (IPv4 CIDR) <input name="prefix" placeholder="192.168.56.0/24" required></label>
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Network speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('ospf-area-filter-add', 'OSPFv2 Area-Filter hinzufügen', open=(open_dialog == 'ospf-area-filter-add'), size='sm', close_href='/routing?tab=ospf') %}
+<form method="post" action="/routing/ospf/area-filter/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label>Richtung
+          <select name="direction">
+            <option value="out">out &ndash; aus dieser Area in andere Areas</option>
+            <option value="in">in &ndash; von anderen Areas in diese Area</option>
+          </select>
+        </label>
+        <label>Prefix-Liste (IPv4)
+          <select name="prefix_list" required>
+            <option value="">- waehlen -</option>
+            {% for pl in routing.prefix_lists %}{% if pl.family == 'ipv4' %}<option value="{{ pl.name }}">{{ pl.name }}</option>{% endif %}{% endfor %}
+          </select>
+        </label>
+        <label>Beschreibung <input name="desc" maxlength="64" placeholder="z. B. keine privaten Netze aus Area 0"></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Area-Filter speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('ospf-redistribute-add', 'OSPF-Redistribution hinzufügen', open=(open_dialog == 'ospf-redistribute-add'), size='sm', close_href='/routing?tab=ospf') %}
+<form method="post" action="/routing/ospf/redistribute/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Quelle
+          <select name="source"><option value="connected">connected</option><option value="static">static</option><option value="bgp">bgp</option></select>
+        </label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Redistribution speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('ospf6-interface-add', 'OSPFv3-Interface hinzufügen', open=(open_dialog == 'ospf6-interface-add'), size='sm', close_href='/routing?tab=ospf') %}
+<form method="post" action="/routing/ospf6/interface/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Interface
+          <select name="name">{% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}</select>
+        </label>
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label>Cost (0 = auto) <input name="cost" type="number" min="0" max="65535" value="0"></label>
+        <label class="check"><input type="checkbox" name="passive"> passiv</label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Interface speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('ospf6-area-filter-add', 'OSPFv3 Area-Filter hinzufügen', open=(open_dialog == 'ospf6-area-filter-add'), size='sm', close_href='/routing?tab=ospf') %}
+<form method="post" action="/routing/ospf6/area-filter/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Area <input name="area" value="0.0.0.0" required></label>
+        <label>Richtung
+          <select name="direction">
+            <option value="out">out &ndash; aus dieser Area in andere Areas</option>
+            <option value="in">in &ndash; von anderen Areas in diese Area</option>
+          </select>
+        </label>
+        <label>Prefix-Liste (IPv6)
+          <select name="prefix_list" required>
+            <option value="">- waehlen -</option>
+            {% for pl in routing.prefix_lists %}{% if pl.family == 'ipv6' %}<option value="{{ pl.name }}">{{ pl.name }}</option>{% endif %}{% endfor %}
+          </select>
+        </label>
+        <label>Beschreibung <input name="desc" maxlength="64" placeholder="z. B. keine ULA-Prefixe aus Area 0"></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Area-Filter speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('ospf6-redistribute-add', 'OSPFv3-Redistribution hinzufügen', open=(open_dialog == 'ospf6-redistribute-add'), size='sm', close_href='/routing?tab=ospf') %}
+<form method="post" action="/routing/ospf6/redistribute/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Quelle
+          <select name="source"><option value="connected">connected</option><option value="static">static</option><option value="bgp">bgp</option></select>
+        </label>
+        <label>Route-Map (optional)
+          <select name="route_map">
+            <option value="">- keine -</option>
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Redistribution speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('static-add', 'Statische Route hinzufügen', open=(open_dialog == 'static-add'), size='md', close_href='/routing?tab=static') %}
+<form method="post" action="/routing/static/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Prefix (IPv4/IPv6 CIDR) <input name="prefix" placeholder="192.0.2.0/24" required></label>
+        <label>Next-Hop (IPv4/IPv6) <input name="via" placeholder="192.168.56.1" required></label>
+        <label>Distanz (1-255) <input name="distance" type="number" min="1" max="255" value="1"></label>
+        <label>Beschreibung <input name="desc" maxlength="64"></label>
+        <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Route speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.drawer('kernel-add', 'Kernel-Route hinzufügen', open=(open_dialog == 'kernel-add'), wide=True, close_href='/routing?tab=kernel') %}
+<form method="post" action="/routing/kernel/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% set edit_kernel = none %}
+        {% include "kernel_route_form.html" %}
+      </form>
+{% endcall %}
+{% call ui.drawer('prefix-list-add', 'Prefix-Liste hinzufügen', open=(open_dialog == 'prefix-list-add'), wide=True, close_href='/routing?tab=policies') %}
+<form method="post" action="/routing/prefix-list/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="pl_allow" required></label>
+        <label>Familie <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select></label>
+        <label class="span2">Eintraege (eine Zeile: <code>seq action prefix [ge N] [le N]</code>)
+          <textarea name="entries" rows="4" placeholder="10 permit 10.0.0.0/8 le 24&#10;20 deny 0.0.0.0/0 le 32" required></textarea>
+        </label>
+        <label class="span2">Beschreibung <input name="desc" maxlength="64"></label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Prefix-Liste speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('community-list-add', 'Community-Liste hinzufügen', open=(open_dialog == 'community-list-add'), size='md', close_href='/routing?tab=policies') %}
+<form method="post" action="/routing/community-list/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="cl_peer" required></label>
+        <label>Typ <select name="type"><option value="standard">standard</option><option value="expanded">expanded</option></select></label>
+        <label class="span2">Eintraege (eine Zeile/Komma; z. B. <code>65001:100</code>, <code>no-export</code> oder Regex bei expanded)
+          <textarea name="entries" rows="3" placeholder="65001:100&#10;no-export" required></textarea>
+        </label>
+        <label class="span2">Beschreibung <input name="desc" maxlength="64"></label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Community-Liste speichern</button></div>
+      </form>
+{% endcall %}
+{% call ui.dialog('route-map-add', 'Route-Map hinzufügen', open=(open_dialog == 'route-map-add'), size='sm', close_href='/routing?tab=policies') %}
+<form method="post" action="/routing/route-map/add" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Name <input name="name" pattern="[A-Za-z][A-Za-z0-9_-]{0,31}" placeholder="rm_peer" required></label>
+        <label>Beschreibung <input name="desc" maxlength="64"></label>
+        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Route-Map anlegen</button></div>
+      </form>
+{% endcall %}
+{% call ui.drawer('edit-pbr', ('Regel bearbeiten: ' ~ edit_pbr.name) if edit_pbr else 'Policy-Routing-Regel hinzufügen', open=(edit_pbr or open_dialog == 'pbr-add'), wide=True, close_href='/routing?tab=policy') %}
+<form method="post" action="{{ '/routing/policy/update' if edit_pbr else '/routing/policy/add' }}" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if edit_pbr %}<input type="hidden" name="id" value="{{ edit_pbr.id }}">{% endif %}
       <label>Name
@@ -1112,27 +1176,9 @@
       </label>
       <label class="check"><input type="checkbox" name="enabled" {% if not edit_pbr or edit_pbr.enabled %}checked{% endif %}> Regel aktiv</label>
       <div class="span2 right">
-        {% if edit_pbr %}<a class="btn" href="/routing?tab=policy">Abbrechen</a>{% endif %}
-        <button class="btn primary" type="submit">{{ 'Regel speichern' if edit_pbr else 'Regel anlegen' }}</button>
+        {% if edit_pbr %}<a class="ds-btn" href="/routing?tab=policy">Abbrechen</a>{% endif %}
+        <button class="ds-btn ds-btn--primary" type="submit">{{ 'Regel speichern' if edit_pbr else 'Regel anlegen' }}</button>
       </div>
     </form>
-    <p class="muted small">Mindestens ein Match-Kriterium (Quelle, Ziel, Interface oder Port) ist erforderlich. Port-Regeln nutzen fwmark-Markierung per nftables; alle anderen Regeln direkte <code>ip rule</code>-Selektoren.</p>
-      </details>
-  </section>
-</section>
-
-<section class="card">
-  <h2>FRR-Status</h2>
-  {% if live_error %}<div class="flash err">{{ live_error }}</div>{% endif %}
-  {% if live %}
-    <p class="muted small">FRR-Dienst: <span class="badge {{ 'ok' if live.service == 'active' else 'bad' }}">{{ live.service }}</span></p>
-    {% for key, label in [('bgp_summary','BGP IPv4 Summary'),('bgp_v6_summary','BGP IPv6 Summary'),('ospf_neighbors','OSPF Neighbors'),('ospf6_neighbors','OSPFv3 Neighbors'),('routes_v4','IPv4-Routen'),('routes_v6','IPv6-Routen')] %}
-      <details>
-        <summary>{{ label }}</summary>
-        <pre class="code">{{ live.outputs.get(key) or '(keine Ausgabe)' }}</pre>
-      </details>
-    {% endfor %}
-  {% endif %}
-  <p class="muted small">Konfiguration: <code>/etc/frr/frr.conf</code> (generiert); Validierung mit <code>vtysh -C -f</code> vor jedem Apply, Rollback bei Fehler.</p>
-</section>
+{% endcall %}
 {% endblock %}

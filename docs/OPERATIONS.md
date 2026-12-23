@@ -2311,7 +2311,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
-## Phase 65 - Konsolidiertes Designsystem und Referenzseiten
+## Phase 65 - Konsolidiertes Designsystem und vollständig migrierte WebGUI
 
 - **Ein Stylesheet** (`webgui/app/static/style.css`): `design-system.css` wurde
   in `style.css` zusammengeführt und entfernt. Semantische `--ds-*`-Tokens für
@@ -2323,44 +2323,56 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Beschreibung, Aktionen, optionaler Status), einem flachen Firewall-Eintrag
   und In-Page-Segmented-Control IPv4/IPv6 auf der Firewall-Seite; Filter/NAT/
   Adresslisten als Link-Tabs. Deep Links bleiben gültig.
-- **Migrierte Referenzseiten**:
-  - **Firewall**: Filterleisten, sortierbare Tabellen, native Dialoge für
-    Ketten/Filter/NAT/Adresslisten mit Query-Fallback; Fehler öffnen den Dialog
-    erneut.
-  - **OpenConnect**: Seitenkopf, Link-Tabs, lokale Benutzer in Dialogen,
-    Gruppen im Side Drawer, Gruppenregeln in eigener Inline-Ansicht statt in
-    verschachtelten Dialogen, Suche/Sortierung und eingeklappte Hilfe/Erweitert.
-  - **Dashboard**: operative Reihenfolge WAN, Management, IDS/IPS,
-    VPN-Dienste, kritische Alerts, Netzwerkbestätigung; danach Interfaces/
-    Traffic, VPN-/Sicherheitsübersicht, Systemressourcen (unbekannte Daten als
-    „unbekannt“) und eingeklappte Prozesse/Dienste.
-  - **Interfaces**: Link-Tabs, Interface- und VRRP-Editoren als Side Drawer,
-    Pending-/Rollback-Banner prominent/sticky.
-  - **IDS/IPS**: Link-Tabs, Custom-Regel-Dialoge, eingeklappte Hilfetexte.
-  - **Logs**: gemeinsame Filterleisten/Tabellen, Follow-Pause bei manuellem
-    Scrollen mit „Neue Einträge anzeigen“.
+- **Migration aller Seiten**:
+  - **Referenzseiten**: **Firewall** (Dialoge für Ketten/Filter/NAT/
+    Adresslisten mit Query-Fallback), **OpenConnect** (lokale Benutzer in
+    Dialogen, Gruppen im Side Drawer, Gruppenregeln in eigener Inline-Ansicht,
+    LDAP-/RADIUS-/TOTP-Zuordnungen in Dialogen), **Dashboard** (operative
+    Reihenfolge WAN, Management, IDS/IPS, VPN-Dienste, kritische Alerts,
+    Netzwerkbestätigung; Systemressourcen mit „unbekannt“), **Interfaces**
+    (Link-Tabs, Interface-/VRRP-Editoren und Add-Assistent in Drawern,
+    VRRP-/Zonen-Formulare in Drawern/Dialogen, Pending-/Rollback-Banner),
+    **IDS/IPS** (Link-Tabs, Regel-Dialoge, eingeklappte Hilfetexte) und
+    **Logs** (Filterleisten/Tabellen, Follow-Pause mit „Neue Einträge anzeigen“).
+  - **Schritt 6**: **Blocklisten** (`bl-add`), **Geo-IP** (Ländersuche,
+    Warnungen, eingeklappte Hinweise), **Multi-WAN** (`provider-add`/
+    `edit-provider`-Drawer), **QoS** (Detailansicht, `qos-add`, `class-add`,
+    `edit-class`) und **Konto**.
+  - **Schritt 7**: **WireGuard** (Interface-/Peer-Drawer `iface-add`, `peer-add`,
+    `edit-iface`, `edit-peer`, Client-Peer-Seite), **IPsec** (Link-Tabs
+    S2S/Profile; `s2s-add`, `edit-s2s`, `proposal-add`, `profile-add`),
+    **DHCP** (Link-Tabs DHCPv4/IPv6/Statische/Aktuelle Leases; Interface-Drawer
+    `edit-dhcp-*`/`edit-dhcp6-*`, Dialoge `dhcp-static-add`, `edit-lease`),
+    **DNS** (Link-Tabs Server/DNS-Filter/DDNS; `dns-static-add`, `edit-dns`,
+    `dnsfilter-block-add`, `dnsfilter-allow-add`, `dnsfilter-source-add`,
+    `ddns-add`, `edit-ddns`), **Skripte & Cron** (`script-add`, `edit-script`,
+    `job-add`, `edit-job`), **Diagnose** (Link-Tabs Terminal/Aktive/Torch/
+    Netwatch; `netwatch-add`, `edit-monitor`, bestehende `data-diag-*`/
+    `data-torch-*`-Hooks), **System** (neun Link-Tabs; `users-add`,
+    `pki-ca-add`, `pki-issue-add`, `add-cert-panel` mit Typauswahl), **Routing**
+    (sechs Link-Tabs; alle BGP-/OSPF-/Statisch-/Kernel-/Listen-/Policy-Formulare
+    und Bearbeiter als native Dialoge/Drawer, u. a. `neighbor-add`,
+    `static-add`, `kernel-add`, `prefix-list-add`, `edit-route-map`,
+    `edit-pbr`), **Interfaces-Add-Assistent** (`add-iface-panel` als Drawer mit
+    Typauswahl), **VRRP** (`vrrp-add`) und **Zonen** (`zone-add`). Es verbleibt
+    kein `<details class="add-rule">`-Panel.
 - **Interaktionsregeln** (`ui.js`): native Dialoge mit Esc/Fokus-Rückgabe/
   Schließen, Dirty-Dialog-Warnung statt stillem Verwerfen, vollflächige
   Dialoge/Drawer auf Smartphones, Feld- und Zusammenfassungsfehler bei
-  Browser-Validierung, Entwurfswiederherstellung nach Serverfehlern für
-  verfügbare Formulare, Doppel-Submit-Schutz, Bestätigungsdialoge mit
-  Objektnamen und Toasts statt `confirm`/`alert`.
-- **Weitere migrierte Seiten**: Blocklisten, Geo-IP, Multi-WAN, QoS und Konto
-  nutzen den gemeinsamen Seitenkopf mit Beschreibung/Status/Aktionen,
-  Filterleisten, sortierbare Tabellen bzw. kompakte Formulare und eingeklappte
-  Hinweise. Blocklisten-Anlegen (`bl-add`), Multi-WAN-Provider
-  (`provider-add`/`edit-provider`) sowie QoS-Interface/Klassen (`qos-add`,
-  `class-add`, `edit-class`) liegen in nativen Dialogen/Drawern mit
-  Query-Fallback; QoS bearbeitet komplexe Interfaces in einer Detailansicht.
-- **Offen/nicht migriert**: Routing, DHCP, DNS, WireGuard, IPsec, System,
-  Skripte, Diagnose nutzen die gemeinsame Shell/CSS, sind aber noch nicht
-  einzeln auf das neue Seitenlayout umgestellt; OpenConnect-LDAP-/RADIUS-/TOTP-
-  Zuordnungen und der Interface-Add-Assistent bleiben kompakte Add-Panels.
+  Browser-Validierung, Entwurfswiederherstellung nach Serverfehlern,
+  Doppel-Submit-Schutz, Bestätigungsdialoge mit Objektnamen und Toasts statt
+  `confirm`/`alert`. Dialoge/Drawer öffnen per `?dialog=…` auch ohne JavaScript;
+  Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
+  Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
+  für horizontales Scrollen auf kleinen Displays gekapselt.
 - **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
-  `tests/phase65_consolidation_unit.py`; Browser-Prüfung (Headless Chrome,
-  Desktop/Mobil, Light/Dark) für Firewall, OpenConnect, Dashboard, Interfaces,
-  IDS/IPS, Logs, Blocklisten, Geo-IP, Multi-WAN, QoS und Konto;
-  VM-Live/verify.sh.
+  `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
+  58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
+  VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop
+  1440 px, Mobil 390 px, Light/Dark, Deutsch/Englisch) ohne horizontales
+  Überlaufen oder Konsolenfehler inkl. Dialog-/Drawer-Fallback, Dirty-Guard,
+  Validierungszusammenfassung, Bestätigungsdialog und Typauswahl;
+  VM-Live/verify.sh (0 Fehler/0 Warnungen) und `install.sh --update`.
 
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl
 

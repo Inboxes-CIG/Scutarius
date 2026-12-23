@@ -43,6 +43,7 @@
     addPanel.addEventListener("toggle", function () {
       if (!addPanel.open) showChooser();
     });
+    addPanel.addEventListener("close", showChooser);
     addPanel.querySelectorAll("[data-add-type]").forEach(function (button) {
       button.addEventListener("click", function () {
         var type = button.getAttribute("data-add-type");
@@ -343,6 +344,7 @@
     certPanel.addEventListener("toggle", function () {
       if (!certPanel.open) resetCert();
     });
+    certPanel.addEventListener("close", resetCert);
     certPanel.querySelectorAll("[data-cert-open]").forEach(function (button) {
       button.addEventListener("click", function () {
         showCertForm(button.getAttribute("data-cert-open"));

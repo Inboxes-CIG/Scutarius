@@ -55,18 +55,37 @@
   Klassenformulare (`qos-add`, `class-add`, `edit-class`); **Konto** mit
   einheitlichem Kopf, Status und Passwortformular. Bestehende Routen,
   CSRF-Schutz, Validierung und Query-Fallbacks bleiben erhalten.
-- **Nicht Bestandteil dieses Stands**: Die übrigen Seiten (u. a. Routing,
-  DHCP, DNS, WireGuard, IPsec, System, Skripte, Diagnose) nutzen die
-  konsolidierte Shell und CSS-Basis, sind aber noch nicht einzeln auf das neue
-  Seitenlayout/Dialogmuster migriert. OpenConnect-LDAP-/RADIUS-/TOTP-
-  Zuordnungen und der Interface-Add-Assistent verwenden weiterhin kompakte
-  Add-Panels.
+- **Weitere migrierte Seiten (Schritt 7)**: **WireGuard** (Interfaces/Peers in
+  Drawern, Client-Peer-Seite), **IPsec** (S2S-, Proposal- und Profil-Dialoge),
+  **DHCP** (Link-Tabs für DHCPv4, IPv6/SLAAC, statische und aktuelle Leases;
+  Interface-Konfiguration in Drawern, Lease-Formulare in Dialogen), **DNS**
+  (Link-Tabs für Server, DNS-Filter und Dynamic DNS; Statik-, Filter- und
+  DDNS-Formulare in Dialogen/Drawern), **Skripte & Cron** (Skript-/Cron-Formulare
+  in Drawern), **Diagnose** (Link-Tabs Terminal, Aktive Diagnosen, Torch/Live-
+  Traffic, Netwatch; Netwatch in Drawern), **System** (neun Link-Tabs inkl.
+  Benutzer, GUI, Update, NTP, Überwachung, Backup, PKI/Zertifikate und Steuerung;
+  Benutzer-/PKI-Dialoge, Zertifikats-Drawer), **Routing** (sechs Link-Tabs inkl.
+  BGP, OSPF/OSPFv3, statische und Kernel-Routen, Listen/Route-Maps und
+  Policy-Routing; alle Anlegeformulare und Bearbeiter in nativen Dialogen/
+  Drawern) sowie **Interfaces** (Interface-Add-Assistent, VRRP- und
+  Zonen-Formulare) und die restlichen **OpenConnect**-Zuordnungen (LDAP, RADIUS,
+  TOTP, Gruppen-Filterregeln) auf Seitenkopf, Link-Tabs, Filterleisten/Tabellen
+  und native Dialoge/Drawer umgestellt. Es verbleibt kein
+  `<details class="add-rule">`-Panel; bestehende Routen, CSRF-Schutz, Felder und
+  `?dialog=…`-Query-Fallbacks bleiben erhalten, Fehler öffnen den passenden Tab
+  bzw. Dialog erneut. Tabellen sind für horizontales Scrollen auf kleinen
+  Displays gekapselt; in Dialogen/Drawern liegen keine verschachtelten
+  Bestätigungsdialoge mehr.
 - **Version**: 0.8.25 (Patch-Stand unverändert). **Tests**:
   `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py` sowie
-  angepasste Phase-23/24/27/51/63/64/65-Tests; Browser-Prüfung (Headless
-  Chrome, Desktop/Mobil, Light/Dark) für Firewall, OpenConnect, Dashboard,
-  Interfaces, IDS/IPS, Logs, Blocklisten, Geo-IP, Multi-WAN, QoS und Konto;
-  VM-Live/verify.sh.
+  angepasste Phase-16/23/24/27/28/58/64/65-Tests; lokal 59 Tests bestanden
+  (5 optionale Abhängigkeiten übersprungen), auf der VM 64 Tests bestanden.
+  Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop 1440 px und Mobil
+  390 px, Light/Dark) ohne horizontales Überlaufen oder Konsolenfehler inkl.
+  Dialog-/Drawer-Fallback, Dirty-Guard, Validierungszusammenfassung,
+  Bestätigungsdialog, Typauswahl (Interface/Zertifikat/DDNS) und englischer
+  Darstellung; VM-Live/verify.sh 0 Fehler/0 Warnungen sowie
+  `install.sh --update`.
 
 ## 0.8.24 - 2026-12-23
 

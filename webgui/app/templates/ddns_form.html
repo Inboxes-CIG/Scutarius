@@ -39,7 +39,7 @@
 </label>
 <label class="check" data-ddns-for="duckdns ipv64 dyndns2 custom"><input type="checkbox" name="enabled" {% if not e or e.enabled %}checked{% endif %}> Eintrag aktiv (Timer aktualisiert diesen Eintrag)</label>
 <p class="muted small" data-ddns-for="duckdns ipv64 dyndns2 custom">Geheimnisse werden nie angezeigt; leer lassen behält das bestehende Secret. Der Timer <code>scutarius-ddns.timer</code> prüft alle 300 Sekunden und aktualisiert nur bei geänderter IP.</p>
-<div class="right" data-ddns-for="duckdns ipv64 dyndns2 custom">
-  {% if e %}<a class="btn" href="/dns?tab=ddns">Abbrechen</a>{% endif %}
-  <button class="btn primary" type="submit">{{ 'Eintrag speichern' if e else 'Eintrag anlegen' }}</button>
+<div class="ds-form-foot span2" data-ddns-for="duckdns ipv64 dyndns2 custom">
+  <a class="ds-btn" data-dialog-close href="/dns?tab=ddns">Abbrechen</a>
+  <button class="ds-btn ds-btn--primary" type="submit">{{ 'Eintrag speichern' if e else 'Eintrag anlegen' }}</button>
 </div>

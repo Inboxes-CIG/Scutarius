@@ -1,22 +1,36 @@
 {% extends "base.html" %}
+{% block page_description %}
+<p class="ds-page-desc">WireGuard-Peer-Konfiguration, Tunnelmodus, AllowedIPs und DNS prüfen.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  <span class="ds-badge">{{ ui.icon('network', 12) }} <span>Peer:</span> {{ peer.name }}</span>
+  <span class="ds-badge {{ 'ds-badge--warn' if not peer.full_tunnel else 'ds-badge--info' }}">{{ 'Full Tunnel' if peer.full_tunnel else 'Split Tunnel' }}</span>
+  {% if can_manage %}{{ ui.status('ok', 'Konfiguration verfügbar', 'check-circle') }}{% else %}{{ ui.status('disabled', 'Nur Lesen', 'lock') }}{% endif %}
+</div>
+{% endblock %}
 {% block actions %}
 {% if can_manage %}
-<a class="btn primary" href="/wireguard?edit_peer={{ peer.id|urlencode }}#edit-peer">Peer bearbeiten</a>
+<a class="ds-btn ds-btn--primary" href="/wireguard?edit_peer={{ peer.id|urlencode }}#edit-peer">{{ ui.icon('edit', 14) }} Peer bearbeiten</a>
 {% endif %}
-<a class="btn" href="/wireguard">Zurück</a>
+<a class="ds-btn" href="/wireguard">Zurück</a>
 {% endblock %}
 {% block content %}
 {% if can_manage %}
 <div class="grid two">
-  <section class="card">
-    <h2>Client-Konfiguration</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Client-Konfiguration</h2>
+    </div>
     <p class="muted small">Diese Datei in die WireGuard-App importieren (oder QR-Code scannen). Der private Schlüssel wird nur hier angezeigt.</p>
     <pre class="code">{{ peer_config }}</pre>
-    <a class="btn primary" href="/wireguard/peer/{{ peer.id }}/config">Konfiguration herunterladen</a>
+    <a class="ds-btn ds-btn--primary" href="/wireguard/peer/{{ peer.id }}/config">{{ ui.icon('arrow-down', 14) }} Konfiguration herunterladen</a>
   </section>
 
-  <section class="card qr-card">
-    <h2>QR-Code</h2>
+  <section class="card ds-card qr-card">
+    <div class="ds-section-head">
+      <h2>QR-Code</h2>
+    </div>
     {% if qr %}
       <img class="qr" src="{{ qr }}" alt="WireGuard QR-Code">
       <p class="muted small">Mit der WireGuard-App scannen.</p>
@@ -31,17 +45,19 @@
       <dt>AllowedIPs</dt><dd>{% for net in peer_allowed %}<code>{{ net }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
       <dt>DNS</dt><dd>{% for server in peer_dns %}<code>{{ server }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
     </dl>
-    <form method="post" action="/wireguard/delete" data-confirm="Peer {{ peer.name }} wirklich löschen?">
+    <form method="post" action="/wireguard/delete" data-confirm="Peer {{ peer.name }} wirklich löschen?" data-confirm-tone="danger">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ peer.id }}">
-      <button class="btn danger" type="submit">Peer löschen</button>
+      <button class="ds-btn ds-btn--danger" type="submit">{{ ui.icon('trash', 14) }} Peer löschen</button>
     </form>
   </section>
 </div>
 {% else %}
 <div class="grid two">
-  <section class="card">
-    <h2>Peer-Details (Read-only)</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Peer-Details (Read-only)</h2>
+    </div>
     <p class="muted small">Read-only-Ansicht: Client-Konfiguration, privater Schlüssel, Preshared Key und QR-Code sind ausgeblendet.</p>
     <dl class="kv">
       <dt>Name</dt><dd>{{ peer.name }}</dd>
@@ -51,7 +67,7 @@
       <dt>AllowedIPs</dt><dd>{% for net in peer_allowed %}<code>{{ net }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
       <dt>DNS</dt><dd>{% for server in peer_dns %}<code>{{ server }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
     </dl>
-    <a class="btn" href="/wireguard">Zurück zur Übersicht</a>
+    <a class="ds-btn" href="/wireguard">Zurück zur Übersicht</a>
   </section>
 </div>
 {% endif %}
