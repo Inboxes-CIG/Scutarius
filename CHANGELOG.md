@@ -2,36 +2,55 @@
 
 ## 0.8.25 - 2026-12-23
 
-### Designsystem und Firewall-Seite als Referenzimplementierung
+### Konsolidiertes Designsystem, Referenzseiten und Interaktionsregeln (Phase 65)
 
-- **Gemeinsames Designsystem** (`webgui/app/static/design-system.css`,
-  `templates/_ui.html`): Semantische CSS-Tokens für Light/Dark, Abstände,
-  Typografie, Buttons, Status-Badges, Formularfelder, Tabellen, Tabs,
-  native Dialoge, Side Drawer, Feedback/Banner und Toasts. Ruhige, dichte
-  Darstellung mit wenigen Akzentfarben; konsistente Inline-SVG-Icons statt
-  Emojis. Keine SPA-, Framework- oder CDN-Abhängigkeiten.
-- **Firewall als Referenz**: Einheitlicher Seitenaufbau aus Titel,
-  Beschreibung, Aktionen, Status-Metadaten, Tabs, Filterleiste und Inhalt;
-  Tabellen mit Suche, Filtern, Sortierung, Sticky Header, Leerzuständen und
-  konsistenten Zeilenaktionen. Anlegen und Bearbeiten von Chains, Filterregeln,
-  NAT-Regeln und Adresslisten liegen in zugänglichen nativen Dialogen mit
-  Query-String-Fallback (funktioniert auch ohne JavaScript). Bestehende URLs,
-  Routen, CSRF-Schutz, Familienfelder und serverseitige Validierung bleiben
-  erhalten.
-- **Side Drawer für komplexe Objekte**: OpenConnect-Gruppen (Anlegen/Bearbeiten)
-  und der Interface-Editor nutzen native Side Drawer mit serverseitigem
-  Fallback.
-- **Dialoge/Feedback**: Native `confirm`/`alert`-Aufrufe durch einen
-  konsistenten Bestätigungsdialog (konkrete Objektbezeichnung, Danger-Ton) und
-  Toasts ersetzt. Pending-Token-Banner für Netzwerkänderungen mit Restzeit-
-  Countdown, Bestätigen und sofortigem Rollback.
-- **Status & Komponenten**: Text + Symbol/Farbe für alle Status; getrennte
-  Zustände für deaktiviert, unbekannt, pending, degraded und down.
-  Wiederverwendbare Tab-, Tabellen-, Dialog-, Drawer-, Confirm- und
-  Pending-Komponenten in `ui.js`; wiederholte Tab-Logik in `app.js` durch den
-  gemeinsamen Controller ersetzt.
-- **Version**: 0.8.25 (nur letzte Stelle erhöht). **Tests**:
-  `tests/phase65_unit.py` sowie angepasste Phase-23/24/27/38/39/41/60-Tests.
+- **Ein maßgebliches Stylesheet** (`webgui/app/static/style.css`): Die getrennte
+  `design-system.css` wurde entfernt und vollständig in `style.css`
+  zusammengeführt. Semantische Light/Dark-Tokens (`--ds-*`), flache
+  Graphit-/Blaugrau-Flächen, 1px-Trennlinien, kompakte Typografie, wenige
+  Akzentfarben, keine Farbverläufe/Glows/Animationen, nur kontrollierte
+  Kompatibilitätsaliases. Inline-SVG-Icons in `_ui.html` statt Emojis; keine
+  SPA-, CDN- oder Webfont-Abhängigkeiten.
+- **Globale Shell** (`base.html`, `_top_actions.html`): flache Sidebar mit
+  einem Firewall-Einstieg; IPv4/IPv6 und Filter/NAT/Adresslisten liegen als
+  Segmented Control und Link-Tabs auf der Firewall-Seite (Deep Links bleiben
+  gültig). Gemeinsamer Seitenkopf mit Titel, Beschreibung, Aktionen,
+  optionalem Status und Tabs.
+- **Firewall-Referenz**: Filterleisten, sortierbare Tabellen mit Sticky
+  Header, Suche/Filter, Leerzustände, Zeilenaktionen sowie native Dialoge mit
+  Query-Fallback für Chains, Filterregeln, NAT-Regeln und Adresslisten.
+  Bestehende URLs, CSRF-Schutz, Familienfelder und serverseitige Validierung
+  bleiben erhalten; Fehler-Ziele öffnen den Dialog erneut.
+- **OpenConnect als zweite Referenz**: kompakter Seitenkopf, Link-Tabs,
+  lokale Benutzer in nativen Dialogen (Anlegen/Bearbeiten), Gruppen im Side
+  Drawer, Gruppenfilterregeln in eigener Inline-Ansicht statt in verschachtelten
+  Dialogen, Suche/Sortierung für Benutzer/Sitzungen/Gruppen, lange Hilfetexte
+  und „Erweitert“-Felder eingeklappt.
+- **Dashboard operativ**: Reihenfolge Operativer Zustand (WAN, Management,
+  IDS/IPS, VPN-Dienste, kritische Alerts, Netzwerkbestätigung) → Interfaces/
+  Traffic → VPN-/Sicherheitsübersicht → Systemressourcen (CPU/RAM/Disk/System,
+  fehlende Werte als „unbekannt“) → eingeklappte Prozesse und Dienste.
+- **Interfaces/IDS/Logs**: Interfaces mit Link-Tabs, Interface- und
+  VRRP-Editoren als Side Drawer sowie prominentem Pending-/Rollback-Banner;
+  IDS/IPS mit Link-Tabs, Custom-Regeln in Dialogen und eingeklappten
+  Hilfetexten; Logs mit gemeinsamen Filterleisten/Tabellen und Follow-Pause
+  bei manuellem Scrollen inkl. „Neue Einträge anzeigen“.
+- **Interaktionsregeln** (`ui.js`): native Dialoge mit Esc, Fokus-Rückgabe,
+  sichtbarem Schließen und Warnung bei ungespeicherten Änderungen; mobile
+  Dialoge/Drawer vollflächig; Feld- und Zusammenfassungsfehler bei
+  Browser-Validierung; Entwurfswiederherstellung nach Serverfehlern für
+  verfügbare Formulare; Schutz vor doppeltem Absenden; konsistente
+  Bestätigungsdialoge mit konkretem Objektnamen und Toasts statt
+  `confirm`/`alert`.
+- **Nicht Bestandteil dieses Stands**: Die übrigen Seiten (u. a. Routing,
+  DHCP, DNS, QoS, Multi-WAN, WireGuard, IPsec, System, Skripte, Diagnose,
+  Blocklisten, Geo-IP) nutzen die konsolidierte Shell und CSS-Basis, sind aber
+  noch nicht einzeln auf das neue Seitenlayout/Dialogmuster migriert.
+  OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der Interface-Add-Assistent
+  verwenden weiterhin kompakte Add-Panels.
+- **Version**: 0.8.25 (Patch-Stand unverändert). **Tests**:
+  `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py` sowie
+  angepasste Phase-23/24/27/38/39/41/60/63/64-Tests.
 
 ## 0.8.24 - 2026-12-23
 

@@ -842,19 +842,35 @@
   var sourceSelect = form.querySelector("[data-logs-source]");
   var unitField = form.querySelector("[data-logs-unit-field]");
   var followBox = form.querySelector("[data-logs-follow]");
+  var newButton = document.querySelector("[data-logs-new]");
+  var followState = document.querySelector("[data-logs-follow-state]");
   var timer = null;
   var busy = false;
+  var paused = false;
+  var pendingOutput = null;
 
   function updateUnitVisibility() {
     if (!unitField || !sourceSelect) return;
     unitField.hidden = sourceSelect.value !== "unit";
   }
 
+  function updateFollowUi() {
+    var checked = !!(followBox && followBox.checked);
+    if (followState) {
+      followState.textContent = tr("Follow-Modus: ", "Follow mode: ") + (paused ? tr("pausiert", "paused") : (checked ? tr("aktiv", "active") : tr("aus", "off")));
+    }
+    if (newButton) newButton.hidden = !(paused && pendingOutput !== null);
+  }
+
   function setLoading(on) {
     if (loading) loading.hidden = !on;
     if (status) {
-      status.textContent = on ? tr("Verarbeite Logs…", "Processing logs…") : tr("Bereit", "Ready");
-      status.className = "badge " + (on ? "warn" : "");
+      if (window.ScutariusUI && ScutariusUI.setStatus) {
+        ScutariusUI.setStatus(status, on ? "warn" : "ok", on ? tr("Verarbeite Logs…", "Processing logs…") : tr("Bereit", "Ready"));
+      } else {
+        status.textContent = on ? tr("Verarbeite Logs…", "Processing logs…") : tr("Bereit", "Ready");
+        status.className = "badge " + (on ? "warn" : "");
+      }
     }
     if (button) {
       button.disabled = on;
@@ -887,7 +903,17 @@
         });
       })
       .then(function (data) {
-        if (output) output.textContent = data.output || tr("Keine Logeinträge.", "No log entries.");
+        var nextOutput = data.output || tr("Keine Logeinträge.", "No log entries.");
+        if (output && paused && nextOutput !== output.textContent) {
+          pendingOutput = nextOutput;
+        } else {
+          if (output) {
+            output.textContent = nextOutput;
+            if (followBox && followBox.checked && !paused) output.scrollTop = output.scrollHeight;
+          }
+          pendingOutput = null;
+        }
+        updateFollowUi();
         showError("");
         if (meta) {
           var srcLabel = data.source === "unit"
@@ -897,9 +923,6 @@
             + (data.query ? " · " + tr("Filter: ", "filter: ") + data.query : "")
             + (followBox && followBox.checked ? " · " + tr("Follow-Mode aktiv", "follow mode active") : "")
             + " · " + new Date().toLocaleTimeString();
-        }
-        if (output && followBox && followBox.checked) {
-          output.scrollTop = output.scrollHeight;
         }
         try {
           history.replaceState(null, "", "/logs?" + params.toString()
@@ -925,14 +948,51 @@
     }
   }
 
+  if (output) {
+    output.addEventListener("scroll", function () {
+      if (!followBox || !followBox.checked) return;
+      var nearBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 36;
+      if (!nearBottom && !paused) {
+        paused = true;
+        updateFollowUi();
+      } else if (nearBottom && paused) {
+        paused = false;
+        if (pendingOutput !== null) {
+          output.textContent = pendingOutput;
+          pendingOutput = null;
+        }
+        updateFollowUi();
+      }
+    });
+  }
+  if (newButton) {
+    newButton.addEventListener("click", function () {
+      if (output && pendingOutput !== null) {
+        output.textContent = pendingOutput;
+        pendingOutput = null;
+        output.scrollTop = output.scrollHeight;
+      }
+      paused = false;
+      updateFollowUi();
+    });
+  }
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     updateUnitVisibility();
+    paused = false;
+    pendingOutput = null;
+    updateFollowUi();
     loadLogs();
     scheduleFollow();
   });
   if (sourceSelect) sourceSelect.addEventListener("change", updateUnitVisibility);
-  if (followBox) followBox.addEventListener("change", scheduleFollow);
+  if (followBox) followBox.addEventListener("change", function () {
+    paused = false;
+    pendingOutput = null;
+    updateFollowUi();
+    scheduleFollow();
+  });
   updateUnitVisibility();
+  updateFollowUi();
   if (followBox && followBox.checked) scheduleFollow();
 })();

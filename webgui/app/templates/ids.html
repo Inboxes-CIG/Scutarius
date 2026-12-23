@@ -1,21 +1,35 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block page_description %}
+<p class="ds-page-desc">Suricata-Status, Betriebsmodus, Custom-Regeln, Kategorien, SID-Deaktivierung und Alerts getrennt verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if status and status.services and status.services.suricata == 'active' %}{{ ui.status('ok', 'Suricata aktiv', 'check-circle') }}
+  {% elif not status %}{{ ui.status('unknown', 'Status unbekannt', 'help-circle') }}
+  {% else %}{{ ui.status('down', 'Suricata ' ~ status.services.suricata, 'x-circle') }}{% endif %}
+  {% if sur_cfg.mode == 'ips' %}{{ ui.status('info', 'IPS (inline)', 'shield-check') }}{% else %}{{ ui.status('warn', 'IDS (nur Alerts)', 'ids') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('list', 12) }} <span>Custom-Regeln:</span> {{ sur_cfg.rules|length }}</span>
+  <span class="ds-badge">{{ ui.icon('alert-circle', 12) }} <span>Alerts:</span> {{ alerts_total }}</span>
+</div>
+{% endblock %}
 {% block actions %}
-<form method="post" action="/ids/update" data-confirm="Suricata-Regeln jetzt aktualisieren? Das kann einige Minuten dauern.">
+<form method="post" action="/ids/update" data-confirm="Suricata-Regeln jetzt aktualisieren? Das kann einige Minuten dauern." data-confirm-title="Suricata-Regeln aktualisieren" data-confirm-tone="primary" data-confirm-action="Jetzt aktualisieren">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button class="btn primary" type="submit">Regeln aktualisieren</button>
+  <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('refresh', 15) }} Regeln aktualisieren</button>
 </form>
 {% endblock %}
 {% block content %}
-{% for e in sur_errors %}<div class="flash err">Suricata-State: {{ e }}</div>{% endfor %}
+{% for e in sur_errors %}{{ ui.feedback('err', 'Suricata-State: ' ~ e, False) }}{% endfor %}
 
-<div class="tabs" data-ids-tabs data-initial-tab="{{ active_tab or 'status' }}">
-  <button class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" type="button" data-ids-tab="status">Status &amp; Modus</button>
-  <button class="tab {{ 'active' if active_tab == 'rules' }}" type="button" data-ids-tab="rules">Custom-Regeln ({{ sur_cfg.rules|length }})</button>
-  <button class="tab {{ 'active' if active_tab == 'categories' }}" type="button" data-ids-tab="categories">Regelkategorien ({{ selected_drop_count }})</button>
-  <button class="tab {{ 'active' if active_tab == 'sids' }}" type="button" data-ids-tab="sids">SID-Deaktivierung</button>
-  <button class="tab {{ 'active' if active_tab == 'alerts' }}" type="button" data-ids-tab="alerts">Alerts</button>
+<nav class="tabs ds-tabs" data-ids-tabs data-initial-tab="{{ active_tab or 'status' }}" aria-label="IDS/IPS-Bereiche">
+  <a class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" href="/ids?tab=status" data-ids-tab="status">Status &amp; Modus</a>
+  <a class="tab {{ 'active' if active_tab == 'rules' }}" href="/ids?tab=rules" data-ids-tab="rules">Custom-Regeln ({{ sur_cfg.rules|length }})</a>
+  <a class="tab {{ 'active' if active_tab == 'categories' }}" href="/ids?tab=categories" data-ids-tab="categories">Regelkategorien ({{ selected_drop_count }})</a>
+  <a class="tab {{ 'active' if active_tab == 'sids' }}" href="/ids?tab=sids" data-ids-tab="sids">SID-Deaktivierung</a>
+  <a class="tab {{ 'active' if active_tab == 'alerts' }}" href="/ids?tab=alerts" data-ids-tab="alerts">Alerts</a>
   <a class="tab {{ 'active' if active_tab == 'eve' }}" href="/ids?tab=eve" data-ids-tab="eve">EVE-Log</a>
-</div>
+</nav>
 
 <div data-ids-panel="status" {{ 'hidden' if active_tab and active_tab != 'status' }}>
 <div class="grid two">
@@ -44,16 +58,19 @@
     {% else %}
       <p class="muted">Status nicht verfügbar.</p>
     {% endif %}
-    <p class="muted small">
-      {% if sur_cfg.mode == 'ips' %}
-        Der gesamte weitergeleitete Traffic läuft über NFQUEUE 0 durch Suricata. Regeln mit <code>drop</code>/<code>reject</code>
-        blockieren Pakete inline; bei Ausfall greift der nftables-Bypass.
-      {% else %}
-        Suricata analysiert den Traffic auf <code>{{ sur_cfg.ids_interface }}</code> per AF_PACKET und erzeugt nur Alerts.
-        Es gibt keine NFQUEUE-Regel; <code>drop</code>/<code>reject</code>-Regeln blockieren im IDS-Modus nicht.
-      {% endif %}
-      Alerts stehen in <code>/var/log/suricata/eve.json</code> und im Tab <strong>Alerts</strong>.
-    </p>
+    <details class="ds-help">
+      <summary>Hinweise zu Betriebsmodus und Alert-Ablage</summary>
+      <p class="muted small">
+        {% if sur_cfg.mode == 'ips' %}
+          Der gesamte weitergeleitete Traffic läuft über NFQUEUE 0 durch Suricata. Regeln mit <code>drop</code>/<code>reject</code>
+          blockieren Pakete inline; bei Ausfall greift der nftables-Bypass.
+        {% else %}
+          Suricata analysiert den Traffic auf <code>{{ sur_cfg.ids_interface }}</code> per AF_PACKET und erzeugt nur Alerts.
+          Es gibt keine NFQUEUE-Regel; <code>drop</code>/<code>reject</code>-Regeln blockieren im IDS-Modus nicht.
+        {% endif %}
+        Alerts stehen in <code>/var/log/suricata/eve.json</code> und im Tab <strong>Alerts</strong>.
+      </p>
+    </details>
   </section>
 
   <section class="card">
@@ -73,29 +90,38 @@
           {% endfor %}
         </select>
       </label>
-      <button class="btn primary" type="submit">Modus speichern und anwenden</button>
-      <p class="muted small">
-        <strong>IPS:</strong> nftables-Chain <code>ips</code> (Hook forward, Priorität -10) stellt weitergeleitete Pakete in NFQUEUE 0;
-        Suricata entscheidet inline, die Firewall-Policy bleibt zusätzlich aktiv.<br>
-        <strong>IDS:</strong> keine NFQUEUE-Chain; Suricata sniffed <code>--af-packet=&lt;interface&gt;</code> und loggt nur.
-        Umschalten wird mit Datei-Rollback und Firewall-Neuanwendung abgesichert.
-      </p>
+      <button class="ds-btn ds-btn--primary" type="submit">Modus speichern und anwenden</button>
+      <details class="ds-help">
+        <summary>Hinweise zu IPS/IDS und Rollback</summary>
+        <p class="muted small">
+          <strong>IPS:</strong> nftables-Chain <code>ips</code> (Hook forward, Priorität -10) stellt weitergeleitete Pakete in NFQUEUE 0;
+          Suricata entscheidet inline, die Firewall-Policy bleibt zusätzlich aktiv.<br>
+          <strong>IDS:</strong> keine NFQUEUE-Chain; Suricata sniffed <code>--af-packet=&lt;interface&gt;</code> und loggt nur.
+          Umschalten wird mit Datei-Rollback und Firewall-Neuanwendung abgesichert.
+        </p>
+      </details>
     </form>
   </section>
 </div>
 </div>
 
 <div data-ids-panel="rules" {{ 'hidden' if active_tab != 'rules' }}>
-<section class="card">
-  <h2>Custom-Regeln ({{ sur_cfg.rules|length }})</h2>
-  <p class="muted small">
-    Eigene Suricata-Regeln im lokalen SID-Bereich <code>1000000–1999999</code>. Felder werden zu
-    <code>action proto src sport direction dst dport (msg:"…"; options sid:…; rev:…;)</code> gerendert.
-    Jede Änderung wird mit <code>suricata -T -c suricata.yaml -S &lt;Kandidat&gt;</code> geprüft, auf SID-Kollisionen
-    mit dem Basissatz geprüft und nach <code>/etc/suricata/rules/scutarius-custom.rules</code> geschrieben; der Dienst
-    wird neu gestartet und wartet auf <code>Engine started.</code> Die Basissatz-Regeln werden weiterhin über
-    <strong>Regeln aktualisieren</strong> (<code>suricata-update</code>) gepflegt.
-  </p>
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>Custom-Regeln ({{ sur_cfg.rules|length }})</h2>
+    <a class="ds-btn ds-btn--primary ds-btn--sm" href="/ids?tab=rules&amp;dialog=rule-add#rule-add" data-dialog-open="rule-add">{{ ui.icon('plus', 14) }} Regel hinzufügen</a>
+  </div>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu Custom-Regeln, Prüfung und Rollback</summary>
+    <p class="muted small">
+      Eigene Suricata-Regeln im lokalen SID-Bereich <code>1000000–1999999</code>. Felder werden zu
+      <code>action proto src sport direction dst dport (msg:"…"; options sid:…; rev:…;)</code> gerendert.
+      Jede Änderung wird mit <code>suricata -T -c suricata.yaml -S &lt;Kandidat&gt;</code> geprüft, auf SID-Kollisionen
+      mit dem Basissatz geprüft und nach <code>/etc/suricata/rules/scutarius-custom.rules</code> geschrieben; der Dienst
+      wird neu gestartet und wartet auf <code>Engine started.</code> Die Basissatz-Regeln werden weiterhin über
+      <strong>Regeln aktualisieren</strong> (<code>suricata-update</code>) gepflegt.
+    </p>
+  </details>
   {% if sur_cfg.rules %}
   <div class="table-scroll">
   <table class="table">
@@ -111,16 +137,16 @@
         <td class="small"><code>{{ r.options or '-' }}</code></td>
         <td><span class="badge {{ 'ok' if r.enabled else 'bad' }}">{{ 'aktiv' if r.enabled else 'aus' }}</span></td>
         <td class="right nowrap">
-          <a class="btn tiny" href="/ids?tab=rules&amp;edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
+          <a class="ds-btn ds-btn--sm" href="/ids?tab=rules&amp;edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
           <form method="post" action="/ids/rules/toggle" class="inline">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="id" value="{{ r.id }}">
-            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
+            <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if r.enabled else 'Aktivieren' }}</button>
           </form>
           <form method="post" action="/ids/rules/delete" class="inline" data-confirm="Custom-Regel SID {{ r.sid }} ({{ r.msg }}) wirklich löschen?">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="id" value="{{ r.id }}">
-            <button class="btn tiny danger" type="submit">Löschen</button>
+            <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Löschen</button>
           </form>
         </td>
       </tr>
@@ -133,9 +159,8 @@
   {% endif %}
 
   {% if edit_rule %}
-  <section class="card edit-card" id="edit-rule">
-    <h2>Custom-Regel SID {{ edit_rule.sid }} bearbeiten</h2>
-    <form method="post" action="/ids/rules/update" class="form-grid">
+  {% call ui.dialog('edit-rule', 'Custom-Regel SID ' ~ edit_rule.sid ~ ' bearbeiten', open=True, size='lg', close_href='/ids?tab=rules') %}
+    <form method="post" action="/ids/rules/update" class="ds-form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_rule.id }}">
       <label>Aktion
@@ -185,17 +210,16 @@
         <p class="muted small">Gerenderte Regel:</p>
         <pre class="code">{{ edit_preview }}</pre>
       </div>
-      <div class="span2 right">
-        <a class="btn" href="/ids?tab=rules">Abbrechen</a>
-        <button class="btn primary" type="submit">Regel speichern und anwenden</button>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/ids?tab=rules">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">Regel speichern und anwenden</button>
       </div>
     </form>
-  </section>
+  {% endcall %}
   {% endif %}
 
-  <details class="add-rule">
-    <summary class="btn primary">+ Hinzufügen</summary>
-    <form method="post" action="/ids/rules/add" class="form-grid">
+  {% call ui.dialog('rule-add', 'Custom-Regel anlegen', open=(open_dialog == 'rule-add'), size='lg', close_href='/ids?tab=rules') %}
+    <form method="post" action="/ids/rules/add" class="ds-form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Aktion
         <select name="action">
@@ -240,23 +264,29 @@
       <label class="span2">Signatur-Optionen (optional; ohne msg/sid/rev, z. B. <code>content:"TEST"; nocase;</code>)
         <textarea name="options" rows="2" placeholder='content:"SCUTARIUS-TEST"; nocase;'></textarea>
       </label>
-      <label class="check"><input type="checkbox" name="enabled" checked> Regel aktiv</label>
-      <div class="span2 right"><button class="btn primary" type="submit">Regel anlegen und anwenden</button></div>
+      <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" checked> Regel aktiv</label>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/ids?tab=rules">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">Regel anlegen und anwenden</button>
+      </div>
     </form>
-  </details>
+  {% endcall %}
 </section>
 </div>
 
 <div data-ids-panel="categories" {{ 'hidden' if active_tab != 'categories' }}>
 <section class="card" id="ids-categories">
   <h2>Regelkategorien &amp; Drop-Overrides</h2>
-  <p class="muted small">
-    Wählt Basis-Regelkategorien aus, deren Regeln per <code>suricata-update --drop-conf</code> von
-    <code>alert</code> in <code>drop</code> umgewandelt werden. Drop-Regeln blockieren nur im
-    <strong>IPS-Modus</strong> (NFQUEUE 0). Änderungen erzeugen den Basissatz offline neu und starten
-    Suricata neu (ca. 15–20 s); Regeln mit <code>noalert</code> werden nicht umgestellt. Bitte zuerst im
-    Alert-Modus beobachten und nur hochsichere Kategorien auswählen.
-  </p>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu Drop-Kategorien und Neustart</summary>
+    <p class="muted small">
+      Wählt Basis-Regelkategorien aus, deren Regeln per <code>suricata-update --drop-conf</code> von
+      <code>alert</code> in <code>drop</code> umgewandelt werden. Drop-Regeln blockieren nur im
+      <strong>IPS-Modus</strong> (NFQUEUE 0). Änderungen erzeugen den Basissatz offline neu und starten
+      Suricata neu (ca. 15–20 s); Regeln mit <code>noalert</code> werden nicht umgestellt. Bitte zuerst im
+      Alert-Modus beobachten und nur hochsichere Kategorien auswählen.
+    </p>
+  </details>
   {% if categories_error %}<div class="flash err">Kategorien nicht verfügbar: {{ categories_error }}</div>{% endif %}
   {% if categories %}
   <form method="post" action="/ids/categories"
@@ -282,7 +312,7 @@
     </table>
     </div>
     <div class="inline-row" style="margin-top: 12px;">
-      <button class="btn primary" type="submit">Drop-Kategorien speichern &amp; anwenden</button>
+      <button class="ds-btn ds-btn--primary" type="submit">Drop-Kategorien speichern &amp; anwenden</button>
       <span class="muted small">Ausgewählt: {{ selected_drop_count }} Kategorie(n)</span>
     </div>
   </form>
@@ -295,13 +325,16 @@
 <div data-ids-panel="sids" {{ 'hidden' if active_tab != 'sids' }}>
 <section class="card" id="sid-disable">
   <h2>SID-Deaktivierung (Basissatz)</h2>
-  <p class="muted small">
-    Deaktiviert einzelne Regeln des Basissatzes (<code>/var/lib/suricata/rules/suricata.rules</code>) über
-    <code>/etc/suricata/disable.conf</code> (<code>suricata-update</code>). Anwenden erzeugt den Basissatz offline aus dem
-    <code>suricata-update</code>-Cache neu (deaktivierte Regeln werden auskommentiert) und startet Suricata neu
-    (ca. 15–20 s). Der Button <strong>Regeln aktualisieren</strong> respektiert <code>disable.conf</code> weiterhin.
-    Custom-Regeln werden stattdessen über deren Aktiv-Schalter gesteuert.
-  </p>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu SID-Deaktivierung und Neustart</summary>
+    <p class="muted small">
+      Deaktiviert einzelne Regeln des Basissatzes (<code>/var/lib/suricata/rules/suricata.rules</code>) über
+      <code>/etc/suricata/disable.conf</code> (<code>suricata-update</code>). Anwenden erzeugt den Basissatz offline aus dem
+      <code>suricata-update</code>-Cache neu (deaktivierte Regeln werden auskommentiert) und startet Suricata neu
+      (ca. 15–20 s). Der Button <strong>Regeln aktualisieren</strong> respektiert <code>disable.conf</code> weiterhin.
+      Custom-Regeln werden stattdessen über deren Aktiv-Schalter gesteuert.
+    </p>
+  </details>
 
   {% if disabled_view %}
   <div class="table-scroll">
@@ -330,7 +363,7 @@
           <form method="post" action="/ids/sids/enable" class="inline" data-confirm="SID {{ e.sid }} wieder aktivieren und Regelwerk neu laden (ca. 15–20 s)?">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="sid" value="{{ e.sid }}">
-            <button class="btn tiny" type="submit">Aktivieren</button>
+            <button class="ds-btn ds-btn--sm" type="submit">Aktivieren</button>
           </form>
         </td>
       </tr>
@@ -351,7 +384,7 @@
     <label>Notiz (optional, max. 160 Zeichen)
       <input name="note" maxlength="160" placeholder="z. B. zu viele False Positives">
     </label>
-    <div class="span2 right"><button class="btn primary" type="submit">SID deaktivieren</button></div>
+    <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">SID deaktivieren</button></div>
   </form>
 
   <h3>Basissatz durchsuchen</h3>
@@ -360,8 +393,8 @@
     <label class="check">SID oder Text in der Signatur
       <input name="sid_q" value="{{ sid_q }}" placeholder="z. B. 2260000 oder Applayer Mismatch" style="min-width: 280px;">
     </label>
-    <button class="btn" type="submit">Suchen</button>
-    {% if sid_q %}<a class="btn" href="/ids?tab=sids#sid-disable">Zurücksetzen</a>{% endif %}
+    <button class="ds-btn" type="submit">Suchen</button>
+    {% if sid_q %}<a class="ds-btn" href="/ids?tab=sids#sid-disable">Zurücksetzen</a>{% endif %}
   </form>
   {% if sid_search_error %}<div class="flash err">Basissatz-Suche: {{ sid_search_error }}</div>{% endif %}
   {% if sid_q %}
@@ -386,13 +419,13 @@
             <form method="post" action="/ids/sids/enable" class="inline" data-confirm="SID {{ r.sid }} wieder aktivieren und Regelwerk neu laden (ca. 15–20 s)?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="sid" value="{{ r.sid }}">
-              <button class="btn tiny" type="submit">Aktivieren</button>
+              <button class="ds-btn ds-btn--sm" type="submit">Aktivieren</button>
             </form>
             {% elif r.active %}
             <form method="post" action="/ids/sids/disable" class="inline" data-confirm="SID {{ r.sid }} deaktivieren und Regelwerk neu laden (ca. 15–20 s)?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="sid" value="{{ r.sid }}">
-              <button class="btn tiny danger" type="submit">Deaktivieren</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Deaktivieren</button>
             </form>
             {% else %}
             <span class="muted small">-</span>
@@ -434,9 +467,9 @@
       <input name="alert_dst" value="{{ alert_dst }}" placeholder="z. B. 1.1.1.1">
     </label>
     <div class="inline-row">
-      <button class="btn primary" type="submit">Filtern</button>
+      <button class="ds-btn ds-btn--primary" type="submit">Filtern</button>
       {% if alert_action or alert_src or alert_dst %}
-      <a class="btn" href="/ids?tab=alerts">Zurücksetzen</a>
+      <a class="ds-btn" href="/ids?tab=alerts">Zurücksetzen</a>
       {% endif %}
     </div>
   </form>
@@ -508,9 +541,9 @@
       <input name="eve_q" value="{{ eve_q }}" placeholder="Domain, Signatur, SNI, URL ...">
     </label>
     <div class="inline-row">
-      <button class="btn primary" type="submit">Filtern</button>
+      <button class="ds-btn ds-btn--primary" type="submit">Filtern</button>
       {% if eve_type or eve_src or eve_dst or eve_q %}
-      <a class="btn" href="/ids?tab=eve">Zurücksetzen</a>
+      <a class="ds-btn" href="/ids?tab=eve">Zurücksetzen</a>
       {% endif %}
     </div>
   </form>

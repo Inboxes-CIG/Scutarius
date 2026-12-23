@@ -1,7 +1,7 @@
 {% import "_ui.html" as ui %}
 {% set p = pending or (status.pending if status is defined and status else none) %}
 {% if p %}
-<section class="ds-pending-banner" role="alert" aria-live="assertive" data-pending-banner data-countdown-until="{{ p.expires }}">
+<section class="ds-pending-banner" id="pending" role="alert" aria-live="assertive" data-pending-banner data-countdown-until="{{ p.expires }}">
   <div class="ds-pending-grid">
     <div class="ds-banner-main">
       <div class="ds-inline">

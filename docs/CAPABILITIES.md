@@ -1273,30 +1273,30 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
 
-## Phase 65 - Designsystem und Firewall-Referenz (umgesetzt)
+## Phase 65 - Konsolidiertes Designsystem und Referenzseiten (umgesetzt)
 
-- **Designsystem** (`webgui/app/static/design-system.css`,
-  `templates/_ui.html`): semantische Light/Dark-Tokens für Flächen, Text,
-  Akzente, Statusfarben, Abstands-/Typografieskalen, Radien, Schatten, Fokus
-  und Z-Index; Komponenten für Buttons, Status (Text + Inline-SVG-Icon +
-  Farbe; getrennte Zustände disabled/unknown/pending/degraded/down),
-  Formularfelder, Tabellen, Tabs, native Dialoge, Side Drawer, Feedback,
-  Banner und Toasts. Keine externen CDN-/SPA-Abhängigkeiten.
-- **Firewall-Referenz** (`firewall.html`, `main.py`): einheitlicher
-  Seitenaufbau (Breadcrumb, Titel, Beschreibung, Status-Meta, Aktionen, Tabs,
-  Filterleiste, Inhalt), Link-Tabs mit serverseitigem Fallback, einheitliche
-  Tabellen mit Suche/Filter/Sortierung/Sticky Header/Leerzuständen sowie
-  native Dialoge für Ketten, Filterregeln, srcnat/dstnat und Adresslisten
-  (`open_dialog` aus `?dialog=…`, Edit-Dialoge über bestehende `edit_*`-URLs).
-- **Komplexe Objekte**: OpenConnect-Gruppenformular als Side Drawer
-  (`?dialog=group-add` / `edit_group`), Interface-Editor als Side Drawer
-  (`?edit=…`); alle bestehenden Routen, CSRF-Felder und Validierungen bleiben
-  erhalten.
-- **Komponenten-JS** (`ui.js`, `app.js`): wiederverwendbare Dialog-/Confirm-/
-  Toast-/Tab-/Tabellen-/Pending-Countdown-Logik; gemeinsamer Tab-Controller
-  `initLegacyTabs`; `data-confirm`-Dialoge mit konkreter Objektbezeichnung;
-  `pending`-Banner mit Restzeit und Confirm/Rollback auf Interfaces/DHCP.
-- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`; VM-Live-Prüfung.
+- **Ein Stylesheet** (`webgui/app/static/style.css`, `design-system.css`
+  entfernt): semantische Light/Dark-Tokens, flache Flächen/Trennlinien, kompakte
+  Typografie, Statusfarben, Komponenten für Buttons/Status/Formulare/Tabellen/
+  Tabs/native Dialoge/Side Drawer/Feedback/Banner/Toasts; Inline-SVG-Icons in
+  `_ui.html`; keine CDN-/SPA-/Framework-Abhängigkeiten.
+- **Shell und Referenzseiten**: flacher Firewall-Einstieg mit In-Page-
+  Familienumschaltung; gemeinsamer Seitenkopf; **Firewall**, **OpenConnect**,
+  **Dashboard**, **Interfaces**, **IDS/IPS** und **Logs** konsolidiert
+  (Dialoge/Drawer, Link-Tabs, Filterleisten/Tabellen, eingeklappte Hilfe,
+  operative Dashboard-Reihenfolge, Follow-Pause).
+- **Interaktionen** (`ui.js`): Dirty-Dialog-Schutz, mobile Vollbild-Dialoge/
+  Drawer, Feld-/Zusammenfassungsvalidierung, Entwurfswiederherstellung,
+  Doppel-Submit-Schutz, Bestätigungsdialoge mit Objektnamen, Toasts,
+  Pending-/Rollback-Banner mit Countdown.
+- **Offen**: übrige Seiten (Routing, DHCP, DNS, QoS, Multi-WAN, WireGuard,
+  IPsec, System, Skripte, Diagnose, Blocklisten, Geo-IP u. a.) nutzen die
+  gemeinsame Shell/CSS, sind aber noch nicht einzeln migriert;
+  OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der Interface-Add-Assistent
+  bleiben Add-Panels.
+- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
+  `tests/phase65_consolidation_unit.py`; Browser-Checks (Headless Chrome) und
+  VM-Live/verify.sh.
 
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl (umgesetzt)
 

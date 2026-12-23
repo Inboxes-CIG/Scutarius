@@ -1195,32 +1195,37 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
-## Designsystem und Firewall-Referenz (Phase 65)
+## Konsolidiertes Designsystem und Referenzseiten (Phase 65)
 
-- **Stylesheet** (`static/design-system.css`, nach `style.css` geladen):
-  semantische Tokens (`--ds-*`) für Dark/Light, Typografie, Abstände,
-  Radien, Schatten, Fokus und Statusfarben; Komponenten für Buttons, Status,
-  Formulare, Tabellen, Tabs, `<dialog class="ds-dialog">`,
+- **Stylesheet** (`static/style.css`, einzige Quelle; frühere
+  `design-system.css` entfernt): semantische Tokens (`--ds-*`) für Dark/Light,
+  Typografie, Abstände, Radien, Fokus und Statusfarben; flache Flächen,
+  1px-Trennlinien, keine Verläufe/Glows/Animationen; Komponenten für Buttons,
+  Status, Formulare, Tabellen, Tabs, `<dialog class="ds-dialog">`,
   `<dialog class="ds-drawer">`, Feedback, Pending-Banner und Toasts.
   `templates/_ui.html` liefert Inline-SVG-Icons, Status-/Feedback-Makros
   sowie Dialog-/Drawer-Makros; `_top_actions.html`, `_confirm_dialog.html`
   und `_pending_banner.html` sind gemeinsame Partials.
-- **JS-Komponenten** (`static/ui.js`, vor `app.js`): `ScutariusUI` mit
-  nativer Dialogsteuerung (`showModal`, `data-dialog-open`, Clean-URL),
-  Bestätigungsdialog für `data-confirm`-Formulare, Toast-Region, Tabellen-
-  controller (Suche/Filter/Sortierung/No-Match), Pending-Countdown und
-  gemeinsamem Tab-Controller `initLegacyTabs` (in `app.js` für Firewall,
-  Interfaces, OpenConnect, IPsec, DNS, DHCP, IDS und System genutzt).
-- **Firewall** (`templates/firewall.html`): Page-Header-Block, Link-Tabs,
-  Filterleisten, `data-ds-table`-Tabellen, Empty States und Dialoge über
-  `ui.dialog`; `main.py` liefert `filter_url`/`nat_url`/`lists_url` und
-  validiert `open_dialog`. Ohne JS öffnen `?dialog=…`/`edit_*` die nativen
-  Dialoge serverseitig (`open`-Attribut) und Formulare bleiben nutzbar.
-- **Komplexe Objekte**: OpenConnect-Gruppenformular als `ds-drawer`
-  (`openconnect.html`, `open_dialog == 'group-add'`), Interface-Editor als
-  `ds-drawer` (`interfaces.html`, `?edit=…`).
+- **Shell/Seitenkopf** (`base.html`): ein flacher Firewall-Eintrag;
+  Familienumschaltung IPv4/IPv6 und Filter/NAT/Adresslisten auf der
+  Firewall-Seite; gemeinsamer `page_header`-Block mit Beschreibung, Aktionen
+  und optionalem Status.
+- **JS-Komponenten** (`static/ui.js`, vor `app.js`): nativer Dialog-Controller
+  (`showModal`, Clean-URL, Esc, Fokus-Rückgabe, Dirty-Discard-Hinweis),
+  Bestätigungsdialog für `data-confirm`, Toasts, Tabellencontroller
+  (Suche/Filter/Sortierung/No-Match), Pending-Countdown, Feld-/Summary-
+  Validierung, Entwurfswiederherstellung, Doppel-Submit-Schutz und
+  `initLegacyTabs` in `app.js` für alle Tab-Gruppen.
+- **Migrierte Seiten**: `firewall.html` (Dialoge, Tabellen, Filterleisten),
+  `openconnect.html` (Benutzer-Dialoge, Gruppen-Drawer, getrennte
+  Gruppenregel-Ansicht, eingeklappte Hilfe), `dashboard.html` (operative
+  Priorisierung, reale Alert-/Pending-/VPN-Daten), `interfaces.html`
+  (Drawer für Interface/VRRP, Pending-Banner), `ids.html` (Regel-Dialoge,
+  Link-Tabs), `logs.html` (Filter/Tabellen, Follow-Pause).
+  **Nicht migriert**: übrige Seiten nutzen Shell/CSS, aber noch nicht das
+  neue Seitenlayout.
 - **Version**: `config.PRODUCT_VERSION = "0.8.25"`.
-- **Tests**: `tests/phase65_unit.py`.
+- **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`.
 
 ## Firewall-Regeln nach Familien und optionale OpenConnect-Gruppenauswahl (Phase 64)
 

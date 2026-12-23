@@ -88,12 +88,50 @@
 
   function closeDialog(dialog) {
     if (!dialog) return;
+    dialog._dsDirty = false;
+    var discard = dialog.querySelector(".ds-dialog-discard");
+    if (discard) discard.remove();
     cleanUrlFor(dialog);
     if (typeof dialog.close === "function" && dialog.open) dialog.close();
     else dialog.removeAttribute("open");
     if (dialog._dsTrigger && typeof dialog._dsTrigger.focus === "function") {
       try { dialog._dsTrigger.focus(); } catch (err) { /* ignore */ }
     }
+  }
+
+  function showDiscardPrompt(dialog) {
+    if (!dialog) return;
+    var existing = dialog.querySelector(".ds-dialog-discard");
+    if (existing) {
+      var keep = existing.querySelector("[data-discard-cancel]");
+      if (keep) keep.focus();
+      return;
+    }
+    var bar = document.createElement("div");
+    bar.className = "ds-dialog-discard ds-feedback ds-feedback--warn";
+    bar.setAttribute("role", "alert");
+    bar.innerHTML = '<div class="ds-feedback-body">' + tr("Ungespeicherte Änderungen. Dialog wirklich schließen?", "Unsaved changes. Close the dialog anyway?") + '</div>' +
+      '<div class="ds-inline"><button type="button" class="ds-btn ds-btn--sm" data-discard-cancel>' + tr("Weiter bearbeiten", "Keep editing") + '</button>' +
+      '<button type="button" class="ds-btn ds-btn--sm ds-btn--danger" data-discard-accept>' + tr("Verwerfen", "Discard") + '</button></div>';
+    var head = dialog.querySelector(".ds-dialog-head, .ds-drawer-head");
+    if (head && head.parentNode) head.parentNode.insertBefore(bar, head.nextSibling);
+    else dialog.insertBefore(bar, dialog.firstChild);
+    bar.querySelector("[data-discard-cancel]").addEventListener("click", function () {
+      bar.remove();
+      var first = dialog.querySelector("input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])");
+      if (first) first.focus();
+    });
+    bar.querySelector("[data-discard-accept]").addEventListener("click", function () {
+      dialog._dsDirty = false;
+      closeDialog(dialog);
+    });
+    bar.querySelector("[data-discard-cancel]").focus();
+  }
+
+  function requestCloseDialog(dialog) {
+    if (!dialog) return;
+    if (dialog._dsDirty) { showDiscardPrompt(dialog); return; }
+    closeDialog(dialog);
   }
 
   function initDialogs() {
@@ -126,17 +164,28 @@
         var owner = closer.closest("dialog");
         if (owner && owner.open) {
           event.preventDefault();
-          closeDialog(owner);
+          requestCloseDialog(owner);
         }
       }
     });
 
     document.querySelectorAll("dialog.ds-dialog, dialog.ds-drawer").forEach(function (dialog) {
-      dialog.addEventListener("click", function (event) {
-        if (event.target === dialog) closeDialog(dialog);
+      dialog.addEventListener("input", function (event) {
+        if (event.target && event.target.closest && event.target.closest("form")) dialog._dsDirty = true;
       });
-      dialog.addEventListener("cancel", function () {
-        cleanUrlFor(dialog);
+      dialog.addEventListener("change", function (event) {
+        if (event.target && event.target.closest && event.target.closest("form")) dialog._dsDirty = true;
+      });
+      dialog.addEventListener("click", function (event) {
+        if (event.target === dialog) requestCloseDialog(dialog);
+      });
+      dialog.addEventListener("cancel", function (event) {
+        if (dialog._dsDirty) {
+          event.preventDefault();
+          showDiscardPrompt(dialog);
+        } else {
+          cleanUrlFor(dialog);
+        }
       });
     });
   }
@@ -395,12 +444,152 @@
     });
   }
 
+  function fieldErrorElement(field) {
+    var container = field.closest(".ds-field") || field.parentNode;
+    if (!container) return null;
+    var existing = container.querySelector(".ds-field-error");
+    if (existing) return existing;
+    var el = document.createElement("span");
+    el.className = "ds-field-error";
+    el.setAttribute("aria-live", "polite");
+    container.appendChild(el);
+    return el;
+  }
+
+  function initValidation() {
+    document.addEventListener("invalid", function (event) {
+      var field = event.target;
+      if (!field || !field.closest) return;
+      var form = field.form;
+      if (!form) return;
+      var message = field.validationMessage || tr("Ungültiger Wert", "Invalid value");
+      field.setAttribute("aria-invalid", "true");
+      var err = fieldErrorElement(field);
+      if (err) err.textContent = message;
+      var summary = form.querySelector(".ds-form-error-summary");
+      if (!summary) {
+        summary = document.createElement("div");
+        summary.className = "ds-feedback ds-feedback--err ds-form-error-summary ds-field--wide";
+        summary.setAttribute("role", "alert");
+        var body = document.createElement("div");
+        body.className = "ds-feedback-body";
+        summary.appendChild(body);
+        form.insertBefore(summary, form.firstChild);
+      }
+      var body = summary.querySelector(".ds-feedback-body");
+      var items = form.querySelectorAll(":invalid");
+      body.textContent = tr("Bitte Eingaben prüfen: ", "Please check your input: ") + items.length + " " + tr("Feld(er) ungültig.", "invalid field(s).");
+    }, true);
+    document.addEventListener("input", function (event) {
+      var field = event.target;
+      if (!field || !field.closest) return;
+      field.removeAttribute("aria-invalid");
+      var container = field.closest(".ds-field") || field.parentNode;
+      var err = container && container.querySelector ? container.querySelector(".ds-field-error") : null;
+      if (err) err.textContent = "";
+      var form = field.form;
+      var summary = form && form.querySelector(".ds-form-error-summary");
+      if (summary) summary.remove();
+    });
+  }
+
+  function initDrafts() {
+    var KEY = "scutarius-form-draft";
+    function safeFields(form) {
+      var fields = [];
+      Array.prototype.slice.call(form.elements || []).forEach(function (el) {
+        if (!el.name || el.disabled) return;
+        var type = (el.type || "").toLowerCase();
+        if (type === "password" || /password|secret|token/i.test(el.name)) return;
+        if (type === "checkbox" || type === "radio") {
+          if (el.checked) fields.push([el.name, el.value]);
+        } else if (type !== "file" && type !== "submit" && type !== "button") {
+          fields.push([el.name, el.value]);
+        }
+      });
+      return fields;
+    }
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || form.tagName !== "FORM") return;
+      if (event.defaultPrevented) return;
+      try {
+        var action = form.getAttribute("action") || window.location.pathname;
+        window.sessionStorage.setItem(KEY, JSON.stringify({ action: action, fields: safeFields(form) }));
+      } catch (err) { /* ignore */ }
+    });
+    var hasError = document.querySelector(".ds-feedback--err, .flash.err");
+    if (!hasError) {
+      try { window.sessionStorage.removeItem(KEY); } catch (err) { /* ignore */ }
+      return;
+    }
+    try {
+      var raw = window.sessionStorage.getItem(KEY);
+      if (!raw) return;
+      var draft = JSON.parse(raw);
+      window.sessionStorage.removeItem(KEY);
+      if (!draft || !draft.action) return;
+      var forms = Array.prototype.slice.call(document.querySelectorAll("form"));
+      var target = forms.find(function (form) { return (form.getAttribute("action") || window.location.pathname) === draft.action; });
+      if (!target) return;
+      (draft.fields || []).forEach(function (pair) {
+        if (!Array.isArray(pair) || pair.length < 2) return;
+        var els = target.querySelectorAll('[name="' + String(pair[0]).replace(/"/g, '\\"') + '"]');
+        Array.prototype.forEach.call(els, function (el) {
+          var type = (el.type || "").toLowerCase();
+          if (type === "checkbox" || type === "radio") el.checked = true;
+          else if (type !== "password" && type !== "file" && type !== "hidden") el.value = pair[1];
+        });
+      });
+      var dialog = target.closest("dialog.ds-dialog, dialog.ds-drawer");
+      if (dialog) {
+        target.closest("dialog")._dsDirty = true;
+        dialog.removeAttribute("open");
+        openDialog(dialog);
+      }
+      var msgEl = document.querySelector(".ds-feedback--err .ds-feedback-body, .flash.err");
+      var summary = document.createElement("div");
+      summary.className = "ds-feedback ds-feedback--err ds-form-error-summary ds-field--wide";
+      summary.setAttribute("role", "alert");
+      var body = document.createElement("div");
+      body.className = "ds-feedback-body";
+      body.textContent = msgEl ? msgEl.textContent : tr("Speichern fehlgeschlagen. Eingaben wurden erhalten.", "Save failed. Your input was preserved.");
+      summary.appendChild(body);
+      if (!target.querySelector(".ds-form-error-summary")) target.insertBefore(summary, target.firstChild);
+    } catch (err) { /* ignore */ }
+  }
+
+  function initSubmitGuard() {
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || form.tagName !== "FORM") return;
+      if (form.__dsSubmitting) {
+        event.preventDefault();
+        return;
+      }
+      form.__dsSubmitting = true;
+      var buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"], button:not([type])'));
+      window.setTimeout(function () {
+        buttons.forEach(function (btn) { btn.disabled = true; });
+      }, 0);
+    });
+    window.addEventListener("pageshow", function () {
+      document.querySelectorAll("form").forEach(function (form) {
+        form.__dsSubmitting = false;
+        form.querySelectorAll("button:disabled[type=submit]").forEach(function (btn) { btn.disabled = false; });
+      });
+    });
+  }
+
   function init() {
     initFeedback();
     initConfirm();
     initDialogs();
     initDataTables();
     initPending();
+    initValidation();
+    initDrafts();
+    initSubmitGuard();
   }
 
   window.ScutariusUI = {

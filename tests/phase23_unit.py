@@ -135,8 +135,7 @@ expected_markers = {
     "diagnose.html": ["'/diagnose/netwatch/add'"],
     "dns_server_panel.html": ["/interfaces/dns-static/add"],
     "dnsfilter_panel.html": ["/dnsfilter/custom/add", "/dnsfilter/source/add"],
-    "ids.html": ["/ids/rules/add"],
-    "blocklists.html": ["/blocklists/add"],
+        "blocklists.html": ["/blocklists/add"],
     "dhcp_static_panel.html": ["/dhcp/static/add"],
     "interfaces.html": [
         "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add",

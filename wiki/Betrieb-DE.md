@@ -45,14 +45,24 @@ VPN-Portregeln fehlen entsprechend.
   Ergebniszähler, Leerzuständen und einheitlichen Zeilenaktionen. Ketten-,
   Filter-, NAT- und Adresslisten-Formulare öffnen in nativen Dialogen
   (`?dialog=…` bzw. `edit_*` dient als Fallback ohne JavaScript).
-- **Side Drawer**: OpenConnect-Gruppen (Anlegen/Bearbeiten) und der
-  Interface-Editor öffnen in einem rechten Side Drawer; bestehende Routen,
-  CSRF-Felder und Validierungen bleiben unverändert.
-- **Sicherheit/Feedback**: Destruktive Aktionen öffnen einen konsistenten
-  Bestätigungsdialog mit konkretem Objektnamen; `alert`/`confirm` werden nicht
-  mehr verwendet. Netzwerkänderungen mit Pending-Token zeigen ein prominentes
-  Banner mit Token, Ablauf, Restzeit-Countdown sowie Bestätigen und sofortigem
-  Rollback.
+- **Konsolidierung**: Es gibt genau ein Stylesheet (`style.css`) mit flachen
+  Graphit-/Blaugrau-Flächen, 1px-Trennlinien, ruhiger Typografie und wenigen
+  Akzentfarben; Farbverläufe, Glows und dekorative Animationen sind entfernt.
+  Die Sidebar hat einen flachen Firewall-Einstieg; IPv4/IPv6 und Filter/NAT/
+  Adresslisten werden auf der Firewall-Seite umgeschaltet.
+- **Migrierte Referenzseiten**: Firewall, OpenConnect, Dashboard, Interfaces,
+  IDS/IPS und Logs nutzen den gemeinsamen Seitenkopf, Dialoge/Drawer,
+  Link-Tabs, Filterleisten und Tabellenkomponenten. Weitere Seiten (u. a.
+  Routing, DHCP, DNS, QoS, Multi-WAN, WireGuard, IPsec, System, Skripte,
+  Diagnose, Blocklisten, Geo-IP) nutzen die gemeinsame Shell/CSS, sind aber
+  noch nicht einzeln auf das neue Seitenlayout migriert.
+- **Interaktionen**: Native Dialoge/Drawer mit Esc, Fokus-Rückgabe und
+  Warnung bei ungespeicherten Änderungen; auf Smartphones vollflächig;
+  Bestätigungsdialoge benennen das konkrete Objekt; native `alert`/`confirm`
+  werden nicht mehr verwendet. Netzwerkänderungen mit Pending-Token zeigen ein
+  prominentes Banner mit Token, Ablauf, Restzeit-Countdown sowie Bestätigen und
+  sofortigem Rollback. Logs pausieren den Follow-Modus beim manuellen Scrollen
+  und bieten „Neue Einträge anzeigen“ an.
 
 ## DHCP, DNS und aktuelle Leases
 

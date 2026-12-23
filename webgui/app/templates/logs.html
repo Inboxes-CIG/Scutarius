@@ -1,146 +1,168 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block page_description %}
+<p class="ds-page-desc">Dienst- und System-Logs, Block-Log und Audit-Log mit gemeinsamen Filtern und Follow-Modus.</p>
+{% endblock %}
 {% block content %}
-<div class="tabs">
+<nav class="tabs ds-tabs" aria-label="Log-Bereiche">
   <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services">Dienst-Logs</a>
   <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks">Block-Log</a>
   <a class="tab {{ 'active' if tab == 'audit' }}" href="/logs?tab=audit">Audit-Log</a>
-</div>
+</nav>
 
 {% if tab == 'blocks' %}
-<section class="card">
-  <h2>Blockierte Verbindungen und Regelereignisse</h2>
-  <form method="get" action="/logs" class="inline-form" data-log-form>
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>Blockierte Verbindungen und Regelereignisse</h2>
+    <span class="ds-badge">{{ block_entries|length }} Einträge</span>
+  </div>
+  <form method="get" action="/logs" class="ds-filter-bar" data-log-form>
     <input type="hidden" name="tab" value="blocks">
-    <label>Suche (IP, Grund, Interface, Port, Protokoll)
-      <input type="search" name="q" value="{{ block_query }}" placeholder="z. B. 203.0.113.10 oder Geo-IP">
-    </label>
-    <label>Zeilen
-      <select name="lines">
+    <div class="ds-field ds-field--search">
+      <label for="log-blocks-q">Suche (IP, Grund, Interface, Port, Protokoll)</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="log-blocks-q" type="search" name="q" value="{{ block_query }}" placeholder="z. B. 203.0.113.10 oder Geo-IP"></div>
+    </div>
+    <div class="ds-field">
+      <label for="log-blocks-lines">Zeilen</label>
+      <select id="log-blocks-lines" name="lines">
         {% for n in (50, 100, 200, 500, 1000) %}
           <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
         {% endfor %}
       </select>
-    </label>
-    <button class="btn" type="submit">Anzeigen</button>
-    <span class="badge warn" data-log-form-status hidden>Lade Logs…</span>
+    </div>
+    <button class="ds-btn" type="submit">{{ ui.icon('filter', 14) }} Anzeigen</button>
+    <span class="ds-badge ds-badge--warn" data-log-form-status hidden>Lade Logs…</span>
   </form>
-  <p class="muted small">
-    Quelle: nftables-Logmeldungen aus dem Kernel-Journal (<code>scutarius:BLOCK:…</code> für automatische
-    Drops, <code>scutarius:RULE:…</code> für Filterregeln mit aktivierter Logging-Option) sowie
-    Suricata-Block/Drop/Reject-Events aus <code>eve.json</code> (Alerts mit blockierender Aktion).
-    Automatische nftables-Drops werden pro Regel auf 60 Einträge/Minute (Burst 120) begrenzt, damit ein
-    Paketsturm das Journal nicht flutet. Angezeigt werden die neuesten Ereignisse seit dem letzten Boot.
-  </p>
-  {% if block_error %}<div class="flash err">{{ block_error }}</div>{% endif %}
-  <div class="table-scroll">
-  <table class="table">
+  <details class="ds-help">
+    <summary>Hinweise zu Quellen und Ratenbegrenzung</summary>
+    <p class="muted small">
+      Quelle: nftables-Logmeldungen aus dem Kernel-Journal (<code>scutarius:BLOCK:…</code> für automatische
+      Drops, <code>scutarius:RULE:…</code> für Filterregeln mit aktivierter Logging-Option) sowie
+      Suricata-Block/Drop/Reject-Events aus <code>eve.json</code> (Alerts mit blockierender Aktion).
+      Automatische nftables-Drops werden pro Regel auf 60 Einträge/Minute (Burst 120) begrenzt, damit ein
+      Paketsturm das Journal nicht flutet. Angezeigt werden die neuesten Ereignisse seit dem letzten Boot.
+    </p>
+  </details>
+  {% if block_error %}{{ ui.feedback('err', block_error, False) }}{% endif %}
+  <div class="ds-table-wrap">
+  <table class="ds-table">
     <thead><tr><th>Zeit</th><th>Aktion</th><th>Grund</th><th>Quelle</th><th>Ziel</th><th>Proto / Ports</th><th>Interface</th></tr></thead>
     <tbody>
     {% for e in block_entries %}
       <tr>
-        <td class="small nowrap">{{ e.time or '-' }}</td>
-        <td><span class="badge {{ 'bad' if e.action in ('block', 'drop', 'reject') else 'ok' }}">{{ e.action }}</span></td>
+        <td class="small nowrap mono">{{ e.time or 'unbekannt' }}</td>
+        <td>{% if e.action in ('block', 'drop', 'reject') %}{{ ui.status('danger', e.action, 'x-circle') }}{% else %}{{ ui.status('ok', e.action or 'ok', 'check-circle') }}{% endif %}</td>
         <td>
-          {% if e.get('origin') == 'suricata' %}<span class="badge warn">Suricata</span> {% endif %}{{ e.reason_label|tr }}
+          {% if e.get('origin') == 'suricata' %}<span class="ds-badge ds-badge--warn">Suricata</span> {% endif %}{{ e.reason_label|tr }}
           {% if e.reason and not e.rule_label %}<br><code class="small">{{ e.reason }}</code>{% endif %}
         </td>
-        <td class="small"><code>{{ e.src or '-' }}</code>{% if e.spt %}:{{ e.spt }}{% endif %}</td>
-        <td class="small"><code>{{ e.dst or '-' }}</code>{% if e.dpt %}:{{ e.dpt }}{% endif %}</td>
+        <td class="small mono">{{ e.src or '-' }}{% if e.spt %}:{{ e.spt }}{% endif %}</td>
+        <td class="small mono">{{ e.dst or '-' }}{% if e.dpt %}:{{ e.dpt }}{% endif %}</td>
         <td class="small">
           {{ e.proto or '-' }}{% if e.icmp_type %}/{{ e.icmp_type }}{% if e.icmp_code %}/{{ e.icmp_code }}{% endif %}{% endif %}
         </td>
         <td class="small">{% if e.in %}in <code>{{ e.in }}</code>{% endif %}{% if e.out %} out <code>{{ e.out }}</code>{% endif %}{% if not e.in and not e.out %}-{% endif %}</td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="muted">Keine Block- oder Regelereignisse im Kernel-Journal gefunden.</td></tr>
+      <tr><td colspan="7" class="ds-table-empty-row">Keine Block- oder Regelereignisse im Kernel-Journal gefunden.</td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
 </section>
 {% elif tab == 'audit' %}
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>Audit-Log</h2>
     <span class="muted small">Datei: <code>/var/log/scutarius/audit.log</code> · Logins, POST-Aktionen und Systemänderungen</span>
   </div>
-  <form method="get" action="/logs" class="inline-form" data-log-form>
+  <form method="get" action="/logs" class="ds-filter-bar" data-log-form>
     <input type="hidden" name="tab" value="audit">
-    <label>Suche (Benutzer, Aktion, IP, Detail)
-      <input type="search" name="q" value="{{ audit_query }}" placeholder="z. B. admin, login.failed, system.update">
-    </label>
-    <label>Zeilen
-      <select name="lines">
+    <div class="ds-field ds-field--search">
+      <label for="log-audit-q">Suche (Benutzer, Aktion, IP, Detail)</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="log-audit-q" type="search" name="q" value="{{ audit_query }}" placeholder="z. B. admin, login.failed, system.update"></div>
+    </div>
+    <div class="ds-field">
+      <label for="log-audit-lines">Zeilen</label>
+      <select id="log-audit-lines" name="lines">
         {% for n in (100, 200, 500, 1000) %}
           <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
         {% endfor %}
       </select>
-    </label>
-    <button class="btn" type="submit">Anzeigen</button>
-    <span class="badge warn" data-log-form-status hidden>Lade Logs…</span>
+    </div>
+    <button class="ds-btn" type="submit">{{ ui.icon('filter', 14) }} Anzeigen</button>
+    <span class="ds-badge ds-badge--warn" data-log-form-status hidden>Lade Logs…</span>
   </form>
   <p class="muted small">{{ audit_entries|length }} Einträge (neueste zuerst). Aktionen werden mit Zeit, Benutzer, Bereich, IP und Details angezeigt.</p>
-  <div class="table-scroll">
-  <table class="table">
+  <div class="ds-table-wrap">
+  <table class="ds-table">
     <thead><tr><th>Zeit</th><th>Benutzer</th><th>Bereich</th><th>Aktion</th><th>IP</th><th>Details</th></tr></thead>
     <tbody>
     {% for e in audit_entries %}
       <tr>
-        <td class="small nowrap">{{ e.time or '-' }}</td>
+        <td class="small nowrap mono">{{ e.time or 'unbekannt' }}</td>
         <td><code>{{ e.user }}</code></td>
-        <td><span class="badge {{ e.badge }}">{{ e.category_label|tr }}</span></td>
+        <td><span class="ds-badge {{ e.badge }}">{{ e.category_label|tr }}</span></td>
         <td>
           {% if e.action_label %}<strong>{{ e.action_label|tr }}</strong><br>{% endif %}
           <code class="small">{{ e.action }}</code>
         </td>
-        <td class="small"><code>{{ e.ip }}</code></td>
+        <td class="small mono">{{ e.ip }}</td>
         <td class="small" style="word-break: break-word;">{{ e.detail or '-' }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="muted">Keine Audit-Einträge passen zu den Filtern.</td></tr>
+      <tr><td colspan="6" class="ds-table-empty-row">Keine Audit-Einträge passen zu den Filtern.</td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
 </section>
 {% else %}
-<section class="card">
-  <div class="card-head">
+<section class="card ds-card">
+  <div class="ds-section-head">
     <h2>Dienst- und System-Logs</h2>
-    <span class="badge" data-log-status>Bereit</span>
+    <span class="ds-status ds-status--neutral" data-log-status><span data-status-label>Bereit</span></span>
   </div>
-  <form method="get" action="/logs" class="inline-form" data-logs-form>
+  <form method="get" action="/logs" class="ds-filter-bar" data-logs-form>
     <input type="hidden" name="tab" value="services">
-    <label>Quelle
-      <select name="source" data-logs-source>
+    <div class="ds-field">
+      <label for="log-source">Quelle</label>
+      <select id="log-source" name="source" data-logs-source>
         <option value="unit" {{ 'selected' if source == 'unit' }}>Dienst (journalctl -u)</option>
         <option value="journal" {{ 'selected' if source == 'journal' }}>Gesamtes System-Journal (journalctl)</option>
         <option value="syslog" {{ 'selected' if source == 'syslog' }}>Syslog (/var/log/syslog)</option>
       </select>
-    </label>
-    <label data-logs-unit-field>Dienst
-      <select name="unit">
+    </div>
+    <div class="ds-field" data-logs-unit-field>
+      <label for="log-unit">Dienst</label>
+      <select id="log-unit" name="unit">
         {% for u, label in units.items() %}
           <option value="{{ u }}" {{ 'selected' if u == unit }}>{{ label }}</option>
         {% endfor %}
       </select>
-    </label>
-    <label>Filter (grep-ähnlich, Regex)
-      <input type="search" name="q" value="{{ logs_query }}" placeholder="z. B. error|failed oder login">
-    </label>
-    <label>Zeilen
-      <select name="lines">
+    </div>
+    <div class="ds-field ds-field--search">
+      <label for="log-query">Filter (grep-ähnlich, Regex)</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="log-query" type="search" name="q" value="{{ logs_query }}" placeholder="z. B. error|failed oder login"></div>
+    </div>
+    <div class="ds-field">
+      <label for="log-lines">Zeilen</label>
+      <select id="log-lines" name="lines">
         {% for n in (100, 200, 500, 1000, 2000) %}
           <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
         {% endfor %}
       </select>
-    </label>
-    <label class="check"><input type="checkbox" name="follow" value="1" {{ 'checked' if follow }} data-logs-follow> Follow-Mode (automatisch aktualisieren)</label>
-    <button class="btn" type="submit" data-logs-submit>Anzeigen</button>
-    <span class="badge warn" data-logs-loading hidden>Verarbeite Logs…</span>
+    </div>
+    <label class="ds-check"><input type="checkbox" name="follow" value="1" {{ 'checked' if follow }} data-logs-follow> Follow-Mode</label>
+    <button class="ds-btn ds-btn--primary" type="submit" data-logs-submit>{{ ui.icon('play', 13) }} Anzeigen</button>
+    <span class="ds-badge ds-badge--warn" data-logs-loading hidden>Verarbeite Logs…</span>
   </form>
-  {% if logs_error %}<div class="flash err" data-logs-error>{{ logs_error }}</div>{% else %}<div class="flash err" data-logs-error hidden></div>{% endif %}
-  <pre class="code tall" data-log-output>{{ output or 'Keine Logeinträge.' }}</pre>
+  {% if logs_error %}{{ ui.feedback('err', logs_error, False) }}{% endif %}
+  <div class="ds-inline" style="justify-content:space-between;margin-bottom:6px;">
+    <span class="muted small" data-logs-follow-state>Follow-Modus: {{ 'aktiv' if follow else 'aus' }}</span>
+    <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" data-logs-new hidden>{{ ui.icon('arrow-down', 13) }} Neue Einträge anzeigen</button>
+  </div>
+  <pre class="code tall" data-log-output tabindex="0">{{ output or 'Keine Logeinträge.' }}</pre>
   <p class="muted small" data-logs-meta>Quelle: {% if source == 'unit' %}Dienst {{ unit }}{% elif source == 'journal' %}System-Journal{% else %}/var/log/syslog{% endif %}{% if logs_query %} · Filter: <code>{{ logs_query }}</code>{% endif %}{% if follow %} · Follow-Mode aktiv{% endif %}</p>
 </section>
 {% endif %}

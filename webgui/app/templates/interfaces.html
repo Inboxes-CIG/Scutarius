@@ -1,8 +1,20 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% block page_description %}
+<p class="ds-page-desc">Netzwerkschnittstellen, Zonen und VRRP verwalten; Änderungen werden erst nach Bestätigung aktiv.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if status and status.pending %}{{ ui.status('pending', 'Netzwerkänderung wartet auf Bestätigung', 'clock') }}
+  {% elif status and status.adopted %}{{ ui.status('ok', 'Netzwerk übernommen', 'check-circle') }}
+  {% else %}{{ ui.status('unknown', 'Netzwerkstatus unbekannt', 'help-circle') }}{% endif %}
+  {% if status and status.interfaces %}<span class="ds-badge">{{ ui.icon('network', 12) }} <span>Interfaces:</span> {{ status.interfaces|length }}</span>{% endif %}
+  {% if status and status.vrrp %}<span class="ds-badge">{{ ui.icon('multiwan', 12) }} <span>VRRP:</span> {{ status.vrrp|length }}</span>{% endif %}
+</div>
+{% endblock %}
 {% block content %}
 {% if status_error %}
-  <div class="flash err">Netzwerkstatus nicht verfuegbar: {{ status_error }}</div>
+  {{ ui.feedback('err', 'Netzwerkstatus nicht verfügbar: ' ~ status_error, False) }}
 {% endif %}
 
 {% include "_pending_banner.html" %}
@@ -62,11 +74,11 @@
       {% for s in i.slaves or [] %}{% set _ = ns.bond_of.update({s: i.name}) %}{% endfor %}
     {% endif %}
   {% endfor %}
-  <div class="tabs" data-net-tabs data-initial-tab="{{ active_tab or 'ifaces' }}">
-    <button class="tab {{ 'active' if (active_tab or 'ifaces') == 'ifaces' }}" type="button" data-net-tab="ifaces">Schnittstellen</button>
-    <button class="tab {{ 'active' if active_tab == 'vrrp' }}" type="button" data-net-tab="vrrp">VRRP</button>
-    <button class="tab {{ 'active' if active_tab == 'zones' }}" type="button" data-net-tab="zones">Zonen</button>
-  </div>
+  <nav class="tabs ds-tabs" data-net-tabs data-initial-tab="{{ active_tab or 'ifaces' }}" aria-label="Netzwerkbereiche">
+    <a class="tab {{ 'active' if (active_tab or 'ifaces') == 'ifaces' }}" href="/interfaces?tab=ifaces" data-net-tab="ifaces">Schnittstellen</a>
+    <a class="tab {{ 'active' if active_tab == 'vrrp' }}" href="/interfaces?tab=vrrp" data-net-tab="vrrp">VRRP</a>
+    <a class="tab {{ 'active' if active_tab == 'zones' }}" href="/interfaces?tab=zones" data-net-tab="zones">Zonen</a>
+  </nav>
 
   <!-- ------------------------------------------------------------ interfaces -->
   <section data-net-panel="ifaces" {{ 'hidden' if active_tab and active_tab != 'ifaces' }}>
@@ -142,7 +154,7 @@
             <td class="right nowrap">
               <a class="btn tiny" href="/interfaces?edit={{ i.name|urlencode }}">Bearbeiten</a>
               <form method="post" action="/interfaces/delete" class="inline"
-                    data-confirm="Interface {{ i.name }} entfernen? Die Aenderung wird erst nach Apply aktiv.">
+                    data-confirm="Interface „{{ i.label or i.name }}“ ({{ i.name }}) entfernen? Die Änderung wird erst nach Apply aktiv." data-confirm-title="Interface entfernen" data-confirm-tone="danger" data-confirm-action="Interface entfernen">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <input type="hidden" name="name" value="{{ i.name }}">
                 <button class="btn tiny danger" type="submit">Entfernen</button>
@@ -713,7 +725,7 @@
             <td class="right nowrap">
               <a class="btn tiny" href="/interfaces?tab=vrrp&edit_vrrp={{ v.name|urlencode }}#edit-vrrp">Bearbeiten</a>
               <form method="post" action="/interfaces/vrrp/delete" class="inline"
-                    data-confirm="VRRP-Instanz {{ v.name }} entfernen? Die Aenderung wird erst nach Apply aktiv.">
+                    data-confirm="VRRP-Instanz „{{ v.name }}“ entfernen? Die Änderung wird erst nach Apply aktiv." data-confirm-title="VRRP-Instanz entfernen" data-confirm-tone="danger" data-confirm-action="VRRP entfernen">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <input type="hidden" name="name" value="{{ v.name }}">
                 <button class="btn tiny danger" type="submit">Entfernen</button>
@@ -729,8 +741,15 @@
     </section>
 
     {% if edit_vrrp %}
-    <section class="card edit-card" id="edit-vrrp">
-      <h2>VRRP {{ edit_vrrp.name }} bearbeiten</h2>
+    <dialog class="ds-drawer ds-drawer--wide" id="edit-vrrp" open data-clean-url="/interfaces?tab=vrrp" aria-labelledby="edit-vrrp-title">
+      <div class="ds-drawer-head">
+        <div>
+          <h2 id="edit-vrrp-title">VRRP {{ edit_vrrp.name }} bearbeiten</h2>
+          <p class="ds-drawer-subtitle">Änderungen werden zusammen mit Netplan und Keepalived erst nach Apply aktiv.</p>
+        </div>
+        <a class="ds-dialog-close" href="/interfaces?tab=vrrp" data-dialog-close aria-label="Dialog schließen">{{ ui.icon('x', 18) }}</a>
+      </div>
+      <div class="ds-drawer-body">
       <form method="post" action="/interfaces/vrrp/update" class="form-grid" data-vrrp-form>
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="name" value="{{ edit_vrrp.name }}">
@@ -772,11 +791,12 @@
           <textarea name="vips" rows="2" required>{{ (edit_vrrp.vips or [])|join(', ') }}</textarea>
         </label>
         <div class="span2 right">
-          <a class="btn" href="/interfaces?tab=vrrp">Abbrechen</a>
-          <button class="btn primary" type="submit">Speichern</button>
+          <a class="ds-btn" data-dialog-close href="/interfaces?tab=vrrp">Abbrechen</a>
+          <button class="ds-btn ds-btn--primary" type="submit">Speichern</button>
         </div>
       </form>
-    </section>
+      </div>
+    </dialog>
     {% endif %}
 
     <details class="add-rule">
@@ -853,7 +873,7 @@
             <div class="span2 right"><button class="btn" type="submit">Speichern</button></div>
           </form>
           {% if not z.fixed and not members %}
-          <form method="post" action="/interfaces/zone/delete" data-confirm="Zone {{ zid }} loeschen?">
+          <form method="post" action="/interfaces/zone/delete" data-confirm="Zone „{{ z.label or zid }}“ ({{ zid }}) löschen?" data-confirm-title="Zone löschen" data-confirm-tone="danger" data-confirm-action="Zone löschen">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="id" value="{{ zid }}">
             <button class="btn tiny danger" type="submit">Zone loeschen</button>
@@ -917,7 +937,7 @@
         </details>
         {% if not status.pending %}
         <form method="post" action="/interfaces/apply"
-              data-confirm="Netzwerk-Aenderungen jetzt anwenden? Die GUI/SSH-Verbindung kann kurz abbrechen.">
+              data-confirm="Netzwerk-Änderungen jetzt anwenden? Die GUI/SSH-Verbindung kann kurz abbrechen." data-confirm-title="Netzwerkänderungen anwenden" data-confirm-tone="danger" data-confirm-action="Jetzt anwenden">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn primary" type="submit">Aenderungen anwenden</button>
         </form>

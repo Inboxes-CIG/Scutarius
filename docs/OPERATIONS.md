@@ -2311,39 +2311,49 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
-## Phase 65 - Designsystem und Firewall-Seite als Referenzimplementierung
+## Phase 65 - Konsolidiertes Designsystem und Referenzseiten
 
-- **Designsystem** (`design-system.css`, `_ui.html`): semantische Tokens für
-  Light/Dark (Flächen, Text, Borders, Akzente, Statusfarben, Abstandsskala,
-  Typografie, Radien, Schatten, Fokus, Z-Index) sowie Komponenten für Buttons,
-  Status-Badges, Formulare, Tabellen, Tabs, native Dialoge, Side Drawer,
-  Feedback/Banner und Toasts. Inline-SVG-Icons ersetzen Emojis; keine
-  externen CDN-/Framework-Abhängigkeiten.
-- **Firewall-Referenz** (`firewall.html`, `main.py`, `ui.js`, `app.js`):
-  Einheitlicher Page-Header mit Breadcrumb, Titel, Beschreibung, Status-Meta
-  und Aktionen; Tabs als echte Links (funktionieren ohne JavaScript); Filter-
-  leiste mit Suche/Filter, sortierbare Tabellen, Sticky Header, Ergebniszähler,
-  Leerzustände und konsistente Zeilenaktionen. Ketten-, Filter-, NAT- und
-  Adresslisten-Formulare liegen in nativen `<dialog>`-Elementen; `dialog=…`
-  bzw. `edit_*`-Query-Parameter öffnen sie serverseitig als Fallback.
-- **Side Drawer**: OpenConnect-Gruppe (Anlegen/Bearbeiten) als natives
-  `dialog.ds-drawer` mit `?dialog=group-add`-Fallback; Interface-Bearbeitung
-  als `ds-drawer` (bestehende `/interfaces?edit=…`-URL bleibt erhalten).
-- **Bestätigungen/Toasts**: `data-confirm`-Formulare öffnen einen gemeinsamen
-  Bestätigungsdialog; destruktive Meldungen nennen das konkrete Objekt
-  (Chain, Regel, Portfreigabe, Adressliste) und tragen `data-confirm-tone`.
-  `ScutariusUI.toast` ersetzt `window.alert` (z. B. beim Reorder-Fehler).
-- **Pending-Banner**: Netzwerkänderungen mit Pending-Token werden auf
-  Interfaces/DHCP über `_pending_banner.html` prominent mit Token, Ablauf,
-  Restzeit-Countdown sowie Bestätigen-/Rollback-Aktionen angezeigt.
-- **Tabellen/Status**: Gemeinsame Tabellenkomponente (`data-ds-table`,
-  Suche, Filter, Sortierung, `data-ds-table-nomatch`, Sort-Reset vor
-  Reorder); Status-Makro mit Text + Icon + Farbe und getrennten Zuständen
-  `ok/up/info/warn/danger/down/pending/degraded/disabled/unknown/neutral`.
-- **Wiederverwendung**: `ui.js` bündelt Dialog-, Confirm-, Toast-, Tab-,
-  Tabellen- und Countdown-Logik; `app.js` nutzt einen gemeinsamen
-  `initLegacyTabs`-Controller für alle bestehenden Tab-Gruppen.
-- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`; VM-Live-Prüfung.
+- **Ein Stylesheet** (`webgui/app/static/style.css`): `design-system.css` wurde
+  in `style.css` zusammengeführt und entfernt. Semantische `--ds-*`-Tokens für
+  Light/Dark, flache Graphit-/Blaugrau-Flächen, 1px-Trennlinien, kompakte
+  Typografie, Statusfarben und wenige Akzente; keine Verläufe, Glows,
+  dekorativen Animationen oder Legacy-Token-Duplikate. `_ui.html` liefert
+  Inline-SVG-Icons, Status-/Feedback- und Dialog-/Drawer-Makros.
+- **Shell/Navigation**: `base.html` mit gemeinsamem Seitenkopf (Titel,
+  Beschreibung, Aktionen, optionaler Status), einem flachen Firewall-Eintrag
+  und In-Page-Segmented-Control IPv4/IPv6 auf der Firewall-Seite; Filter/NAT/
+  Adresslisten als Link-Tabs. Deep Links bleiben gültig.
+- **Migrierte Referenzseiten**:
+  - **Firewall**: Filterleisten, sortierbare Tabellen, native Dialoge für
+    Ketten/Filter/NAT/Adresslisten mit Query-Fallback; Fehler öffnen den Dialog
+    erneut.
+  - **OpenConnect**: Seitenkopf, Link-Tabs, lokale Benutzer in Dialogen,
+    Gruppen im Side Drawer, Gruppenregeln in eigener Inline-Ansicht statt in
+    verschachtelten Dialogen, Suche/Sortierung und eingeklappte Hilfe/Erweitert.
+  - **Dashboard**: operative Reihenfolge WAN, Management, IDS/IPS,
+    VPN-Dienste, kritische Alerts, Netzwerkbestätigung; danach Interfaces/
+    Traffic, VPN-/Sicherheitsübersicht, Systemressourcen (unbekannte Daten als
+    „unbekannt“) und eingeklappte Prozesse/Dienste.
+  - **Interfaces**: Link-Tabs, Interface- und VRRP-Editoren als Side Drawer,
+    Pending-/Rollback-Banner prominent/sticky.
+  - **IDS/IPS**: Link-Tabs, Custom-Regel-Dialoge, eingeklappte Hilfetexte.
+  - **Logs**: gemeinsame Filterleisten/Tabellen, Follow-Pause bei manuellem
+    Scrollen mit „Neue Einträge anzeigen“.
+- **Interaktionsregeln** (`ui.js`): native Dialoge mit Esc/Fokus-Rückgabe/
+  Schließen, Dirty-Dialog-Warnung statt stillem Verwerfen, vollflächige
+  Dialoge/Drawer auf Smartphones, Feld- und Zusammenfassungsfehler bei
+  Browser-Validierung, Entwurfswiederherstellung nach Serverfehlern für
+  verfügbare Formulare, Doppel-Submit-Schutz, Bestätigungsdialoge mit
+  Objektnamen und Toasts statt `confirm`/`alert`.
+- **Offen/nicht migriert**: Routing, DHCP, DNS, QoS, Multi-WAN, WireGuard,
+  IPsec, System, Skripte, Diagnose, Blocklisten, Geo-IP u. a. nutzen die
+  gemeinsame Shell/CSS, sind aber noch nicht einzeln auf das neue Seitenlayout
+  umgestellt; OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der
+  Interface-Add-Assistent bleiben kompakte Add-Panels.
+- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
+  `tests/phase65_consolidation_unit.py`; Browser-Prüfung (Headless Chrome,
+  Desktop/Mobil, Light/Dark) für Firewall, OpenConnect, Dashboard, Interfaces,
+  IDS/IPS und Logs; VM-Live/verify.sh.
 
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl
 

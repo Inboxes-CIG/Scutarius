@@ -467,6 +467,9 @@ input[readonly], input:disabled, select:disabled, textarea:disabled { opacity: 0
   border-radius: var(--ds-radius-md);
   padding: 12px 14px; margin-bottom: var(--ds-space-3);
 }
+@media (min-width: 901px) {
+  .ds-pending-banner { position: sticky; top: 8px; z-index: 24; }
+}
 .ds-pending-grid { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-4); flex-wrap: wrap; }
 .ds-pending-countdown { font-variant-numeric: tabular-nums; font-family: var(--ds-font-mono); font-size: var(--ds-text-lg); font-weight: 700; color: var(--ds-warning); white-space: nowrap; }
 .ds-pending-countdown.is-expired { color: var(--ds-danger); }
@@ -702,7 +705,11 @@ details[open] summary { color: var(--ds-text); }
 @media (max-width: 600px) {
   .add-type-grid { grid-template-columns: 1fr; }
   .main { padding: 12px; }
-  dialog.ds-dialog[open] { width: calc(100vw - 12px); max-height: calc(100vh - 12px); }
+  dialog.ds-dialog[open] {
+    width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh;
+    inset: 0; margin: 0; border-radius: 0; border: 0;
+  }
+  dialog.ds-drawer[open] { width: 100vw; height: 100dvh; max-height: 100dvh; }
   .ds-dialog-actions { flex-direction: column-reverse; align-items: stretch; }
   .ds-dialog-actions .ds-btn { width: 100%; }
   .ds-pending-grid { align-items: flex-start; }
@@ -717,3 +724,8 @@ details[open] summary { color: var(--ds-text); }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+.ds-field-error { color: var(--ds-danger); font-size: 11px; line-height: 1.35; }
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--ds-danger); }
+.ds-form-error-summary { margin-bottom: var(--ds-space-3); }
+.ds-dialog-discard { margin: 0; border: 0; border-bottom: 1px solid var(--ds-warning-border); border-radius: 0; justify-content: space-between; align-items: center; }

@@ -45,13 +45,23 @@ the corresponding VPN port rules are absent.
   headers, result counts, empty states and consistent row actions. Chain,
   filter, NAT and address-list forms open in accessible native dialogs
   (`?dialog=…` and `edit_*` URLs remain the no-JavaScript fallback).
-- **Side drawers**: OpenConnect groups (create/edit) and the interface editor
-  open in a right-hand side drawer while preserving existing routes, CSRF
-  fields and server-side validation.
-- **Safety/feedback**: destructive actions open a consistent confirmation
-  dialog naming the concrete object; native `alert`/`confirm` calls are gone.
-  Pending network changes show a prominent banner with token, expiry, live
-  remaining-time countdown and confirm/immediate rollback actions.
+- **Consolidation**: There is exactly one stylesheet (`style.css`) with flat
+  graphite/blue-grey surfaces, 1px separators, quiet typography and few
+  accents; gradients, glows and decorative animations are gone. The sidebar
+  has one flat Firewall entry; IPv4/IPv6 and Filter/NAT/Address lists are
+  switched inside the Firewall page.
+- **Migrated reference pages**: Firewall, OpenConnect, Dashboard, Interfaces,
+  IDS/IPS and Logs use the shared page header, dialogs/drawers, link tabs,
+  filter bars and table components. Other pages (e.g. Routing, DHCP, DNS, QoS,
+  Multi-WAN, WireGuard, IPsec, System, Scripts, Diagnostics, Blocklists,
+  Geo-IP) use the shared shell/CSS but are not yet individually migrated to
+  the new page layout.
+- **Interactions**: native dialogs/drawers with Esc, focus return and unsaved-
+  change protection; full-screen on smartphones; confirmation dialogs name the
+  concrete object; native `alert`/`confirm` calls are gone. Pending network
+  changes show a prominent banner with token, expiry, live remaining-time
+  countdown and confirm/immediate rollback actions. Logs pause follow mode on
+  manual scrolling and offer “Show new entries”.
 
 ## DHCP, DNS and current leases
 
