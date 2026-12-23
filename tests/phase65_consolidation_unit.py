@@ -187,7 +187,11 @@ def main() -> int:
         and "initSubmitGuard" in ui_js
         and "__dsSubmitting" in ui_js
         and "dialog.ds-dialog[open] {\n    width: 100vw" in css
-        and "dialog.ds-drawer[open] { width: 100vw; height: 100dvh" in css
+        and "dialog.ds-drawer[open] {\n    width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh;" in css
+        and "initPageDirtyGuard" in ui_js
+        and "if (event.defaultPrevented) return;" in ui_js
+        and 'fields.push([el.name, el.checked ? "1" : "0"])' in ui_js
+        and "function initPageDirtyGuard" in ui_js
         and "form_target = _firewall_url(family, \"filter\", dialog=\"filter-add\")" in main_py
         and "edit_target = _firewall_url(family, \"filter\", edit_rule=rule_id)" in main_py
         and "error_target = \"/openconnect?tab=users&dialog=user-add#user-add\"" in main_py

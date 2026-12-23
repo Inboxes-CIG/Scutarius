@@ -501,7 +501,9 @@
         if (!el.name || el.disabled) return;
         var type = (el.type || "").toLowerCase();
         if (type === "password" || /password|secret|token/i.test(el.name)) return;
-        if (type === "checkbox" || type === "radio") {
+        if (type === "checkbox") {
+          fields.push([el.name, el.checked ? "1" : "0"]);
+        } else if (type === "radio") {
           if (el.checked) fields.push([el.name, el.value]);
         } else if (type !== "file" && type !== "submit" && type !== "button") {
           fields.push([el.name, el.value]);
@@ -537,15 +539,19 @@
         var els = target.querySelectorAll('[name="' + String(pair[0]).replace(/"/g, '\\"') + '"]');
         Array.prototype.forEach.call(els, function (el) {
           var type = (el.type || "").toLowerCase();
-          if (type === "checkbox" || type === "radio") el.checked = true;
+          if (type === "checkbox") el.checked = pair[1] === "1" || pair[1] === "true";
+          else if (type === "radio") el.checked = el.value === pair[1];
           else if (type !== "password" && type !== "file" && type !== "hidden") el.value = pair[1];
         });
       });
       var dialog = target.closest("dialog.ds-dialog, dialog.ds-drawer");
       if (dialog) {
-        target.closest("dialog")._dsDirty = true;
-        dialog.removeAttribute("open");
-        openDialog(dialog);
+        dialog._dsDirty = true;
+        if (!dialog.open) {
+          openDialog(dialog);
+        } else if (typeof dialog.showModal === "function" && dialog.matches && !dialog.matches(":modal")) {
+          try { dialog.close(); dialog.showModal(); } catch (err) { /* keep open fallback */ }
+        }
       }
       var msgEl = document.querySelector(".ds-feedback--err .ds-feedback-body, .flash.err");
       var summary = document.createElement("div");
@@ -563,6 +569,7 @@
     document.addEventListener("submit", function (event) {
       var form = event.target;
       if (!form || form.tagName !== "FORM") return;
+      if (event.defaultPrevented) return;
       if (form.__dsSubmitting) {
         event.preventDefault();
         return;
@@ -581,6 +588,31 @@
     });
   }
 
+  function initPageDirtyGuard() {
+    var dirty = false;
+    function mark(event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      var form = target.closest('form[method="post" i]');
+      if (form && !target.closest("dialog")) dirty = true;
+    }
+    document.addEventListener("input", mark, true);
+    document.addEventListener("change", mark, true);
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || form.tagName !== "FORM" || event.defaultPrevented) return;
+      if ((form.getAttribute("method") || "get").toLowerCase() === "post") {
+        dirty = false;
+      }
+    });
+    window.addEventListener("beforeunload", function (event) {
+      if (!dirty) return undefined;
+      event.preventDefault();
+      event.returnValue = "";
+      return "";
+    });
+  }
+
   function init() {
     initFeedback();
     initConfirm();
@@ -590,6 +622,7 @@
     initValidation();
     initDrafts();
     initSubmitGuard();
+    initPageDirtyGuard();
   }
 
   window.ScutariusUI = {
