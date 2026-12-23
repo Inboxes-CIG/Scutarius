@@ -1237,7 +1237,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.25"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.26"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

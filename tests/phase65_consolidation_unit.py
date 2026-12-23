@@ -288,7 +288,7 @@ def main() -> int:
             for key in i18n.extract_template_keys(page.read_text(encoding="utf-8"))
         ),
     )
-    check("version stays 0.8.25", config.PRODUCT_VERSION == "0.8.25", config.PRODUCT_VERSION)
+    check("version stays 0.8.26", config.PRODUCT_VERSION == "0.8.26", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

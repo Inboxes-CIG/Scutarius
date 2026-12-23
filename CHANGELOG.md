@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.26 - 2026-12-23
+
+### Versionskennzeichnung des vollständig migrierten Phase-65-Stands
+
+- **Produktversion 0.8.26**: Die Version wurde von 0.8.25 auf 0.8.26 erhöht,
+  damit der in Schritt 7 abgeschlossene, vollständig auf Dialoge/Drawer und
+  Seitenkopf migrierte Stand eindeutig von 0.8.25 unterscheidbar ist.
+  Inhaltlich gelten die unter 0.8.25 dokumentierten Änderungen der Phase 65
+  (inklusive Schritt 7: WireGuard, IPsec, DHCP, DNS, Skripte, Diagnose, System,
+  Routing, Interfaces-Add-Assistent und OpenConnect-Zuordnungen; keine
+  `<details class="add-rule">`-Panels mehr). `PRODUCT_VERSION = "0.8.26"`.
+- **Doku/Tests**: Versionsangaben in README, AGENDA, Docs, Wiki und
+  Versionsprüfungen der Unit-Tests auf 0.8.26 aktualisiert.
+- **Version**: 0.8.26. **Tests**: lokal 59 Tests bestanden (5 optionale
+  Abhängigkeiten übersprungen), VM 64 Tests bestanden, Browser- und
+  `verify.sh`-Prüfungen ohne Fehler.
+
 ## 0.8.25 - 2026-12-23
 
 ### Konsolidiertes Designsystem, Referenzseiten und Interaktionsregeln (Phase 65)

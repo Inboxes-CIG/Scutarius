@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.25** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.26** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1297,7 +1297,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Drawern verschachtelt), Toasts, Pending-/Rollback-Banner mit Countdown.
 - **Offene Punkte**: keine aus der Designsystem-Migration; alle Seiten sind
   migriert.
-- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.26. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py`; lokal 59 Tests bestanden (5 optionale
   Abhängigkeiten übersprungen), VM 64 Tests bestanden; Browser-Checks (Headless
   Chrome, 66 Routen/Tabs, Desktop/Mobil, Light/Dark, DE/EN) ohne Überlauf oder
