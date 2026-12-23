@@ -30,21 +30,7 @@
       <div class="nav-section">Netzwerk</div>
       <a class="{{ 'active' if page == 'interfaces' }}" href="/interfaces" {% if page == 'interfaces' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('interfaces', 17) }}</span>Interfaces</a>
       <a class="{{ 'active' if page == 'dhcp' }}" href="/dhcp" {% if page == 'dhcp' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('dhcp', 17) }}</span>DHCP</a>
-      <details class="nav-group" {% if page == 'firewall' %}open{% endif %}>
-        <summary class="{{ 'active' if page == 'firewall' }}"><span class="ico">{{ ui.icon('firewall', 17) }}</span>Firewall<span class="nav-caret">{{ ui.icon('chevron-right', 12) }}</span></summary>
-        <div class="nav-sub">
-          {% for fam, fam_label in [('ipv4', 'IPv4'), ('ipv6', 'IPv6')] %}
-          <details class="nav-subgroup" open>
-            <summary class="{{ 'active' if page == 'firewall' and fw_family == fam }}">{{ fam_label }}<span class="nav-caret">{{ ui.icon('chevron-right', 11) }}</span></summary>
-            <div class="nav-subnav">
-              {% for tab, tab_label in [('filter', 'Filter'), ('nat', 'NAT'), ('lists', 'Adresslisten')] %}
-              <a class="{{ 'active' if page == 'firewall' and fw_family == fam and fw_tab == tab }}" href="/firewall?family={{ fam }}&amp;tab={{ tab }}" {% if page == 'firewall' and fw_family == fam and fw_tab == tab %}aria-current="page"{% endif %}>{{ tab_label }}</a>
-              {% endfor %}
-            </div>
-          </details>
-          {% endfor %}
-        </div>
-      </details>
+      <a class="{{ 'active' if page == 'firewall' }}" href="/firewall" {% if page == 'firewall' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('firewall', 17) }}</span>Firewall</a>
       <a class="{{ 'active' if page == 'routing' }}" href="/routing" {% if page == 'routing' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('routing', 17) }}</span>Routing</a>
       <a class="{{ 'active' if page == 'multiwan' }}" href="/multiwan" {% if page == 'multiwan' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('multiwan', 17) }}</span>Multi-WAN</a>
       <a class="{{ 'active' if page == 'dns' }}" href="/dns" {% if page == 'dns' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('dns', 17) }}</span>DNS</a>
@@ -91,9 +77,16 @@
 
   <main class="main" id="main-content">
     {% block page_header %}
-    <header class="topbar">
-      <h1>{{ title|tr }}</h1>
-      <div class="top-actions">
+    <header class="ds-page-head">
+      <div class="ds-page-head-main">
+        <nav class="ds-breadcrumb" aria-label="Brotkrümelnavigation">
+          <span>{{ cfg.site_name }}</span><span aria-hidden="true">/</span><span>{{ title|tr }}</span>
+        </nav>
+        <div class="ds-title-row"><h1 class="ds-page-title">{{ title|tr }}</h1></div>
+        {% block page_description %}{% endblock %}
+        {% block page_status %}{% endblock %}
+      </div>
+      <div class="ds-page-actions">
         {% include "_top_actions.html" %}
         {% block actions %}{% endblock %}
       </div>

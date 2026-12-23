@@ -11,13 +11,10 @@
       <span>Netzwerk</span>
       <span aria-hidden="true">/</span>
       <a href="{{ filter_url }}">Firewall</a>
-      <span aria-hidden="true">/</span>
-      <span>{{ family_label }}</span>
     </nav>
     <div class="ds-title-row">
       <h1 class="ds-page-title">Firewall</h1>
       {{ ui.status('info', family_label, 'shield') }}
-      <span class="ds-badge">{{ 'IPv4' if family == 'ipv4' else 'IPv6' }}</span>
     </div>
     <p class="ds-page-desc">{% if family == 'ipv4' %}Nur IPv4-Filterregeln, IPv4-NAT und IPv4-Adresslisten.{% else %}Nur IPv6-Filterregeln und IPv6-Adresslisten; IPv6 wird geroutet (kein NAT66).{% endif %}</p>
     <div class="ds-page-meta">
@@ -32,11 +29,15 @@
     </div>
   </div>
   <div class="ds-page-actions">
+    <div class="ds-segmented" role="group" aria-label="Adressfamilie">
+      <a class="{{ 'active' if family == 'ipv4' }}" href="/firewall?family=ipv4&amp;tab={{ active_tab }}" aria-pressed="{{ 'true' if family == 'ipv4' else 'false' }}">IPv4</a>
+      <a class="{{ 'active' if family == 'ipv6' }}" href="/firewall?family=ipv6&amp;tab={{ active_tab }}" aria-pressed="{{ 'true' if family == 'ipv6' else 'false' }}">IPv6</a>
+    </div>
     {% include "_top_actions.html" %}
     <form method="post" action="/firewall/reload" data-confirm="Ruleset validieren und neu laden?" data-confirm-title="Ruleset neu laden" data-confirm-tone="primary" data-confirm-action="Jetzt neu laden">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="family" value="{{ family }}">
-      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('refresh', 15) }} Neu laden</button>
+      <button class="ds-btn" type="submit">{{ ui.icon('refresh', 15) }} Neu laden</button>
     </form>
   </div>
 </header>

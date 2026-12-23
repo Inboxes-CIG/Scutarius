@@ -98,13 +98,15 @@ def main() -> int:
     base = (APP / "templates" / "base.html").read_text(encoding="utf-8")
     css = (APP / "static" / "style.css").read_text(encoding="utf-8")
     check(
-        "Sidebar has three-level Firewall navigation split by IPv4/IPv6",
-        '<details class="nav-group"' in base
-        and 'href="/firewall?family={{ fam }}&amp;tab={{ tab }}"' in base
-        and "('ipv4', 'IPv4')" in base
-        and "('ipv6', 'IPv6')" in base
-        and "Filter" in base and "NAT" in base and "Adresslisten" in base
-        and '.nav-subnav' in css and '.nav-subgroup' in css,
+        "Sidebar has one flat Firewall entry and firewall page has family segmented control",
+        'href="/firewall"' in base
+        and "Firewall</a>" in base
+        and "nav-group" not in base
+        and "nav-subnav" not in base
+        and "Adressfamilie" in (APP / "templates" / "firewall.html").read_text(encoding="utf-8")
+        and "ds-segmented" in (APP / "templates" / "firewall.html").read_text(encoding="utf-8")
+        and "firewall?family=ipv4&amp;tab={{ active_tab }}" in (APP / "templates" / "firewall.html").read_text(encoding="utf-8")
+        and "firewall?family=ipv6&amp;tab={{ active_tab }}" in (APP / "templates" / "firewall.html").read_text(encoding="utf-8"),
     )
 
     firewall_html = (APP / "templates" / "firewall.html").read_text(encoding="utf-8")
