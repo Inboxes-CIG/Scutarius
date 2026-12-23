@@ -363,7 +363,7 @@
                    placeholder="{{ 'gesetzt – leer = unverändert' if webhook.secret else 'optional' }}">
           </label>
           <label class="check"><input type="checkbox" name="clear_secret"> Gespeichertes Secret löschen</label>
-          <fieldset style="border:1px solid var(--border-soft); border-radius:8px; padding:10px 12px;">
+          <fieldset style="border:1px solid var(--ds-border-subtle); border-radius:8px; padding:10px 12px;">
             <legend class="small muted">Events</legend>
             {% for ev in webhook_events %}
             <label class="check"><input type="checkbox" name="event_{{ ev }}" {% if webhook.events.get(ev) %}checked{% endif %}>

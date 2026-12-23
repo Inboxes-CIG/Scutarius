@@ -35,7 +35,7 @@ def main() -> int:
     i18n = load("i18n")
     i18n_catalog = load("i18n_catalog")
 
-    css = (APP / "static" / "design-system.css").read_text(encoding="utf-8")
+    css = (APP / "static" / "style.css").read_text(encoding="utf-8")
     ui_js = (APP / "static" / "ui.js").read_text(encoding="utf-8")
     app_js = (APP / "static" / "app.js").read_text(encoding="utf-8")
     theme_js = (APP / "static" / "theme.js").read_text(encoding="utf-8")
@@ -59,7 +59,7 @@ def main() -> int:
         "--ds-radius-md", "--ds-shadow-md", "--ds-focus", "--ds-z-dialog",
     ]
     check(
-        "design system defines semantic dark and light tokens",
+        "consolidated stylesheet defines semantic dark and light tokens",
         "html[data-theme=\"dark\"]" in css
         and "html[data-theme=\"light\"]" in css
         and all(token in css for token in required_tokens),
@@ -91,7 +91,7 @@ def main() -> int:
         "@media (max-width: 900px)" in css
         and "@media (max-width: 600px)" in css
         and "prefers-reduced-motion" in css
-        and "width: min(560px, 100vw)" in css,
+        and "width: min(520px, 100vw)" in css,
     )
 
     # --------------------------------------------------------- inline icons
@@ -110,8 +110,9 @@ def main() -> int:
     )
     check(
         "base shell includes skip link, design system, reusable JS, toasts, confirm dialog and shared header",
-        'href="/static/design-system.css' in base
-        and base.index("style.css") < base.index("design-system.css")
+        'href="/static/style.css' in base
+        and "design-system.css" not in base
+        and not (APP / "static" / "design-system.css").exists()
         and base.index("ui.js") < base.index("app.js")
         and 'href="#main-content"' in base
         and 'id="main-content"' in base

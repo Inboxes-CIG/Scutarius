@@ -119,7 +119,7 @@
   function setReorderStatus(message, isError) {
     document.querySelectorAll("[data-reorder-status]").forEach(function (el) {
       el.textContent = message || "";
-      el.style.color = isError ? "var(--bad)" : "var(--muted)";
+      el.style.color = isError ? "var(--ds-danger)" : "var(--ds-text-muted)";
     });
   }
 
