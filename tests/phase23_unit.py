@@ -128,25 +128,22 @@ for name, text in templates.items():
 check("Alle Add-Panels standardmäßig geschlossen", not bad_open and not bad_condition, str(bad_open + bad_condition))
 check("Alle Add-Panels haben einheitlichen Button + Hinzufügen", not bad_summary, str(bad_summary))
 check("Alle Add-Panels enthalten ein Formular", not bad_form, str(bad_form))
-check("Add-Panel-Anzahl plausibel", total_blocks >= 45, str(total_blocks))
+check("Add-Panel-Anzahl plausibel", total_blocks >= 40, str(total_blocks))
 
 expected_markers = {
     "ddns_panel.html": ["/ddns/add"],
     "diagnose.html": ["'/diagnose/netwatch/add'"],
     "dns_server_panel.html": ["/interfaces/dns-static/add"],
     "dnsfilter_panel.html": ["/dnsfilter/custom/add", "/dnsfilter/source/add"],
-        "blocklists.html": ["/blocklists/add"],
     "dhcp_static_panel.html": ["/dhcp/static/add"],
     "interfaces.html": [
         "/interfaces/add", "/interfaces/vrrp/add", "/interfaces/zone/add",
     ],
     "ipsec.html": ["/ipsec/s2s/add", "/ipsec/proposals/add", "/ipsec/profiles/add"],
-    "multiwan.html": ["'/multiwan/provider/add'"],
     "openconnect.html": [
         "/openconnect/groups/filter/add",
         "/openconnect/ldap/users/add", "/openconnect/radius/users/add", "/openconnect/totp/add",
     ],
-    "qos.html": ["/qos/interface/add", "/qos/class/add"],
     "routing.html": [
         "/routing/bgp/neighbor/add", "/routing/bgp/network/add", "/routing/bgp/redistribute/add",
         "/routing/ospf/network/add", "/routing/ospf/redistribute/add",
@@ -172,6 +169,22 @@ check("Alle Anlegeformulare liegen in geschlossenen Add-Panels", not missing, ",
 check(
     "DNS-Filter hat zwei Custom-Add-Panels (Block + Allow)",
     sum(1 for body in blocks_by_file.get("dnsfilter_panel.html", []) if "/dnsfilter/custom/add" in body) == 2,
+)
+check(
+    "Konsolidierte Seiten nutzen native Dialoge/Drawer statt Add-Panels",
+    "blocklists.html" not in blocks_by_file
+    and "multiwan.html" not in blocks_by_file
+    and "qos.html" not in blocks_by_file
+    and "ui.dialog('bl-add'" in templates["blocklists.html"]
+    and 'action="/blocklists/add"' in templates["blocklists.html"]
+    and "ui.drawer('provider-add'" in templates["multiwan.html"]
+    and "ui.drawer('edit-provider'" in templates["multiwan.html"]
+    and "'/multiwan/provider/add'" in templates["multiwan.html"]
+    and "ui.dialog('qos-add'" in templates["qos.html"]
+    and "ui.drawer('class-add'" in templates["qos.html"]
+    and "ui.drawer('edit-class'" in templates["qos.html"]
+    and 'action="/qos/interface/add"' in templates["qos.html"]
+    and 'action="/qos/class/add"' in templates["qos.html"],
 )
 
 interfaces_html = templates["interfaces.html"]

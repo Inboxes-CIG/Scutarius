@@ -1,33 +1,105 @@
 {% extends "base.html" %}
+{% block page_description %}
+<p class="ds-page-desc">Egress-Shaping mit HTB und Ingress-Limit per Police pro Interface verwalten; Änderungen werden sofort über <code>scutarius-qos.service</code> angewendet.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if qos_error %}{{ ui.status('danger', 'QoS-State fehlerhaft', 'alert-circle') }}
+  {% elif runtime and runtime.service == 'active' %}{{ ui.status('ok', 'QoS-Dienst aktiv', 'check-circle') }}
+  {% elif runtime %}{{ ui.status('degraded', 'QoS-Dienst ' ~ runtime.service, 'alert-triangle') }}
+  {% else %}{{ ui.status('unknown', 'QoS-Dienst unbekannt', 'help-circle') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('qos', 12) }} <span>Konfiguriert:</span> {{ qos.interfaces|length }}</span>
+</div>
+{% endblock %}
+{% block actions %}
+{% if edit_item %}
+  <a class="ds-btn" href="/qos">Zurück zur Übersicht</a>
+  <a class="ds-btn" href="/qos?edit={{ edit_item.id|urlencode }}&amp;dialog=class-add#class-add" data-drawer-open="class-add">{{ ui.icon('plus', 14) }} Klasse hinzufügen</a>
+{% else %}
+  <a class="ds-btn ds-btn--primary" href="/qos?dialog=qos-add#qos-add" data-dialog-open="qos-add">{{ ui.icon('plus', 14) }} QoS-Interface hinzufügen</a>
+{% endif %}
+{% endblock %}
 {% block content %}
-{% if qos_error %}<div class="flash err">QoS-State ungueltig: {{ qos_error }}</div>{% endif %}
+{% if qos_error %}{{ ui.feedback('err', 'QoS-State ungültig: ' ~ qos_error, False) }}{% endif %}
+{% if runtime_error %}{{ ui.feedback('err', runtime_error, False) }}{% endif %}
 
-<section class="card">
-  <h2>QoS pro Interface (tc)</h2>
-  <p class="muted small">
-    Egress-Shaping mit HTB (Gesamtrate, optionale Klassen mit garantierter Rate/Ceil und Prioritaet 0-7,
-    optionale Flower-Filter nach Quell-/Zielnetz) sowie Ingress-Rate-Limit per Police (Verwerfen von Uebermaß).
-    Aenderungen werden sofort ueber <code>scutarius-qos.service</code> angewendet und beim Boot wiederhergestellt.
-  </p>
-  {% if qos.interfaces %}
-  <div class="table-scroll">
-  <table class="table">
-    <thead><tr><th>Interface</th><th>Status</th><th class="right">Egress (kbit/s)</th><th class="right">Ingress-Limit (kbit/s)</th><th class="right">Klassen</th><th></th></tr></thead>
-    <tbody>
-    {% for item in qos.interfaces %}
+{% if edit_item %}
+<section class="card ds-card" id="edit-qos">
+  <div class="ds-section-head">
+    <h2>QoS {{ edit_item.interface }} bearbeiten</h2>
+    {% if edit_item.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}
+  </div>
+  <form method="post" action="/qos/interface/update" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ edit_item.id }}">
+    <div class="ds-field">
+      <label for="qos-interface">Interface</label>
+      <input id="qos-interface" value="{{ edit_item.interface }}" disabled>
+    </div>
+    <div class="ds-field">
+      <span class="ds-label">Status</span>
+      <label class="ds-check"><input type="checkbox" name="enabled" {{ 'checked' if edit_item.enabled }}> aktiv</label>
+    </div>
+    <div class="ds-field">
+      <label for="qos-egress">Egress-Rate (kbit/s, 0 = kein Egress-Shaping)</label>
+      <input id="qos-egress" name="egress_kbps" type="number" min="0" max="100000000" value="{{ edit_item.egress_kbps }}">
+    </div>
+    <div class="ds-field">
+      <label for="qos-ingress">Ingress-Limit (kbit/s, 0 = kein Limit)</label>
+      <input id="qos-ingress" name="ingress_kbps" type="number" min="0" max="100000000" value="{{ edit_item.ingress_kbps }}">
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" href="/qos">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Einstellungen speichern</button>
+    </div>
+  </form>
+
+  <div class="ds-section-head" style="margin-top:18px;">
+    <h3 class="subhead">Klassen (HTB)</h3>
+    <a class="ds-btn ds-btn--sm" href="/qos?edit={{ edit_item.id|urlencode }}&amp;dialog=class-add#class-add" data-drawer-open="class-add">{{ ui.icon('plus', 14) }} Klasse hinzufügen</a>
+  </div>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zu Klassen, Raten und Flower-Filtern</summary>
+    <p class="muted small">
+      Ohne Klassen wird eine einzelne Standardklasse mit der Egress-Rate erzeugt. Bei Klassen muss genau eine
+      Klasse ohne Quell-/Zielnetz als Standardklasse existieren; die Summe der Klassen-Raten darf die Egress-Rate
+      nicht überschreiten, Ceil liegt zwischen Rate und Egress-Rate. Quell-/Zielnetz (CIDR, optional) erzeugen
+      Flower-Filter; beide müssen zur gleichen IP-Familie gehören.
+    </p>
+  </details>
+  {% if edit_item.classes %}
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="qos-classes">
+    <thead>
       <tr>
-        <td><strong>{{ item.interface }}</strong></td>
-        <td><span class="badge {{ 'ok' if item.enabled else 'bad' }}">{{ 'aktiv' if item.enabled else 'aus' }}</span></td>
-        <td class="right">{{ item.egress_kbps or '-' }}</td>
-        <td class="right">{{ item.ingress_kbps or '-' }}</td>
-        <td class="right">{{ item.classes|length }}</td>
-        <td class="right nowrap">
-          <a class="btn tiny" href="/qos?edit={{ item.id|urlencode }}#edit-qos">Bearbeiten</a>
-          <form method="post" action="/qos/interface/delete" class="inline" data-confirm="QoS fuer {{ item.interface }} entfernen? Qdiscs werden beim Apply zurueckgesetzt.">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ item.id }}">
-            <button class="btn tiny danger" type="submit">Entfernen</button>
-          </form>
+        <th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th class="right"><button type="button" class="ds-th-sort" data-ds-sort="priority">Prio {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th class="right">Rate</th>
+        <th class="right">Ceil</th>
+        <th>Match Quellnetz</th>
+        <th>Match Zielnetz</th>
+        <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for c in edit_item.classes %}
+      <tr data-ds-row data-sort-name="{{ c.name }}" data-sort-priority="{{ c.priority }}">
+        <td><strong>{{ c.name }}</strong></td>
+        <td class="right">{{ c.priority }}</td>
+        <td class="right">{{ c.rate_kbps }} kbit/s</td>
+        <td class="right">{{ c.ceil_kbps }} kbit/s</td>
+        <td><code>{{ c.match_src or '-' }}</code></td>
+        <td><code>{{ c.match_dst or '-' }}</code></td>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/qos?edit={{ edit_item.id|urlencode }}&amp;edit_class={{ c.id|urlencode }}#edit-class">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/qos/class/delete" class="inline" data-confirm="QoS-Klasse {{ c.name }} entfernen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="interface_id" value="{{ edit_item.id }}">
+              <input type="hidden" name="class_id" value="{{ c.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Entfernen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {% endfor %}
@@ -35,129 +107,205 @@
   </table>
   </div>
   {% else %}
-    <p class="muted">Keine QoS-Konfiguration.</p>
-  {% endif %}
-
-  <details class="add-rule">
-    <summary class="btn primary">+ Hinzufügen</summary>
-    <form method="post" action="/qos/interface/add" class="form-grid">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Interface
-        <select name="interface">{% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}</select>
-      </label>
-      <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>
-      <label>Egress-Rate (kbit/s, 0 = kein Egress-Shaping) <input name="egress_kbps" type="number" min="0" max="100000000" value="0"></label>
-      <label>Ingress-Limit (kbit/s, 0 = kein Limit) <input name="ingress_kbps" type="number" min="0" max="100000000" value="0"></label>
-      <div class="span2 right"><button class="btn primary" type="submit">QoS speichern</button></div>
-    </form>
-    <p class="muted small">Klassen werden nach dem Anlegen im Bearbeiten-Bereich hinzugefuegt.</p>
-  </details>
-</section>
-
-{% if edit_item %}
-<section class="card edit-card" id="edit-qos">
-  <h2>QoS {{ edit_item.interface }} bearbeiten</h2>
-  <form method="post" action="/qos/interface/update" class="form-grid">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="id" value="{{ edit_item.id }}">
-    <label>Interface <input value="{{ edit_item.interface }}" disabled></label>
-    <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_item.enabled }}> aktiv</label>
-    <label>Egress-Rate (kbit/s) <input name="egress_kbps" type="number" min="0" max="100000000" value="{{ edit_item.egress_kbps }}"></label>
-    <label>Ingress-Limit (kbit/s) <input name="ingress_kbps" type="number" min="0" max="100000000" value="{{ edit_item.ingress_kbps }}"></label>
-    <div class="span2 right">
-      <a class="btn" href="/qos">Abbrechen</a>
-      <button class="btn primary" type="submit">Einstellungen speichern</button>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('qos', 22) }}</span>
+      <span class="ds-empty-title">Keine Klassen</span>
+      <span class="ds-empty-text">Es wird eine einzelne Standardklasse mit der Egress-Rate verwendet.</span>
     </div>
-  </form>
-
-  <h3 class="subhead">Klassen (HTB)</h3>
+  {% endif %}
+</section>
+{% else %}
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>QoS pro Interface (tc)</h2>
+    <span class="muted small">Egress-Shaping mit HTB, optionale Klassen und Ingress-Rate-Limit per Police</span>
+  </div>
   <p class="muted small">
-    Ohne Klassen wird eine einzelne Standardklasse mit der Egress-Rate erzeugt. Bei Klassen muss genau eine
-    Klasse ohne Quell-/Zielnetz als Standardklasse existieren; die Summe der Klassen-Raten darf die Egress-Rate
-    nicht ueberschreiten, Ceil liegt zwischen Rate und Egress-Rate. Quell-/Zielnetz (CIDR, optional) erzeugen
-    Flower-Filter; beide muessen zur gleichen IP-Familie gehoeren.
+    Egress-Shaping mit HTB (Gesamtrate, optionale Klassen mit garantierter Rate/Ceil und Priorität 0–7,
+    optionale Flower-Filter nach Quell-/Zielnetz) sowie Ingress-Rate-Limit per Police (Verwerfen von Übermaß).
+    Änderungen werden sofort über <code>scutarius-qos.service</code> angewendet und beim Boot wiederhergestellt.
   </p>
-  {% if edit_item.classes %}
-  <table class="table">
-    <thead><tr><th>Name</th><th class="right">Prio</th><th class="right">Rate</th><th class="right">Ceil</th><th>Match Quellnetz</th><th>Match Zielnetz</th><th></th></tr></thead>
-    <tbody>
-    {% for c in edit_item.classes %}
+  {% if qos.interfaces %}
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="qos-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="qos-search" type="search" placeholder="Interface..." data-ds-table-search="qos-interfaces"></div>
+    </div>
+    <div class="ds-field">
+      <label for="qos-filter-status">Status</label>
+      <select id="qos-filter-status" data-ds-table-filter="qos-interfaces" data-ds-filter-field="enabled">
+        <option value="">Alle</option>
+        <option value="true">aktiv</option>
+        <option value="false">aus</option>
+      </select>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="qos-interfaces"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="qos-interfaces">
+    <thead>
       <tr>
-        <td><strong>{{ c.name }}</strong></td>
-        <td class="right">{{ c.priority }}</td>
-        <td class="right">{{ c.rate_kbps }} kbit/s</td>
-        <td class="right">{{ c.ceil_kbps }} kbit/s</td>
-        <td><code>{{ c.match_src or '-' }}</code></td>
-        <td><code>{{ c.match_dst or '-' }}</code></td>
-        <td class="right nowrap">
-          <a class="btn tiny" href="/qos?edit={{ edit_item.id|urlencode }}&amp;edit_class={{ c.id|urlencode }}#edit-class">Bearbeiten</a>
-          <form method="post" action="/qos/class/delete" class="inline" data-confirm="QoS-Klasse {{ c.name }} entfernen?">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="interface_id" value="{{ edit_item.id }}">
-            <input type="hidden" name="class_id" value="{{ c.id }}">
-            <button class="btn tiny danger" type="submit">Entfernen</button>
-          </form>
+        <th><button type="button" class="ds-th-sort" data-ds-sort="name">Interface {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th>Status</th>
+        <th class="right"><button type="button" class="ds-th-sort" data-ds-sort="egress">Egress (kbit/s) {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th class="right">Ingress-Limit (kbit/s)</th>
+        <th class="right">Klassen</th>
+        <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for item in qos.interfaces %}
+      <tr data-ds-row data-filter-enabled="{{ 'true' if item.enabled else 'false' }}" data-sort-name="{{ item.interface }}" data-sort-egress="{{ item.egress_kbps or 0 }}">
+        <td><strong>{{ item.interface }}</strong></td>
+        <td>{% if item.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
+        <td class="right">{{ item.egress_kbps or '-' }}</td>
+        <td class="right">{{ item.ingress_kbps or '-' }}</td>
+        <td class="right">{{ item.classes|length }}</td>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/qos?edit={{ item.id|urlencode }}#edit-qos">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/qos/interface/delete" class="inline" data-confirm="QoS für {{ item.interface }} entfernen? Qdiscs werden beim Apply zurückgesetzt." data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ item.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Entfernen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="6" class="ds-table-empty-row">Keine QoS-Konfiguration passt zu Filter oder Suche.</td></tr>
     </tbody>
   </table>
+  </div>
   {% else %}
-    <p class="muted">Keine Klassen - es wird eine einzelne Standardklasse mit der Egress-Rate verwendet.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('qos', 22) }}</span>
+      <span class="ds-empty-title">Keine QoS-Konfiguration.</span>
+      <span class="ds-empty-text">Lege ein Interface mit Egress-Rate und/oder Ingress-Limit an; Klassen können anschließend im Bearbeiten-Bereich ergänzt werden.</span>
+      <a class="ds-btn ds-btn--sm" href="/qos?dialog=qos-add#qos-add" data-dialog-open="qos-add">{{ ui.icon('plus', 14) }} QoS-Interface hinzufügen</a>
+    </div>
   {% endif %}
-
-  {% if edit_class %}
-  <section class="card edit-card" id="edit-class">
-    <h2>QoS-Klasse {{ edit_class.name }} bearbeiten</h2>
-    <form method="post" action="/qos/class/update" class="form-grid">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="interface_id" value="{{ edit_item.id }}">
-      <input type="hidden" name="class_id" value="{{ edit_class.id }}">
-      <label>Name <input name="name" value="{{ edit_class.name }}" required></label>
-      <label>Prioritaet (0-7) <input name="priority" type="number" min="0" max="7" value="{{ edit_class.priority }}"></label>
-      <label>Garantierte Rate (kbit/s) <input name="rate_kbps" type="number" min="1" max="100000000" value="{{ edit_class.rate_kbps }}" required></label>
-      <label>Ceil (kbit/s, leer = Rate) <input name="ceil_kbps" type="number" min="1" max="100000000" value="{{ edit_class.ceil_kbps }}"></label>
-      <label>Match Quellnetz (CIDR, optional) <input name="match_src" value="{{ edit_class.match_src }}" placeholder="192.168.56.0/24"></label>
-      <label>Match Zielnetz (CIDR, optional) <input name="match_dst" value="{{ edit_class.match_dst }}" placeholder="10.0.0.0/8"></label>
-      <div class="span2 right">
-        <a class="btn" href="/qos?edit={{ edit_item.id|urlencode }}#edit-qos">Abbrechen</a>
-        <button class="btn primary" type="submit">Klasse speichern</button>
-      </div>
-    </form>
-  </section>
-  {% endif %}
-
-  <details class="add-rule">
-    <summary class="btn primary">+ Hinzufügen</summary>
-    <form method="post" action="/qos/class/add" class="form-grid">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="interface_id" value="{{ edit_item.id }}">
-      <label>Name <input name="name" placeholder="default" required></label>
-      <label>Prioritaet (0-7) <input name="priority" type="number" min="0" max="7" value="0"></label>
-      <label>Garantierte Rate (kbit/s) <input name="rate_kbps" type="number" min="1" max="100000000" required></label>
-      <label>Ceil (kbit/s, leer = Rate) <input name="ceil_kbps" type="number" min="1" max="100000000"></label>
-      <label>Match Quellnetz (CIDR, optional) <input name="match_src" placeholder="192.168.56.0/24"></label>
-      <label>Match Zielnetz (CIDR, optional) <input name="match_dst" placeholder="10.0.0.0/8"></label>
-      <div class="span2 right"><button class="btn primary" type="submit">Klasse speichern</button></div>
-    </form>
-  </details>
 </section>
 {% endif %}
 
-<section class="card">
-  <h2>tc-Laufzeitstatus</h2>
-  {% if runtime_error %}<div class="flash err">{{ runtime_error }}</div>{% endif %}
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>tc-Laufzeitstatus</h2>
+    {% if runtime and runtime.service == 'active' %}{{ ui.status('ok', 'scutarius-qos.service aktiv', 'check-circle') }}
+    {% elif runtime %}{{ ui.status('degraded', 'scutarius-qos.service ' ~ runtime.service, 'alert-triangle') }}
+    {% else %}{{ ui.status('unknown', 'Laufzeitstatus unbekannt', 'help-circle') }}{% endif %}
+  </div>
   {% if runtime %}
-    <p class="muted small">Dienst <code>scutarius-qos.service</code>: <span class="badge {{ 'ok' if runtime.service == 'active' else 'bad' }}">{{ runtime.service }}</span></p>
-    <details>
+    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
       <summary>Qdiscs anzeigen</summary>
       <pre class="code">{{ runtime.qdiscs or '(keine Ausgabe)' }}</pre>
     </details>
-    <details>
+    <details class="ds-help">
       <summary>Klassen anzeigen</summary>
       <pre class="code">{{ runtime.classes or '(keine Ausgabe)' }}</pre>
     </details>
   {% endif %}
   <p class="muted small">Skript: <code>/usr/local/sbin/scutarius-qos-apply</code> (generiert); Einheit <code>scutarius-qos.service</code>.</p>
 </section>
+
+{% call ui.dialog('qos-add', 'QoS-Interface hinzufügen', open=(open_dialog == 'qos-add'), size='md', close_href='/qos', subtitle='Egress-Shaping und Ingress-Limit für ein Interface konfigurieren.') %}
+  <form method="post" action="/qos/interface/add" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="ds-field">
+      <label for="qos-add-interface">Interface</label>
+      <select id="qos-add-interface" name="interface">{% for iface in interfaces %}<option value="{{ iface }}">{{ iface }}</option>{% endfor %}</select>
+    </div>
+    <div class="ds-field">
+      <span class="ds-label">Status</span>
+      <label class="ds-check"><input type="checkbox" name="enabled" checked> aktiv</label>
+    </div>
+    <div class="ds-field">
+      <label for="qos-add-egress">Egress-Rate (kbit/s, 0 = kein Egress-Shaping)</label>
+      <input id="qos-add-egress" name="egress_kbps" type="number" min="0" max="100000000" value="0">
+    </div>
+    <div class="ds-field">
+      <label for="qos-add-ingress">Ingress-Limit (kbit/s, 0 = kein Limit)</label>
+      <input id="qos-add-ingress" name="ingress_kbps" type="number" min="0" max="100000000" value="0">
+    </div>
+    <p class="muted small ds-field--wide">Klassen werden nach dem Anlegen im Bearbeiten-Bereich hinzugefügt.</p>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/qos">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} QoS speichern</button>
+    </div>
+  </form>
+{% endcall %}
+
+{% if edit_item %}
+{% call ui.drawer('class-add', 'QoS-Klasse hinzufügen', open=(open_dialog == 'class-add'), wide=True, close_href='/qos?edit=' ~ edit_item.id ~ '#edit-qos', subtitle='Klasse für ' ~ edit_item.interface) %}
+  <form method="post" action="/qos/class/add" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="interface_id" value="{{ edit_item.id }}">
+    <div class="ds-field">
+      <label for="qca-name">Name</label>
+      <input id="qca-name" name="name" placeholder="default" required>
+    </div>
+    <div class="ds-field">
+      <label for="qca-priority">Priorität (0–7)</label>
+      <input id="qca-priority" name="priority" type="number" min="0" max="7" value="0">
+    </div>
+    <div class="ds-field">
+      <label for="qca-rate">Garantierte Rate (kbit/s)</label>
+      <input id="qca-rate" name="rate_kbps" type="number" min="1" max="100000000" required>
+    </div>
+    <div class="ds-field">
+      <label for="qca-ceil">Ceil (kbit/s, leer = Rate)</label>
+      <input id="qca-ceil" name="ceil_kbps" type="number" min="1" max="100000000">
+    </div>
+    <div class="ds-field">
+      <label for="qca-src">Match Quellnetz (CIDR, optional)</label>
+      <input id="qca-src" name="match_src" placeholder="192.168.56.0/24">
+    </div>
+    <div class="ds-field">
+      <label for="qca-dst">Match Zielnetz (CIDR, optional)</label>
+      <input id="qca-dst" name="match_dst" placeholder="10.0.0.0/8">
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/qos?edit={{ edit_item.id|urlencode }}#edit-qos">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Klasse speichern</button>
+    </div>
+  </form>
+{% endcall %}
+{% if edit_class %}
+{% call ui.drawer('edit-class', 'QoS-Klasse ' ~ edit_class.name ~ ' bearbeiten', open=True, wide=True, close_href='/qos?edit=' ~ edit_item.id ~ '#edit-qos', subtitle='Klasse für ' ~ edit_item.interface) %}
+  <form method="post" action="/qos/class/update" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="interface_id" value="{{ edit_item.id }}">
+    <input type="hidden" name="class_id" value="{{ edit_class.id }}">
+    <div class="ds-field">
+      <label for="qce-name">Name</label>
+      <input id="qce-name" name="name" value="{{ edit_class.name }}" required>
+    </div>
+    <div class="ds-field">
+      <label for="qce-priority">Priorität (0–7)</label>
+      <input id="qce-priority" name="priority" type="number" min="0" max="7" value="{{ edit_class.priority }}">
+    </div>
+    <div class="ds-field">
+      <label for="qce-rate">Garantierte Rate (kbit/s)</label>
+      <input id="qce-rate" name="rate_kbps" type="number" min="1" max="100000000" value="{{ edit_class.rate_kbps }}" required>
+    </div>
+    <div class="ds-field">
+      <label for="qce-ceil">Ceil (kbit/s, leer = Rate)</label>
+      <input id="qce-ceil" name="ceil_kbps" type="number" min="1" max="100000000" value="{{ edit_class.ceil_kbps }}">
+    </div>
+    <div class="ds-field">
+      <label for="qce-src">Match Quellnetz (CIDR, optional)</label>
+      <input id="qce-src" name="match_src" value="{{ edit_class.match_src }}" placeholder="192.168.56.0/24">
+    </div>
+    <div class="ds-field">
+      <label for="qce-dst">Match Zielnetz (CIDR, optional)</label>
+      <input id="qce-dst" name="match_dst" value="{{ edit_class.match_dst }}" placeholder="10.0.0.0/8">
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <a class="ds-btn" data-dialog-close href="/qos?edit={{ edit_item.id|urlencode }}#edit-qos">Abbrechen</a>
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Klasse speichern</button>
+    </div>
+  </form>
+{% endcall %}
+{% endif %}
+{% endif %}
 {% endblock %}

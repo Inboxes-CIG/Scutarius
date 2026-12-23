@@ -51,11 +51,11 @@ the corresponding VPN port rules are absent.
   has one flat Firewall entry; IPv4/IPv6 and Filter/NAT/Address lists are
   switched inside the Firewall page.
 - **Migrated reference pages**: Firewall, OpenConnect, Dashboard, Interfaces,
-  IDS/IPS and Logs use the shared page header, dialogs/drawers, link tabs,
-  filter bars and table components. Other pages (e.g. Routing, DHCP, DNS, QoS,
-  Multi-WAN, WireGuard, IPsec, System, Scripts, Diagnostics, Blocklists,
-  Geo-IP) use the shared shell/CSS but are not yet individually migrated to
-  the new page layout.
+  IDS/IPS, Logs, Blocklists, Geo-IP, Multi-WAN, QoS and Account use the shared
+  page header, dialogs/drawers, link tabs, filter bars and table components.
+  Other pages (Routing, DHCP, DNS, WireGuard, IPsec, System, Scripts,
+  Diagnostics) use the shared shell/CSS but are not yet individually migrated
+  to the new page layout.
 - **Interactions**: native dialogs/drawers with Esc, focus return and unsaved-
   change protection; full-screen on smartphones; confirmation dialogs name the
   concrete object; native `alert`/`confirm` calls are gone. Pending network

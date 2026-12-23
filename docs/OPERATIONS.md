@@ -2345,15 +2345,22 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Browser-Validierung, Entwurfswiederherstellung nach Serverfehlern für
   verfügbare Formulare, Doppel-Submit-Schutz, Bestätigungsdialoge mit
   Objektnamen und Toasts statt `confirm`/`alert`.
-- **Offen/nicht migriert**: Routing, DHCP, DNS, QoS, Multi-WAN, WireGuard,
-  IPsec, System, Skripte, Diagnose, Blocklisten, Geo-IP u. a. nutzen die
-  gemeinsame Shell/CSS, sind aber noch nicht einzeln auf das neue Seitenlayout
-  umgestellt; OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der
-  Interface-Add-Assistent bleiben kompakte Add-Panels.
+- **Weitere migrierte Seiten**: Blocklisten, Geo-IP, Multi-WAN, QoS und Konto
+  nutzen den gemeinsamen Seitenkopf mit Beschreibung/Status/Aktionen,
+  Filterleisten, sortierbare Tabellen bzw. kompakte Formulare und eingeklappte
+  Hinweise. Blocklisten-Anlegen (`bl-add`), Multi-WAN-Provider
+  (`provider-add`/`edit-provider`) sowie QoS-Interface/Klassen (`qos-add`,
+  `class-add`, `edit-class`) liegen in nativen Dialogen/Drawern mit
+  Query-Fallback; QoS bearbeitet komplexe Interfaces in einer Detailansicht.
+- **Offen/nicht migriert**: Routing, DHCP, DNS, WireGuard, IPsec, System,
+  Skripte, Diagnose nutzen die gemeinsame Shell/CSS, sind aber noch nicht
+  einzeln auf das neue Seitenlayout umgestellt; OpenConnect-LDAP-/RADIUS-/TOTP-
+  Zuordnungen und der Interface-Add-Assistent bleiben kompakte Add-Panels.
 - **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py`; Browser-Prüfung (Headless Chrome,
   Desktop/Mobil, Light/Dark) für Firewall, OpenConnect, Dashboard, Interfaces,
-  IDS/IPS und Logs; VM-Live/verify.sh.
+  IDS/IPS, Logs, Blocklisten, Geo-IP, Multi-WAN, QoS und Konto;
+  VM-Live/verify.sh.
 
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl
 

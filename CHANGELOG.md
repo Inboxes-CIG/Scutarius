@@ -42,17 +42,31 @@
   verfügbare Formulare; Schutz vor doppeltem Absenden; konsistente
   Bestätigungsdialoge mit konkretem Objektnamen und Toasts statt
   `confirm`/`alert`.
+- **Weitere migrierte Seiten (Schritt 6)**: **Blocklisten** mit einheitlichem
+  Seitenkopf, Status-Metadaten, einklappbaren Hinweisen, Filterleiste,
+  sortierbarer Tabelle und nativem Dialog für das Anlegen
+  (`?dialog=bl-add`-Fallback); **Geo-IP** mit Status/Warnungen, Filterleiste
+  für die Ländersuche, eingeklappten Hinweisen und Formular im
+  `ds-form-grid`; **Multi-WAN** mit Provider-Tabelle (Suche/Filter/Sortierung),
+  Statuszusammenfassung inkl. UP/DOWN-Zählung, Modus-/Prüfaktionen sowie
+  Provider-Anlegen/-Bearbeiten in nativen Side Drawern (`provider-add` bzw.
+  `edit-provider`); **QoS** mit Listenansicht, Detailansicht des Interfaces
+  inklusive Klassen-Tabelle und nativen Dialogen/Drawern für Interface- und
+  Klassenformulare (`qos-add`, `class-add`, `edit-class`); **Konto** mit
+  einheitlichem Kopf, Status und Passwortformular. Bestehende Routen,
+  CSRF-Schutz, Validierung und Query-Fallbacks bleiben erhalten.
 - **Nicht Bestandteil dieses Stands**: Die übrigen Seiten (u. a. Routing,
-  DHCP, DNS, QoS, Multi-WAN, WireGuard, IPsec, System, Skripte, Diagnose,
-  Blocklisten, Geo-IP) nutzen die konsolidierte Shell und CSS-Basis, sind aber
-  noch nicht einzeln auf das neue Seitenlayout/Dialogmuster migriert.
-  OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der Interface-Add-Assistent
-  verwenden weiterhin kompakte Add-Panels.
+  DHCP, DNS, WireGuard, IPsec, System, Skripte, Diagnose) nutzen die
+  konsolidierte Shell und CSS-Basis, sind aber noch nicht einzeln auf das neue
+  Seitenlayout/Dialogmuster migriert. OpenConnect-LDAP-/RADIUS-/TOTP-
+  Zuordnungen und der Interface-Add-Assistent verwenden weiterhin kompakte
+  Add-Panels.
 - **Version**: 0.8.25 (Patch-Stand unverändert). **Tests**:
   `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py` sowie
   angepasste Phase-23/24/27/51/63/64/65-Tests; Browser-Prüfung (Headless
   Chrome, Desktop/Mobil, Light/Dark) für Firewall, OpenConnect, Dashboard,
-  Interfaces, IDS/IPS und Logs; VM-Live/verify.sh.
+  Interfaces, IDS/IPS, Logs, Blocklisten, Geo-IP, Multi-WAN, QoS und Konto;
+  VM-Live/verify.sh.
 
 ## 0.8.24 - 2026-12-23
 

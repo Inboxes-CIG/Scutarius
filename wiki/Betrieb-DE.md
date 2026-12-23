@@ -51,11 +51,11 @@ VPN-Portregeln fehlen entsprechend.
   Die Sidebar hat einen flachen Firewall-Einstieg; IPv4/IPv6 und Filter/NAT/
   Adresslisten werden auf der Firewall-Seite umgeschaltet.
 - **Migrierte Referenzseiten**: Firewall, OpenConnect, Dashboard, Interfaces,
-  IDS/IPS und Logs nutzen den gemeinsamen Seitenkopf, Dialoge/Drawer,
-  Link-Tabs, Filterleisten und Tabellenkomponenten. Weitere Seiten (u. a.
-  Routing, DHCP, DNS, QoS, Multi-WAN, WireGuard, IPsec, System, Skripte,
-  Diagnose, Blocklisten, Geo-IP) nutzen die gemeinsame Shell/CSS, sind aber
-  noch nicht einzeln auf das neue Seitenlayout migriert.
+  IDS/IPS, Logs, Blocklisten, Geo-IP, Multi-WAN, QoS und Konto nutzen den
+  gemeinsamen Seitenkopf, Dialoge/Drawer, Link-Tabs, Filterleisten und
+  Tabellenkomponenten. Weitere Seiten (Routing, DHCP, DNS, WireGuard, IPsec,
+  System, Skripte, Diagnose) nutzen die gemeinsame Shell/CSS, sind aber noch
+  nicht einzeln auf das neue Seitenlayout migriert.
 - **Interaktionen**: Native Dialoge/Drawer mit Esc, Fokus-Rückgabe und
   Warnung bei ungespeicherten Änderungen; auf Smartphones vollflächig;
   Bestätigungsdialoge benennen das konkrete Objekt; native `alert`/`confirm`

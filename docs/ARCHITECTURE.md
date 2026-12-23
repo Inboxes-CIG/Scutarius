@@ -1221,9 +1221,18 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   Gruppenregel-Ansicht, eingeklappte Hilfe), `dashboard.html` (operative
   Priorisierung, reale Alert-/Pending-/VPN-Daten), `interfaces.html`
   (Drawer für Interface/VRRP, Pending-Banner), `ids.html` (Regel-Dialoge,
-  Link-Tabs), `logs.html` (Filter/Tabellen, Follow-Pause).
-  **Nicht migriert**: übrige Seiten nutzen Shell/CSS, aber noch nicht das
-  neue Seitenlayout.
+  Link-Tabs), `logs.html` (Filter/Tabellen, Follow-Pause), `blocklists.html`
+  (Dialog `bl-add`, Filter/Tabelle, eingeklappte Hinweise), `geoip.html`
+  (Status/Warnungen, Ländersuche, eingeklappte Hinweise), `multiwan.html`
+  (Provider-Tabelle, Statuszählung, Drawer `provider-add`/`edit-provider`),
+  `qos.html` (Listen-/Detailansicht, Dialog `qos-add`, Drawer
+  `class-add`/`edit-class`), `account.html` (Kopf/Status, Passwortformular).
+  **Nicht migriert**: Routing, DHCP, DNS, WireGuard, IPsec, System, Skripte
+  und Diagnose nutzen Shell/CSS, aber noch nicht das neue Seitenlayout.
+- **Route-Fallbacks**: `main.py` liefert `open_dialog` für Firewall,
+  OpenConnect, IDS, Blocklisten, Multi-WAN und QoS; Fehler-Redirects öffnen
+  die jeweiligen Dialoge/Drawer erneut (`bl-add`, `provider-add`,
+  `qos-add`, `class-add`).
 - **Version**: `config.PRODUCT_VERSION = "0.8.25"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`.
 

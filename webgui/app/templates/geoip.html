@@ -1,31 +1,51 @@
 {% extends "base.html" %}
+{% block page_description %}
+<p class="ds-page-desc">Länderfilter für eingehende neue Verbindungen (Blocklist oder Allowlist) mit optionaler IP-Whitelist verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if geo_errors %}{{ ui.status('danger', 'Geo-IP-State fehlerhaft', 'alert-circle') }}
+  {% elif geo_state.enabled and geo_summary.entries_ipv4 + geo_summary.entries_ipv6 > 0 %}{{ ui.status('ok', 'Geo-IP aktiv', 'check-circle') }}
+  {% elif geo_state.enabled %}{{ ui.status('pending', 'Aktiv, Netze fehlen', 'clock') }}
+  {% else %}{{ ui.status('disabled', 'Geo-IP deaktiviert', 'minus-circle') }}{% endif %}
+  {% if geo_state.mode == 'allow' %}
+    <span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>Allowlist</span></span>
+  {% else %}
+    <span class="ds-status ds-status--info">{{ ui.icon('shield', 13) }}<span>Blocklist</span></span>
+  {% endif %}
+  <span class="ds-badge">{{ ui.icon('geoip', 12) }} <span>Länder:</span> {{ geo_summary.countries }}</span>
+  {% if geo_summary.errors %}{{ ui.status('warn', geo_summary.errors ~ ' Land/Länder mit Fehler', 'alert-triangle') }}{% endif %}
+</div>
+{% endblock %}
+{% block actions %}
+<form method="post" action="/geoip/update" class="inline"
+      data-confirm="Ausgewählte Geo-IP-Länder jetzt herunterladen und die Firewall neu anwenden?">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="ds-btn" type="submit" {% if not selected_countries %}disabled{% endif %}>{{ ui.icon('refresh', 14) }} Geo-IP aktualisieren</button>
+</form>
+{% endblock %}
 {% block content %}
-{% for e in geo_errors %}<div class="flash err">Geo-IP-State: {{ e }}</div>{% endfor %}
-{% for w in geo_warnings %}<div class="flash err">{{ w }}</div>{% endfor %}
+{% for e in geo_errors %}{{ ui.feedback('err', 'Geo-IP-State: ' ~ e, False) }}{% endfor %}
+{% for w in geo_warnings %}{{ ui.feedback('err', w, False) }}{% endfor %}
 
-<div class="grid two">
-  <section class="card">
-    <div class="card-head">
-      <h2>Geo-IP-Länderfilter</h2>
-      <form method="post" action="/geoip/update" class="inline"
-            data-confirm="Ausgewählte Geo-IP-Länder jetzt herunterladen und die Firewall neu anwenden?">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn primary" type="submit" {% if not selected_countries %}disabled{% endif %}>Geo-IP aktualisieren</button>
-      </form>
-    </div>
-    <dl class="kv">
-      <dt>Status</dt>
-      <dd>{% if geo_state.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge">deaktiviert</span>{% endif %}</dd>
-      <dt>Modus</dt>
-      <dd>{% if geo_state.mode == 'allow' %}<span class="badge warn">Allowlist</span> nur ausgewählte Länder zulassen{% else %}<span class="badge">Blocklist</span> ausgewählte Länder blockieren{% endif %}</dd>
-      <dt>Länder</dt><dd>{{ geo_summary.countries }} ausgewählt</dd>
-      <dt>Whitelist</dt><dd>{{ geo_state.whitelist|length }} IP/CIDR-Eintrag/Einträge immer erlaubt</dd>
-      <dt>Wirksame Netze</dt>
-      <dd><strong>{{ geo_summary.entries_ipv4 }}</strong> IPv4-Netze, <strong>{{ geo_summary.entries_ipv6 }}</strong> IPv6-Netze
-        <span class="muted small">(Rohliste: {{ geo_summary.entries_raw }})</span></dd>
-      <dt>Fehler</dt><dd>{% if geo_summary.errors %}<span class="badge warn">{{ geo_summary.errors }} Land/Länder</span>{% else %}-{% endif %}</dd>
-      <dt>Letzte Aktualisierung</dt><dd>{% if geo_summary.last_update %}{{ geo_summary.last_update|ts }}{% else %}-{% endif %}</dd>
-    </dl>
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>Geo-IP-Länderfilter</h2>
+    {% if geo_state.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}
+  </div>
+  <dl class="kv">
+    <dt>Modus</dt>
+    <dd>{% if geo_state.mode == 'allow' %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>Allowlist</span></span> nur ausgewählte Länder zulassen{% else %}<span class="ds-status ds-status--info">{{ ui.icon('shield', 13) }}<span>Blocklist</span></span> ausgewählte Länder blockieren{% endif %}</dd>
+    <dt>Länder</dt><dd>{{ geo_summary.countries }} ausgewählt</dd>
+    <dt>Whitelist</dt><dd>{{ geo_state.whitelist|length }} IP/CIDR-Eintrag/Einträge immer erlaubt</dd>
+    <dt>Wirksame Netze</dt>
+    <dd><strong>{{ geo_summary.entries_ipv4 }}</strong> IPv4-Netze, <strong>{{ geo_summary.entries_ipv6 }}</strong> IPv6-Netze
+      <span class="muted small">(Rohliste: {{ geo_summary.entries_raw }})</span></dd>
+    <dt>Fehler</dt><dd>{% if geo_summary.errors %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>{{ geo_summary.errors }} Land/Länder</span></span>{% else %}-{% endif %}</dd>
+    <dt>Letzte Aktualisierung</dt><dd>{% if geo_summary.last_update %}{{ geo_summary.last_update|ts }}{% else %}-{% endif %}</dd>
+  </dl>
+  <details class="ds-help">
+    <summary>Hinweise zu Filtermodus, Whitelist und Aktualisierung</summary>
     <p class="muted small">
       Beim Speichern mit aktiviertem Filter werden fehlende Länder-Feeds automatisch geladen und die Firewall neu angewendet.
       Die Netze der ausgewählten Länder werden von ipdeny.com geladen und als nftables-Sets
@@ -36,10 +56,6 @@
       Nach dem Auswählen zuerst speichern und danach aktualisieren. Der Timer
       <code>scutarius-geoip.timer</code> aktualisiert die Feeds täglich.
     </p>
-  </section>
-
-  <section class="card">
-    <h2>Hinweise</h2>
     <p class="muted small">
       <strong>Blocklist</strong>: Eingehende neue Verbindungen von Quell-IPs aus den ausgewählten Ländern werden blockiert.
       <strong>Allowlist</strong>: Eingehende neue Verbindungen sind nur von Quell-IPs aus den ausgewählten Ländern erlaubt;
@@ -60,35 +76,40 @@
     </p>
     <p class="muted small">Änderungen an der Länderauswahl werden erst nach dem Speichern und
       <strong>Geo-IP aktualisieren</strong> wirksam; die Firewall wird beim Speichern ebenfalls neu angewendet.</p>
-  </section>
-</div>
+  </details>
+</section>
 
-<section class="card">
-  <h2>Länderauswahl</h2>
-  <form method="post" action="/geoip/settings" class="stack" data-confirm="Geo-IP-Einstellungen speichern und Firewall anwenden?">
+<section class="card ds-card" id="geoip-settings">
+  <div class="ds-section-head">
+    <h2>Länderauswahl</h2>
+    <span class="muted small">{{ countries|length }} Länder verfügbar</span>
+  </div>
+  <form method="post" action="/geoip/settings" class="ds-form-grid" data-confirm="Geo-IP-Einstellungen speichern und Firewall anwenden?">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="check"><input type="checkbox" name="enabled" {% if geo_state.enabled %}checked{% endif %}> Geo-IP-Filter aktiv</label>
-    <label>Filtermodus
-      <select name="mode">
+    <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if geo_state.enabled %}checked{% endif %}> Geo-IP-Filter aktiv</label>
+    <div class="ds-field">
+      <label for="geo-mode">Filtermodus</label>
+      <select id="geo-mode" name="mode">
         <option value="block" {{ 'selected' if geo_state.mode != 'allow' }}>Ausgewählte Länder blockieren (Blocklist)</option>
         <option value="allow" {{ 'selected' if geo_state.mode == 'allow' }}>Nur ausgewählte Länder zulassen (Allowlist)</option>
       </select>
-    </label>
-    <label>Whitelist: immer erlaubte IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)
-      <textarea name="whitelist" rows="3" placeholder="203.0.113.10&#10;2001:db8::10/128" style="font-family: Consolas, monospace; font-size: 12px;">{{ geo_state.whitelist|join('\n') }}</textarea>
-    </label>
-    <label>Länder suchen
-      <input type="search" data-geoip-filter placeholder="z. B. Deutschland, Germany, CN" autocomplete="off">
-    </label>
-    <div class="geoip-grid" data-geoip-list style="max-height: 420px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px;">
-      {% for c in countries %}
-      <label class="check" data-geoip-country="{{ c.search|lower }}"><input type="checkbox" name="countries" value="{{ c.code }}" {% if c.selected %}checked{% endif %}> {{ c.name }} <code>{{ c.code|upper }}</code></label>
-      {% endfor %}
     </div>
-    <p class="muted small" data-geoip-empty hidden>Keine Länder gefunden.</p>
-    <div class="inline-row">
-      <button class="btn primary" type="submit">Geo-IP-Einstellungen speichern</button>
-      <span class="muted small">{{ countries|length }} Länder verfügbar</span>
+    <div class="ds-field ds-field--wide">
+      <label for="geo-whitelist">Whitelist: immer erlaubte IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)</label>
+      <textarea id="geo-whitelist" name="whitelist" rows="3" placeholder="203.0.113.10&#10;2001:db8::10/128" style="font-family: var(--ds-font-mono); font-size: 12px;">{{ geo_state.whitelist|join('\n') }}</textarea>
+    </div>
+    <div class="ds-field ds-field--wide">
+      <label for="geo-search">Länder suchen</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="geo-search" type="search" data-geoip-filter placeholder="z. B. Deutschland, Germany, CN" autocomplete="off"></div>
+      <div class="ds-country-grid" data-geoip-list>
+        {% for c in countries %}
+        <label class="ds-check" data-geoip-country="{{ c.search|lower }}"><input type="checkbox" name="countries" value="{{ c.code }}" {% if c.selected %}checked{% endif %}> {{ c.name }} <code>{{ c.code|upper }}</code></label>
+        {% endfor %}
+      </div>
+      <p class="muted small" data-geoip-empty hidden>Keine Länder gefunden.</p>
+    </div>
+    <div class="ds-form-foot ds-field--wide">
+      <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Geo-IP-Einstellungen speichern</button>
     </div>
   </form>
 </section>

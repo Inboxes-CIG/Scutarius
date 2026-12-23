@@ -2867,27 +2867,35 @@ def _qos_load() -> tuple[dict | None, dict | None, list[str], str | None]:
         return None, None, names, str(exc)
 
 
-async def _qos_prepare(request: Request):
+async def _qos_prepare(request: Request, error_url: str = "/qos"):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return None, None, None, back("/qos", err="CSRF-Token ungueltig")
+        return None, None, None, back(error_url, err="CSRF-Token ungueltig")
     state, before, names, error = _qos_load()
     if error or before is None:
-        return None, None, None, back("/qos", err=error or "QoS-State ungueltig")
+        return None, None, None, back(error_url, err=error or "QoS-State ungueltig")
     return form, state, (before, names), None
 
 
-def _qos_finish(before: dict, candidate: dict, names: list[str], ok_msg: str, redirect: str = "/qos"):
+def _qos_finish(
+    before: dict,
+    candidate: dict,
+    names: list[str],
+    ok_msg: str,
+    redirect: str = "/qos",
+    error_redirect: str | None = None,
+):
+    fail_url = error_redirect or redirect
     try:
         normalized = qosmod.normalize_qos(candidate, names)
     except qosmod.QosError as exc:
-        return back(redirect, err=str(exc))
+        return back(fail_url, err=str(exc))
     store.save("qos.json", normalized)
     try:
         json_call("qos-apply", timeout=180)
     except HelperError as exc:
         store.save("qos.json", before)
-        return back(redirect, err=f"QoS: {exc}")
+        return back(fail_url, err=f"QoS: {exc}")
     return back(redirect, ok=ok_msg)
 
 
@@ -2907,6 +2915,11 @@ def qos_page(request: Request):
     edit_class = None
     if edit_item:
         edit_class = next((c for c in edit_item["classes"] if c.get("id") == edit_class_id), None)
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("qos-add", "class-add"):
+        open_dialog = ""
+    if open_dialog == "class-add" and not edit_item:
+        open_dialog = ""
     try:
         runtime = json_call("qos-runtime", timeout=20)
         runtime_error = ""
@@ -2923,6 +2936,7 @@ def qos_page(request: Request):
         interfaces=names,
         edit_item=edit_item,
         edit_class=edit_class,
+        open_dialog=open_dialog,
         runtime=runtime,
         runtime_error=runtime_error,
     )
@@ -2930,7 +2944,8 @@ def qos_page(request: Request):
 
 @app.post("/qos/interface/add")
 async def qos_interface_add(request: Request):
-    form, state, extra, redirect = await _qos_prepare(request)
+    add_target = "/qos?dialog=qos-add#qos-add"
+    form, state, extra, redirect = await _qos_prepare(request, add_target)
     if form is None:
         return redirect
     before, names = extra
@@ -2944,7 +2959,13 @@ async def qos_interface_add(request: Request):
             "classes": [],
         }
     )
-    return _qos_finish(before, state, names, "QoS-Interface gespeichert")
+    return _qos_finish(
+        before,
+        state,
+        names,
+        "QoS-Interface gespeichert",
+        error_redirect=add_target,
+    )
 
 
 @app.post("/qos/interface/update")
@@ -2999,7 +3020,14 @@ async def qos_class_add(request: Request):
             "match_dst": str(form.get("match_dst", "")),
         }
     )
-    return _qos_finish(before, state, names, "QoS-Klasse gespeichert", f"/qos?edit={item_id}")
+    return _qos_finish(
+        before,
+        state,
+        names,
+        "QoS-Klasse gespeichert",
+        f"/qos?edit={item_id}",
+        error_redirect=f"/qos?edit={item_id}&dialog=class-add#class-add",
+    )
 
 
 @app.post("/qos/class/update")
@@ -3015,7 +3043,10 @@ async def qos_class_update(request: Request):
         return back("/qos", err="QoS-Interface nicht gefunden")
     existing = next((c for c in entry["classes"] if c.get("id") == class_id), None)
     if existing is None:
-        return back(f"/qos?edit={item_id}", err="QoS-Klasse nicht gefunden")
+        return back(
+            f"/qos?edit={item_id}&edit_class={class_id}#edit-class",
+            err="QoS-Klasse nicht gefunden",
+        )
     existing.update(
         {
             "name": str(form.get("name", "")),
@@ -3026,7 +3057,14 @@ async def qos_class_update(request: Request):
             "match_dst": str(form.get("match_dst", "")),
         }
     )
-    return _qos_finish(before, state, names, "QoS-Klasse gespeichert", f"/qos?edit={item_id}")
+    return _qos_finish(
+        before,
+        state,
+        names,
+        "QoS-Klasse gespeichert",
+        f"/qos?edit={item_id}",
+        error_redirect=f"/qos?edit={item_id}&edit_class={class_id}#edit-class",
+    )
 
 
 @app.post("/qos/class/delete")
@@ -7989,6 +8027,9 @@ def blocklists_page(request: Request):
     bl_state, bl_errors = _blocklists_load()
     configured_urls = {entry.get("url") for entry in bl_state.get("lists", [])}
     available_presets = [p for p in blmod.PRESETS if p["url"] not in configured_urls]
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("bl-add",):
+        open_dialog = ""
     return page(
         request,
         "blocklists.html",
@@ -7998,17 +8039,19 @@ def blocklists_page(request: Request):
         bl_errors=bl_errors,
         bl_summary=blmod.summary(bl_state),
         presets=available_presets,
+        open_dialog=open_dialog,
     )
 
 
 @app.post("/blocklists/add")
 async def blocklists_add(request: Request):
     form = await request.form()
+    add_target = "/blocklists?dialog=bl-add#bl-add"
     if not check_csrf(request.state.session, form):
-        return back("/blocklists", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, errors = _blocklists_load()
     if errors:
-        return back("/blocklists", err=f"Blocklisten-State ungueltig: {errors[0]}")
+        return back(add_target, err=f"Blocklisten-State ungueltig: {errors[0]}")
     source = {
         "id": uuid.uuid4().hex[:12],
         "name": str(form.get("name", "")),
@@ -8024,7 +8067,7 @@ async def blocklists_add(request: Request):
     }
     candidate = copy.deepcopy(before)
     candidate.setdefault("lists", []).append(source)
-    normalized, error = await _blocklists_commit(before, candidate)
+    normalized, error = await _blocklists_commit(before, candidate, add_target)
     if error:
         return error
     item = next((entry for entry in normalized["lists"] if entry["id"] == source["id"]), source)
@@ -9963,6 +10006,16 @@ def _render_multiwan(request: Request, **extra):
         status_error = str(exc)
     edit_id = request.query_params.get("edit_provider", "")
     edit_provider = next((p for p in state["providers"] if p["id"] == edit_id), None)
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("provider-add",):
+        open_dialog = ""
+    health = {"up": 0, "down": 0, "unknown": 0}
+    runtime_providers = runtime.get("providers") if isinstance(runtime.get("providers"), dict) else {}
+    for provider in state["providers"]:
+        if not provider.get("enabled"):
+            continue
+        status = str((runtime_providers.get(provider.get("id")) or {}).get("status") or "unknown")
+        health[status if status in ("up", "down") else "unknown"] += 1
     return page(
         request,
         "multiwan.html",
@@ -9972,9 +10025,11 @@ def _render_multiwan(request: Request, **extra):
         mw_errors=errors,
         mw_runtime=runtime,
         mw_services=services,
+        mw_health=health,
         mw_status_error=status_error,
         interfaces=network_interface_names(),
         edit_provider=edit_provider,
+        open_dialog=open_dialog,
         probe_types=mwmod.PROBE_TYPES,
         **extra,
     )
@@ -10035,13 +10090,14 @@ async def multiwan_settings(request: Request):
 @app.post("/multiwan/provider/add")
 async def multiwan_provider_add(request: Request):
     form = await request.form()
+    add_target = "/multiwan?dialog=provider-add#provider-add"
     if not check_csrf(request.state.session, form):
-        return back("/multiwan", err="CSRF-Token ungueltig")
+        return back(add_target, err="CSRF-Token ungueltig")
     before, _ = _multiwan_load()
     provider = _provider_from_form(form, None, len(before["providers"]))
     candidate = copy.deepcopy(before)
     candidate["providers"].append(provider)
-    normalized, error = await _multiwan_commit(before, candidate)
+    normalized, error = await _multiwan_commit(before, candidate, add_target)
     if error:
         return error
     _audit_action(
@@ -10055,19 +10111,23 @@ async def multiwan_provider_add(request: Request):
 @app.post("/multiwan/provider/update")
 async def multiwan_provider_update(request: Request):
     form = await request.form()
-    if not check_csrf(request.state.session, form):
-        return back("/multiwan", err="CSRF-Token ungueltig")
-    before, _ = _multiwan_load()
     ident = str(form.get("id", "")).strip()
+    error_url = (
+        f"/multiwan?edit_provider={urllib.parse.quote(ident)}#edit-provider"
+        if ident
+        else "/multiwan"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _ = _multiwan_load()
     existing = next((p for p in before["providers"] if p["id"] == ident), None)
     if existing is None:
-        return back("/multiwan", err="Provider nicht gefunden")
+        return back(error_url, err="Provider nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["providers"] = [
         _provider_from_form(form, existing, index) if p["id"] == ident else p
         for index, p in enumerate(candidate["providers"])
     ]
-    error_url = f"/multiwan?edit_provider={urllib.parse.quote(ident)}"
     normalized, error = await _multiwan_commit(before, candidate, error_url)
     if error:
         return error

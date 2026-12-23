@@ -45,6 +45,11 @@ def main() -> int:
     interfaces = (APP / "templates" / "interfaces.html").read_text(encoding="utf-8")
     ids = (APP / "templates" / "ids.html").read_text(encoding="utf-8")
     logs = (APP / "templates" / "logs.html").read_text(encoding="utf-8")
+    blocklists = (APP / "templates" / "blocklists.html").read_text(encoding="utf-8")
+    geoip = (APP / "templates" / "geoip.html").read_text(encoding="utf-8")
+    multiwan = (APP / "templates" / "multiwan.html").read_text(encoding="utf-8")
+    qos = (APP / "templates" / "qos.html").read_text(encoding="utf-8")
+    account = (APP / "templates" / "account.html").read_text(encoding="utf-8")
     main_py = (APP / "main.py").read_text(encoding="utf-8")
 
     check(
@@ -175,6 +180,57 @@ def main() -> int:
         and "ScutariusUI.setStatus(status" in app_js,
     )
     check(
+        "Security/network pages use unified headers, status, help, filter bars and shared tables",
+        all("{% block page_description %}" in page and "{% block page_status %}" in page and "{% block actions %}" in page for page in (blocklists, geoip, multiwan, qos))
+        and 'class="ds-page-meta"' in blocklists
+        and 'class="ds-page-meta"' in geoip
+        and 'class="ds-page-meta"' in multiwan
+        and 'class="ds-page-meta"' in qos
+        and 'data-ds-table="bl-lists"' in blocklists
+        and 'class="ds-filter-bar"' in blocklists
+        and '<details class="ds-help"' in blocklists
+        and 'data-confirm-tone="danger"' in blocklists
+        and '<details class="add-rule"' not in blocklists
+        and '<details class="ds-help"' in geoip
+        and 'data-geoip-filter' in geoip
+        and 'data-geoip-country="{{ c.search|lower }}"' in geoip
+        and 'class="ds-country-grid"' in geoip
+        and 'data-ds-table="geo-ip"' not in geoip
+        and 'data-ds-table="mw-providers"' in multiwan
+        and 'class="ds-filter-bar"' in multiwan
+        and 'data-confirm-tone="danger"' in multiwan
+        and '<details class="add-rule"' not in multiwan
+        and 'id="edit-qos"' in qos
+        and 'data-ds-table="qos-interfaces"' in qos
+        and 'data-ds-table="qos-classes"' in qos
+        and 'class="ds-filter-bar"' in qos
+        and '<details class="ds-help"' in qos
+        and 'data-confirm-tone="danger"' in qos
+        and '<details class="add-rule"' not in qos
+        and 'ui.dialog(\'bl-add\'' in blocklists
+        and 'data-dialog-open="bl-add"' in blocklists
+        and 'ui.drawer(\'provider-add\'' in multiwan
+        and 'ui.drawer(\'edit-provider\'' in multiwan
+        and 'data-drawer-open="provider-add"' in multiwan
+        and 'ui.dialog(\'qos-add\'' in qos
+        and 'ui.drawer(\'class-add\'' in qos
+        and 'ui.drawer(\'edit-class\'' in qos
+        and 'open_dialog not in ("bl-add",)' in main_py
+        and 'open_dialog not in ("provider-add",)' in main_py
+        and 'open_dialog not in ("qos-add", "class-add")' in main_py
+        and 'mw_health' in multiwan
+        and 'health[status if status in ("up", "down") else "unknown"] += 1' in main_py
+        and 'add_target = "/blocklists?dialog=bl-add#bl-add"' in main_py
+        and 'add_target = "/multiwan?dialog=provider-add#provider-add"' in main_py
+        and 'add_target = "/qos?dialog=qos-add#qos-add"' in main_py
+        and '.ds-country-grid {' in css
+        and "{% block page_description %}" in account
+        and "{% block page_status %}" in account
+        and 'class="ds-form-grid"' in account
+        and 'action="/account/password"' in account
+        and '<details class="add-rule"' not in account,
+    )
+    check(
         "Interaction rules are enforced centrally: dirty dialogs, validation, draft restore, double-submit guard",
         "showDiscardPrompt" in ui_js
         and "requestCloseDialog" in ui_js
@@ -199,7 +255,7 @@ def main() -> int:
     )
     check(
         "No external network resources or new frameworks were introduced",
-        not re.search(r'(?:src|href)=["\']https?://', base + firewall + openconnect + dashboard + interfaces + ids + logs)
+        not re.search(r'(?:src|href)=["\']https?://', base + firewall + openconnect + dashboard + interfaces + ids + logs + blocklists + geoip + multiwan + qos + account)
         and "cdn." not in (css + ui_js + app_js).lower()
         and "bootstrap" not in (css + ui_js + app_js).lower()
         and "tailwind" not in (css + ui_js + app_js).lower(),

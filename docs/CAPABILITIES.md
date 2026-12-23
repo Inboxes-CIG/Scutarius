@@ -1282,18 +1282,20 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   `_ui.html`; keine CDN-/SPA-/Framework-Abhängigkeiten.
 - **Shell und Referenzseiten**: flacher Firewall-Einstieg mit In-Page-
   Familienumschaltung; gemeinsamer Seitenkopf; **Firewall**, **OpenConnect**,
-  **Dashboard**, **Interfaces**, **IDS/IPS** und **Logs** konsolidiert
+  **Dashboard**, **Interfaces**, **IDS/IPS**, **Logs**, **Blocklisten**,
+  **Geo-IP**, **Multi-WAN**, **QoS** und **Konto** konsolidiert
   (Dialoge/Drawer, Link-Tabs, Filterleisten/Tabellen, eingeklappte Hilfe,
-  operative Dashboard-Reihenfolge, Follow-Pause).
+  operative Dashboard-Reihenfolge, Follow-Pause). Blocklisten/Geo-IP/Multi-WAN/
+  QoS/Konto nutzen einheitliche Status-Metadaten; Multi-WAN-Provider liegen in
+  Side Drawern, QoS-Interfaces in einer Detailansicht mit Klassen-Drawern.
 - **Interaktionen** (`ui.js`): Dirty-Dialog-Schutz, mobile Vollbild-Dialoge/
   Drawer, Feld-/Zusammenfassungsvalidierung, Entwurfswiederherstellung,
   Doppel-Submit-Schutz, Bestätigungsdialoge mit Objektnamen, Toasts,
   Pending-/Rollback-Banner mit Countdown.
-- **Offen**: übrige Seiten (Routing, DHCP, DNS, QoS, Multi-WAN, WireGuard,
-  IPsec, System, Skripte, Diagnose, Blocklisten, Geo-IP u. a.) nutzen die
-  gemeinsame Shell/CSS, sind aber noch nicht einzeln migriert;
-  OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der Interface-Add-Assistent
-  bleiben Add-Panels.
+- **Offen**: übrige Seiten (Routing, DHCP, DNS, WireGuard, IPsec, System,
+  Skripte, Diagnose) nutzen die gemeinsame Shell/CSS, sind aber noch nicht
+  einzeln migriert; OpenConnect-LDAP-/RADIUS-/TOTP-Zuordnungen und der
+  Interface-Add-Assistent bleiben Add-Panels.
 - **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py`; Browser-Checks (Headless Chrome) und
   VM-Live/verify.sh.

@@ -732,3 +732,6 @@ details[open] summary { color: var(--ds-text); }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--ds-danger); }
 .ds-form-error-summary { margin-bottom: var(--ds-space-3); }
 .ds-dialog-discard { margin: 0; border: 0; border-bottom: 1px solid var(--ds-warning-border); border-radius: 0; justify-content: space-between; align-items: center; }
+.ds-country-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px; max-height: 420px; overflow: auto; padding: 8px; border: 1px solid var(--ds-border-subtle); border-radius: var(--ds-radius-md); background: var(--ds-bg-subtle); }
+.mw-status-cell { min-width: 180px; }
+.mw-status-cell .muted { display: inline-block; margin-left: 4px; }

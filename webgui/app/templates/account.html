@@ -1,8 +1,19 @@
 {% extends "base.html" %}
+{% block page_description %}
+<p class="ds-page-desc">Konto- und Passwortdaten des angemeldeten WebGUI-Benutzers verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  <span class="ds-badge">{{ ui.icon('system', 12) }} <span>Benutzer:</span> <code>{{ user }}</code></span>
+  {% if role_label %}<span class="ds-badge">{{ role_label|tr }}</span>{% endif %}
+</div>
+{% endblock %}
 {% block content %}
 <div class="grid two">
-  <section class="card">
-    <h2>Konto</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Konto</h2>
+    </div>
     <dl class="kv">
       <dt>Benutzer</dt><dd><code>{{ user }}</code></dd>
       <dt>Rolle</dt><dd>{{ role_label }}</dd>
@@ -10,20 +21,27 @@
     </dl>
   </section>
 
-  <section class="card">
-    <h2>Eigenes Passwort ändern</h2>
-    <form method="post" action="/account/password" class="stack">
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Eigenes Passwort ändern</h2>
+    </div>
+    <form method="post" action="/account/password" class="ds-form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Aktuelles Passwort
-        <input name="current_password" type="password" required autocomplete="current-password">
-      </label>
-      <label>Neues Passwort (mindestens 8 Zeichen)
-        <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-      </label>
-      <label>Neues Passwort wiederholen
-        <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-      </label>
-      <button class="btn primary" type="submit">Passwort ändern</button>
+      <div class="ds-field ds-field--wide">
+        <label for="account-current">Aktuelles Passwort</label>
+        <input id="account-current" name="current_password" type="password" required autocomplete="current-password">
+      </div>
+      <div class="ds-field">
+        <label for="account-password">Neues Passwort (mindestens 8 Zeichen)</label>
+        <input id="account-password" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </div>
+      <div class="ds-field">
+        <label for="account-confirm">Neues Passwort wiederholen</label>
+        <input id="account-confirm" name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </div>
+      <div class="ds-form-foot ds-field--wide">
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Passwort ändern</button>
+      </div>
     </form>
   </section>
 </div>

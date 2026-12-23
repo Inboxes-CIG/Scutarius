@@ -1,148 +1,232 @@
 {% extends "base.html" %}
-{% block content %}
-{% for e in mw_errors %}<div class="flash err">Multi-WAN-State: {{ e }}</div>{% endfor %}
-{% if mw_status_error %}<div class="flash err">Multi-WAN-Status: {{ mw_status_error }}</div>{% endif %}
-
-<section class="card">
-  <div class="card-head">
-    <h2>Multi-WAN (Failover / Balance)</h2>
-    <span class="muted small">Policy-Routing je Provider (eigene Routing-Tabelle), Connmark-Sticky, NAT je Ausgang</span>
+{% macro provider_form(provider, action_url, submit_label) %}
+<form method="post" action="{{ action_url }}" class="ds-form-grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if provider %}<input type="hidden" name="id" value="{{ provider.id }}">{% endif %}
+  <div class="ds-field">
+    <label for="mw-name">Name</label>
+    <input id="mw-name" name="name" value="{{ provider.name if provider else '' }}" maxlength="64" placeholder="z. B. WAN1 Glasfaser" required>
   </div>
-  <dl class="kv">
-    <dt>Modus</dt>
-    <dd><code>{{ mw_state.mode }}</code>
-      <span class="muted small">
-        {% if mw_state.mode == 'balance' %}gesunde Provider werden gewichtet per Zufall ausgewählt (nft <code>meta random</code>){% else %}höchste Priorität (kleinste Zahl) mit gesundem Provider gewinnt{% endif %}
-      </span>
-    </dd>
-    <dt>Provider</dt><dd>{{ mw_state.providers|length }} konfiguriert (max. 8)</dd>
-    <dt>Timer</dt>
-    <dd>
-      {% if mw_services %}<span class="badge {{ 'ok' if mw_services.get('timer') == 'active' else 'warn' }}">{{ mw_services.get('timer', '?') }}</span>
-      <span class="muted small">· Dienst {{ mw_services.get('service', '?') }}</span>{% else %}-{% endif %}
-    </dd>
-    <dt>Letzter Lauf</dt>
-    <dd>{% if mw_runtime.get('last_run') %}{{ mw_runtime.get('last_run')|ts }}{% else %}<span class="muted">noch nicht geprüft</span>{% endif %}</dd>
-  </dl>
-  <form method="post" action="/multiwan/settings" class="form-grid" data-confirm="Multi-WAN-Modus speichern und Policy-Routing neu anwenden?">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Modus
-      <select name="mode">
-        <option value="failover" {% if mw_state.mode == 'failover' %}selected{% endif %}>Failover (Priorität)</option>
-        <option value="balance" {% if mw_state.mode == 'balance' %}selected{% endif %}>Balance (gewichtet, Zufall)</option>
-      </select>
-    </label>
-    <div class="right"><button class="btn primary" type="submit">Modus speichern &amp; anwenden</button></div>
-  </form>
-  <form method="post" action="/multiwan/check" class="inline" data-confirm="Alle aktivierten Provider jetzt prüfen?">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="btn" type="submit">Jetzt prüfen</button>
-  </form>
-  <span class="muted small">Der Timer <code>scutarius-multiwan.timer</code> prüft alle 10 s (Intervall je Provider) und wendet bei
-  Statuswechseln das Policy-Routing neu an. Firewall (Ausgang je WAN, Masquerade je WAN) wird aus den Interface-Zonen erzeugt.</span>
-</section>
+  <div class="ds-field">
+    <label for="mw-iface">Interface (WAN)</label>
+    <select id="mw-iface" name="iface" required>
+      {% for iface in interfaces %}<option value="{{ iface }}" {% if provider and provider.iface == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="ds-field">
+    <label for="mw-priority">Priorität (1 = primär, kleiner = höher)</label>
+    <input id="mw-priority" name="priority" type="number" min="1" max="100" value="{{ provider.priority if provider else (mw_state.providers|length + 1) }}" required>
+  </div>
+  <div class="ds-field">
+    <label for="mw-weight">Gewicht (nur Balance, 1–10)</label>
+    <input id="mw-weight" name="weight" type="number" min="1" max="10" value="{{ provider.weight if provider else 1 }}" required>
+  </div>
+  <div class="ds-field ds-field--wide">
+    <label for="mw-gateway">Gateway (IPv4, optional = automatisch aus Route/DHCP)</label>
+    <input id="mw-gateway" name="gateway" value="{{ provider.gateway if provider else '' }}" maxlength="45" placeholder="z. B. 203.0.113.1">
+  </div>
+  <div class="ds-field">
+    <label for="mw-probe-type">Probe-Typ</label>
+    <select id="mw-probe-type" name="probe_type">
+      {% for t in probe_types %}
+        <option value="{{ t }}" {% if provider and provider.probe_type == t %}selected{% endif %}>
+          {% if t == 'ping' %}Ping (ICMP){% elif t == 'tcp' %}TCP-Connect{% else %}Nur Linkstatus{% endif %}
+        </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="ds-field">
+    <label for="mw-probe-host">Probe-Host (leer = Gateway, sonst 1.1.1.1)</label>
+    <input id="mw-probe-host" name="probe_host" value="{{ provider.probe_host if provider else '' }}" maxlength="253" placeholder="z. B. 1.1.1.1">
+  </div>
+  <div class="ds-field">
+    <label for="mw-probe-port">Probe-Port (nur TCP)</label>
+    <input id="mw-probe-port" name="probe_port" type="number" min="1" max="65535" value="{{ provider.probe_port if provider else 53 }}">
+  </div>
+  <div class="ds-field">
+    <label for="mw-probe-interval">Intervall Sekunden (10–3600)</label>
+    <input id="mw-probe-interval" name="probe_interval_s" type="number" min="10" max="3600" value="{{ provider.probe_interval_s if provider else 30 }}" required>
+  </div>
+  <div class="ds-field">
+    <label for="mw-probe-timeout">Timeout Millisekunden (100–5000)</label>
+    <input id="mw-probe-timeout" name="probe_timeout_ms" type="number" min="100" max="5000" value="{{ provider.probe_timeout_ms if provider else 1000 }}" required>
+  </div>
+  <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if not provider or provider.enabled %}checked{% endif %}> Provider aktiv</label>
+  <div class="ds-form-foot ds-field--wide">
+    <a class="ds-btn" data-dialog-close href="/multiwan">Abbrechen</a>
+    <button class="ds-btn ds-btn--primary" type="submit">{{ submit_label }}</button>
+  </div>
+</form>
+{% endmacro %}
+{% block page_description %}
+<p class="ds-page-desc">WAN-Provider, Failover- oder Balance-Modus, Policy-Routing und Health-Probes verwalten.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if mw_errors or mw_status_error %}{{ ui.status('warn', 'Status eingeschränkt', 'alert-triangle') }}
+  {% elif mw_health.down %}{{ ui.status('degraded', mw_health.down ~ ' Provider DOWN', 'alert-triangle') }}
+  {% elif mw_health.up %}{{ ui.status('ok', mw_health.up ~ ' Provider UP', 'check-circle') }}
+  {% else %}{{ ui.status('unknown', 'Noch nicht geprüft', 'help-circle') }}{% endif %}
+  <span class="ds-badge">{{ ui.icon('multiwan', 12) }} <span>Modus:</span> <code>{{ mw_state.mode }}</code></span>
+  <span class="ds-badge">{{ ui.icon('network', 12) }} <span>Provider:</span> {{ mw_state.providers|length }}</span>
+  {% if mw_services %}
+    {% if mw_services.get('timer') == 'active' %}{{ ui.status('ok', 'Timer aktiv', 'clock') }}
+    {% else %}{{ ui.status('warn', 'Timer ' ~ mw_services.get('timer', '?'), 'alert-triangle') }}{% endif %}
+  {% else %}{{ ui.status('unknown', 'Timer unbekannt', 'help-circle') }}{% endif %}
+</div>
+{% endblock %}
+{% block actions %}
+<form method="post" action="/multiwan/check" class="inline" data-confirm="Alle aktivierten Provider jetzt prüfen?">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="ds-btn" type="submit">{{ ui.icon('refresh', 14) }} Jetzt prüfen</button>
+</form>
+<a class="ds-btn ds-btn--primary" href="/multiwan?dialog=provider-add#provider-add" data-drawer-open="provider-add">{{ ui.icon('plus', 14) }} Provider hinzufügen</a>
+{% endblock %}
+{% block content %}
+{% for e in mw_errors %}{{ ui.feedback('err', 'Multi-WAN-State: ' ~ e, False) }}{% endfor %}
+{% if mw_status_error %}{{ ui.feedback('err', 'Multi-WAN-Status: ' ~ mw_status_error, False) }}{% endif %}
 
-<section class="card">
-  <h2>Provider</h2>
+<div class="grid two">
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Multi-WAN-Modus</h2>
+      {% if mw_state.mode == 'balance' %}{{ ui.status('info', 'Balance', 'multiwan') }}{% else %}{{ ui.status('info', 'Failover', 'multiwan') }}{% endif %}
+    </div>
+    <dl class="kv">
+      <dt>Modus</dt>
+      <dd><code>{{ mw_state.mode }}</code>
+        <span class="muted small">
+          {% if mw_state.mode == 'balance' %}gesunde Provider werden gewichtet per Zufall ausgewählt (nft <code>meta random</code>){% else %}höchste Priorität (kleinste Zahl) mit gesundem Provider gewinnt{% endif %}
+        </span>
+      </dd>
+      <dt>Provider</dt><dd>{{ mw_state.providers|length }} konfiguriert (max. 8)</dd>
+      <dt>Letzter Lauf</dt>
+      <dd>{% if mw_runtime.get('last_run') %}{{ mw_runtime.get('last_run')|ts }}{% else %}<span class="muted">noch nicht geprüft</span>{% endif %}</dd>
+    </dl>
+    <form method="post" action="/multiwan/settings" class="inline-form" data-confirm="Multi-WAN-Modus speichern und Policy-Routing neu anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="mw-mode">Modus
+        <select id="mw-mode" name="mode">
+          <option value="failover" {% if mw_state.mode == 'failover' %}selected{% endif %}>Failover (Priorität)</option>
+          <option value="balance" {% if mw_state.mode == 'balance' %}selected{% endif %}>Balance (gewichtet, Zufall)</option>
+        </select>
+      </label>
+      <button class="ds-btn" type="submit">{{ ui.icon('save', 14) }} Modus speichern &amp; anwenden</button>
+    </form>
+  </section>
+
+  <section class="card ds-card">
+    <h2>Wirkung und Prüfung</h2>
+    <p class="muted small">Policy-Routing je Provider (eigene Routing-Tabelle), Connmark-Sticky, NAT je Ausgang.</p>
+    <p class="muted small">Der Timer <code>scutarius-multiwan.timer</code> prüft alle 10 s (Intervall je Provider) und wendet bei
+    Statuswechseln das Policy-Routing neu an. Firewall (Ausgang je WAN, Masquerade je WAN) wird aus den Interface-Zonen erzeugt.</p>
+    <details class="ds-help">
+      <summary>Hinweise zu Failover, Balance und Health-Probes</summary>
+      <p class="muted small">Im Failover-Modus gewinnt der gesunde Provider mit der kleinsten Prioritätszahl. Im Balance-Modus werden gesunde Provider gewichtet per Zufall ausgewählt.</p>
+      <p class="muted small">Probes prüfen Ping, TCP-Connect oder nur den Linkstatus. Gateway leer bedeutet automatische Ermittlung aus Route/DHCP; ohne expliziten Probe-Host wird die Gateway-Adresse bzw. 1.1.1.1 verwendet.</p>
+    </details>
+  </section>
+</div>
+
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>Provider</h2>
+  </div>
   {% if mw_state.providers %}
-  <div class="table-scroll">
-  <table class="table">
-    <thead><tr><th>Name</th><th>Interface</th><th>Priorität</th><th>Gewicht</th><th>Gateway</th><th>Probe</th><th>Status</th><th>Latenz</th><th>Letzte Prüfung</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="mw-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="mw-search" type="search" placeholder="Name, Interface, Gateway..." data-ds-table-search="mw-providers"></div>
+    </div>
+    <div class="ds-field">
+      <label for="mw-filter-status">Status</label>
+      <select id="mw-filter-status" data-ds-table-filter="mw-providers" data-ds-filter-field="status">
+        <option value="">Alle</option>
+        <option value="up">UP</option>
+        <option value="down">DOWN</option>
+        <option value="unknown">unbekannt</option>
+      </select>
+    </div>
+    <div class="ds-field">
+      <label for="mw-filter-enabled">Aktiv</label>
+      <select id="mw-filter-enabled" data-ds-table-filter="mw-providers" data-ds-filter-field="enabled">
+        <option value="">Alle</option>
+        <option value="true">aktiv</option>
+        <option value="false">deaktiviert</option>
+      </select>
+    </div>
+    <span class="ds-filter-meta" data-ds-table-count="mw-providers"></span>
+  </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="mw-providers">
+    <thead>
+      <tr>
+        <th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th>Interface / Priorität</th>
+        <th>Gateway</th>
+        <th>Probe</th>
+        <th><button type="button" class="ds-th-sort" data-ds-sort="status">Status / Latenz {{ ui.icon('chevron-down', 12) }}</button></th>
+        <th>Aktiv</th>
+        <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
+      </tr>
+    </thead>
     <tbody>
     {% for p in mw_state.providers %}
       {% set rt = mw_runtime.get('providers', {}).get(p.id, {}) %}
-      <tr>
+      {% set st = rt.get('status') if rt.get('status') in ('up', 'down') else 'unknown' %}
+      <tr data-ds-row data-filter-status="{{ st }}" data-filter-enabled="{{ 'true' if p.enabled else 'false' }}"
+          data-sort-name="{{ p.name }}" data-sort-priority="{{ p.priority }}" data-sort-status="{{ st }}">
         <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code>{% if p.description %}<br><span class="muted small">{{ p.description }}</span>{% endif %}</td>
-        <td><code>{{ p.iface }}</code></td>
-        <td>{{ p.priority }}</td>
-        <td>{{ p.weight }}</td>
+        <td><code>{{ p.iface }}</code><br><span class="muted small">Prio {{ p.priority }} · Gewicht {{ p.weight }}</span></td>
         <td><code>{{ p.gateway or 'auto (DHCP/Route)' }}</code></td>
         <td><code>{{ p.probe_type }}{% if p.probe_type == 'tcp' %}:{{ p.probe_port }}{% endif %}</code>
           {% if p.probe_host %}<br><span class="muted small">{{ p.probe_host }}</span>{% endif %}
-          <br><span class="muted small">alle {{ p.probe_interval_s }} s / {{ p.probe_timeout_ms }} ms</span></td>
-        <td>
-          {% if rt.get('status') == 'up' %}<span class="badge ok">UP</span>
-          {% elif rt.get('status') == 'down' %}<span class="badge bad">DOWN</span>
-          {% else %}<span class="badge warn">unbekannt</span>{% endif %}
-          {% if rt.get('last_error') %}<br><span class="muted small">{{ (rt.get('last_error') or '')[:80] }}</span>{% endif %}
+          <br><span class="muted small">{{ p.probe_interval_s }} s / {{ p.probe_timeout_ms }} ms</span></td>
+        <td class="mw-status-cell">
+          {% if st == 'up' %}{{ ui.status('up', 'UP', 'check-circle') }}
+          {% elif st == 'down' %}{{ ui.status('down', 'DOWN', 'x-circle') }}
+          {% else %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% endif %}
+          <span class="muted small">{% if rt.get('latency_ms') is not none and rt.get('latency_ms') is defined %}{{ rt.get('latency_ms') }} ms{% else %}-{% endif %} · {% if rt.get('last_check') %}{{ rt.get('last_check')|ts }}{% else %}-{% endif %}</span>
+          {% if rt.get('last_error') %}<br><span class="muted small" title="{{ rt.get('last_error') }}">{{ (rt.get('last_error') or '')[:64] }}</span>{% endif %}
         </td>
-        <td>{% if rt.get('latency_ms') is not none and rt.get('latency_ms') is defined %}{{ rt.get('latency_ms') }} ms{% else %}-{% endif %}</td>
-        <td class="small">{% if rt.get('last_check') %}{{ rt.get('last_check')|ts }}{% else %}-{% endif %}</td>
-        <td><span class="badge {{ 'ok' if p.enabled else 'bad' }}">{{ 'ja' if p.enabled else 'nein' }}</span></td>
-        <td class="right nowrap">
-          <a class="btn tiny" href="/multiwan?edit_provider={{ p.id|urlencode }}#edit-provider">Bearbeiten</a>
-          <form method="post" action="/multiwan/provider/toggle" class="inline">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ p.id }}">
-            <button class="btn tiny" type="submit">{{ 'Deaktivieren' if p.enabled else 'Aktivieren' }}</button>
-          </form>
-          <form method="post" action="/multiwan/provider/delete" class="inline" data-confirm="Provider {{ p.name }} wirklich löschen?">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="id" value="{{ p.id }}">
-            <button class="btn tiny danger" type="submit">Löschen</button>
-          </form>
+        <td>{% if p.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
+        <td class="ds-col-actions">
+          <div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/multiwan?edit_provider={{ p.id|urlencode }}#edit-provider">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/multiwan/provider/toggle" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ p.id }}">
+              <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if p.enabled else 'Aktivieren' }}</button>
+            </form>
+            <form method="post" action="/multiwan/provider/delete" class="inline" data-confirm="Provider {{ p.name }} wirklich löschen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ p.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="7" class="ds-table-empty-row">Keine Provider passen zu Filter oder Suche.</td></tr>
     </tbody>
   </table>
   </div>
   {% else %}
-    <p class="muted">Noch keine Provider konfiguriert. Ohne Provider bleibt das bisherige Ein-WAN-Verhalten unverändert.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('multiwan', 22) }}</span>
+      <span class="ds-empty-title">Noch keine Provider konfiguriert.</span>
+      <span class="ds-empty-text">Ohne Provider bleibt das bisherige Ein-WAN-Verhalten unverändert.</span>
+      <a class="ds-btn ds-btn--sm" href="/multiwan?dialog=provider-add#provider-add" data-drawer-open="provider-add">{{ ui.icon('plus', 14) }} Provider hinzufügen</a>
+    </div>
   {% endif %}
 </section>
 
-<section class="card" id="edit-provider">
-  <details class="add-rule" {% if edit_provider %}open{% endif %}>
-    <summary class="btn primary">+ Hinzufügen</summary>
-    {% if edit_provider %}<h2>Provider bearbeiten: {{ edit_provider.name }}</h2>{% endif %}
-  <form method="post" action="{{ '/multiwan/provider/update' if edit_provider else '/multiwan/provider/add' }}" class="form-grid" data-confirm="Provider speichern und Multi-WAN anwenden?">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    {% if edit_provider %}<input type="hidden" name="id" value="{{ edit_provider.id }}">{% endif %}
-    <label>Name
-      <input name="name" value="{{ edit_provider.name if edit_provider else '' }}" maxlength="64" placeholder="z. B. WAN1 Glasfaser" required>
-    </label>
-    <label>Interface (WAN)
-      <select name="iface" required>
-        {% for iface in interfaces %}<option value="{{ iface }}" {% if edit_provider and edit_provider.iface == iface %}selected{% endif %}>{{ iface }}</option>{% endfor %}
-      </select>
-    </label>
-    <label>Priorität (1 = primär, kleiner = höher)
-      <input name="priority" type="number" min="1" max="100" value="{{ edit_provider.priority if edit_provider else (mw_state.providers|length + 1) }}" required>
-    </label>
-    <label>Gewicht (nur Balance, 1–10)
-      <input name="weight" type="number" min="1" max="10" value="{{ edit_provider.weight if edit_provider else 1 }}" required>
-    </label>
-    <label>Gateway (IPv4, optional = automatisch aus Route/DHCP)
-      <input name="gateway" value="{{ edit_provider.gateway if edit_provider else '' }}" maxlength="45" placeholder="z. B. 203.0.113.1">
-    </label>
-    <label>Probe-Typ
-      <select name="probe_type">
-        {% for t in probe_types %}
-          <option value="{{ t }}" {% if edit_provider and edit_provider.probe_type == t %}selected{% endif %}>
-            {% if t == 'ping' %}Ping (ICMP){% elif t == 'tcp' %}TCP-Connect{% else %}Nur Linkstatus{% endif %}
-          </option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>Probe-Host (leer = Gateway, sonst 1.1.1.1)
-      <input name="probe_host" value="{{ edit_provider.probe_host if edit_provider else '' }}" maxlength="253" placeholder="z. B. 1.1.1.1">
-    </label>
-    <label>Probe-Port (nur TCP)
-      <input name="probe_port" type="number" min="1" max="65535" value="{{ edit_provider.probe_port if edit_provider else 53 }}">
-    </label>
-    <label>Intervall Sekunden (10–3600)
-      <input name="probe_interval_s" type="number" min="10" max="3600" value="{{ edit_provider.probe_interval_s if edit_provider else 30 }}" required>
-    </label>
-    <label>Timeout Millisekunden (100–5000)
-      <input name="probe_timeout_ms" type="number" min="100" max="5000" value="{{ edit_provider.probe_timeout_ms if edit_provider else 1000 }}" required>
-    </label>
-    <label class="check"><input type="checkbox" name="enabled" {% if not edit_provider or edit_provider.enabled %}checked{% endif %}> Provider aktiv</label>
-    <div class="span2 right">
-      {% if edit_provider %}<a class="btn" href="/multiwan">Abbrechen</a>{% endif %}
-      <button class="btn primary" type="submit">{{ 'Provider speichern' if edit_provider else 'Provider anlegen' }}</button>
-    </div>
-  </form>
-  </details>
-</section>
+{% if edit_provider %}
+{% call ui.drawer('edit-provider', 'Provider bearbeiten: ' ~ edit_provider.name, open=True, wide=True, close_href='/multiwan', subtitle='Änderungen werden beim Speichern auf das Policy-Routing angewendet.') %}
+  {{ provider_form(edit_provider, '/multiwan/provider/update', 'Provider speichern') }}
+{% endcall %}
+{% endif %}
+{% call ui.drawer('provider-add', 'Provider hinzufügen', open=(open_dialog == 'provider-add'), wide=True, close_href='/multiwan', subtitle='WAN-Provider mit Priorität, Gewicht und Health-Probe anlegen.') %}
+  {{ provider_form(none, '/multiwan/provider/add', 'Provider anlegen') }}
+{% endcall %}
 {% endblock %}
