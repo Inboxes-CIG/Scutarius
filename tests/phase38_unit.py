@@ -37,8 +37,9 @@ root_py = (repo / "webgui" / "app" / "roothelper.py").read_text(encoding="utf-8"
 # ------------------------------------------------------------------ navigation
 check(
     "Sidebar has a dedicated DHCP entry",
-    '<a class="{{ \'active\' if page == \'dhcp\' }}" href="/dhcp">' in base
-    and ">DHCP</a>" in base,
+    'href="/dhcp"' in base
+    and "DHCP</a>" in base
+    and "{% if page == 'dhcp' %}aria-current=\"page\"{% endif %}" in base,
 )
 
 # --------------------------------------------------------- DHCP template layout

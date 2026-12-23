@@ -1,3 +1,4 @@
+{% import "_ui.html" as ui %}
 <!doctype html>
 <html lang="{{ lang or 'de' }}">
 <head>
@@ -7,11 +8,13 @@
   <title>{{ title|tr }} · {{ cfg.site_name }}</title>
   <script src="/static/theme.js?v={{ product_version }}"></script>
   <link rel="stylesheet" href="/static/style.css?v={{ product_version }}">
+  <link rel="stylesheet" href="/static/design-system.css?v={{ product_version }}">
   <link rel="icon" href="/static/favicon.svg?v={{ product_version }}" type="image/svg+xml">
 </head>
 <body data-lang="{{ lang or 'de' }}">
+<a class="ds-skip-link" href="#main-content">Zum Inhalt springen</a>
 <div class="shell">
-  <aside class="sidebar">
+  <aside class="sidebar" aria-label="Hauptnavigation">
     <div class="brand">
       <div class="brand-mark">S</div>
       <div>
@@ -21,52 +24,52 @@
       </div>
     </div>
 
-    <nav class="nav">
+    <nav class="nav" aria-label="Navigation">
       <div class="nav-section">Übersicht</div>
-      <a class="{{ 'active' if page == 'dashboard' }}" href="/"><span class="ico">▦</span>Dashboard</a>
+      <a class="{{ 'active' if page == 'dashboard' }}" href="/" {% if page == 'dashboard' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('dashboard', 17) }}</span>Dashboard</a>
 
       <div class="nav-section">Netzwerk</div>
-      <a class="{{ 'active' if page == 'interfaces' }}" href="/interfaces"><span class="ico">⇄</span>Interfaces</a>
-      <a class="{{ 'active' if page == 'dhcp' }}" href="/dhcp"><span class="ico">⇋</span>DHCP</a>
+      <a class="{{ 'active' if page == 'interfaces' }}" href="/interfaces" {% if page == 'interfaces' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('interfaces', 17) }}</span>Interfaces</a>
+      <a class="{{ 'active' if page == 'dhcp' }}" href="/dhcp" {% if page == 'dhcp' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('dhcp', 17) }}</span>DHCP</a>
       <details class="nav-group" {% if page == 'firewall' %}open{% endif %}>
-        <summary class="{{ 'active' if page == 'firewall' }}"><span class="ico">▤</span>Firewall</summary>
+        <summary class="{{ 'active' if page == 'firewall' }}"><span class="ico">{{ ui.icon('firewall', 17) }}</span>Firewall<span class="nav-caret">{{ ui.icon('chevron-right', 12) }}</span></summary>
         <div class="nav-sub">
           {% for fam, fam_label in [('ipv4', 'IPv4'), ('ipv6', 'IPv6')] %}
           <details class="nav-subgroup" open>
-            <summary class="{{ 'active' if page == 'firewall' and fw_family == fam }}">{{ fam_label }}</summary>
+            <summary class="{{ 'active' if page == 'firewall' and fw_family == fam }}">{{ fam_label }}<span class="nav-caret">{{ ui.icon('chevron-right', 11) }}</span></summary>
             <div class="nav-subnav">
               {% for tab, tab_label in [('filter', 'Filter'), ('nat', 'NAT'), ('lists', 'Adresslisten')] %}
-              <a class="{{ 'active' if page == 'firewall' and fw_family == fam and fw_tab == tab }}" href="/firewall?family={{ fam }}&amp;tab={{ tab }}">{{ tab_label }}</a>
+              <a class="{{ 'active' if page == 'firewall' and fw_family == fam and fw_tab == tab }}" href="/firewall?family={{ fam }}&amp;tab={{ tab }}" {% if page == 'firewall' and fw_family == fam and fw_tab == tab %}aria-current="page"{% endif %}>{{ tab_label }}</a>
               {% endfor %}
             </div>
           </details>
           {% endfor %}
         </div>
       </details>
-      <a class="{{ 'active' if page == 'routing' }}" href="/routing"><span class="ico">↝</span>Routing</a>
-      <a class="{{ 'active' if page == 'multiwan' }}" href="/multiwan"><span class="ico">⇄</span>Multi-WAN</a>
-      <a class="{{ 'active' if page == 'dns' }}" href="/dns"><span class="ico">◎</span>DNS</a>
-      <a class="{{ 'active' if page == 'qos' }}" href="/qos"><span class="ico">≋</span>QoS</a>
+      <a class="{{ 'active' if page == 'routing' }}" href="/routing" {% if page == 'routing' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('routing', 17) }}</span>Routing</a>
+      <a class="{{ 'active' if page == 'multiwan' }}" href="/multiwan" {% if page == 'multiwan' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('multiwan', 17) }}</span>Multi-WAN</a>
+      <a class="{{ 'active' if page == 'dns' }}" href="/dns" {% if page == 'dns' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('dns', 17) }}</span>DNS</a>
+      <a class="{{ 'active' if page == 'qos' }}" href="/qos" {% if page == 'qos' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('qos', 17) }}</span>QoS</a>
 
       <div class="nav-section">VPN</div>
-      <a class="{{ 'active' if page == 'wireguard' }}" href="/wireguard"><span class="ico">◈</span>WireGuard</a>
-      <a class="{{ 'active' if page == 'ipsec' }}" href="/ipsec"><span class="ico">◆</span>IPsec</a>
-      <a class="{{ 'active' if page == 'openconnect' }}" href="/openconnect"><span class="ico">⬢</span>OpenConnect</a>
+      <a class="{{ 'active' if page == 'wireguard' }}" href="/wireguard" {% if page == 'wireguard' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('wireguard', 17) }}</span>WireGuard</a>
+      <a class="{{ 'active' if page == 'ipsec' }}" href="/ipsec" {% if page == 'ipsec' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('ipsec', 17) }}</span>IPsec</a>
+      <a class="{{ 'active' if page == 'openconnect' }}" href="/openconnect" {% if page == 'openconnect' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('openconnect', 17) }}</span>OpenConnect</a>
 
       <div class="nav-section">Sicherheit</div>
-      <a class="{{ 'active' if page == 'blocklists' }}" href="/blocklists"><span class="ico">⊘</span>Blocklisten</a>
-      <a class="{{ 'active' if page == 'geoip' }}" href="/geoip"><span class="ico">🌍</span>Geo-IP</a>
-      <a class="{{ 'active' if page == 'ids' }}" href="/ids"><span class="ico">◉</span>IDS / IPS</a>
+      <a class="{{ 'active' if page == 'blocklists' }}" href="/blocklists" {% if page == 'blocklists' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('blocklists', 17) }}</span>Blocklisten</a>
+      <a class="{{ 'active' if page == 'geoip' }}" href="/geoip" {% if page == 'geoip' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('geoip', 17) }}</span>Geo-IP</a>
+      <a class="{{ 'active' if page == 'ids' }}" href="/ids" {% if page == 'ids' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('ids', 17) }}</span>IDS / IPS</a>
 
       <div class="nav-section">Diagnose</div>
-      <a class="{{ 'active' if page == 'diagnose' }}" href="/diagnose"><span class="ico">⌁</span>Diagnose</a>
+      <a class="{{ 'active' if page == 'diagnose' }}" href="/diagnose" {% if page == 'diagnose' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('diagnose', 17) }}</span>Diagnose</a>
 
       <div class="nav-section">System</div>
       {% if role == 'admin' %}
-      <a class="{{ 'active' if page == 'system' }}" href="/system"><span class="ico">⚙</span>System</a>
-      <a class="{{ 'active' if page == 'scripts' }}" href="/scripts"><span class="ico">⚡</span>Skripte &amp; Cron</a>
+      <a class="{{ 'active' if page == 'system' }}" href="/system" {% if page == 'system' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('system', 17) }}</span>System</a>
+      <a class="{{ 'active' if page == 'scripts' }}" href="/scripts" {% if page == 'scripts' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('scripts', 17) }}</span>Skripte &amp; Cron</a>
       {% endif %}
-      <a class="{{ 'active' if page == 'logs' }}" href="/logs"><span class="ico">≡</span>Logs</a>
+      <a class="{{ 'active' if page == 'logs' }}" href="/logs" {% if page == 'logs' %}aria-current="page"{% endif %}><span class="ico">{{ ui.icon('logs', 17) }}</span>Logs</a>
     </nav>
 
     <div class="side-foot">
@@ -87,22 +90,19 @@
     </div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="main-content">
+    {% block page_header %}
     <header class="topbar">
       <h1>{{ title|tr }}</h1>
       <div class="top-actions">
-        {% set next_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
-        <span class="lang-switch" role="group" aria-label="Sprache">
-          <a class="btn tiny {{ 'primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next={{ next_url|urlencode }}">DE</a>
-          <a class="btn tiny {{ 'primary' if lang == 'en' else '' }}" href="/language/en?next={{ next_url|urlencode }}">EN</a>
-        </span>
-        <button class="btn theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln">☀</button>
+        {% include "_top_actions.html" %}
         {% block actions %}{% endblock %}
       </div>
     </header>
+    {% endblock %}
 
-    {% if ok %}<div class="flash ok">{{ ok }}</div>{% endif %}
-    {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+    {% if ok %}{{ ui.feedback('ok', ok) }}{% endif %}
+    {% if err %}{{ ui.feedback('err', err) }}{% endif %}
 
     {% block content %}{% endblock %}
 
@@ -111,6 +111,9 @@
     </footer>
   </main>
 </div>
+<div class="ds-toast-region" data-toast-region role="status" aria-live="polite" aria-atomic="false"></div>
+{% include "_confirm_dialog.html" %}
+<script src="/static/ui.js?v={{ product_version }}"></script>
 <script src="/static/app.js?v={{ product_version }}"></script>
 </body>
 </html>

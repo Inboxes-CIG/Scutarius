@@ -1,3 +1,4 @@
+{% import "_ui.html" as ui %}
 <!doctype html>
 <html lang="{{ lang or 'de' }}">
 <head>
@@ -6,14 +7,18 @@
   <title>Anmelden · {{ cfg.site_name }}</title>
   <script src="/static/theme.js?v={{ product_version }}"></script>
   <link rel="stylesheet" href="/static/style.css?v={{ product_version }}">
+  <link rel="stylesheet" href="/static/design-system.css?v={{ product_version }}">
   <link rel="icon" href="/static/favicon.svg?v={{ product_version }}" type="image/svg+xml">
 </head>
 <body class="login-body" data-lang="{{ lang or 'de' }}">
   <div class="login-lang">
-    <a class="btn tiny {{ 'primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next=%2Flogin">DE</a>
-    <a class="btn tiny {{ 'primary' if lang == 'en' else '' }}" href="/language/en?next=%2Flogin">EN</a>
+    <a class="ds-btn ds-btn--sm {{ 'ds-btn--primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next=%2Flogin">DE</a>
+    <a class="ds-btn ds-btn--sm {{ 'ds-btn--primary' if lang == 'en' else '' }}" href="/language/en?next=%2Flogin">EN</a>
   </div>
-  <button class="btn theme-toggle login-theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln">Hellmodus</button>
+  <button class="ds-icon-btn theme-toggle login-theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln" title="Farbschema wechseln">
+    <span class="theme-icon theme-icon-sun">{{ ui.icon('sun', 16) }}</span>
+    <span class="theme-icon theme-icon-moon">{{ ui.icon('moon', 16) }}</span>
+  </button>
   <div class="login-wrap">
     <div class="login-card">
       <div class="login-brand">
@@ -24,7 +29,7 @@
         </div>
       </div>
 
-      {% if error %}<div class="flash err">{{ error|tr }}</div>{% endif %}
+      {% if error %}{{ ui.feedback('err', error|tr) }}{% endif %}
 
       <form method="post" action="/login" autocomplete="off">
         <label for="username">Benutzername</label>

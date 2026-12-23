@@ -1,35 +1,11 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
 {% block content %}
 {% if status_error %}
   <div class="flash err">Netzwerkstatus nicht verfuegbar: {{ status_error }}</div>
 {% endif %}
 
-{% if status and status.pending %}
-<section class="card pending">
-  <h2>Netzwerk-Aenderung wartet auf Bestaetigung</h2>
-  {% set p = status.pending %}
-  <p>
-    Token: <code>{{ p.token }}</code> &middot; Ablauf: {{ p.expires|ts }}
-    {% if p.expired %}<span class="badge bad">abgelaufen</span>{% endif %}
-  </p>
-  <div class="grid two">
-    <form method="post" action="/interfaces/confirm">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="token" value="{{ p.token }}">
-      <button class="btn primary" type="submit">Aenderung bestaetigen</button>
-    </form>
-    <form method="post" action="/interfaces/rollback" data-confirm="Aenderung sofort zurueckrollen?">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn danger" type="submit">Sofort zurueckrollen</button>
-    </form>
-  </div>
-  <p class="muted small">
-    Falls die GUI nicht mehr erreichbar ist, auf der VM-Konsole bestaetigen:
-    <code>sudo scutarius-ctl net confirm {{ p.token }}</code>
-    oder <code>sudo scutarius-ctl net rollback</code>.
-  </p>
-</section>
-{% endif %}
+{% include "_pending_banner.html" %}
 
 {% if not status %}
   <section class="card"><p class="muted">Kein Status verfuegbar.</p></section>
@@ -187,8 +163,16 @@
     </section>
 
     {% if edit %}
-    <section class="card edit-card" id="edit">
-      <h2>Interface {{ edit.name }} bearbeiten <span class="badge">{{ edit.kind }}</span></h2>
+    <dialog class="ds-drawer ds-drawer--wide" id="edit" open data-clean-url="/interfaces?tab=ifaces" aria-labelledby="edit-iface-title">
+      <div class="ds-drawer-head">
+        <div>
+          <h2 id="edit-iface-title">Interface {{ edit.name }} bearbeiten <span class="badge">{{ edit.kind }}</span></h2>
+          <p class="ds-drawer-subtitle">Änderungen an Interface, Adressen und L2-Optionen werden erst nach Apply aktiv.</p>
+        </div>
+        <a class="ds-dialog-close" href="/interfaces?tab=ifaces" data-dialog-close aria-label="Dialog schließen">{{ ui.icon('x', 18) }}</a>
+      </div>
+      <div class="ds-drawer-body">
+
       {% if edit.zone in ('wan', 'lan') or edit.kind == 'physical' %}
         <div class="flash err">
           Achtung: Aenderungen an diesem Interface koennen die GUI-/SSH-Verbindung kappen.
@@ -449,11 +433,12 @@
           DNS-Server pro Interface unter <a href="/dns?tab=server">DNS &rarr; DNS-Server</a>.
         </p>
         <div class="span2 right">
-          <a class="btn" href="/interfaces">Abbrechen</a>
-          <button class="btn primary" type="submit">Speichern</button>
+          <a class="ds-btn" href="/interfaces" data-dialog-close>Abbrechen</a>
+          <button class="ds-btn ds-btn--primary" type="submit">Speichern</button>
         </div>
       </form>
-    </section>
+      </div>
+    </dialog>
     {% endif %}
 
     <details class="add-rule" id="add-iface-panel">

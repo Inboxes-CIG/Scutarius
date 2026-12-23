@@ -32,6 +32,27 @@ The screenshot above is from the development VM; on a fresh installation
 WireGuard/IPsec are initially recognisable as disabled on the dashboard and
 the corresponding VPN port rules are absent.
 
+## Web GUI design system and Firewall reference
+
+- The web GUI uses a shared design system with semantic light/dark tokens
+  (spacing, typography, surfaces, a small accent palette, status colours),
+  consistent inline SVG icons instead of emojis, and reusable components for
+  buttons, status badges, forms, tables, tabs, native dialogs, side drawers,
+  feedback/banners and toasts. There is no SPA framework or CDN dependency.
+- The **Firewall page** is migrated as the reference: unified page header with
+  title, description, status meta and actions; link tabs with server-side
+  fallback; filter bars with search and filters; tables with sorting, sticky
+  headers, result counts, empty states and consistent row actions. Chain,
+  filter, NAT and address-list forms open in accessible native dialogs
+  (`?dialog=…` and `edit_*` URLs remain the no-JavaScript fallback).
+- **Side drawers**: OpenConnect groups (create/edit) and the interface editor
+  open in a right-hand side drawer while preserving existing routes, CSRF
+  fields and server-side validation.
+- **Safety/feedback**: destructive actions open a consistent confirmation
+  dialog naming the concrete object; native `alert`/`confirm` calls are gone.
+  Pending network changes show a prominent banner with token, expiry, live
+  remaining-time countdown and confirm/immediate rollback actions.
+
 ## DHCP, DNS and current leases
 
 - **DHCP** is a dedicated menu (`/dhcp`) with the tabs **DHCPv4 server**,
@@ -194,8 +215,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.24**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.24` ...).
+- **Version**: currently **0.8.25**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.25` ...).
 
 ## Update an existing installation
 

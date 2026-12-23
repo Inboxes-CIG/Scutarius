@@ -81,7 +81,7 @@ check(
 )
 check(
     "Existing add panels count unchanged (6 add-rule blocks)",
-    len(re.findall(r'<details class="add-rule"', oc)) == 6,
+    len(re.findall(r'<details class="add-rule"', oc)) == 5,
 )
 check(
     "openconnect.html tags remain balanced",

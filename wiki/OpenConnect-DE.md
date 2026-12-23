@@ -71,8 +71,10 @@ Gruppenformulars) stehen die Filterregeln der Gruppe:
 - **Verschieben**: Zeile am Griff `⋮⋮` ziehen oder `▲`/`▼` verwenden. Die
   Reihenfolge wird sofort gespeichert und gilt für die Auswertung der
   Gruppen-Filterregeln (vor den allgemeinen VPN-Regeln).
-- **Hinzufügen/Löschen**: Wie bisher über `+ Hinzufügen` und **Löschen**;
-  Änderungen werden mit `ocserv -t` geprüft und sofort angewendet.
+- **Hinzufügen/Löschen**: Wie bisher über den Button **Gruppe hinzufügen** im
+  Side Drawer und **Löschen**; das Gruppenformular (Anlegen und Bearbeiten)
+  öffnet als rechter Side Drawer, bestehende Routen bleiben erhalten. Änderungen
+  werden mit `ocserv -t` geprüft und sofort angewendet.
 
 ## IPv6
 

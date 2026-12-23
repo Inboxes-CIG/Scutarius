@@ -1,0 +1,40 @@
+{% import "_ui.html" as ui %}
+{% set p = pending or (status.pending if status is defined and status else none) %}
+{% if p %}
+<section class="ds-pending-banner" role="alert" aria-live="assertive" data-pending-banner data-countdown-until="{{ p.expires }}">
+  <div class="ds-pending-grid">
+    <div class="ds-banner-main">
+      <div class="ds-inline">
+        <span class="ds-banner-icon">{{ ui.icon('clock', 20) }}</span>
+        <h2 class="ds-banner-title">Netzwerk-Änderung wartet auf Bestätigung</h2>
+        {% if p.expired %}{{ ui.status('danger', 'abgelaufen') }}{% else %}{{ ui.status('pending', 'wartet auf Bestätigung') }}{% endif %}
+      </div>
+      <p class="ds-banner-text">
+        Token: <code class="ds-pending-token">{{ p.token }}</code> ·
+        Ablauf: {{ p.expires|ts }} ·
+        Restzeit: <strong class="ds-pending-countdown" data-countdown-target>wird berechnet…</strong>
+      </p>
+      <p class="ds-banner-text">
+        Falls die GUI nicht mehr erreichbar ist, auf der VM-Konsole bestätigen:
+        <code>sudo scutarius-ctl net confirm {{ p.token }}</code>
+        oder <code>sudo scutarius-ctl net rollback</code>.
+      </p>
+    </div>
+    <div class="ds-pending-actions">
+      <form method="post" action="/interfaces/confirm">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="token" value="{{ p.token }}">
+        <button class="ds-btn ds-btn--primary" type="submit" {% if p.expired %}disabled{% endif %}>{{ ui.icon('check', 15) }} Änderung bestätigen</button>
+      </form>
+      <form method="post" action="/interfaces/rollback"
+            data-confirm="Die ausstehende Netzwerk-Änderung (Token {{ p.token[:8] }}…) sofort zurückrollen?"
+            data-confirm-title="Netzwerk-Rollback bestätigen"
+            data-confirm-tone="danger"
+            data-confirm-action="Jetzt zurückrollen">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn ds-btn--danger" type="submit">{{ ui.icon('rotate-ccw', 15) }} Sofort zurückrollen</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endif %}

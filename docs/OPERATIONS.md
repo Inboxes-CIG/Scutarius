@@ -2311,6 +2311,40 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 65 - Designsystem und Firewall-Seite als Referenzimplementierung
+
+- **Designsystem** (`design-system.css`, `_ui.html`): semantische Tokens für
+  Light/Dark (Flächen, Text, Borders, Akzente, Statusfarben, Abstandsskala,
+  Typografie, Radien, Schatten, Fokus, Z-Index) sowie Komponenten für Buttons,
+  Status-Badges, Formulare, Tabellen, Tabs, native Dialoge, Side Drawer,
+  Feedback/Banner und Toasts. Inline-SVG-Icons ersetzen Emojis; keine
+  externen CDN-/Framework-Abhängigkeiten.
+- **Firewall-Referenz** (`firewall.html`, `main.py`, `ui.js`, `app.js`):
+  Einheitlicher Page-Header mit Breadcrumb, Titel, Beschreibung, Status-Meta
+  und Aktionen; Tabs als echte Links (funktionieren ohne JavaScript); Filter-
+  leiste mit Suche/Filter, sortierbare Tabellen, Sticky Header, Ergebniszähler,
+  Leerzustände und konsistente Zeilenaktionen. Ketten-, Filter-, NAT- und
+  Adresslisten-Formulare liegen in nativen `<dialog>`-Elementen; `dialog=…`
+  bzw. `edit_*`-Query-Parameter öffnen sie serverseitig als Fallback.
+- **Side Drawer**: OpenConnect-Gruppe (Anlegen/Bearbeiten) als natives
+  `dialog.ds-drawer` mit `?dialog=group-add`-Fallback; Interface-Bearbeitung
+  als `ds-drawer` (bestehende `/interfaces?edit=…`-URL bleibt erhalten).
+- **Bestätigungen/Toasts**: `data-confirm`-Formulare öffnen einen gemeinsamen
+  Bestätigungsdialog; destruktive Meldungen nennen das konkrete Objekt
+  (Chain, Regel, Portfreigabe, Adressliste) und tragen `data-confirm-tone`.
+  `ScutariusUI.toast` ersetzt `window.alert` (z. B. beim Reorder-Fehler).
+- **Pending-Banner**: Netzwerkänderungen mit Pending-Token werden auf
+  Interfaces/DHCP über `_pending_banner.html` prominent mit Token, Ablauf,
+  Restzeit-Countdown sowie Bestätigen-/Rollback-Aktionen angezeigt.
+- **Tabellen/Status**: Gemeinsame Tabellenkomponente (`data-ds-table`,
+  Suche, Filter, Sortierung, `data-ds-table-nomatch`, Sort-Reset vor
+  Reorder); Status-Makro mit Text + Icon + Farbe und getrennten Zuständen
+  `ok/up/info/warn/danger/down/pending/degraded/disabled/unknown/neutral`.
+- **Wiederverwendung**: `ui.js` bündelt Dialog-, Confirm-, Toast-, Tab-,
+  Tabellen- und Countdown-Logik; `app.js` nutzt einen gemeinsamen
+  `initLegacyTabs`-Controller für alle bestehenden Tab-Gruppen.
+- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`; VM-Live-Prüfung.
+
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl
 
 - **Strikte Adressfamilien** (`rules.py`, `migrations.py`): Jede Filterregel

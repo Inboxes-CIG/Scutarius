@@ -52,13 +52,19 @@ def main() -> int:
     # ---------------------------------------------------------- theme icons
     theme_js = (APP / "static" / "theme.js").read_text(encoding="utf-8")
     base_html = (APP / "templates" / "base.html").read_text(encoding="utf-8")
+    top_actions = (APP / "templates" / "_top_actions.html").read_text(encoding="utf-8")
+    login_html = (APP / "templates" / "login.html").read_text(encoding="utf-8")
     check(
-        "Theme toggle uses sun/moon icons without visible text labels",
-        'theme === "light" ? "\\ud83c\\udf19" : "\\u2600"' in theme_js
-        and "Dunkelmodus" not in theme_js.split("node.textContent", 1)[1].split(";", 1)[0]
-        and "Hellmodus" not in theme_js.split("node.textContent", 1)[1].split(";", 1)[0]
-        and 'data-theme-toggle aria-label="Farbschema wechseln">☀</button>' in base_html
-        and ">Hellmodus<" not in base_html,
+        "Theme toggle uses inline SVG icons without visible text labels",
+        "textContent" not in theme_js
+        and "theme-icon-sun" in top_actions
+        and "theme-icon-moon" in top_actions
+        and 'data-theme-toggle aria-label="Farbschema wechseln"' in top_actions
+        and "theme-icon-sun" in login_html
+        and "theme-icon-moon" in login_html
+        and ">Hellmodus<" not in base_html
+        and "\U0001f319" not in base_html
+        and "\u2600" not in top_actions,
     )
 
     # ---------------------------------------------------------- DHCP options
@@ -371,7 +377,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Verarbeite Logs…") == "Processing logs…"
         and i18n_catalog.TEXT_EN.get("Verbindungen (Conntrack)") == "Connections (conntrack)",
     )
-    check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
+    check("product version is 0.8.25", config.PRODUCT_VERSION == "0.8.25", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.25 - 2026-12-23
+
+### Designsystem und Firewall-Seite als Referenzimplementierung
+
+- **Gemeinsames Designsystem** (`webgui/app/static/design-system.css`,
+  `templates/_ui.html`): Semantische CSS-Tokens für Light/Dark, Abstände,
+  Typografie, Buttons, Status-Badges, Formularfelder, Tabellen, Tabs,
+  native Dialoge, Side Drawer, Feedback/Banner und Toasts. Ruhige, dichte
+  Darstellung mit wenigen Akzentfarben; konsistente Inline-SVG-Icons statt
+  Emojis. Keine SPA-, Framework- oder CDN-Abhängigkeiten.
+- **Firewall als Referenz**: Einheitlicher Seitenaufbau aus Titel,
+  Beschreibung, Aktionen, Status-Metadaten, Tabs, Filterleiste und Inhalt;
+  Tabellen mit Suche, Filtern, Sortierung, Sticky Header, Leerzuständen und
+  konsistenten Zeilenaktionen. Anlegen und Bearbeiten von Chains, Filterregeln,
+  NAT-Regeln und Adresslisten liegen in zugänglichen nativen Dialogen mit
+  Query-String-Fallback (funktioniert auch ohne JavaScript). Bestehende URLs,
+  Routen, CSRF-Schutz, Familienfelder und serverseitige Validierung bleiben
+  erhalten.
+- **Side Drawer für komplexe Objekte**: OpenConnect-Gruppen (Anlegen/Bearbeiten)
+  und der Interface-Editor nutzen native Side Drawer mit serverseitigem
+  Fallback.
+- **Dialoge/Feedback**: Native `confirm`/`alert`-Aufrufe durch einen
+  konsistenten Bestätigungsdialog (konkrete Objektbezeichnung, Danger-Ton) und
+  Toasts ersetzt. Pending-Token-Banner für Netzwerkänderungen mit Restzeit-
+  Countdown, Bestätigen und sofortigem Rollback.
+- **Status & Komponenten**: Text + Symbol/Farbe für alle Status; getrennte
+  Zustände für deaktiviert, unbekannt, pending, degraded und down.
+  Wiederverwendbare Tab-, Tabellen-, Dialog-, Drawer-, Confirm- und
+  Pending-Komponenten in `ui.js`; wiederholte Tab-Logik in `app.js` durch den
+  gemeinsamen Controller ersetzt.
+- **Version**: 0.8.25 (nur letzte Stelle erhöht). **Tests**:
+  `tests/phase65_unit.py` sowie angepasste Phase-23/24/27/38/39/41/60-Tests.
+
 ## 0.8.24 - 2026-12-23
 
 ### Firewall-Regeln strikt IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl

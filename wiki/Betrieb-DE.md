@@ -32,6 +32,28 @@ Der Screenshot oben stammt von der Entwicklungs-VM; auf einer Neuinstallation
 sind WireGuard/IPsec im Dashboard zunächst als deaktiviert erkennbar und die
 VPN-Portregeln fehlen entsprechend.
 
+## WebGUI-Designsystem und Firewall-Referenz
+
+- Die WebGUI nutzt ein gemeinsames Designsystem mit semantischen Light-/Dark-
+  Tokens (Abstände, Typografie, Flächen, wenige Akzentfarben, Statusfarben),
+  konsistenten Inline-SVG-Icons statt Emojis sowie wiederverwendbaren
+  Komponenten für Buttons, Status, Formulare, Tabellen, Tabs, native Dialoge,
+  Side Drawer, Feedback/Banner und Toasts. Es gibt keine SPA-/CDN-Abhängigkeit.
+- Die **Firewall-Seite** ist als Referenz migriert: einheitlicher Seitenkopf
+  mit Titel, Beschreibung, Status und Aktionen; Tab-Leisten als echte Links;
+  Filterleisten mit Suche und Filtern; Tabellen mit Sortierung, Sticky Header,
+  Ergebniszähler, Leerzuständen und einheitlichen Zeilenaktionen. Ketten-,
+  Filter-, NAT- und Adresslisten-Formulare öffnen in nativen Dialogen
+  (`?dialog=…` bzw. `edit_*` dient als Fallback ohne JavaScript).
+- **Side Drawer**: OpenConnect-Gruppen (Anlegen/Bearbeiten) und der
+  Interface-Editor öffnen in einem rechten Side Drawer; bestehende Routen,
+  CSRF-Felder und Validierungen bleiben unverändert.
+- **Sicherheit/Feedback**: Destruktive Aktionen öffnen einen konsistenten
+  Bestätigungsdialog mit konkretem Objektnamen; `alert`/`confirm` werden nicht
+  mehr verwendet. Netzwerkänderungen mit Pending-Token zeigen ein prominentes
+  Banner mit Token, Ablauf, Restzeit-Countdown sowie Bestätigen und sofortigem
+  Rollback.
+
 ## DHCP, DNS und aktuelle Leases
 
 - **DHCP** ist ein eigener Menüpunkt (`/dhcp`) mit den Tabs
@@ -200,8 +222,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.24**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.24` …).
+- **Version**: aktuell **0.8.25**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.25` …).
 
 ## Bestehende Installation aktualisieren
 

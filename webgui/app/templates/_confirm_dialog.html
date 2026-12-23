@@ -1,0 +1,17 @@
+{% import "_ui.html" as ui %}
+<dialog class="ds-dialog ds-dialog--sm ds-confirm-dialog" id="ds-confirm-dialog" aria-labelledby="ds-confirm-title">
+  <div class="ds-dialog-head">
+    <div><h2 id="ds-confirm-title" data-confirm-title>Aktion bestätigen</h2></div>
+    <button type="button" class="ds-dialog-close" data-confirm-cancel aria-label="Dialog schließen">{{ ui.icon('x', 18) }}</button>
+  </div>
+  <div class="ds-dialog-body">
+    <div class="ds-confirm-icon" data-confirm-icon>{{ ui.icon('alert-triangle', 20) }}</div>
+    <div class="ds-confirm-main">
+      <p class="ds-confirm-message" data-confirm-message></p>
+      <div class="ds-dialog-actions">
+        <button type="button" class="ds-btn" data-confirm-cancel>Abbrechen</button>
+        <button type="button" class="ds-btn ds-btn--danger" data-confirm-accept data-confirm-label>Bestätigen</button>
+      </div>
+    </div>
+  </div>
+</dialog>

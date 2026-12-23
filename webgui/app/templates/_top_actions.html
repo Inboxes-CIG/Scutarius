@@ -1,0 +1,12 @@
+{% import "_ui.html" as ui %}
+{% set next_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+<div class="top-actions">
+  <span class="lang-switch ds-btn-group" role="group" aria-label="Sprache">
+    <a class="ds-btn ds-btn--sm {{ 'ds-btn--primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next={{ next_url|urlencode }}">DE</a>
+    <a class="ds-btn ds-btn--sm {{ 'ds-btn--primary' if lang == 'en' else '' }}" href="/language/en?next={{ next_url|urlencode }}">EN</a>
+  </span>
+  <button class="ds-icon-btn theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln" title="Farbschema wechseln">
+    <span class="theme-icon theme-icon-sun">{{ ui.icon('sun', 16) }}</span>
+    <span class="theme-icon theme-icon-moon">{{ ui.icon('moon', 16) }}</span>
+  </button>
+</div>

@@ -187,7 +187,7 @@ check(
 app_js = (repo / "webgui" / "app" / "static" / "app.js").read_text(encoding="utf-8")
 check(
     "app.js switches IDS tabs",
-    'querySelector("[data-ids-tabs]")' in app_js
+    'root: "[data-ids-tabs]"' in app_js
     and "data-ids-tab" in app_js
     and "data-ids-panel" in app_js,
 )

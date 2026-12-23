@@ -28,12 +28,15 @@
   }
 
   function updateButtons(theme) {
+    var isEnglish = (root.getAttribute("lang") || "de").toLowerCase().indexOf("en") === 0;
     var nodes = document.querySelectorAll("[data-theme-toggle]");
     for (var i = 0; i < nodes.length; i += 1) {
       var node = nodes[i];
-      node.textContent = theme === "light" ? "\ud83c\udf19" : "\u2600";
-      node.setAttribute("aria-label", theme === "light" ? "Zum Dunkelmodus wechseln" : "Zum Hellmodus wechseln");
-      node.setAttribute("title", theme === "light" ? "Dunkelmodus" : "Hellmodus");
+      var label = theme === "light"
+        ? (isEnglish ? "Switch to dark mode" : "Zum Dunkelmodus wechseln")
+        : (isEnglish ? "Switch to light mode" : "Zum Hellmodus wechseln");
+      node.setAttribute("aria-label", label);
+      node.setAttribute("title", label);
       node.setAttribute("aria-pressed", theme === "light" ? "true" : "false");
     }
   }

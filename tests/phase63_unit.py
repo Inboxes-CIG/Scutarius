@@ -119,7 +119,9 @@ def main() -> int:
         and "NAT (IPv6)" in firewall_html
         and "kein NAT66" in firewall_html
         and "Adresslisten <span" in firewall_html
-        and "<th>Aktion</th><th>Proto</th><th>Quelle</th>" in firewall_html
+        and "<th>Aktion</th><th>Proto</th><th>Quelle</th>" not in firewall_html
+        and 'class="ds-th-sort" data-ds-sort="proto"' in firewall_html
+        and 'class="ds-th-sort" data-ds-sort="source"' in firewall_html
         and "{% if family == 'ipv4' %}<option value=\"icmp\"" in firewall_html
         and "{% if family == 'ipv6' %}<option value=\"icmpv6\"" in firewall_html
         and "{% if family == 'ipv6' %}\n        <label>IPv6-Hop-Limit" in firewall_html
@@ -265,7 +267,7 @@ def main() -> int:
         and "action=" not in current_block,
         current_block[:800],
     )
-    check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
+    check("product version is 0.8.25", config.PRODUCT_VERSION == "0.8.25", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

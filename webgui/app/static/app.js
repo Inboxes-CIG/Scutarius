@@ -6,15 +6,6 @@
     return PAGE_LANG.indexOf("en") === 0 ? en : de;
   }
 
-  // Confirm dialogs for destructive forms
-  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-    form.addEventListener("submit", function (event) {
-      if (!window.confirm(form.getAttribute("data-confirm"))) {
-        event.preventDefault();
-      }
-    });
-  });
-
   // Geo-IP country filter (matches German/English names and ISO code)
   document.querySelectorAll("[data-geoip-filter]").forEach(function (input) {
     var scope = input.closest("form") || document;
@@ -66,26 +57,6 @@
     });
   }
 
-  // Interfaces tabs
-  var tabRoot = document.querySelector("[data-net-tabs]");
-  if (tabRoot) {
-    var buttons = tabRoot.querySelectorAll("[data-net-tab]");
-    var panels = document.querySelectorAll("[data-net-panel]");
-    var activate = function (name) {
-      buttons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-net-tab") === name);
-      });
-      panels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-net-panel") !== name;
-      });
-    };
-    buttons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activate(button.getAttribute("data-net-tab"));
-      });
-    });
-  }
-
   // Ethernet autonegotiation: speed/duplex only apply when autoneg is off
   document.querySelectorAll("[data-autoneg]").forEach(function (checkbox) {
     var scope = checkbox.closest("form") || document;
@@ -125,24 +96,18 @@
     sync();
   });
 
-  // Firewall tabs
-  var fwRoot = document.querySelector("[data-fw-tabs]");
-  if (fwRoot) {
-    var fwButtons = fwRoot.querySelectorAll("[data-fw-tab]");
-    var fwPanels = document.querySelectorAll("[data-fw-panel]");
-    var activateFw = function (name) {
-      fwButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-fw-tab") === name);
-      });
-      fwPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-fw-panel") !== name;
-      });
-    };
-    fwButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateFw(button.getAttribute("data-fw-tab"));
-      });
-    });
+  // Reusable tab controller for all legacy tab groups (and firewall link tabs).
+  if (window.ScutariusUI) {
+    ScutariusUI.initLegacyTabs([
+      { root: "[data-fw-tabs]", tab: "data-fw-tab", panel: "[data-fw-panel]", panelAttr: "data-fw-panel" },
+      { root: "[data-net-tabs]", tab: "data-net-tab", panel: "[data-net-panel]", panelAttr: "data-net-panel" },
+      { root: "[data-oc-tabs]", tab: "data-oc-tab", panel: "[data-oc-panel]", panelAttr: "data-oc-panel" },
+      { root: "[data-ipsec-tabs]", tab: "data-ipsec-tab", panel: "[data-ipsec-panel]", panelAttr: "data-ipsec-panel" },
+      { root: "[data-dns-tabs]", tab: "data-dns-tab", panel: "[data-dns-panel]", panelAttr: "data-dns-panel" },
+      { root: "[data-dhcp-tabs]", tab: "data-dhcp-tab", panel: "[data-dhcp-panel]", panelAttr: "data-dhcp-panel" },
+      { root: "[data-ids-tabs]", tab: "data-ids-tab", panel: "[data-ids-panel]", panelAttr: "data-ids-panel" },
+      { root: "[data-sys-tabs]", tab: "data-sys-tab", panel: "[data-sys-panel]", panelAttr: "data-sys-panel" }
+    ]);
   }
 
   // Reorderable firewall/NAT/OpenConnect rule tables (drag handle + up/down buttons)
@@ -198,13 +163,19 @@
         })
         .catch(function (error) {
           setReorderStatus(tr("Fehler: ", "Error: ") + error.message, true);
-          window.alert(tr("Reihenfolge konnte nicht gespeichert werden: ", "Order could not be saved: ") + error.message);
+          ScutariusUI.toast(tr("Reihenfolge konnte nicht gespeichert werden: ", "Order could not be saved: ") + error.message, "error");
           window.location.reload();
         });
     }
 
+    function resetTableSort() {
+      var table = tbody.closest("table");
+      if (table && typeof table._dsResetSort === "function") table._dsResetSort();
+    }
+
     function moveRow(row, direction) {
       if (!row) return;
+      resetTableSort();
       var sibling = direction === "up" ? row.previousElementSibling : row.nextElementSibling;
       while (sibling && !sibling.hasAttribute("data-rule-id")) {
         sibling = direction === "up" ? sibling.previousElementSibling : sibling.nextElementSibling;
@@ -232,6 +203,7 @@
       if (!handle) return;
       handle.setAttribute("draggable", "true");
       handle.addEventListener("dragstart", function (event) {
+        resetTableSort();
         dragged = row;
         dragStartOrder = orderKey();
         row.classList.add("dragging");
@@ -268,46 +240,6 @@
     });
   });
 
-  // OpenConnect tabs (Server / Gruppen / LDAP)
-  var ocRoot = document.querySelector("[data-oc-tabs]");
-  if (ocRoot) {
-    var ocButtons = ocRoot.querySelectorAll("[data-oc-tab]");
-    var ocPanels = document.querySelectorAll("[data-oc-panel]");
-    var activateOc = function (name) {
-      ocButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-oc-tab") === name);
-      });
-      ocPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-oc-panel") !== name;
-      });
-    };
-    ocButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateOc(button.getAttribute("data-oc-tab"));
-      });
-    });
-  }
-
-  // IPsec tabs (Site-to-Site / Proposals & Profile)
-  var ipsecRoot = document.querySelector("[data-ipsec-tabs]");
-  if (ipsecRoot) {
-    var ipsecButtons = ipsecRoot.querySelectorAll("[data-ipsec-tab]");
-    var ipsecPanels = document.querySelectorAll("[data-ipsec-panel]");
-    var activateIpsec = function (name) {
-      ipsecButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-ipsec-tab") === name);
-      });
-      ipsecPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-ipsec-panel") !== name;
-      });
-    };
-    ipsecButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateIpsec(button.getAttribute("data-ipsec-tab"));
-      });
-    });
-  }
-
   // Site-to-Site: selecting an IPsec profile fills the overridden fields
   document.querySelectorAll("[data-s2s-form]").forEach(function (form) {
     var select = form.querySelector("[data-s2s-profile]");
@@ -331,46 +263,6 @@
     select.addEventListener("change", syncFromProfile);
   });
 
-  // DNS tabs (DNS-Server / DNS-Filter / Dynamic DNS)
-  var dnsRoot = document.querySelector("[data-dns-tabs]");
-  if (dnsRoot) {
-    var dnsButtons = dnsRoot.querySelectorAll("[data-dns-tab]");
-    var dnsPanels = document.querySelectorAll("[data-dns-panel]");
-    var activateDns = function (name) {
-      dnsButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-dns-tab") === name);
-      });
-      dnsPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-dns-panel") !== name;
-      });
-    };
-    dnsButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateDns(button.getAttribute("data-dns-tab"));
-      });
-    });
-  }
-
-  // DHCP tabs (DHCPv4 / IPv6-Server / Statische Leases / Aktuelle Leases)
-  var dhcpRoot = document.querySelector("[data-dhcp-tabs]");
-  if (dhcpRoot) {
-    var dhcpButtons = dhcpRoot.querySelectorAll("[data-dhcp-tab]");
-    var dhcpPanels = document.querySelectorAll("[data-dhcp-panel]");
-    var activateDhcp = function (name) {
-      dhcpButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-dhcp-tab") === name);
-      });
-      dhcpPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-dhcp-panel") !== name;
-      });
-    };
-    dhcpButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateDhcp(button.getAttribute("data-dhcp-tab"));
-      });
-    });
-  }
-
   // Blocklist preset chooser: fills name/url/family/description.
   var blPreset = document.querySelector("[data-blocklist-preset]");
   if (blPreset) {
@@ -382,26 +274,6 @@
         var input = blForm.querySelector('[name="' + field + '"]');
         var value = opt.getAttribute("data-" + field);
         if (input && value !== null) input.value = value;
-      });
-    });
-  }
-
-  // IDS tabs (Status & Modus / Custom-Regeln / SID-Deaktivierung / Alerts)
-  var idsRoot = document.querySelector("[data-ids-tabs]");
-  if (idsRoot) {
-    var idsButtons = idsRoot.querySelectorAll("[data-ids-tab]");
-    var idsPanels = document.querySelectorAll("[data-ids-panel]");
-    var activateIds = function (name) {
-      idsButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-ids-tab") === name);
-      });
-      idsPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-ids-panel") !== name;
-      });
-    };
-    idsButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateIds(button.getAttribute("data-ids-tab"));
       });
     });
   }
@@ -449,26 +321,6 @@
         if (groupFilter && !groupFilter.value) {
           groupFilter.value = "(|(member={dn})(uniqueMember={dn})(memberUid={username}))";
         }
-      });
-    });
-  }
-
-  // System tabs
-  var sysRoot = document.querySelector("[data-sys-tabs]");
-  if (sysRoot) {
-    var sysButtons = sysRoot.querySelectorAll("[data-sys-tab]");
-    var sysPanels = document.querySelectorAll("[data-sys-panel]");
-    var activateSys = function (name) {
-      sysButtons.forEach(function (button) {
-        button.classList.toggle("active", button.getAttribute("data-sys-tab") === name);
-      });
-      sysPanels.forEach(function (panel) {
-        panel.hidden = panel.getAttribute("data-sys-panel") !== name;
-      });
-    };
-    sysButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        activateSys(button.getAttribute("data-sys-tab"));
       });
     });
   }

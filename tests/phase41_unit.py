@@ -139,13 +139,13 @@ check(
 )
 
 # --------------------------------------------------------------- product version
-check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
+check("product version is 0.8.25", config.PRODUCT_VERSION == "0.8.25", config.PRODUCT_VERSION)
 readme_de = (repo / "README.md").read_text(encoding="utf-8")
 readme_en = (repo / "README.en.md").read_text(encoding="utf-8")
 check(
-    "README files document version 0.8.24 and patch versioning",
-    "`0.8.24`" in readme_de
-    and "`0.8.24`" in readme_en
+    "README files document version 0.8.25 and patch versioning",
+    "`0.8.25`" in readme_de
+    and "`0.8.25`" in readme_en
     and "letzte Stelle" in readme_de
     and "last digit" in readme_en,
 )
@@ -204,6 +204,7 @@ with tempfile.TemporaryDirectory(prefix="scutarius-p41-mig-") as tmp:
 
 # --------------------------------------------------------- GUI language switch
 base_html = (repo / "webgui" / "app" / "templates" / "base.html").read_text(encoding="utf-8")
+top_actions_html = (repo / "webgui" / "app" / "templates" / "_top_actions.html").read_text(encoding="utf-8")
 login_html = (repo / "webgui" / "app" / "templates" / "login.html").read_text(encoding="utf-8")
 main_text = (repo / "webgui" / "app" / "main.py").read_text(encoding="utf-8")
 app_js = (repo / "webgui" / "app" / "static" / "app.js").read_text(encoding="utf-8")
@@ -211,9 +212,10 @@ check(
     "WebGUI templates expose DE/EN language switch and lang attribute",
     '<html lang="{{ lang or \'de\' }}">' in base_html
     and "data-lang=\"{{ lang or 'de' }}\"" in base_html
-    and 'href="/language/de?next=' in base_html
-    and 'href="/language/en?next=' in base_html
-    and 'class="lang-switch"' in base_html
+    and 'href="/language/de?next=' in top_actions_html
+    and 'href="/language/en?next=' in top_actions_html
+    and 'class="lang-switch ds-btn-group"' in top_actions_html
+    and '{% include "_top_actions.html" %}' in base_html
     and '/language/en?next=%2Flogin' in login_html
     and 'class="login-lang"' in login_html,
 )

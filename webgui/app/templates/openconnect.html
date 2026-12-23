@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
 {% block content %}
 {% if status_error %}<div class="flash err">OpenConnect-Status nicht verfügbar: {{ status_error }}</div>{% endif %}
 {% if status.errors %}{% for e in status.errors %}<div class="flash err">{{ e }}</div>{% endfor %}{% endif %}
@@ -228,61 +229,6 @@
 </div>
 
 <div data-oc-panel="groups" {% if active_tab != 'groups' %}hidden{% endif %}>
-  <section class="card">
-    <details class="add-rule" {% if edit_group %}open{% endif %}>
-      <summary class="btn primary">+ Hinzufügen</summary>
-      {% if edit_group %}<h2>Gruppe bearbeiten: {{ edit_group.label }} <code>{{ edit_group.id }}</code></h2>{% endif %}
-      <form method="post" action="{{ '/openconnect/groups/update' if edit_group else '/openconnect/groups/add' }}" class="stack" data-confirm="Gruppe speichern und OpenConnect neu laden? Aktive VPN-Sitzungen werden getrennt.">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      {% if edit_group %}
-      <input type="hidden" name="id" value="{{ edit_group.id }}">
-      {% else %}
-      <label>Gruppen-ID (unveränderlich, 2-22 Zeichen: Kleinbuchstaben, Ziffern, _ -)
-        <input name="id" pattern="[a-z][a-z0-9_-]{1,21}" placeholder="z. B. admins" required>
-      </label>
-      {% endif %}
-      <label>Anzeigename
-        <input name="label" maxlength="64" value="{{ edit_group.label if edit_group else '' }}" placeholder="z. B. Admins" required>
-      </label>
-      <label>Beschreibung
-        <input name="description" maxlength="160" value="{{ edit_group.description if edit_group else '' }}" placeholder="optional">
-      </label>
-      <label>IP-Pool der Gruppe (IPv4, RFC1918)
-        <input name="network" value="{{ edit_group.network if edit_group else '' }}" placeholder="{{ 'z. B. 10.30.10.0/28' if edit_group else ('leer = automatisch (' ~ (suggested_network or 'kein freier Pool') ~ ')') }}" {% if edit_group %}required{% endif %}>
-      </label>
-      <label>IPv6-Pool der Gruppe (ULA, optional; leer = automatisch aus globalem IPv6-Netz)
-        <input name="ipv6_network" value="{{ edit_group.ipv6_network if edit_group else '' }}" placeholder="{{ ('z. B. ' ~ suggested_ipv6_network) if suggested_ipv6_network else 'z. B. fd30:0:0:1::/64 (globales IPv6-Netz zuerst aktivieren)' }}">
-      </label>
-      <label class="check"><input type="checkbox" name="full_tunnel" {% if not edit_group or edit_group.full_tunnel %}checked{% endif %}> Full Tunnel (Default-Route) für diese Gruppe</label>
-      <label>Split-Tunnel-Routen (IPv4/IPv6, kommagetrennt, wenn Full Tunnel aus; leer = alle internen Netze)
-        <input name="routes" value="{{ edit_group.routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/24, fd00:1::/64">
-      </label>
-      <label>Ausgeschlossene Routen (no-route, IPv4/IPv6, optional, kommagetrennt)
-        <input name="no_routes" value="{{ edit_group.no_routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/25, fd00:1::/65">
-      </label>
-      <label>Eigene DNS-Server (kommagetrennt, IPv4 und/oder IPv6; leer = globale DNS-Server)
-        <input name="dns" value="{{ edit_group.dns|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.88.1, 2606:4700:4700::1111">
-      </label>
-      <label>Standardaktion des Gruppen-Filters
-        <select name="filter_default">
-          <option value="allow" {% if not edit_group or edit_group.filter_default == 'allow' %}selected{% endif %}>erlauben (nicht passende Regeln fallen auf die allgemeinen VPN-Regeln zurück)</option>
-          <option value="deny" {% if edit_group and edit_group.filter_default == 'deny' %}selected{% endif %}>verweigern (nur explizit erlaubte Regeln; Rest DROP)</option>
-        </select>
-      </label>
-      <label>LDAP-/AD-Gruppen für diese VPN-Gruppe (ein Name oder DN pro Zeile; optional)
-        <textarea name="ldap_groups" rows="3" placeholder="z. B. VPN-Admins oder CN=VPN-Admins,OU=Groups,DC=example,DC=local">{{ edit_group.ldap_groups|join('\n') if edit_group else '' }}</textarea>
-      </label>
-      <label>RADIUS Filter-Id/Class-Werte für diese Gruppe (eine pro Zeile; optional)
-        <textarea name="radius_groups" rows="2" placeholder="z. B. vpn-admins">{{ edit_group.radius_groups|join('\n') if edit_group else '' }}</textarea>
-      </label>
-      <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für diese Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
-      <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS und TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab TOTP.</p>
-      <button class="btn primary" type="submit">{{ 'Gruppe speichern' if edit_group else 'Gruppe anlegen' }}</button>
-      {% if edit_group %}<a class="btn" href="/openconnect?tab=groups">Abbrechen</a>{% endif %}
-      </form>
-    </details>
-  </section>
-
   {% if edit_group %}
   <section class="card">
     <h2>Filterregeln der Gruppe <code>{{ edit_group.id }}</code></h2>
@@ -409,8 +355,73 @@
   </section>
   {% endif %}
 
+  <dialog class="ds-drawer ds-drawer--wide" id="group-drawer" {% if edit_group or open_dialog == 'group-add' %}open{% endif %} data-clean-url="/openconnect?tab=groups" aria-labelledby="group-drawer-title">
+    <div class="ds-drawer-head">
+      <div>
+        <h2 id="group-drawer-title">{% if edit_group %}Gruppe bearbeiten: {{ edit_group.label }} <code>{{ edit_group.id }}</code>{% else %}Neue VPN-Gruppe{% endif %}</h2>
+        <p class="ds-drawer-subtitle">Pool, Tunnel, DNS, Filter und Zuordnungen dieser Gruppe konfigurieren.</p>
+      </div>
+      <a class="ds-dialog-close" href="/openconnect?tab=groups" data-dialog-close aria-label="Dialog schließen">{{ ui.icon('x', 18) }}</a>
+    </div>
+    <div class="ds-drawer-body">
+      <form method="post" action="{{ '/openconnect/groups/update' if edit_group else '/openconnect/groups/add' }}" class="stack" data-confirm="Gruppe speichern und OpenConnect neu laden? Aktive VPN-Sitzungen werden getrennt." data-confirm-title="VPN-Gruppe speichern" data-confirm-tone="primary" data-confirm-action="Gruppe speichern">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if edit_group %}
+      <input type="hidden" name="id" value="{{ edit_group.id }}">
+      {% else %}
+      <label>Gruppen-ID (unveränderlich, 2-22 Zeichen: Kleinbuchstaben, Ziffern, _ -)
+        <input name="id" pattern="[a-z][a-z0-9_-]{1,21}" placeholder="z. B. admins" required>
+      </label>
+      {% endif %}
+      <label>Anzeigename
+        <input name="label" maxlength="64" value="{{ edit_group.label if edit_group else '' }}" placeholder="z. B. Admins" required>
+      </label>
+      <label>Beschreibung
+        <input name="description" maxlength="160" value="{{ edit_group.description if edit_group else '' }}" placeholder="optional">
+      </label>
+      <label>IP-Pool der Gruppe (IPv4, RFC1918)
+        <input name="network" value="{{ edit_group.network if edit_group else '' }}" placeholder="{{ 'z. B. 10.30.10.0/28' if edit_group else ('leer = automatisch (' ~ (suggested_network or 'kein freier Pool') ~ ')') }}" {% if edit_group %}required{% endif %}>
+      </label>
+      <label>IPv6-Pool der Gruppe (ULA, optional; leer = automatisch aus globalem IPv6-Netz)
+        <input name="ipv6_network" value="{{ edit_group.ipv6_network if edit_group else '' }}" placeholder="{{ ('z. B. ' ~ suggested_ipv6_network) if suggested_ipv6_network else 'z. B. fd30:0:0:1::/64 (globales IPv6-Netz zuerst aktivieren)' }}">
+      </label>
+      <label class="check"><input type="checkbox" name="full_tunnel" {% if not edit_group or edit_group.full_tunnel %}checked{% endif %}> Full Tunnel (Default-Route) für diese Gruppe</label>
+      <label>Split-Tunnel-Routen (IPv4/IPv6, kommagetrennt, wenn Full Tunnel aus; leer = alle internen Netze)
+        <input name="routes" value="{{ edit_group.routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/24, fd00:1::/64">
+      </label>
+      <label>Ausgeschlossene Routen (no-route, IPv4/IPv6, optional, kommagetrennt)
+        <input name="no_routes" value="{{ edit_group.no_routes|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.56.0/25, fd00:1::/65">
+      </label>
+      <label>Eigene DNS-Server (kommagetrennt, IPv4 und/oder IPv6; leer = globale DNS-Server)
+        <input name="dns" value="{{ edit_group.dns|join(', ') if edit_group else '' }}" placeholder="z. B. 192.168.88.1, 2606:4700:4700::1111">
+      </label>
+      <label>Standardaktion des Gruppen-Filters
+        <select name="filter_default">
+          <option value="allow" {% if not edit_group or edit_group.filter_default == 'allow' %}selected{% endif %}>erlauben (nicht passende Regeln fallen auf die allgemeinen VPN-Regeln zurück)</option>
+          <option value="deny" {% if edit_group and edit_group.filter_default == 'deny' %}selected{% endif %}>verweigern (nur explizit erlaubte Regeln; Rest DROP)</option>
+        </select>
+      </label>
+      <label>LDAP-/AD-Gruppen für diese VPN-Gruppe (ein Name oder DN pro Zeile; optional)
+        <textarea name="ldap_groups" rows="3" placeholder="z. B. VPN-Admins oder CN=VPN-Admins,OU=Groups,DC=example,DC=local">{{ edit_group.ldap_groups|join('\n') if edit_group else '' }}</textarea>
+      </label>
+      <label>RADIUS Filter-Id/Class-Werte für diese Gruppe (eine pro Zeile; optional)
+        <textarea name="radius_groups" rows="2" placeholder="z. B. vpn-admins">{{ edit_group.radius_groups|join('\n') if edit_group else '' }}</textarea>
+      </label>
+      <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für diese Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
+      <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS und TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab TOTP.</p>
+      <div class="ds-form-foot">
+        <a class="ds-btn" href="/openconnect?tab=groups" data-dialog-close>Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} {{ 'Gruppe speichern' if edit_group else 'Gruppe anlegen' }}</button>
+      </div>
+      </form>
+    </div>
+  </dialog>
+
   <section class="card">
-    <h2>Gruppenübersicht</h2>
+    <div class="ds-section-head">
+      <h2>Gruppenübersicht</h2>
+      <a class="ds-btn ds-btn--primary ds-btn--sm" href="/openconnect?tab=groups&amp;dialog=group-add#group-drawer" data-dialog-open="group-drawer">{{ ui.icon('plus', 14) }} Gruppe hinzufügen</a>
+    </div>
     <table class="table">
       <thead><tr><th>Gruppe</th><th>IP-Pool</th><th>Tunnel</th><th>DNS</th><th>Filter</th><th>LDAP-Gruppen</th><th>Lokale Benutzer</th><th class="right">Aktion</th></tr></thead>
       <tbody>

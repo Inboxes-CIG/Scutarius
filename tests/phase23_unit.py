@@ -25,7 +25,7 @@ import config  # noqa: E402
 
 check("Produktname Scutarius", config.PRODUCT_NAME == "Scutarius")
 check("Hersteller Inboxes", config.PRODUCT_VENDOR == "Inboxes")
-check("Versionsanzeige 0.8.24", config.PRODUCT_VERSION == "0.8.24")
+check("Versionsanzeige 0.8.25", config.PRODUCT_VERSION == "0.8.25")
 check("Technischer State-Pfad /etc/scutarius", config.STATE_DIR.as_posix() == "/etc/scutarius")
 check("Technischer Root-Helfer scutarius-root", config.ROOT_HELPER == "/usr/local/sbin/scutarius-root")
 check("Dienstname im Service-Modell", "scutarius" in config.SERVICES)
@@ -102,7 +102,7 @@ check(
 # --------------------------------------------------------- unified add panels
 templates = {p.name: p.read_text(encoding="utf-8") for p in (repo / "webgui" / "app" / "templates").glob("*.html")}
 all_html = "\n".join(templates.values())
-check("Keine modalen Dialoge mehr in Templates", "<dialog" not in all_html)
+check("Native Dialoge statt alter Overlay-Dialoge in Templates", "<dialog" in all_html and '<div class="modal"' not in all_html)
 blocks_by_file: dict[str, list[str]] = {}
 good_edit_attrs = re.compile(r"\{% if edit_[a-z_]+ %\}open\{% endif %\}")
 bad_open: list[str] = []
@@ -135,10 +135,6 @@ expected_markers = {
     "diagnose.html": ["'/diagnose/netwatch/add'"],
     "dns_server_panel.html": ["/interfaces/dns-static/add"],
     "dnsfilter_panel.html": ["/dnsfilter/custom/add", "/dnsfilter/source/add"],
-    "firewall.html": [
-        "/firewall/chain/add", "/firewall/filter/add",
-        "/firewall/nat/srcnat/add", "/firewall/nat/dstnat/add", "/firewall/lists/add",
-    ],
     "ids.html": ["/ids/rules/add"],
     "blocklists.html": ["/blocklists/add"],
     "dhcp_static_panel.html": ["/dhcp/static/add"],
@@ -148,7 +144,7 @@ expected_markers = {
     "ipsec.html": ["/ipsec/s2s/add", "/ipsec/proposals/add", "/ipsec/profiles/add"],
     "multiwan.html": ["'/multiwan/provider/add'"],
     "openconnect.html": [
-        "/openconnect/users", "/openconnect/groups/add", "/openconnect/groups/filter/add",
+        "/openconnect/users", "/openconnect/groups/filter/add",
         "/openconnect/ldap/users/add", "/openconnect/radius/users/add", "/openconnect/totp/add",
     ],
     "qos.html": ["/qos/interface/add", "/qos/class/add"],

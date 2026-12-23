@@ -282,7 +282,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Upstream-Interface (WAN) für NDP-Proxy")
         == "Upstream interface (WAN) for NDP proxy",
     )
-    check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
+    check("product version is 0.8.25", config.PRODUCT_VERSION == "0.8.25", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

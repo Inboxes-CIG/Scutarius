@@ -19,7 +19,7 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 base = (templates / "base.html").read_text(encoding="utf-8")
-check("sidebar has DNS menu item", '<a class="{{ \'active\' if page == \'dns\' }}" href="/dns">' in base and ">DNS</a>" in base)
+check("sidebar has DNS menu item", 'href="/dns"' in base and "DNS</a>" in base and "{% if page == 'dns' %}aria-current=\"page\"{% endif %}" in base)
 check("sidebar no separate Dynamic DNS/DNS-Filter entries", 'href="/ddns"' not in base and 'href="/dnsfilter"' not in base and "Dynamic DNS</a>" not in base and "DNS-Filter</a>" not in base)
 check("sidebar still has Netzwerk/Sicherheit sections", "Netzwerk" in base and "Sicherheit" in base and 'href="/ids"' in base)
 

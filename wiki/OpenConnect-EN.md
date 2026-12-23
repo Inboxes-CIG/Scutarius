@@ -70,8 +70,10 @@ shown below the group form:
 - **Reorder**: drag the row by the `⋮⋮` handle or use `▲`/`▼`. The order is
   saved immediately and applies to rule evaluation (before the general VPN
   rules).
-- **Add/delete**: as before via `+ Add` and **Delete**; changes are checked
-  with `ocserv -t` and applied immediately.
+- **Add/delete**: as before via the **Add group** button in the side drawer
+  and **Delete**; the group form (create/edit) opens as a right-hand side
+  drawer while preserving existing routes. Changes are checked with `ocserv -t`
+  and applied immediately.
 
 ## IPv6
 

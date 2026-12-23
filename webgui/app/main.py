@@ -1275,6 +1275,9 @@ def firewall(request: Request):
         for entry in wan_address_options()
         if entry.get("version") == (6 if family == "ipv6" else 4)
     ]
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("chain-add", "filter-add", "srcnat-add", "dstnat-add", "list-add"):
+        open_dialog = ""
     return page(
         request,
         "firewall.html",
@@ -1294,6 +1297,10 @@ def firewall(request: Request):
         interface_display={entry["name"]: entry["display"] for entry in iface_options},
         source_placeholder="fd00::/8 oder @bad_ipv6" if family == "ipv6" else "192.168.56.0/24",
         dest_placeholder="2001:db8::1/128 oder @bad_ipv6" if family == "ipv6" else "192.168.56.50/32",
+        filter_url=_firewall_url(family, "filter"),
+        nat_url=_firewall_url(family, "nat"),
+        lists_url=_firewall_url(family, "lists"),
+        open_dialog=open_dialog,
         edit_rule=edit_rule,
         edit_list=edit_list,
         edit_srcnat=edit_srcnat,
@@ -4046,6 +4053,9 @@ def openconnect_page(request: Request):
         }
     edit_group_id = request.query_params.get("edit_group", "")
     edit_group = next((g for g in groups_state["groups"] if g["id"] == edit_group_id), None)
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("group-add",):
+        open_dialog = ""
     edit_group_rule_id = request.query_params.get("edit_rule", "").strip()
     edit_group_rule = None
     if edit_group and edit_group_rule_id:
@@ -4153,6 +4163,7 @@ def openconnect_page(request: Request):
         totp_entries=totp_entries,
         active_tab=active_tab,
         edit_group=edit_group,
+        open_dialog=open_dialog,
         edit_group_rule=edit_group_rule,
         edit_user=edit_user,
         edit_ldap_user=edit_ldap_user,

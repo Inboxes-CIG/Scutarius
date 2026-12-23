@@ -252,7 +252,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Whitelist: immer erlaubte IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)")
         == "Whitelist: always-allowed IPs/CIDRs (one per line or comma-separated; IPv4/IPv6; 0.0.0.0/0 and ::/0 are not allowed)",
     )
-    check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
+    check("product version is 0.8.25", config.PRODUCT_VERSION == "0.8.25", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

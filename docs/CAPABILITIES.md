@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.24** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.25** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,31 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 65 - Designsystem und Firewall-Referenz (umgesetzt)
+
+- **Designsystem** (`webgui/app/static/design-system.css`,
+  `templates/_ui.html`): semantische Light/Dark-Tokens für Flächen, Text,
+  Akzente, Statusfarben, Abstands-/Typografieskalen, Radien, Schatten, Fokus
+  und Z-Index; Komponenten für Buttons, Status (Text + Inline-SVG-Icon +
+  Farbe; getrennte Zustände disabled/unknown/pending/degraded/down),
+  Formularfelder, Tabellen, Tabs, native Dialoge, Side Drawer, Feedback,
+  Banner und Toasts. Keine externen CDN-/SPA-Abhängigkeiten.
+- **Firewall-Referenz** (`firewall.html`, `main.py`): einheitlicher
+  Seitenaufbau (Breadcrumb, Titel, Beschreibung, Status-Meta, Aktionen, Tabs,
+  Filterleiste, Inhalt), Link-Tabs mit serverseitigem Fallback, einheitliche
+  Tabellen mit Suche/Filter/Sortierung/Sticky Header/Leerzuständen sowie
+  native Dialoge für Ketten, Filterregeln, srcnat/dstnat und Adresslisten
+  (`open_dialog` aus `?dialog=…`, Edit-Dialoge über bestehende `edit_*`-URLs).
+- **Komplexe Objekte**: OpenConnect-Gruppenformular als Side Drawer
+  (`?dialog=group-add` / `edit_group`), Interface-Editor als Side Drawer
+  (`?edit=…`); alle bestehenden Routen, CSRF-Felder und Validierungen bleiben
+  erhalten.
+- **Komponenten-JS** (`ui.js`, `app.js`): wiederverwendbare Dialog-/Confirm-/
+  Toast-/Tab-/Tabellen-/Pending-Countdown-Logik; gemeinsamer Tab-Controller
+  `initLegacyTabs`; `data-confirm`-Dialoge mit konkreter Objektbezeichnung;
+  `pending`-Banner mit Restzeit und Confirm/Rollback auf Interfaces/DHCP.
+- **Version**: 0.8.25. **Tests**: `tests/phase65_unit.py`; VM-Live-Prüfung.
 
 ## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl (umgesetzt)
 

@@ -1,15 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% if status_error %}<div class="flash err">Netzwerkstatus nicht verfügbar: {{ status_error }}</div>{% endif %}
-{% if status and status.pending %}
-<section class="card pending">
-  <h2>Netzwerk-Änderung wartet auf Bestätigung</h2>
-  <p class="muted small">
-    Es läuft noch eine Bestätigung für eine Netzwerk-Änderung.
-    <a href="/interfaces">Bestätigen oder zurückrollen</a>.
-  </p>
-</section>
-{% endif %}
+{% include "_pending_banner.html" %}
 
 <div class="tabs" data-dhcp-tabs data-initial-tab="{{ active_tab or 'v4' }}">
   <button class="tab {{ 'active' if active_tab == 'v4' }}" type="button" data-dhcp-tab="v4">DHCPv4-Server</button>
