@@ -1,19 +1,46 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% set show_group_rules = edit_group and (request.query_params.get('rules') or request.query_params.get('edit_rule')) %}
+{% block page_header %}
+<header class="ds-page-head">
+  <div class="ds-page-head-main">
+    <nav class="ds-breadcrumb" aria-label="Brotkrümelnavigation">
+      <span>Netzwerk</span><span aria-hidden="true">/</span><span>VPN</span><span aria-hidden="true">/</span><a href="/openconnect">OpenConnect</a>
+    </nav>
+    <div class="ds-title-row">
+      <h1 class="ds-page-title">OpenConnect</h1>
+      {% set svc_state = status.service.state if status and status.service and status.service.state else 'unknown' %}
+      {% if svc_state == 'active' %}{{ ui.status('ok', 'Dienst aktiv', 'check-circle') }}
+      {% elif svc_state == 'unknown' %}{{ ui.status('unknown', 'Dienst unbekannt', 'help-circle') }}
+      {% else %}{{ ui.status('down', 'Dienst ' ~ svc_state, 'x-circle') }}{% endif %}
+      {% if settings.enabled %}{{ ui.status('info', 'VPN aktiviert', 'shield-check') }}{% else %}{{ ui.status('disabled', 'VPN deaktiviert', 'minus-circle') }}{% endif %}
+    </div>
+    <p class="ds-page-desc">AnyConnect-kompatibler SSL-VPN-Server (ocserv) mit lokalen, LDAP/AD- und RADIUS-Benutzern, Gruppen-Policies und TOTP.</p>
+    <div class="ds-page-meta">
+      <span class="ds-badge">{{ ui.icon('network', 12) }} <span>Port:</span> <code>{{ settings.port }}</code></span>
+      <span class="ds-badge">{{ ui.icon('list', 12) }} <span>Gruppen:</span> {{ groups|length }}</span>
+      <span class="ds-badge">{{ ui.icon('openconnect', 12) }} <span>Lokale Benutzer:</span> {{ status.users|length if status and status.users else 0 }}</span>
+      <span class="ds-badge">{{ ui.icon('diagnose', 12) }} <span>Sitzungen:</span> {{ status.sessions|length if status and status.sessions else 0 }}</span>
+    </div>
+  </div>
+  <div class="ds-page-actions">{% include "_top_actions.html" %}</div>
+</header>
+{% endblock %}
+
 {% block content %}
 {% if status_error %}<div class="flash err">OpenConnect-Status nicht verfügbar: {{ status_error }}</div>{% endif %}
 {% if status.errors %}{% for e in status.errors %}<div class="flash err">{{ e }}</div>{% endfor %}{% endif %}
 {% if state_errors %}{% for e in state_errors %}<div class="flash err">{{ e }}</div>{% endfor %}{% endif %}
 
-<div class="tabs" data-oc-tabs>
-  <button class="tab {{ 'active' if active_tab == 'server' }}" type="button" data-oc-tab="server">Server</button>
-  <button class="tab {{ 'active' if active_tab == 'groups' }}" type="button" data-oc-tab="groups">Gruppen</button>
-  <button class="tab {{ 'active' if active_tab == 'users' }}" type="button" data-oc-tab="users">Lokale Benutzer</button>
-  <button class="tab {{ 'active' if active_tab == 'sessions' }}" type="button" data-oc-tab="sessions">Aktive Sitzungen</button>
-  <button class="tab {{ 'active' if active_tab == 'ldap' }}" type="button" data-oc-tab="ldap">LDAP / AD</button>
-  <button class="tab {{ 'active' if active_tab == 'radius' }}" type="button" data-oc-tab="radius">RADIUS</button>
-  <button class="tab {{ 'active' if active_tab == 'totp' }}" type="button" data-oc-tab="totp">TOTP</button>
-</div>
+<nav class="tabs ds-tabs" data-oc-tabs aria-label="OpenConnect-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'server' }}" href="/openconnect?tab=server" data-oc-tab="server">Server</a>
+  <a class="tab {{ 'active' if active_tab == 'groups' }}" href="/openconnect?tab=groups" data-oc-tab="groups">Gruppen</a>
+  <a class="tab {{ 'active' if active_tab == 'users' }}" href="/openconnect?tab=users" data-oc-tab="users">Lokale Benutzer</a>
+  <a class="tab {{ 'active' if active_tab == 'sessions' }}" href="/openconnect?tab=sessions" data-oc-tab="sessions">Aktive Sitzungen</a>
+  <a class="tab {{ 'active' if active_tab == 'ldap' }}" href="/openconnect?tab=ldap" data-oc-tab="ldap">LDAP / AD</a>
+  <a class="tab {{ 'active' if active_tab == 'radius' }}" href="/openconnect?tab=radius" data-oc-tab="radius">RADIUS</a>
+  <a class="tab {{ 'active' if active_tab == 'totp' }}" href="/openconnect?tab=totp" data-oc-tab="totp">TOTP</a>
+</nav>
 
 <div data-oc-panel="server" {% if active_tab != 'server' %}hidden{% endif %}>
   <div class="grid two">
@@ -23,18 +50,20 @@
         <dt>Dienst</dt>
         <dd>
           {% set st = status.service.state if status else 'unknown' %}
-          <span class="badge {{ 'ok' if st == 'active' else 'bad' }}">{{ st }}</span>
+          {{ ui.status('ok' if st == 'active' else ('unknown' if st == 'unknown' else 'down'), st, 'check-circle' if st == 'active' else ('help-circle' if st == 'unknown' else 'x-circle')) }}
           {% if status and status.service.enabled %}<span class="muted small">({{ status.service.enabled }})</span>{% endif %}
         </dd>
         <dt>Version</dt><dd>{{ status.service.version if status and status.service.version else '-' }}</dd>
         <dt>Konfiguration</dt>
-        <dd>{% if settings.enabled %}<span class="badge ok">aktiviert</span>{% else %}<span class="badge warn">deaktiviert</span>{% endif %}</dd>
+        <dd>{% if settings.enabled %}{{ ui.status('info', 'aktiviert', 'shield-check') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</dd>
         <dt>Authentifizierung</dt>
         <dd>
-          PAM (lokal
-          {% if ldap.enabled %}<span class="badge ok">LDAP/AD aktiv</span>{% else %}<span class="badge warn">LDAP/AD aus</span>{% endif %}
-          {% if radius.enabled %}<span class="badge ok">RADIUS aktiv</span>{% else %}<span class="badge warn">RADIUS aus</span>{% endif %})
-          <br><span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab TOTP)</span>
+          <div class="ds-inline">
+            <span>PAM (lokal)</span>
+            {% if ldap.enabled %}{{ ui.status('ok', 'LDAP/AD aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'LDAP/AD aus', 'minus-circle') }}{% endif %}
+            {% if radius.enabled %}{{ ui.status('ok', 'RADIUS aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'RADIUS aus', 'minus-circle') }}{% endif %}
+          </div>
+          <span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab TOTP)</span>
         </dd>
         <dt>Port</dt><dd><code>{{ settings.port }}/tcp</code> + <code>{{ settings.port }}/udp</code></dd>
         <dt>Bind-IP</dt><dd>{% if settings.bind_ip %}<code>{{ settings.bind_ip }}</code>{% else %}<span>alle WAN-Adressen</span>{% endif %}</dd>
@@ -44,7 +73,7 @@
         <dd>{% for d in settings.dns %}<code>{{ d }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
         <dt>Max. Clients</dt><dd>{{ settings.max_clients }} (pro Benutzer: {{ settings.max_same_clients }})</dd>
         <dt>Gruppen-Auswahl</dt>
-        <dd>{% if settings.group_select %}<span class="badge ok">aktiv</span> <span class="muted small">Client fragt beim Verbinden nach der Gruppe</span>{% else %}<span class="badge">aus</span> <span class="muted small">automatische Gruppenzuordnung</span>{% endif %}</dd>
+        <dd>{% if settings.group_select %}{{ ui.status('ok', 'aktiv', 'check-circle') }} <span class="muted small">Client fragt beim Verbinden nach der Gruppe</span>{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }} <span class="muted small">automatische Gruppenzuordnung</span>{% endif %}</dd>
         {% if status and status.certificate %}
         <dt>Zertifikat</dt>
         <dd>
@@ -54,49 +83,56 @@
         </dd>
         {% endif %}
       </dl>
-      <p class="muted small">Der Dienst lauscht auf TCP/UDP {{ settings.port }}. Die Firewall öffnet den Port im WAN und erlaubt <code>vpns*</code> → WAN/LAN (IPv4 und IPv6) sowie SSH über das VPN. Jeder Benutzer wird einer VPN-Gruppe zugeordnet; deren IPv4-/IPv6-Pools, Split-Tunnel-Routen, DNS und Filterregeln gelten pro Sitzung.</p>
+      <details class="ds-help">
+        <summary>Hinweise zu Port, Firewall und Gruppen-Pools</summary>
+        <p class="muted small">Der Dienst lauscht auf TCP/UDP {{ settings.port }}. Die Firewall öffnet den Port im WAN und erlaubt <code>vpns*</code> → WAN/LAN (IPv4 und IPv6) sowie SSH über das VPN. Jeder Benutzer wird einer VPN-Gruppe zugeordnet; deren IPv4-/IPv6-Pools, Split-Tunnel-Routen, DNS und Filterregeln gelten pro Sitzung.</p>
+      </details>
     </section>
 
     <section class="card">
       <h2>Globale Einstellungen</h2>
-      <form method="post" action="/openconnect/settings" class="stack" data-confirm="OpenConnect-Einstellungen anwenden? Der Dienst wird dabei neu gestartet.">
+      <form method="post" action="/openconnect/settings" class="ds-form-grid" data-confirm="OpenConnect-Einstellungen anwenden? Der Dienst wird dabei neu gestartet." data-confirm-title="OpenConnect-Einstellungen anwenden" data-confirm-tone="primary" data-confirm-action="Speichern und anwenden">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label class="check"><input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}> OpenConnect-Server aktiv</label>
-        <label>Port (TCP + UDP)
-          <input name="port" type="number" min="1" max="65535" value="{{ settings.port }}" required>
-        </label>
-        <label>Bind-IP (optional; nur diese WAN-IP für OpenConnect)
-          <select name="bind_ip">
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}> OpenConnect-Server aktiv</label>
+        <div class="ds-field"><label for="oc-port">Port (TCP + UDP)</label>
+          <input id="oc-port" name="port" type="number" min="1" max="65535" value="{{ settings.port }}" required>
+        </div>
+        <div class="ds-field"><label for="oc-bind">Bind-IP (optional; nur diese WAN-IP für OpenConnect)</label>
+          <select id="oc-bind" name="bind_ip">
             <option value="">-- alle WAN-Adressen --</option>
             {% for a in wan_address_options %}<option value="{{ a.ip }}" {{ 'selected' if settings.bind_ip == a.ip }}>{{ a.display }}</option>{% endfor %}
           </select>
-        </label>
-        <label>Globales VPN-Netz (IPv4, RFC1918; Fallback und Auto-Pool-Basis)
-          <input name="network" value="{{ settings.network }}" placeholder="10.30.0.0/24" required>
-        </label>
-        <label>Globales IPv6-VPN-Netz (ULA, optional; leer = IPv6 aus; z. B. fd30::/48)
-          <input name="ipv6_network" value="{{ settings.ipv6_network }}" placeholder="fd30::/48">
-        </label>
-        <label>Globale DNS-Server (kommagetrennt, IPv4 und/oder IPv6)
-          <input name="dns" value="{{ settings.dns|join(', ') }}" placeholder="1.1.1.1, 9.9.9.9, 2606:4700:4700::1111" required>
-        </label>
-        <label class="check"><input type="checkbox" name="full_tunnel" {% if settings.full_tunnel %}checked{% endif %}> Full Tunnel als globaler Fallback</label>
-        <label>Max. Clients
-          <input name="max_clients" type="number" min="1" max="1024" value="{{ settings.max_clients }}" required>
-        </label>
-        <label>Max. Clients pro Benutzer
-          <input name="max_same_clients" type="number" min="1" max="64" value="{{ settings.max_same_clients }}" required>
-        </label>
-        <label class="check"><input type="checkbox" name="group_select" {% if settings.group_select %}checked{% endif %}> Gruppen-Auswahl im Client anzeigen (optional)</label>
-        <p class="muted small">Wenn aktiviert, zeigt der Client beim Verbinden eine Auswahl aller VPN-Gruppen (ocserv <code>select-group</code>). Ohne Aktivierung wird der Benutzer automatisch seiner zugewiesenen Gruppe zugeordnet. Bei aktivierter Auswahl gilt eine TOTP-Pflicht, sobald irgendeine wählbare Gruppe TOTP erfordert.</p>
-        <button class="btn primary" type="submit">Speichern und anwenden</button>
-        <p class="muted small">Mit einer Bind-IP lauscht ocserv nur auf dieser Adresse; der konfigurierte Port bleibt auf anderen WAN-IPs z. B. für DNAT frei. Die eigentlichen Tunnel-/DNS-Einstellungen kommen aus der jeweiligen Gruppe (Tab <strong>Gruppen</strong>). Bei aktivem IPv6-Netz erhält jede Gruppe automatisch ein eigenes /64 daraus; Clients erhalten je eine Adresse (/128). IPv6-Traffic ins WAN wird per NAT66 maskiert.</p>
+        </div>
+        <div class="ds-field"><label for="oc-network">Globales VPN-Netz (IPv4, RFC1918; Fallback und Auto-Pool-Basis)</label>
+          <input id="oc-network" name="network" value="{{ settings.network }}" placeholder="10.30.0.0/24" required>
+        </div>
+        <div class="ds-field"><label for="oc-ipv6-network">Globales IPv6-VPN-Netz (ULA, optional; leer = IPv6 aus; z. B. fd30::/48)</label>
+          <input id="oc-ipv6-network" name="ipv6_network" value="{{ settings.ipv6_network }}" placeholder="fd30::/48">
+        </div>
+        <div class="ds-field"><label for="oc-dns">Globale DNS-Server (kommagetrennt, IPv4 und/oder IPv6)</label>
+          <input id="oc-dns" name="dns" value="{{ settings.dns|join(', ') }}" placeholder="1.1.1.1, 9.9.9.9, 2606:4700:4700::1111" required>
+        </div>
+        <label class="ds-check"><input type="checkbox" name="full_tunnel" {% if settings.full_tunnel %}checked{% endif %}> Full Tunnel als globaler Fallback</label>
+        <div class="ds-field"><label for="oc-max-clients">Max. Clients</label>
+          <input id="oc-max-clients" name="max_clients" type="number" min="1" max="1024" value="{{ settings.max_clients }}" required>
+        </div>
+        <div class="ds-field"><label for="oc-max-same">Max. Clients pro Benutzer</label>
+          <input id="oc-max-same" name="max_same_clients" type="number" min="1" max="64" value="{{ settings.max_same_clients }}" required>
+        </div>
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="group_select" {% if settings.group_select %}checked{% endif %}> Gruppen-Auswahl im Client anzeigen (optional)</label>
+        <details class="ds-help ds-field--wide">
+          <summary>Hinweise zu Gruppen-Auswahl, Bind-IP und Tunnel-Einstellungen</summary>
+          <p class="muted small">Wenn aktiviert, zeigt der Client beim Verbinden eine Auswahl aller VPN-Gruppen (ocserv <code>select-group</code>). Ohne Aktivierung wird der Benutzer automatisch seiner zugewiesenen Gruppe zugeordnet. Bei aktivierter Auswahl gilt eine TOTP-Pflicht, sobald irgendeine wählbare Gruppe TOTP erfordert.</p>
+          <p class="muted small">Mit einer Bind-IP lauscht ocserv nur auf dieser Adresse; der konfigurierte Port bleibt auf anderen WAN-IPs z. B. für DNAT frei. Die eigentlichen Tunnel-/DNS-Einstellungen kommen aus der jeweiligen Gruppe (Tab <strong>Gruppen</strong>). Bei aktivem IPv6-Netz erhält jede Gruppe automatisch ein eigenes /64 daraus; Clients erhalten je eine Adresse (/128). IPv6-Traffic ins WAN wird per NAT66 maskiert.</p>
+        </details>
+        <div class="ds-form-foot ds-field--wide"><button class="ds-btn ds-btn--primary" type="submit">Speichern und anwenden</button></div>
       </form>
     </section>
   </div>
 
-  <section class="card">
-    <h2>Client-Verbindung</h2>
+  <section class="card ds-card">
+    <details class="ds-help" style="border-top:0;padding-top:0;margin-top:0;">
+      <summary>Client-Verbindung (OpenConnect/AnyConnect, Zertifikat, TOTP)</summary>
     <ol class="muted" style="line-height: 1.7;">
       <li>Server-URL: <code>https://&lt;WAN-IP-oder-DDNS&gt;:{{ settings.port }}</code> (lokal <code>https://{{ cfg.lan_ip }}:{{ settings.port }}</code>; im WAN freigegeben)</li>
       <li>Client: <strong>OpenConnect</strong> (Linux/Windows/macOS/Android) oder AnyConnect-kompatibler Client.</li>
@@ -105,110 +141,146 @@
       <li>CLI-Beispiel: <code>openconnect https://&lt;WAN-IP&gt;:{{ settings.port }}</code></li>
     </ol>
     <p class="muted small">Es wird kein Standard-Benutzer vorgefertigt oder automatisch angelegt; lokale Benutzer werden hier in der Tabelle angelegt und verwaltet. Self-signed Zertifikat: <code>/etc/ocserv/ssl/server.crt</code>.</p>
+    </details>
   </section>
 </div>
 
 <div data-oc-panel="users" {% if active_tab != 'users' %}hidden{% endif %}>
-  <section class="card">
-    <h2>Lokale Benutzer</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <div><h2>Lokale Benutzer</h2></div>
+      <a class="ds-btn ds-btn--primary ds-btn--sm" href="/openconnect?tab=users&amp;dialog=user-add#user-add" data-dialog-open="user-add">{{ ui.icon('plus', 14) }} Benutzer hinzufügen</a>
+    </div>
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="oc-users-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="oc-users-search" type="search" placeholder="Benutzername oder Gruppe…" data-ds-table-search="oc-users"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="oc-users"></span>
+    </div>
     {% if status and status.users %}
-    <table class="table">
-      <thead><tr><th>Benutzername</th><th>Gruppe</th><th class="right">Aktion</th></tr></thead>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="oc-users">
+      <thead><tr><th><button type="button" class="ds-th-sort" data-ds-sort="user">Benutzername {{ ui.icon('chevron-down', 12) }}</button></th><th><button type="button" class="ds-th-sort" data-ds-sort="group">Gruppe {{ ui.icon('chevron-down', 12) }}</button></th><th class="ds-col-actions"><span class="ds-sr-only">Aktionen</span></th></tr></thead>
       <tbody>
       {% for u in status.users %}
-        <tr>
-          <td><code>{{ u.username }}</code></td>
-          <td><span class="badge ok">{{ u.group_label }}</span> <span class="muted small">{{ u.group }}</span></td>
-          <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=users&amp;edit_user={{ u.username|urlencode }}#edit-user">Bearbeiten</a>
-            <form method="post" action="/openconnect/users/delete" class="inline" data-confirm="Benutzer {{ u.username }} wirklich löschen?">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="username" value="{{ u.username }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
-            </form>
+        <tr data-ds-row data-filter-group="{{ u.group }}">
+          <td data-col="user"><code>{{ u.username }}</code></td>
+          <td data-col="group"><span class="ds-badge ds-badge--ok">{{ u.group_label }}</span> <span class="muted small"><code>{{ u.group }}</code></span></td>
+          <td class="ds-col-actions">
+            <div class="ds-row-actions">
+              <a class="ds-btn ds-btn--sm" href="/openconnect?tab=users&amp;edit_user={{ u.username|urlencode }}#edit-user">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+              <form method="post" action="/openconnect/users/delete" class="inline" data-confirm="Lokalen Benutzer „{{ u.username }}“ löschen?" data-confirm-title="Benutzer löschen" data-confirm-tone="danger" data-confirm-action="Benutzer löschen">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="username" value="{{ u.username }}">
+                <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+              </form>
+            </div>
           </td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="3" class="ds-table-empty-row">Keine Benutzer entsprechen der Suche.</td></tr>
       </tbody>
     </table>
+    </div>
     {% else %}
-      <p class="muted">Noch keine lokalen Benutzer angelegt.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('openconnect', 28) }}</span>
+      <div class="ds-empty-title">Noch keine lokalen Benutzer angelegt</div>
+      <p class="ds-empty-text">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert. Die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
+      <a class="ds-btn ds-btn--primary" href="/openconnect?tab=users&amp;dialog=user-add#user-add" data-dialog-open="user-add">{{ ui.icon('plus', 15) }} Benutzer hinzufügen</a>
+    </div>
     {% endif %}
-
-    <details class="add-rule">
-      <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/openconnect/users" class="stack">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Benutzername
-        <input name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. max.mustermann" required autocomplete="off">
-      </label>
-      <label>VPN-Gruppe
-        <select name="group" required>
-          {% for g in groups %}
-            <option value="{{ g.id }}">{{ g.label }} ({{ g.id }}) – {{ g.network }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label>Passwort (mindestens 8 Zeichen; leer = nur Gruppe bei bestehendem Benutzer ändern)
-        <input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password">
-      </label>
-      <label>Passwort wiederholen
-        <input name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password">
-      </label>
-      <button class="btn primary" type="submit">Benutzer speichern</button>
-      <p class="muted small">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert. Die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
-    </form>
-    </details>
   </section>
 
-  {% if edit_user %}
-  <section class="card edit-card" id="edit-user">
-    <h2>Benutzer {{ edit_user.username }} bearbeiten</h2>
-    <form method="post" action="/openconnect/users/update" class="form-grid" data-confirm="Benutzer {{ edit_user.username }} speichern und OpenConnect neu laden?">
+  {% call ui.dialog('user-add', 'Lokalen Benutzer anlegen', open=(open_dialog == 'user-add'), size='md', close_href='/openconnect?tab=users') %}
+    <form method="post" action="/openconnect/users" class="ds-form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Benutzername
-        <input name="username" value="{{ edit_user.username }}" readonly>
-      </label>
-      <label>Neuer Benutzername (optional; leer = unver&auml;ndert)
-        <input name="new_username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. neuer-login" autocomplete="off">
-      </label>
-      <label>VPN-Gruppe
-        <select name="group" required>
+      <div class="ds-field">
+        <label for="user-add-name">Benutzername</label>
+        <input id="user-add-name" name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. max.mustermann" required autocomplete="off">
+      </div>
+      <div class="ds-field">
+        <label for="user-add-group">VPN-Gruppe</label>
+        <select id="user-add-group" name="group" required>
+          {% for g in groups %}<option value="{{ g.id }}">{{ g.label }} ({{ g.id }}) – {{ g.network }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="user-add-password">Passwort (mindestens 8 Zeichen)</label>
+        <input id="user-add-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password">
+      </div>
+      <div class="ds-field">
+        <label for="user-add-password2">Passwort wiederholen</label>
+        <input id="user-add-password2" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password">
+      </div>
+      <p class="muted small ds-field--wide">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert. Die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/openconnect?tab=users">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} Benutzer speichern</button>
+      </div>
+    </form>
+  {% endcall %}
+
+  {% if edit_user %}
+  {% call ui.dialog('edit-user', 'Benutzer ' ~ edit_user.username ~ ' bearbeiten', open=True, size='md', close_href='/openconnect?tab=users') %}
+    <form method="post" action="/openconnect/users/update" class="ds-form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="ds-field">
+        <label for="user-edit-name">Benutzername</label>
+        <input id="user-edit-name" name="username" value="{{ edit_user.username }}" readonly>
+      </div>
+      <div class="ds-field">
+        <label for="user-edit-newname">Neuer Benutzername (optional; leer = unver&auml;ndert)</label>
+        <input id="user-edit-newname" name="new_username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. neuer-login" autocomplete="off">
+      </div>
+      <div class="ds-field">
+        <label for="user-edit-group">VPN-Gruppe</label>
+        <select id="user-edit-group" name="group" required>
           {% for g in groups %}
             <option value="{{ g.id }}" {% if g.id == (edit_user.group or 'default') %}selected{% endif %}>{{ g.label }} ({{ g.id }}) - {{ g.network }}</option>
           {% endfor %}
         </select>
-      </label>
-      <label>Neues Passwort (optional; leer = Passwort behalten; mindestens 8 Zeichen)
-        <input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
-      </label>
-      <label>Neues Passwort wiederholen
-        <input name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
-      </label>
-      <p class="muted small span2">Der Benutzername ist der Schlüssel in <code>ocpasswd</code> und kann &uuml;ber das Feld <strong>Neuer Benutzername</strong> umbenannt werden (inkl. TOTP-Eintrag). Gruppe und optionales Passwort werden gespeichert; die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
-      <div class="span2 right">
-        <a class="btn" href="/openconnect?tab=users">Abbrechen</a>
-        <button class="btn primary" type="submit">Benutzer speichern</button>
+      </div>
+      <div class="ds-field">
+        <label for="user-edit-password">Neues Passwort (optional; leer = Passwort behalten; mindestens 8 Zeichen)</label>
+        <input id="user-edit-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
+      </div>
+      <div class="ds-field">
+        <label for="user-edit-password2">Neues Passwort wiederholen</label>
+        <input id="user-edit-password2" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
+      </div>
+      <p class="muted small ds-field--wide">Der Benutzername ist der Schlüssel in <code>ocpasswd</code> und kann &uuml;ber das Feld <strong>Neuer Benutzername</strong> umbenannt werden (inkl. TOTP-Eintrag). Gruppe und optionales Passwort werden gespeichert; die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/openconnect?tab=users">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} Benutzer speichern</button>
       </div>
     </form>
-  </section>
+  {% endcall %}
   {% endif %}
-
 </div>
 
 <div data-oc-panel="sessions" {% if active_tab != 'sessions' %}hidden{% endif %}>
-  <section class="card">
-    <h2>Aktive Sitzungen</h2>
+  <section class="card ds-card">
+    <div class="ds-section-head"><h2>Aktive Sitzungen</h2></div>
     {% if status and status.session_error %}<div class="flash err">occtl: {{ status.session_error }}</div>{% endif %}
     {% if status and status.sessions %}
-    <table class="table">
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="oc-sessions-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="oc-sessions-search" type="search" placeholder="Benutzer, IP, Gerät…" data-ds-table-search="oc-sessions"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="oc-sessions"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="oc-sessions">
       <thead><tr><th>Benutzer</th><th>Gruppe</th><th>Quelle</th><th>VPN-IP</th><th>Gerät</th><th>Verbunden seit</th><th>Traffic</th><th>Status</th></tr></thead>
       <tbody>
       {% for s in status.sessions %}
-        <tr>
+        <tr data-ds-row>
           <td><code>{{ s.user }}</code></td>
-          <td><span class="badge ok">{{ s.group_label or '-' }}</span></td>
-          <td>{{ s.remote_ip or '-' }}</td>
+          <td><span class="ds-badge ds-badge--ok">{{ s.group_label or '-' }}</span></td>
+          <td data-col="remote">{{ s.remote_ip or '-' }}</td>
           <td><code>{{ s.vpn_ip or '-' }}</code></td>
           <td><code>{{ s.device or '-' }}</code></td>
           <td>
@@ -216,44 +288,57 @@
             {% if s.connected_since %}<span class="muted small">({{ s.connected_since }})</span>{% endif %}
           </td>
           <td class="muted small">↓ {{ s.rx or '-' }} · ↑ {{ s.tx or '-' }}</td>
-          <td><span class="badge {{ 'ok' if s.state == 'connected' else 'warn' }}">{{ s.state or '-' }}</span>{% if s.dtls %} <span class="muted small">DTLS</span>{% endif %}</td>
+          <td>{% if s.state == 'connected' %}{{ ui.status('ok', s.state, 'check-circle') }}{% else %}{{ ui.status('warn', s.state or '-', 'alert-triangle') }}{% endif %}{% if s.dtls %} <span class="muted small">DTLS</span>{% endif %}</td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Sitzungen entsprechen der Suche.</td></tr>
       </tbody>
     </table>
+    </div>
     {% else %}
-      <p class="muted">Keine aktiven Sitzungen.</p>
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('diagnose', 28) }}</span>
+      <div class="ds-empty-title">Keine aktiven Sitzungen</div>
+      <p class="ds-empty-text">Sobald sich ein Benutzer verbindet, erscheint die Sitzung hier.</p>
+    </div>
     {% endif %}
   </section>
-
 </div>
 
 <div data-oc-panel="groups" {% if active_tab != 'groups' %}hidden{% endif %}>
-  {% if edit_group %}
-  <section class="card">
-    <h2>Filterregeln der Gruppe <code>{{ edit_group.id }}</code></h2>
-    <p class="muted small">Diese Regeln gelten für Traffic, der von VPN-Clients dieser Gruppe (Quell-Pools <code>{{ edit_group.network }}</code>{% if edit_group.ipv6_network %} und <code>{{ edit_group.ipv6_network }}</code>{% endif %}) ausgeht, und werden vor den allgemeinen VPN-Forward-Regeln ausgewertet. Regeln ohne Ziel gelten für IPv4 und – sofern ein IPv6-Pool vorhanden ist – auch für IPv6; <code>icmp</code> gilt nur für IPv4, <code>icmpv6</code> nur für IPv6. Aktion <code>accept</code> erlaubt den Traffic sofort, <code>drop</code>/<code>reject</code> verwirft ihn. Bei Standardaktion <strong>verweigern</strong> wird nicht passender Traffic (IPv4 und IPv6) verworfen.</p>
-    <p class="muted small">
-      Die Regeln gelten für weitergeleiteten VPN-Traffic <strong>und</strong> für Traffic an die Firewall selbst (Input-Chain), z. B. DNS über UDP/TCP 53 auf eine Firewall-IP.
-      Der dnsmasq-DNS-Server lauscht bei aktivem OpenConnect automatisch auch auf <code>vpns*</code>; als DNS-Ziel der Gruppe/Clients eine Firewall-IP verwenden, auf der der DNS-Server aktiviert ist (z. B. <code>192.168.88.1</code>).
-    </p>
+  {% if show_group_rules %}
+  <section class="card ds-card" id="group-rules">
+    <div class="ds-section-head">
+      <div><h2>Filterregeln der Gruppe <code>{{ edit_group.id }}</code></h2></div>
+      <a class="ds-btn ds-btn--sm" href="/openconnect?tab=groups">{{ ui.icon('x', 13) }} Schließen</a>
+    </div>
+    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <summary>Hinweise zu Gruppen-Filterregeln</summary>
+      <p class="muted small">Diese Regeln gelten für Traffic, der von VPN-Clients dieser Gruppe (Quell-Pools <code>{{ edit_group.network }}</code>{% if edit_group.ipv6_network %} und <code>{{ edit_group.ipv6_network }}</code>{% endif %}) ausgeht, und werden vor den allgemeinen VPN-Forward-Regeln ausgewertet. Regeln ohne Ziel gelten für IPv4 und – sofern ein IPv6-Pool vorhanden ist – auch für IPv6; <code>icmp</code> gilt nur für IPv4, <code>icmpv6</code> nur für IPv6. Aktion <code>accept</code> erlaubt den Traffic sofort, <code>drop</code>/<code>reject</code> verwirft ihn. Bei Standardaktion <strong>verweigern</strong> wird nicht passender Traffic (IPv4 und IPv6) verworfen.</p>
+      <p class="muted small">
+        Die Regeln gelten für weitergeleiteten VPN-Traffic <strong>und</strong> für Traffic an die Firewall selbst (Input-Chain), z. B. DNS über UDP/TCP 53 auf eine Firewall-IP.
+        Der dnsmasq-DNS-Server lauscht bei aktivem OpenConnect automatisch auch auf <code>vpns*</code>; als DNS-Ziel der Gruppe/Clients eine Firewall-IP verwenden, auf der der DNS-Server aktiviert ist (z. B. <code>192.168.88.1</code>).
+      </p>
+    </details>
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="oc-group-rules-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="oc-group-rules-search" type="search" placeholder="Aktion, Proto, Ziel, Port, Beschreibung…" data-ds-table-search="oc-group-filter"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="oc-group-filter"></span>
+    </div>
     {% if edit_group.filter_rules %}
-    <p class="muted small reorder-hint">
-      Reihenfolge: Zeile am Griff <span class="drag-handle">⋮⋮</span> ziehen oder
-      <span class="drag-btn">▲</span>/<span class="drag-btn">▼</span> verwenden
-      (gilt für die Auswertung in dieser Reihenfolge).
-      <span class="muted" data-reorder-status></span>
-    </p>
-    <div class="table-scroll">
-    <table class="table reorder-table">
+    <p class="ds-reorder-hint">{{ ui.icon('grip', 14) }} <span>Reihenfolge: Zeile am Griff ziehen oder mit den Pfeiltasten verschieben (Auswertungsreihenfolge).</span> <span class="ds-toolbar-status" data-reorder-status></span></p>
+    <div class="ds-table-wrap">
+    <table class="ds-table reorder-table" data-ds-table="oc-group-filter" data-sortable="oc-group-filter" data-reorder-url="/openconnect/groups/filter/reorder" data-reorder-group="{{ edit_group.id }}">
       <thead><tr><th></th><th>Aktion</th><th>Proto</th><th>Ziel</th><th>Port</th><th>Beschreibung</th><th>Aktiv</th><th class="right">Aktion</th></tr></thead>
-      <tbody data-sortable="oc-group-filter" data-reorder-url="/openconnect/groups/filter/reorder" data-reorder-group="{{ edit_group.id }}">
+      <tbody data-sortable="oc-group-filter">
       {% for r in edit_group.filter_rules %}
-        <tr data-rule-id="{{ r.id }}">
+        <tr data-rule-id="{{ r.id }}" data-ds-row>
           <td class="drag-cell">
-            <span class="drag-handle" title="Ziehen zum Sortieren">⋮⋮</span>
-            <button type="button" class="drag-btn" data-move="up" title="Nach oben">▲</button>
-            <button type="button" class="drag-btn" data-move="down" title="Nach unten">▼</button>
+            <span class="drag-handle" title="Ziehen zum Sortieren">{{ ui.icon('grip', 15) }}</span>
+            <button type="button" class="drag-btn ds-icon-btn ds-icon-btn--sm" data-move="up" title="Nach oben" aria-label="Regel nach oben">{{ ui.icon('chevron-up', 12) }}</button>
+            <button type="button" class="drag-btn ds-icon-btn ds-icon-btn--sm" data-move="down" title="Nach unten" aria-label="Regel nach unten">{{ ui.icon('chevron-down', 12) }}</button>
           </td>
           <td><span class="badge {{ 'ok' if r.action == 'accept' else 'bad' }}">{{ r.action }}</span></td>
           <td><code>{{ r.proto }}</code></td>
@@ -261,27 +346,30 @@
           <td><code>{{ r.dport or '-' }}</code></td>
           <td>{{ r.desc or '-' }}</td>
           <td>{{ 'ja' if r.enabled else 'nein' }}</td>
-          <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;edit_rule={{ r.id|urlencode }}#edit-group-rule">Bearbeiten</a>
-            <form method="post" action="/openconnect/groups/filter/delete" class="inline" data-confirm="Filterregel wirklich löschen?">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="group" value="{{ edit_group.id }}">
-              <input type="hidden" name="rule" value="{{ r.id }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
-            </form>
+          <td class="ds-col-actions">
+            <div class="ds-row-actions">
+              <a class="ds-btn ds-btn--sm" href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;edit_rule={{ r.id|urlencode }}#edit-group-rule">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+              <form method="post" action="/openconnect/groups/filter/delete" class="inline" data-confirm="Filterregel „{{ r.desc or (r.action ~ ' ' ~ r.proto) }}“ löschen?" data-confirm-title="Filterregel löschen" data-confirm-tone="danger" data-confirm-action="Regel löschen">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="group" value="{{ edit_group.id }}">
+                <input type="hidden" name="rule" value="{{ r.id }}">
+                <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+              </form>
+            </div>
           </td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Regeln entsprechen der Suche.</td></tr>
       </tbody>
     </table>
     </div>
     {% else %}
-      <p class="muted">Noch keine Filterregeln in dieser Gruppe.</p>
+      <div class="ds-empty"><span class="ds-empty-icon">{{ ui.icon('filter', 26) }}</span><div class="ds-empty-title">Noch keine Filterregeln in dieser Gruppe</div></div>
     {% endif %}
     {% if edit_group_rule %}
     <section class="card edit-card" id="edit-group-rule">
       <h2>Filterregel bearbeiten</h2>
-      <form method="post" action="/openconnect/groups/filter/update" class="stack" data-confirm="Filterregel speichern und Firewall anwenden?">
+      <form method="post" action="/openconnect/groups/filter/update" class="ds-form-grid" data-confirm="Filterregel speichern und Firewall anwenden?" data-confirm-title="Filterregel speichern" data-confirm-tone="primary" data-confirm-action="Filterregel speichern">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="group" value="{{ edit_group.id }}">
         <input type="hidden" name="rule" value="{{ edit_group_rule.id }}">
@@ -311,16 +399,16 @@
           <input name="desc" maxlength="48" value="{{ edit_group_rule.desc or '' }}" placeholder="z. B. LAN-Zugriff">
         </label>
         <label class="check"><input type="checkbox" name="enabled" {% if edit_group_rule.enabled %}checked{% endif %}> Regel aktiv</label>
-        <div class="right">
-          <a class="btn" href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}">Abbrechen</a>
-          <button class="btn primary" type="submit">Filterregel speichern</button>
+        <div class="ds-form-foot ds-field--wide">
+          <a class="ds-btn" href="/openconnect?tab=groups&amp;edit_group={{ edit_group.id }}&amp;rules=1#group-rules">Abbrechen</a>
+          <button class="ds-btn ds-btn--primary" type="submit">Filterregel speichern</button>
         </div>
       </form>
     </section>
     {% endif %}
     <details class="add-rule">
       <summary class="btn primary">+ Hinzufügen</summary>
-      <form method="post" action="/openconnect/groups/filter/add" class="stack" data-confirm="Filterregel speichern und Firewall anwenden?">
+      <form method="post" action="/openconnect/groups/filter/add" class="ds-form-grid" data-confirm="Filterregel speichern und Firewall anwenden?" data-confirm-title="Filterregel speichern" data-confirm-tone="primary" data-confirm-action="Filterregel speichern">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_group.id }}">
       <label>Aktion
@@ -349,13 +437,13 @@
         <input name="desc" maxlength="48" placeholder="z. B. LAN-Zugriff">
       </label>
       <label class="check"><input type="checkbox" name="enabled" checked> Regel aktiv</label>
-      <button class="btn primary" type="submit">Filterregel hinzufügen</button>
+      <div class="ds-form-foot ds-field--wide"><button class="ds-btn ds-btn--primary" type="submit">Filterregel hinzufügen</button></div>
     </form>
     </details>
   </section>
   {% endif %}
 
-  <dialog class="ds-drawer ds-drawer--wide" id="group-drawer" {% if edit_group or open_dialog == 'group-add' %}open{% endif %} data-clean-url="/openconnect?tab=groups" aria-labelledby="group-drawer-title">
+  <dialog class="ds-drawer ds-drawer--wide" id="group-drawer" {% if (edit_group and not show_group_rules) or open_dialog == 'group-add' %}open{% endif %} data-clean-url="/openconnect?tab=groups" aria-labelledby="group-drawer-title">
     <div class="ds-drawer-head">
       <div>
         <h2 id="group-drawer-title">{% if edit_group %}Gruppe bearbeiten: {{ edit_group.label }} <code>{{ edit_group.id }}</code>{% else %}Neue VPN-Gruppe{% endif %}</h2>
@@ -364,7 +452,7 @@
       <a class="ds-dialog-close" href="/openconnect?tab=groups" data-dialog-close aria-label="Dialog schließen">{{ ui.icon('x', 18) }}</a>
     </div>
     <div class="ds-drawer-body">
-      <form method="post" action="{{ '/openconnect/groups/update' if edit_group else '/openconnect/groups/add' }}" class="stack" data-confirm="Gruppe speichern und OpenConnect neu laden? Aktive VPN-Sitzungen werden getrennt." data-confirm-title="VPN-Gruppe speichern" data-confirm-tone="primary" data-confirm-action="Gruppe speichern">
+      <form method="post" action="{{ '/openconnect/groups/update' if edit_group else '/openconnect/groups/add' }}" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if edit_group %}
       <input type="hidden" name="id" value="{{ edit_group.id }}">
@@ -408,7 +496,10 @@
         <textarea name="radius_groups" rows="2" placeholder="z. B. vpn-admins">{{ edit_group.radius_groups|join('\n') if edit_group else '' }}</textarea>
       </label>
       <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für diese Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
-      <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS und TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab TOTP.</p>
+      <details class="ds-help ds-field--wide">
+        <summary>Hinweise zu Pools, Zuordnungen und TOTP</summary>
+        <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS und TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab TOTP.</p>
+      </details>
       <div class="ds-form-foot">
         <a class="ds-btn" href="/openconnect?tab=groups" data-dialog-close>Abbrechen</a>
         <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} {{ 'Gruppe speichern' if edit_group else 'Gruppe anlegen' }}</button>
@@ -422,12 +513,20 @@
       <h2>Gruppenübersicht</h2>
       <a class="ds-btn ds-btn--primary ds-btn--sm" href="/openconnect?tab=groups&amp;dialog=group-add#group-drawer" data-dialog-open="group-drawer">{{ ui.icon('plus', 14) }} Gruppe hinzufügen</a>
     </div>
-    <table class="table">
-      <thead><tr><th>Gruppe</th><th>IP-Pool</th><th>Tunnel</th><th>DNS</th><th>Filter</th><th>LDAP-Gruppen</th><th>Lokale Benutzer</th><th class="right">Aktion</th></tr></thead>
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="oc-groups-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="oc-groups-search" type="search" placeholder="Gruppe, Pool, DNS, Regelwerk…" data-ds-table-search="oc-groups"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="oc-groups"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="oc-groups">
+      <thead><tr><th><button type="button" class="ds-th-sort" data-ds-sort="group">Gruppe {{ ui.icon('chevron-down', 12) }}</button></th><th>IP-Pool</th><th>Tunnel</th><th>DNS</th><th>Filter</th><th>LDAP-Gruppen</th><th>Lokale Benutzer</th><th class="ds-col-actions"><span class="ds-sr-only">Aktionen</span></th></tr></thead>
       <tbody>
       {% for g in groups %}
-        <tr>
-          <td><strong>{{ g.label }}</strong><br><code>{{ g.id }}</code>{% if g.id == 'default' %} <span class="badge">Standard</span>{% endif %}{% if g.totp_required %} <span class="badge warn">TOTP</span>{% endif %}{% if g.radius_groups %} <span class="badge">RADIUS</span>{% endif %}</td>
+        <tr data-ds-row>
+          <td data-col="group" data-sort-group="{{ g.label }}"><strong>{{ g.label }}</strong><br><code>{{ g.id }}</code>{% if g.id == 'default' %} <span class="ds-badge">Standard</span>{% endif %}{% if g.totp_required %} <span class="ds-badge ds-badge--warn">TOTP</span>{% endif %}{% if g.radius_groups %} <span class="ds-badge">RADIUS</span>{% endif %}</td>
           <td><code>{{ g.network }}</code>{% if g.ipv6_network %}<br><code>{{ g.ipv6_network }}</code>{% endif %}</td>
           <td>
             {% if g.full_tunnel %}Full Tunnel
@@ -445,39 +544,50 @@
             {% set members = status.users|selectattr('group', 'equalto', g.id)|list if status and status.users else [] %}
             {% if members %}{% for m in members %}<code>{{ m.username }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted small">-</span>{% endif %}
           </td>
-          <td class="right">
-            <a class="btn tiny" href="/openconnect?tab=groups&edit_group={{ g.id }}">Bearbeiten</a>
-            {% if g.id != 'default' %}
-            <form method="post" action="/openconnect/groups/delete" class="inline" data-confirm="Gruppe {{ g.label }} ({{ g.id }}) wirklich löschen?">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="id" value="{{ g.id }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
-            </form>
-            {% endif %}
+          <td class="ds-col-actions">
+            <div class="ds-row-actions">
+              <a class="ds-btn ds-btn--sm" href="/openconnect?tab=groups&amp;edit_group={{ g.id }}&amp;rules=1#group-rules">{{ ui.icon('filter', 13) }} Regeln</a>
+              <a class="ds-btn ds-btn--sm" href="/openconnect?tab=groups&edit_group={{ g.id }}">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+              {% if g.id != 'default' %}
+              <form method="post" action="/openconnect/groups/delete" class="inline" data-confirm="Gruppe „{{ g.label }}“ ({{ g.id }}) löschen?" data-confirm-title="VPN-Gruppe löschen" data-confirm-tone="danger" data-confirm-action="Gruppe löschen">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="id" value="{{ g.id }}">
+                <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+              </form>
+              {% endif %}
+            </div>
           </td>
         </tr>
       {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Gruppen entsprechen der Suche.</td></tr>
       </tbody>
     </table>
-    <p class="muted small">Jede Gruppe hat einen eigenen IPv4-Pool, optional einen IPv6-Pool und eigene Tunnel-/DNS-/Filter-Einstellungen (ocserv <code>config-per-group</code>). <code>default</code> ist die feste Standardgruppe und kann nicht gelöscht werden. IPv6 ist global in den Servereinstellungen aktivierbar; Gruppen ohne eigenen IPv6-Pool erhalten automatisch ein /64 aus dem globalen IPv6-Netz.</p>
+    </div>
+    <details class="ds-help">
+      <summary>Hinweise zu Gruppen-Pools und IPv6</summary>
+      <p class="muted small">Jede Gruppe hat einen eigenen IPv4-Pool, optional einen IPv6-Pool und eigene Tunnel-/DNS-/Filter-Einstellungen (ocserv <code>config-per-group</code>). <code>default</code> ist die feste Standardgruppe und kann nicht gelöscht werden. IPv6 ist global in den Servereinstellungen aktivierbar; Gruppen ohne eigenen IPv6-Pool erhalten automatisch ein /64 aus dem globalen IPv6-Netz.</p>
+    </details>
   </section>
 </div>
 
 <div data-oc-panel="ldap" {% if active_tab != 'ldap' %}hidden{% endif %}>
   <section class="card">
     <h2>LDAP / Active Directory</h2>
-    <p class="muted small">
-      Authentifizierung: alle Benutzer (lokal und LDAP/AD) laufen über PAM → <code>/usr/local/sbin/scutarius-vpn-auth</code>.
-      Lokale Benutzer werden weiterhin gegen <code>/etc/ocserv/ocpasswd</code> geprüft. LDAP/AD-Benutzer werden per Bind
-      gegen das Verzeichnis authentifiziert; die VPN-Gruppe kommt aus expliziter Zuordnung, LDAP-Gruppen-Mapping der Gruppen oder der Standardgruppe.
-      Status: {% if ldap.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge warn">deaktiviert</span>{% endif %}
-    </p>
+    <p class="muted small">Status: {% if ldap.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</p>
+    <details class="ds-help">
+      <summary>Authentifizierung und Gruppenauflösung</summary>
+      <p class="muted small">
+        Authentifizierung: alle Benutzer (lokal und LDAP/AD) laufen über PAM → <code>/usr/local/sbin/scutarius-vpn-auth</code>.
+        Lokale Benutzer werden weiterhin gegen <code>/etc/ocserv/ocpasswd</code> geprüft. LDAP/AD-Benutzer werden per Bind
+        gegen das Verzeichnis authentifiziert; die VPN-Gruppe kommt aus expliziter Zuordnung, LDAP-Gruppen-Mapping der Gruppen oder der Standardgruppe.
+      </p>
+    </details>
     <form method="post" action="/openconnect/ldap" class="stack" data-confirm="LDAP/AD-Einstellungen speichern und OpenConnect neu laden?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label class="check"><input type="checkbox" name="enabled" {% if ldap.enabled %}checked{% endif %}> LDAP-/AD-Authentifizierung aktiv</label>
       <div>
-        <button class="btn tiny" type="button" data-ldap-preset="ldap">LDAP-Preset (uid / inetOrgPerson)</button>
-        <button class="btn tiny" type="button" data-ldap-preset="ad">AD-Preset (sAMAccountName / user)</button>
+        <button class="ds-btn ds-btn--sm" type="button" data-ldap-preset="ldap">LDAP-Preset (uid / inetOrgPerson)</button>
+        <button class="ds-btn ds-btn--sm" type="button" data-ldap-preset="ad">AD-Preset (sAMAccountName / user)</button>
       </div>
       <label>Server (Hostname oder IP)
         <input name="server" value="{{ ldap.server }}" placeholder="dc1.example.local oder 192.168.1.10">
@@ -508,15 +618,18 @@
       <label>Basis-DN
         <input name="base_dn" value="{{ ldap.base_dn }}" placeholder="DC=example,DC=local">
       </label>
-      <label>Benutzerfilter (muss <code>{username}</code> enthalten)
-        <input name="user_filter" value="{{ ldap.user_filter }}" placeholder="(&(objectClass=user)(sAMAccountName={username}))">
-      </label>
-      <label>Gruppenfilter (muss <code>{dn}</code> oder <code>{username}</code> enthalten)
-        <input name="group_filter" value="{{ ldap.group_filter }}" placeholder="(|(member={dn})(uniqueMember={dn})(memberUid={username}))">
-      </label>
-      <label>Gruppen-Basis-DN (optional; leer = Basis-DN)
-        <input name="group_base_dn" value="{{ ldap.group_base_dn }}" placeholder="OU=Groups,DC=example,DC=local">
-      </label>
+      <details class="ds-help ds-field--wide">
+        <summary>Erweitert: Filter und Gruppen-Basis-DN</summary>
+        <label>Benutzerfilter (muss <code>{username}</code> enthalten)
+          <input name="user_filter" value="{{ ldap.user_filter }}" placeholder="(&(objectClass=user)(sAMAccountName={username}))">
+        </label>
+        <label>Gruppenfilter (muss <code>{dn}</code> oder <code>{username}</code> enthalten)
+          <input name="group_filter" value="{{ ldap.group_filter }}" placeholder="(|(member={dn})(uniqueMember={dn})(memberUid={username}))">
+        </label>
+        <label>Gruppen-Basis-DN (optional; leer = Basis-DN)
+          <input name="group_base_dn" value="{{ ldap.group_base_dn }}" placeholder="OU=Groups,DC=example,DC=local">
+        </label>
+      </details>
       <label>Standardgruppe für LDAP-/AD-Benutzer ohne Treffer (optional)
         <select name="default_group">
           <option value="" {% if not ldap.default_group %}selected{% endif %}>keine – Login ohne Gruppenzuordnung ablehnen</option>
@@ -525,16 +638,19 @@
           {% endfor %}
         </select>
       </label>
-      <button class="btn primary" type="submit">Speichern und anwenden</button>
-      <p class="muted small">
-        Typische Filter: LDAP <code>(&amp;(objectClass=inetOrgPerson)(uid={username}))</code> ·
-        Active Directory <code>(&amp;(objectClass=user)(sAMAccountName={username}))</code>.
-        Für AD ist LDAPS/StartTLS mit Service-Konto empfohlen; Benutzer können auch als <code>user@domain</code> angelegt werden, wenn der Benutzerfilter das passende Attribut abfragt.
-      </p>
+      <button class="ds-btn ds-btn--primary" type="submit">Speichern und anwenden</button>
+      <details class="ds-help">
+        <summary>Hinweise zu Filtern und AD</summary>
+        <p class="muted small">
+          Typische Filter: LDAP <code>(&amp;(objectClass=inetOrgPerson)(uid={username}))</code> ·
+          Active Directory <code>(&amp;(objectClass=user)(sAMAccountName={username}))</code>.
+          Für AD ist LDAPS/StartTLS mit Service-Konto empfohlen; Benutzer können auch als <code>user@domain</code> angelegt werden, wenn der Benutzerfilter das passende Attribut abfragt.
+        </p>
+      </details>
     </form>
     <form method="post" action="/openconnect/ldap/test" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn" type="submit">Gespeicherte Verbindung testen</button>
+      <button class="ds-btn" type="submit">Gespeicherte Verbindung testen</button>
     </form>
   </section>
 
@@ -559,8 +675,8 @@
         </label>
         <p class="muted small span2">Benutzername und Gruppe sind &auml;nderbar; die Zuordnung wird case-insensitiv gepr&uuml;ft.</p>
         <div class="span2 right">
-          <a class="btn" href="/openconnect?tab=ldap">Abbrechen</a>
-          <button class="btn primary" type="submit">Zuordnung speichern</button>
+          <a class="ds-btn" href="/openconnect?tab=ldap">Abbrechen</a>
+          <button class="ds-btn ds-btn--primary" type="submit">Zuordnung speichern</button>
         </div>
       </form>
     </section>
@@ -575,11 +691,11 @@
           <td><code>{{ username }}</code></td>
           <td><span class="badge ok">{{ group_labels.get(gid, gid) }}</span> <span class="muted small">{{ gid }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=ldap&amp;edit_ldap_user={{ username|urlencode }}#edit-ldap-user">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/openconnect?tab=ldap&amp;edit_ldap_user={{ username|urlencode }}#edit-ldap-user">Bearbeiten</a>
             <form method="post" action="/openconnect/ldap/users/delete" class="inline" data-confirm="Zuordnung für {{ username }} wirklich löschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ username }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Löschen</button>
             </form>
           </td>
         </tr>
@@ -603,7 +719,7 @@
           {% endfor %}
         </select>
       </label>
-      <button class="btn primary" type="submit">Benutzer zuordnen</button>
+      <button class="ds-btn ds-btn--primary" type="submit">Benutzer zuordnen</button>
     </form>
     </details>
   </section>
@@ -612,13 +728,16 @@
 <div data-oc-panel="radius" {% if active_tab != 'radius' %}hidden{% endif %}>
   <section class="card">
     <h2>RADIUS-Client</h2>
-    <p class="muted small">
-      Externe RADIUS-Authentifizierung (RFC 2865 Access-Request, User-Password/PAP) über den PAM-Helfer
-      <code>scutarius-vpn-auth</code>. Reihenfolge der Anmeldung: lokale Benutzer in <code>ocpasswd</code> →
-      RADIUS (wenn aktiv) → LDAP/AD (Fallback, wenn aktiv). Gruppen kommen aus expliziter Zuordnung,
-      dem RADIUS-Attribut <code>Filter-Id</code>/<code>Class</code> (Werte pro Gruppe im Tab Gruppen) oder der Standardgruppe.
-      Status: {% if radius.enabled %}<span class="badge ok">aktiv</span>{% else %}<span class="badge warn">deaktiviert</span>{% endif %}
-    </p>
+    <p class="muted small">Status: {% if radius.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</p>
+    <details class="ds-help">
+      <summary>Authentifizierungsreihenfolge und Gruppenwerte</summary>
+      <p class="muted small">
+        Externe RADIUS-Authentifizierung (RFC 2865 Access-Request, User-Password/PAP) über den PAM-Helfer
+        <code>scutarius-vpn-auth</code>. Reihenfolge der Anmeldung: lokale Benutzer in <code>ocpasswd</code> →
+        RADIUS (wenn aktiv) → LDAP/AD (Fallback, wenn aktiv). Gruppen kommen aus expliziter Zuordnung,
+        dem RADIUS-Attribut <code>Filter-Id</code>/<code>Class</code> (Werte pro Gruppe im Tab Gruppen) oder der Standardgruppe.
+      </p>
+    </details>
     <form method="post" action="/openconnect/radius" class="form-grid" data-confirm="RADIUS-Einstellungen speichern und OpenConnect neu laden?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label class="check"><input type="checkbox" name="enabled" {% if radius.enabled %}checked{% endif %}> RADIUS-Client aktiv</label>
@@ -634,28 +753,31 @@
       {% if radius_secret_set %}
       <label class="check"><input type="checkbox" name="clear_secret"> Secret löschen</label>
       {% endif %}
-      <label>Timeout pro Versuch (Sekunden, 1–15)
-        <input name="timeout" type="number" min="1" max="15" value="{{ radius.timeout }}" required>
-      </label>
-      <label>Versuche (1–5)
-        <input name="retries" type="number" min="1" max="5" value="{{ radius.retries }}" required>
-      </label>
-      <label>NAS-Identifier
-        <input name="nas_id" maxlength="64" value="{{ radius.nas_id }}" required>
-      </label>
-      <label>Standardgruppe für RADIUS-Benutzer ohne Treffer (optional)
-        <select name="default_group">
-          <option value="" {% if not radius.default_group %}selected{% endif %}>keine — Login ohne Gruppenzuordnung ablehnen</option>
-          {% for g in groups %}
-            <option value="{{ g.id }}" {% if radius.default_group == g.id %}selected{% endif %}>{{ g.label }} ({{ g.id }})</option>
-          {% endfor %}
-        </select>
-      </label>
-      <div class="span2 right"><button class="btn primary" type="submit">RADIUS speichern und anwenden</button></div>
+      <details class="ds-help ds-field--wide">
+        <summary>Erweitert: Timeout, Versuche, NAS-Identifier und Standardgruppe</summary>
+        <label>Timeout pro Versuch (Sekunden, 1–15)
+          <input name="timeout" type="number" min="1" max="15" value="{{ radius.timeout }}" required>
+        </label>
+        <label>Versuche (1–5)
+          <input name="retries" type="number" min="1" max="5" value="{{ radius.retries }}" required>
+        </label>
+        <label>NAS-Identifier
+          <input name="nas_id" maxlength="64" value="{{ radius.nas_id }}" required>
+        </label>
+        <label>Standardgruppe für RADIUS-Benutzer ohne Treffer (optional)
+          <select name="default_group">
+            <option value="" {% if not radius.default_group %}selected{% endif %}>keine — Login ohne Gruppenzuordnung ablehnen</option>
+            {% for g in groups %}
+              <option value="{{ g.id }}" {% if radius.default_group == g.id %}selected{% endif %}>{{ g.label }} ({{ g.id }})</option>
+            {% endfor %}
+          </select>
+        </label>
+      </details>
+      <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">RADIUS speichern und anwenden</button></div>
     </form>
     <form method="post" action="/openconnect/radius/test" class="inline" style="margin-top: 10px;">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn" type="submit">Gespeicherten RADIUS-Server testen</button>
+      <button class="ds-btn" type="submit">Gespeicherten RADIUS-Server testen</button>
       <span class="muted small">Sendet einen Access-Request mit Testbenutzer; Access-Accept/Reject mit gültiger Antwort bestätigt Server und Shared Secret.</span>
     </form>
   </section>
@@ -681,8 +803,8 @@
         </label>
         <p class="muted small span2">Benutzername und Gruppe sind &auml;nderbar; die Zuordnung wird case-insensitiv gepr&uuml;ft.</p>
         <div class="span2 right">
-          <a class="btn" href="/openconnect?tab=radius">Abbrechen</a>
-          <button class="btn primary" type="submit">Zuordnung speichern</button>
+          <a class="ds-btn" href="/openconnect?tab=radius">Abbrechen</a>
+          <button class="ds-btn ds-btn--primary" type="submit">Zuordnung speichern</button>
         </div>
       </form>
     </section>
@@ -697,11 +819,11 @@
           <td><code>{{ username }}</code></td>
           <td><span class="badge ok">{{ group_labels.get(gid, gid) }}</span> <span class="muted small">{{ gid }}</span></td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=radius&amp;edit_radius_user={{ username|urlencode }}#edit-radius-user">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/openconnect?tab=radius&amp;edit_radius_user={{ username|urlencode }}#edit-radius-user">Bearbeiten</a>
             <form method="post" action="/openconnect/radius/users/delete" class="inline" data-confirm="RADIUS-Zuordnung für {{ username }} wirklich löschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ username }}">
-              <button class="btn tiny danger" type="submit">Löschen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Löschen</button>
             </form>
           </td>
         </tr>
@@ -723,7 +845,7 @@
           {% for g in groups %}<option value="{{ g.id }}">{{ g.label }} ({{ g.id }})</option>{% endfor %}
         </select>
       </label>
-      <div class="span2 right"><button class="btn primary" type="submit">RADIUS-Benutzer zuordnen</button></div>
+      <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">RADIUS-Benutzer zuordnen</button></div>
     </form>
     </details>
   </section>
@@ -732,14 +854,17 @@
 <div data-oc-panel="totp" {% if active_tab != 'totp' %}hidden{% endif %}>
   <section class="card">
     <h2>TOTP als zweiter Faktor</h2>
-    <p class="muted small">
-      TOTP (RFC 6238, SHA1, 6 Ziffern, 30 Sekunden) wird pro Gruppe über <strong>TOTP erforderlich</strong> im Tab
-      <strong>Gruppen</strong> aktiviert. Für jeden betroffenen Benutzer muss hier ein Secret hinterlegt sein; fehlt es,
-      wird der Login abgelehnt. Der Client sendet das Passwort mit angehängtem 6-stelligem Code
-      (<code>Passwort + Code</code>, ohne Leerzeichen). Zeitfenster: ±1 Schritt (30 s). Secrets liegen in
-      <code>/etc/scutarius/openconnect-totp.json</code> (scutarius 0600) und werden für den PAM-Helfer nach
-      <code>/etc/ocserv/auth.json</code> (root 0600) gerendert. TOTP-Secrets werden hier nur für angemeldete Administratoren/Operatoren angezeigt.
-    </p>
+    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <summary>Hinweise zu TOTP (RFC 6238, Gruppenpflicht, Secret-Speicherung)</summary>
+      <p class="muted small">
+        TOTP (RFC 6238, SHA1, 6 Ziffern, 30 Sekunden) wird pro Gruppe über <strong>TOTP erforderlich</strong> im Tab
+        <strong>Gruppen</strong> aktiviert. Für jeden betroffenen Benutzer muss hier ein Secret hinterlegt sein; fehlt es,
+        wird der Login abgelehnt. Der Client sendet das Passwort mit angehängtem 6-stelligem Code
+        (<code>Passwort + Code</code>, ohne Leerzeichen). Zeitfenster: ±1 Schritt (30 s). Secrets liegen in
+        <code>/etc/scutarius/openconnect-totp.json</code> (scutarius 0600) und werden für den PAM-Helfer nach
+        <code>/etc/ocserv/auth.json</code> (root 0600) gerendert. TOTP-Secrets werden hier nur für angemeldete Administratoren/Operatoren angezeigt.
+      </p>
+    </details>
     {% if edit_totp %}
     <section class="card edit-card" id="edit-totp">
       <h2>TOTP-Eintrag {{ edit_totp.username }} bearbeiten</h2>
@@ -757,8 +882,8 @@
         </label>
         <p class="muted small span2">Benutzername und Beschreibung sind &auml;nderbar. Ein neues Secret ersetzt das bisherige; leer lassen beh&auml;lt es bei. Zum Neuerzeugen eines Zufalls-Secrets bleibt der Button <strong>Neu erzeugen</strong> in der Tabelle.</p>
         <div class="span2 right">
-          <a class="btn" href="/openconnect?tab=totp">Abbrechen</a>
-          <button class="btn primary" type="submit">TOTP-Eintrag speichern</button>
+          <a class="ds-btn" href="/openconnect?tab=totp">Abbrechen</a>
+          <button class="ds-btn ds-btn--primary" type="submit">TOTP-Eintrag speichern</button>
         </div>
       </form>
     </section>
@@ -776,9 +901,9 @@
           <td><code>{{ e.secret }}</code></td>
           <td>{% if e.created_at %}{{ e.created_at|ts }}{% else %}-{% endif %}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/openconnect?tab=totp&amp;edit_totp={{ e.username|urlencode }}#edit-totp">Bearbeiten</a>
+            <a class="ds-btn ds-btn--sm" href="/openconnect?tab=totp&amp;edit_totp={{ e.username|urlencode }}#edit-totp">Bearbeiten</a>
             <details style="display:inline-block; text-align:left; margin-right: 6px;">
-              <summary class="btn tiny">QR / URI</summary>
+              <summary class="ds-btn ds-btn--sm">QR / URI</summary>
               <div class="totp-enroll" style="margin-top: 8px;">
                 {% if e.qr %}<img class="qr" src="{{ e.qr }}" alt="TOTP QR-Code {{ e.username }}">{% else %}<p class="muted small">QR-Bibliothek nicht installiert.</p>{% endif %}
                 <p class="muted small">otpauth-URI (in Authenticator-App importieren):</p>
@@ -788,12 +913,12 @@
             <form method="post" action="/openconnect/totp/regenerate" class="inline" data-confirm="Neues TOTP-Secret für {{ e.username }} erzeugen? Das bisherige Secret wird ungültig.">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ e.username }}">
-              <button class="btn tiny" type="submit">Neu erzeugen</button>
+              <button class="ds-btn ds-btn--sm" type="submit">Neu erzeugen</button>
             </form>
             <form method="post" action="/openconnect/totp/delete" class="inline" data-confirm="TOTP-Eintrag für {{ e.username }} löschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ e.username }}">
-              <button class="btn tiny danger" type="submit">Entfernen</button>
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">Entfernen</button>
             </form>
           </td>
         </tr>
@@ -817,7 +942,7 @@
       <label>Beschreibung (optional)
         <input name="desc" maxlength="64" placeholder="z. B. Mobilgerät">
       </label>
-      <div class="span2 right"><button class="btn primary" type="submit">TOTP anlegen</button></div>
+      <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">TOTP anlegen</button></div>
     </form>
     </details>
   </section>

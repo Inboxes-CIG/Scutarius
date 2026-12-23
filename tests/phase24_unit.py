@@ -156,7 +156,7 @@ check(
 )
 check(
     "OpenConnect-Benutzer-Tabelle verlinkt Bearbeiten",
-    'id="edit-user"' in oc_html
+    "ui.dialog('edit-user'" in oc_html
     and 'href="/openconnect?tab=users&amp;edit_user={{ u.username|urlencode }}#edit-user"' in oc_html,
 )
 check(
@@ -195,7 +195,7 @@ for name, text in (("wireguard.html", wireguard_html), ("wireguard_peer.html", p
 check(
     "Phase-23-Add-Panels bleiben unveraendert",
     len(re.findall(r'<details class="add-rule"', wireguard_html)) == 2
-    and len(re.findall(r'<details class="add-rule"', oc_html)) == 5,
+    and len(re.findall(r'<details class="add-rule"', oc_html)) == 4,
 )
 
 print()

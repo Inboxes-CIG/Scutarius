@@ -216,7 +216,7 @@ def main() -> int:
         "<h2>Lokale Benutzer</h2>" not in server_panel
         and "<h2>Aktive Sitzungen</h2>" not in server_panel
         and "<h2>Globale Einstellungen</h2>" in server_panel
-        and "<h2>Client-Verbindung</h2>" in server_panel,
+        and "Client-Verbindung (OpenConnect/AnyConnect" in server_panel,
     )
     app_js = (APP / "static" / "app.js").read_text(encoding="utf-8")
     check(

@@ -279,7 +279,7 @@ def main() -> int:
         and "openconnect/groups/add" in openconnect
         and "openconnect/groups/update" in openconnect
         and "open_dialog = request.query_params.get(\"dialog\", \"\")" in main_py
-        and "if open_dialog not in (\"group-add\",):" in main_py,
+        and "if open_dialog not in (\"group-add\", \"user-add\"):" in main_py,
     )
     check(
         "Interfaces edit form uses a native side drawer while keeping routes",

@@ -149,8 +149,8 @@ def main() -> int:
     html = (APP / "templates" / "openconnect.html").read_text(encoding="utf-8")
     check(
         "OpenConnect has separate RADIUS and TOTP tabs and panels",
-        'data-oc-tab="radius">RADIUS</button>' in html
-        and 'data-oc-tab="totp">TOTP</button>' in html
+        'data-oc-tab="radius">RADIUS</a>' in html
+        and 'data-oc-tab="totp">TOTP</a>' in html
         and 'data-oc-tab="auth"' not in html
         and 'data-oc-panel="radius"' in html
         and 'data-oc-panel="totp"' in html

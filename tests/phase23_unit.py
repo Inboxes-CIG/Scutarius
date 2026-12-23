@@ -144,7 +144,7 @@ expected_markers = {
     "ipsec.html": ["/ipsec/s2s/add", "/ipsec/proposals/add", "/ipsec/profiles/add"],
     "multiwan.html": ["'/multiwan/provider/add'"],
     "openconnect.html": [
-        "/openconnect/users", "/openconnect/groups/filter/add",
+        "/openconnect/groups/filter/add",
         "/openconnect/ldap/users/add", "/openconnect/radius/users/add", "/openconnect/totp/add",
     ],
     "qos.html": ["/qos/interface/add", "/qos/class/add"],

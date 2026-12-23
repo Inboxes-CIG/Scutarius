@@ -4054,7 +4054,7 @@ def openconnect_page(request: Request):
     edit_group_id = request.query_params.get("edit_group", "")
     edit_group = next((g for g in groups_state["groups"] if g["id"] == edit_group_id), None)
     open_dialog = request.query_params.get("dialog", "").strip()
-    if open_dialog not in ("group-add",):
+    if open_dialog not in ("group-add", "user-add"):
         open_dialog = ""
     edit_group_rule_id = request.query_params.get("edit_rule", "").strip()
     edit_group_rule = None
