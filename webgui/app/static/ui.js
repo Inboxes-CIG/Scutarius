@@ -12,7 +12,10 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/>',
-    warning: '<path d="M10.3 3.7 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>'
+    warning: '<path d="M10.3 3.7 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.3 1.8c-.9.7-1.8 1.2-1.8 2.7"/><path d="M12 17h.01"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    minus: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'
   };
 
   function svgIcon(name, size) {
@@ -20,6 +23,17 @@
     return '<svg class="ds-icon" width="' + size + '" height="' + size +
       '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
       (SVG[name] || SVG.info) + "</svg>";
+  }
+
+  function setStatus(el, kind, label) {
+    if (!el) return;
+    var tone = kind || "neutral";
+    var iconName = tone === "ok" || tone === "up" ? "check"
+      : (tone === "unknown" ? "help" : (tone === "pending" ? "clock" : (tone === "disabled" ? "minus" : (tone === "warn" || tone === "degraded" ? "warning" : "alert"))));
+    el.className = "ds-status ds-status--" + tone;
+    el.innerHTML = svgIcon(iconName, 13) + '<span data-status-label></span>';
+    var labelEl = el.querySelector("[data-status-label]");
+    if (labelEl) labelEl.textContent = label || "";
   }
 
   function toast(message, kind) {
@@ -392,6 +406,7 @@
   window.ScutariusUI = {
     tr: tr,
     icon: svgIcon,
+    setStatus: setStatus,
     toast: toast,
     openDialog: openDialog,
     closeDialog: closeDialog,

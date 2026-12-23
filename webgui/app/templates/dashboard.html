@@ -1,159 +1,314 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block page_description %}
+<p class="ds-page-desc">Operativer Zustand von WAN, Verwaltung, VPN-Diensten, IDS/IPS, kritischen Alerts und Systemressourcen.</p>
+{% endblock %}
 {% block content %}
-{% if status_error %}<div class="flash err">Status nicht verfügbar: {{ status_error }}</div>{% endif %}
-{% if telemetry_error %}<div class="flash err">Live-Telemetrie nicht verfügbar: {{ telemetry_error }}</div>{% endif %}
+{% if status_error %}{{ ui.feedback('err', 'Status nicht verfügbar: ' ~ status_error, False) }}{% endif %}
+{% if telemetry_error %}{{ ui.feedback('err', 'Live-Telemetrie nicht verfügbar: ' ~ telemetry_error, False) }}{% endif %}
+{% include "_pending_banner.html" %}
+
+{% set cfg_wan = status.config.wan_if if status and status.config and status.config.wan_if else (cfg.wan_if or 'wan0') %}
+{% set wan_if = (status.interfaces|selectattr('name', 'equalto', cfg_wan)|list|first) if status and status.interfaces else none %}
+{% set sur_state = status.services.suricata if status and status.services and status.services.suricata else 'unknown' %}
+{% set sur_data = status.suricata if status and status.suricata else {} %}
+{% set wg_state = status.services['wg-quick@wg0'] if status and status.services and status.services['wg-quick@wg0'] else 'unknown' %}
+{% set ipsec_state = status.services.strongswan if status and status.services and status.services.strongswan else 'unknown' %}
+{% set oc_state = status.services.ocserv if status and status.services and status.services.ocserv else 'unknown' %}
+{% set wg_peers = status.wireguard.peers if status and status.wireguard and status.wireguard.peers is defined else none %}
 
 <div data-dashboard-live>
-  <div class="grid kpi-grid">
-    <section class="card metric">
-      <h2>System</h2>
-      <dl class="kv">
-        <dt>Hostname</dt><dd>{{ status.hostname if status else '-' }}</dd>
-        <dt>FQDN</dt><dd>{{ cfg.fqdn if cfg.fqdn else '-' }}</dd>
-        <dt>Kernel</dt><dd>{{ status.kernel if status else '-' }}</dd>
-        <dt>Uptime</dt><dd data-dash="uptime">{{ telemetry.uptime|duration if telemetry else '-' }}</dd>
-        <dt>Load</dt><dd data-dash="load">{{ telemetry.load|join(' / ') if telemetry else '-' }}</dd>
-        <dt>CPU-Kerne</dt><dd>{{ telemetry.cpu_count if telemetry else '-' }}</dd>
-        <dt>Uhrzeit</dt><dd data-dash="time">{{ status.time if status else '-' }}</dd>
-      </dl>
-    </section>
+  <section aria-labelledby="dash-ops-title">
+    <div class="ds-section-head"><h2 id="dash-ops-title">Operativer Zustand</h2></div>
+    <div class="grid three">
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>{{ ui.icon('network', 15) }} WAN</h2>
+          {% if not status %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
+          {% elif wan_if and wan_if.state == 'up' and status.default_route %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}
+          {% elif wan_if and wan_if.state == 'up' %}{{ ui.status('degraded', 'Link up, keine Default-Route', 'alert-triangle') }}
+          {% elif wan_if and wan_if.state == 'down' %}{{ ui.status('down', 'Link down', 'x-circle') }}
+          {% else %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% endif %}
+        </div>
+        <div class="kv small">
+          <span class="muted">Schnittstelle</span><span><code>{{ cfg_wan }}</code></span>
+          <span class="muted">Adresse</span><span><code>{{ wan_if.addr if wan_if else 'unbekannt' }}</code></span>
+          <span class="muted">Default-Route</span><span><code>{{ status.default_route if status and status.default_route else 'unbekannt' }}</code></span>
+        </div>
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/interfaces">Interfaces öffnen</a></div>
+      </section>
 
-    <section class="card metric">
-      <div class="metric-head"><h2>CPU</h2><span class="live-pill"><span class="live-dot"></span>live</span></div>
-      <div class="metric-value"><span data-dash="cpu-pct">{{ telemetry.cpu_pct if telemetry else '0.0' }}</span><small>%</small></div>
-      <div class="bar"><span data-bar="cpu" style="width: {{ telemetry.cpu_pct if telemetry else 0 }}%"></span></div>
-      <div class="metric-foot">{{ telemetry.cpu_count if telemetry else '-' }} Kerne · Load <span data-dash="load-small">{{ telemetry.load|join(' / ') if telemetry else '-' }}</span></div>
-      <canvas class="spark wide" data-spark="__cpu__" width="320" height="48"></canvas>
-    </section>
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>{{ ui.icon('lock', 15) }} Management-Zugriff</h2>
+          {% if gui_access.enabled and gui_access.ips %}{{ ui.status('warn', 'Extern freigegeben', 'alert-triangle') }}
+          {% else %}{{ ui.status('disabled', 'Externer Zugriff aus', 'minus-circle') }}{% endif %}
+        </div>
+        <div class="kv small">
+          <span class="muted">WebGUI</span><span><code>{{ cfg.lan_ip }}:{{ cfg.gui_port or 8443 }}</code></span>
+          <span class="muted">WAN-Freigabe</span><span>{% if gui_access.enabled and gui_access.ips %}{{ gui_access.ips|length }} Quelle(n){% else %}nur LAN/VPN{% endif %}</span>
+          <span class="muted">SSH</span><span>LAN/VPN</span>
+        </div>
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/system?tab=gui">GUI-Zugriff öffnen</a></div>
+      </section>
 
-    <section class="card metric">
-      <h2>Arbeitsspeicher</h2>
-      <div class="metric-value"><span data-dash="mem-pct">{{ telemetry.mem.percent if telemetry else '0.0' }}</span><small>%</small></div>
-      <div class="bar"><span data-bar="mem" style="width: {{ telemetry.mem.percent if telemetry else 0 }}%"></span></div>
-      <div class="metric-foot"><span data-dash="mem-used">{{ telemetry.mem.used|bytes if telemetry else '-' }} / {{ telemetry.mem.total|bytes if telemetry else '-' }}</span></div>
-      <div class="metric-foot">Swap: <span data-dash="swap-used">{{ telemetry.mem.swap_used|bytes if telemetry else '-' }} / {{ telemetry.mem.swap_total|bytes if telemetry else '-' }}</span> (<span data-dash="swap-pct">{{ telemetry.mem.swap_percent if telemetry else 0 }}</span> %)</div>
-    </section>
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>{{ ui.icon('shield-check', 15) }} IDS / IPS</h2>
+          {% if not status %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
+          {% elif sur_state == 'active' and sur_data.mode == 'ips' %}{{ ui.status('ok', 'IPS aktiv', 'shield-check') }}
+          {% elif sur_state == 'active' %}{{ ui.status('info', 'IDS aktiv', 'ids') }}
+          {% elif sur_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
+          {% else %}{{ ui.status('down', sur_state, 'x-circle') }}{% endif %}
+        </div>
+        <div class="kv small">
+          <span class="muted">Modus</span><span>{{ 'IPS (inline, NFQUEUE)' if sur_data.mode == 'ips' else ('IDS (AF_PACKET)' if sur_data.mode == 'ids' else 'unbekannt') }}</span>
+          <span class="muted">Interface</span><span><code>{{ sur_data.ids_interface or 'unbekannt' }}</code></span>
+          <span class="muted">Regeln</span><span>{{ sur_data.rules if sur_data.rules is defined else 'unbekannt' }}</span>
+        </div>
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">IDS / IPS öffnen</a></div>
+      </section>
 
-    <section class="card metric">
-      <h2>Disk (/)</h2>
-      <div class="metric-value"><span data-dash="disk-pct">{{ telemetry.disk.percent if telemetry else '0.0' }}</span><small>%</small></div>
-      <div class="bar"><span data-bar="disk" style="width: {{ telemetry.disk.percent if telemetry else 0 }}%"></span></div>
-      <div class="metric-foot"><span data-dash="disk-used">{{ telemetry.disk.used|bytes if telemetry else '-' }} / {{ telemetry.disk.total|bytes if telemetry else '-' }}</span></div>
-      <p class="muted small" style="margin:10px 0 0">Live-Telemetrie alle 2 Sekunden über /api/dashboard.</p>
-    </section>
-  </div>
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>{{ ui.icon('openconnect', 15) }} VPN-Dienste</h2></div>
+        <div class="ds-stack">
+          <div class="ds-inline" style="justify-content:space-between;">
+            <a href="/wireguard">WireGuard</a>
+            {% if wg_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif wg_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', wg_state, 'x-circle') }}{% endif %}
+          </div>
+          <div class="ds-inline" style="justify-content:space-between;">
+            <a href="/ipsec">IPsec</a>
+            {% if ipsec_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ipsec_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ipsec_state, 'x-circle') }}{% endif %}
+          </div>
+          <div class="ds-inline" style="justify-content:space-between;">
+            <a href="/openconnect">OpenConnect</a>
+            {% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}
+          </div>
+        </div>
+        <p class="metric-foot">WireGuard-Peers: {{ wg_peers if wg_peers is not none else 'unbekannt' }}</p>
+      </section>
 
-  <section class="card">
-    <div class="card-head">
-      <h2>Traffic je Interface</h2>
-      <span class="muted small">RX/TX-Raten und Sparkline (60 Messpunkte)</span>
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>{{ ui.icon('alert-triangle', 15) }} Kritische Alerts</h2>
+          {% if alerts_error %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
+          {% elif critical_alerts %}{{ ui.status('danger', critical_alerts|length ~ ' kritisch', 'alert-circle') }}
+          {% else %}{{ ui.status('ok', 'Keine kritischen Alerts', 'check-circle') }}{% endif %}
+        </div>
+        {% if alerts_error %}
+          <p class="muted small">Alert-Status derzeit nicht verfügbar.</p>
+        {% elif critical_alerts %}
+          <div class="ds-stack">
+            {% for a in critical_alerts[:3] %}
+            <div class="small">
+              <span class="muted">{{ a.time or 'unbekannt' }}</span>
+              <strong>{{ a.signature or a.msg or 'Alert' }}</strong>
+              <span class="muted mono">{{ a.src_ip or a.src or '?' }} → {{ a.dst_ip or a.dst or '?' }}</span>
+            </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="muted small">Keine kritischen Alerts in den letzten {{ alerts_total }} Events.</p>
+        {% endif %}
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids?tab=alerts">Alerts öffnen</a></div>
+      </section>
+
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>{{ ui.icon('clock', 15) }} Netzwerkbestätigung</h2>
+          {% if pending and not pending.expired %}{{ ui.status('pending', 'ausstehend', 'clock') }}
+          {% elif pending and pending.expired %}{{ ui.status('danger', 'abgelaufen', 'alert-circle') }}
+          {% else %}{{ ui.status('ok', 'keine ausstehende Änderung', 'check-circle') }}{% endif %}
+        </div>
+        {% if pending %}
+          <p class="small">Token <code>{{ pending.token }}</code><br>Ablauf: {{ pending.expires|ts }}</p>
+        {% else %}
+          <p class="muted small">Keine Netzwerkänderung wartet auf Bestätigung oder Rollback.</p>
+        {% endif %}
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/interfaces">Interfaces / Bestätigung</a></div>
+      </section>
     </div>
-    <table class="table">
-      <thead>
-        <tr>
-          <th>Interface</th>
-          <th>Status</th>
-          <th>RX Rate</th>
-          <th>TX Rate</th>
-          <th>RX / TX gesamt</th>
-          <th>Pakete/s</th>
-          <th>Verlauf</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% if status and status.interfaces %}
+  </section>
+
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Interfaces und Traffic</h2>
+      <a class="ds-btn ds-btn--sm" href="/interfaces">Interfaces öffnen</a>
+    </div>
+    {% if status and status.interfaces %}
+    <div class="ds-table-wrap">
+      <table class="ds-table">
+        <thead>
+          <tr>
+            <th>Interface</th><th>Status</th><th>RX Rate</th><th>TX Rate</th><th>RX / TX gesamt</th><th>Pakete/s</th><th>Verlauf</th>
+          </tr>
+        </thead>
+        <tbody>
         {% for i in status.interfaces if i.name != 'lo' %}
         {% set n = telemetry.net.get(i.name, {}) if telemetry else {} %}
         <tr>
           <td>
             <strong>{{ i.label or i.name }}</strong>
             {% if i.label %}<span class="muted small">({{ i.name }})</span>{% endif %}<br>
-            <span class="muted small">{{ i.addr }}</span>
+            <span class="muted small mono">{{ i.addr }}</span>
           </td>
           <td>
-            <span class="badge {{ 'ok' if i.state == 'up' else 'warn' }}" data-iface-state="{{ i.name }}">{{ i.state }}</span>
+            <span class="ds-status ds-status--{{ 'ok' if i.state == 'up' else ('unknown' if i.state not in ('up', 'down') else 'down') }}" data-iface-state="{{ i.name }}">{{ ui.icon('check-circle' if i.state == 'up' else ('help-circle' if i.state not in ('up', 'down') else 'x-circle'), 13) }}<span data-status-label>{{ i.state }}</span></span>
           </td>
-          <td><span data-iface-rx-rate="{{ i.name }}">0 B/s</span></td>
-          <td><span data-iface-tx-rate="{{ i.name }}">0 B/s</span></td>
-          <td class="small">
-            <span data-iface-rx-total="{{ i.name }}">{{ n.rx_bytes|bytes if n else '-' }}</span> /
-            <span data-iface-tx-total="{{ i.name }}">{{ n.tx_bytes|bytes if n else '-' }}</span>
+          <td><span class="mono" data-iface-rx-rate="{{ i.name }}">unbekannt</span></td>
+          <td><span class="mono" data-iface-tx-rate="{{ i.name }}">unbekannt</span></td>
+          <td class="small mono">
+            <span data-iface-rx-total="{{ i.name }}">{{ n.rx_bytes|bytes if n else 'unbekannt' }}</span> /
+            <span data-iface-tx-total="{{ i.name }}">{{ n.tx_bytes|bytes if n else 'unbekannt' }}</span>
           </td>
-          <td class="small">
-            <span data-iface-rx-pps="{{ i.name }}">0</span> /
-            <span data-iface-tx-pps="{{ i.name }}">0</span>
+          <td class="small mono">
+            <span data-iface-rx-pps="{{ i.name }}">-</span> /
+            <span data-iface-tx-pps="{{ i.name }}">-</span>
           </td>
           <td><canvas class="spark" data-spark="{{ i.name }}" width="150" height="30"></canvas></td>
         </tr>
         {% endfor %}
-      {% else %}
-        <tr><td colspan="7" class="muted">Keine Interface-Daten verfügbar.</td></tr>
-      {% endif %}
-      </tbody>
-    </table>
-  </section>
-
-  <div class="grid two">
-    <section class="card">
-      <div class="card-head">
-        <h2>Prozesse <span class="muted small">(top <span data-dash="proc-count">{{ telemetry.process_count if telemetry else 0 }}</span>, nach CPU/RAM)</span></h2>
-        <span class="muted small">btop-artig · read-only</span>
-      </div>
-      <div class="table-scroll">
-        <table class="table process-table">
-          <thead><tr><th>PID</th><th>User</th><th class="right">CPU %</th><th class="right">RAM</th><th>Status</th><th>Kommando</th></tr></thead>
-          <tbody data-dash-procs>
-          {% if telemetry and telemetry.processes %}
-            {% for p in telemetry.processes %}
-            <tr>
-              <td>{{ p.pid }}</td>
-              <td>{{ p.user }}</td>
-              <td class="right">{{ p.cpu_pct }}</td>
-              <td class="right">{{ p.rss_kb|bytes }}</td>
-              <td>{{ p.state }}</td>
-              <td class="proc-cmd">{{ p.command }}</td>
-            </tr>
-            {% endfor %}
-          {% else %}
-            <tr><td colspan="6" class="muted">Keine Prozessdaten verfügbar.</td></tr>
-          {% endif %}
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>Dienste</h2>
-        <span class="muted small">Status &amp; Neustart</span>
-      </div>
-      <table class="table">
-        <thead><tr><th>Dienst</th><th>Status</th><th class="right">Aktion</th></tr></thead>
-        <tbody>
-        {% for unit, label in units.items() %}
-          <tr>
-            <td>{{ label }} <span class="muted small">{{ unit }}</span></td>
-            <td>
-              {% set st = status.services[unit] if status and unit in status.services else 'unknown' %}
-              <span class="badge {{ 'ok' if st == 'active' else 'bad' }}" data-svc="{{ unit }}">{{ st }}</span>
-            </td>
-            <td class="right">
-              {% if unit in ('suricata', 'strongswan', 'wg-quick@wg0', 'ocserv', 'fail2ban') %}
-              <form method="post" action="/service" class="inline" data-confirm="{{ label }} neu starten?">
-                <input type="hidden" name="csrf" value="{{ csrf }}">
-                <input type="hidden" name="unit" value="{{ unit }}">
-                <input type="hidden" name="action" value="restart">
-                <input type="hidden" name="next" value="/">
-                <button class="btn tiny" type="submit">Neustart</button>
-              </form>
-              {% else %}-{% endif %}
-            </td>
-          </tr>
-        {% endfor %}
         </tbody>
       </table>
-      <p class="muted small" style="margin-bottom:0">Suricata: {{ status.suricata.version if status else 'unbekannt' }} · {{ status.suricata.rules if status else 0 }} Regeln.</p>
-    </section>
-  </div>
+    </div>
+    {% else %}
+    <div class="ds-empty"><span class="ds-empty-icon">{{ ui.icon('network', 28) }}</span><div class="ds-empty-title">Keine Interface-Daten verfügbar</div><p class="ds-empty-text">Status der Netzwerkschnittstellen ist derzeit unbekannt.</p></div>
+    {% endif %}
+  </section>
+
+  <section aria-labelledby="dash-vpn-sec-title">
+    <div class="ds-section-head"><h2 id="dash-vpn-sec-title">VPN- und Sicherheitsübersicht</h2></div>
+    <div class="grid two">
+      <section class="card ds-card">
+        <div class="card-head"><h2>IDS / IPS</h2>{% if sur_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif sur_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', sur_state, 'x-circle') }}{% endif %}</div>
+        <dl class="kv">
+          <dt>Modus</dt><dd>{{ 'IPS — Inline (NFQUEUE 0)' if sur_data.mode == 'ips' else ('IDS — AF_PACKET' if sur_data.mode == 'ids' else 'unbekannt') }}</dd>
+          <dt>Basisregeln</dt><dd>{{ sur_data.rules if sur_data.rules is defined else 'unbekannt' }}</dd>
+          <dt>Custom-Regeln</dt><dd>{{ sur_data.custom_rules if sur_data.custom_rules is defined else 'unbekannt' }}{% if sur_data.custom_enabled is defined %} ({{ sur_data.custom_enabled }} aktiv){% endif %}</dd>
+          <dt>Deaktivierte SIDs</dt><dd>{{ sur_data.disabled_sids if sur_data.disabled_sids is defined else 'unbekannt' }}</dd>
+          <dt>Letzte kritische Alerts</dt><dd>{{ critical_alerts|length if not alerts_error else 'unbekannt' }}</dd>
+        </dl>
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">IDS / IPS öffnen</a></div>
+      </section>
+
+      <section class="card ds-card">
+        <div class="card-head"><h2>VPN-Dienste</h2><span class="muted small">Status aus dem Systemdienst-Status</span></div>
+        <dl class="kv">
+          <dt>WireGuard</dt><dd>{% if wg_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif wg_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', wg_state, 'x-circle') }}{% endif %} <span class="muted small">{{ wg_peers if wg_peers is not none else 'unbekannt' }} Peers</span></dd>
+          <dt>IPsec</dt><dd>{% if ipsec_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ipsec_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ipsec_state, 'x-circle') }}{% endif %}</dd>
+          <dt>OpenConnect</dt><dd>{% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}</dd>
+        </dl>
+        <div class="ds-form-foot">
+          <a class="ds-btn ds-btn--sm" href="/wireguard">WireGuard</a>
+          <a class="ds-btn ds-btn--sm" href="/ipsec">IPsec</a>
+          <a class="ds-btn ds-btn--sm" href="/openconnect">OpenConnect</a>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <section aria-labelledby="dash-res-title">
+    <div class="ds-section-head"><h2 id="dash-res-title">Systemressourcen</h2></div>
+    <div class="grid kpi-grid">
+      <section class="card ds-card metric">
+        <div class="metric-head"><h2>CPU</h2><span class="live-pill"><span class="live-dot"></span>live</span></div>
+        <div class="metric-value"><span data-dash="cpu-pct">{{ telemetry.cpu_pct if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
+        <div class="bar"><span data-bar="cpu" style="width: {{ telemetry.cpu_pct if telemetry else 0 }}%"></span></div>
+        <div class="metric-foot">{{ telemetry.cpu_count if telemetry else 'unbekannt' }} Kerne · Load <span data-dash="load-small">{{ telemetry.load|join(' / ') if telemetry else 'unbekannt' }}</span></div>
+        <canvas class="spark wide" data-spark="__cpu__" width="320" height="48"></canvas>
+      </section>
+
+      <section class="card ds-card metric">
+        <h2>Arbeitsspeicher</h2>
+        <div class="metric-value"><span data-dash="mem-pct">{{ telemetry.mem.percent if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
+        <div class="bar"><span data-bar="mem" style="width: {{ telemetry.mem.percent if telemetry else 0 }}%"></span></div>
+        <div class="metric-foot"><span data-dash="mem-used">{{ telemetry.mem.used|bytes if telemetry else 'unbekannt' }}</span> / {{ telemetry.mem.total|bytes if telemetry else 'unbekannt' }}</div>
+        <div class="metric-foot">Swap: <span data-dash="swap-used">{{ telemetry.mem.swap_used|bytes if telemetry else 'unbekannt' }} / {{ telemetry.mem.swap_total|bytes if telemetry else 'unbekannt' }}</span> (<span data-dash="swap-pct">{{ telemetry.mem.swap_percent if telemetry else 'unbekannt' }}</span>{% if telemetry %} %{% endif %})</div>
+      </section>
+
+      <section class="card ds-card metric">
+        <h2>Disk (/)</h2>
+        <div class="metric-value"><span data-dash="disk-pct">{{ telemetry.disk.percent if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
+        <div class="bar"><span data-bar="disk" style="width: {{ telemetry.disk.percent if telemetry else 0 }}%"></span></div>
+        <div class="metric-foot"><span data-dash="disk-used">{{ telemetry.disk.used|bytes if telemetry else 'unbekannt' }}</span> / {{ telemetry.disk.total|bytes if telemetry else 'unbekannt' }}</div>
+      </section>
+
+      <section class="card ds-card metric">
+        <h2>System</h2>
+        <dl class="kv small">
+          <dt>Hostname</dt><dd>{{ status.hostname if status else 'unbekannt' }}</dd>
+          <dt>FQDN</dt><dd>{{ cfg.fqdn if cfg.fqdn else 'unbekannt' }}</dd>
+          <dt>Kernel</dt><dd class="mono">{{ status.kernel if status else 'unbekannt' }}</dd>
+          <dt>Uptime</dt><dd data-dash="uptime">{{ telemetry.uptime|duration if telemetry else 'unbekannt' }}</dd>
+          <dt>Load</dt><dd data-dash="load">{{ telemetry.load|join(' / ') if telemetry else 'unbekannt' }}</dd>
+          <dt>CPU-Kerne</dt><dd>{{ telemetry.cpu_count if telemetry else 'unbekannt' }}</dd>
+          <dt>Uhrzeit</dt><dd data-dash="time">{{ status.time if status else 'unbekannt' }}</dd>
+        </dl>
+      </section>
+    </div>
+  </section>
+
+  <details class="card ds-card" id="dashboard-details">
+    <summary>Prozesse und weitere Dienstdetails anzeigen</summary>
+    <div class="grid two" style="margin-top:12px;">
+      <section class="card ds-card">
+        <div class="card-head">
+          <h2>Prozesse <span class="muted small">(top <span data-dash="proc-count">{{ telemetry.process_count if telemetry else 0 }}</span>, nach CPU/RAM)</span></h2>
+          <span class="muted small">read-only</span>
+        </div>
+        <div class="ds-table-wrap">
+          <table class="ds-table process-table">
+            <thead><tr><th>PID</th><th>User</th><th class="right">CPU %</th><th class="right">RAM</th><th>Status</th><th>Kommando</th></tr></thead>
+            <tbody data-dash-procs>
+            {% if telemetry and telemetry.processes %}
+              {% for p in telemetry.processes %}
+              <tr>
+                <td class="mono">{{ p.pid }}</td>
+                <td>{{ p.user }}</td>
+                <td class="right mono">{{ p.cpu_pct }}</td>
+                <td class="right mono">{{ p.rss_kb|bytes }}</td>
+                <td>{{ p.state }}</td>
+                <td class="proc-cmd">{{ p.command }}</td>
+              </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="6" class="muted">Keine Prozessdaten verfügbar.</td></tr>
+            {% endif %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card ds-card">
+        <div class="card-head">
+          <h2>Dienste</h2>
+          <span class="muted small">Status &amp; Neustart</span>
+        </div>
+        <div class="ds-table-wrap">
+        <table class="ds-table">
+          <thead><tr><th>Dienst</th><th>Status</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+          <tbody>
+          {% for unit, label in units.items() %}
+            {% set st = status.services[unit] if status and unit in status.services else 'unknown' %}
+            <tr>
+              <td>{{ label }} <span class="muted small mono">{{ unit }}</span></td>
+              <td>
+                <span class="ds-status ds-status--{{ 'ok' if st == 'active' else ('unknown' if st == 'unknown' else 'down') }}" data-svc="{{ unit }}">{{ ui.icon('check-circle' if st == 'active' else ('help-circle' if st == 'unknown' else 'x-circle'), 13) }}<span data-status-label>{{ st }}</span></span>
+              </td>
+              <td class="ds-col-actions">
+                {% if unit in ('suricata', 'strongswan', 'wg-quick@wg0', 'ocserv', 'fail2ban') %}
+                <form method="post" action="/service" class="inline" data-confirm="Dienst „{{ label }}“ neu starten?" data-confirm-title="Dienst neu starten" data-confirm-tone="danger" data-confirm-action="Neu starten">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="unit" value="{{ unit }}">
+                  <input type="hidden" name="action" value="restart">
+                  <input type="hidden" name="next" value="/">
+                  <button class="ds-btn ds-btn--sm" type="submit">Neustart</button>
+                </form>
+                {% else %}<span class="muted small">-</span>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        <p class="muted small" style="margin-bottom:0">Suricata: {{ status.suricata.version if status else 'unbekannt' }} · {{ status.suricata.rules if status else 'unbekannt' }} Regeln.</p>
+      </section>
+    </div>
+  </details>
 </div>
 {% endblock %}

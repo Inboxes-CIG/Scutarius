@@ -361,8 +361,9 @@
       .then(function (status) {
         document.querySelectorAll("[data-svc]").forEach(function (el) {
           var state = (status.services || {})[el.getAttribute("data-svc")] || "unknown";
-          el.textContent = state;
-          el.className = "badge " + (state === "active" ? "ok" : "bad");
+          var kind = state === "active" ? "ok" : (state === "unknown" ? "unknown" : "down");
+          if (window.ScutariusUI && ScutariusUI.setStatus) ScutariusUI.setStatus(el, kind, state);
+          else { el.textContent = state; el.className = "badge " + (kind === "ok" ? "ok" : "bad"); }
         });
       })
       .catch(function () {});
@@ -449,9 +450,9 @@
     var w = canvas.width;
     var h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = cssColor("--spark-bg", "#081019");
+    ctx.fillStyle = cssColor("--ds-bg-subtle", "#10151a");
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = cssColor("--spark-grid", "rgba(255,255,255,0.08)");
+    ctx.strokeStyle = cssColor("--ds-border-subtle", "rgba(255,255,255,0.08)");
     ctx.beginPath();
     ctx.moveTo(0, h - 0.5);
     ctx.lineTo(w, h - 0.5);
@@ -476,8 +477,8 @@
       });
       ctx.stroke();
     }
-    var rxColor = cssColor("--spark-rx", "#2dd4bf");
-    var txColor = cssColor("--spark-tx", "#60a5fa");
+    var rxColor = cssColor("--ds-accent", "#2eb8aa");
+    var txColor = cssColor("--ds-info", "#6aa7dd");
     if (isCpu) {
       line("rx", rxColor);
     } else {
@@ -554,8 +555,9 @@
           var badge = document.querySelector('[data-iface-state="' + name + '"]');
           if (badge) {
             var st = n.operstate || "unknown";
-            badge.textContent = st;
-            badge.className = "badge " + (st === "up" ? "ok" : "warn");
+            var stKind = st === "up" ? "ok" : (st === "unknown" ? "unknown" : "down");
+            if (window.ScutariusUI && ScutariusUI.setStatus) ScutariusUI.setStatus(badge, stKind, st);
+            else { badge.textContent = st; badge.className = "badge " + (stKind === "ok" ? "ok" : "warn"); }
           }
           pushSpark(name, n.rx_bps || 0, n.tx_bps || 0);
           drawSpark(name);

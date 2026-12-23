@@ -869,6 +869,34 @@ def dashboard(request: Request):
     except HelperError as exc:
         telemetry = None
         telemetry_error = str(exc)
+    try:
+        pending_raw = store.load("pending.json", None)
+        if isinstance(pending_raw, dict):
+            pending = dict(pending_raw)
+            pending["expired"] = int(pending.get("expires", 0)) < int(time.time())
+        else:
+            pending = None
+    except store.StateError:
+        pending = None
+    alerts_raw: list = []
+    alerts_error = ""
+    try:
+        alerts_resp = json_call("suricata-alerts", "50", timeout=20)
+        if isinstance(alerts_resp, list):
+            alerts_raw = [item for item in alerts_resp if isinstance(item, dict)]
+    except HelperError as exc:
+        alerts_error = str(exc)
+    critical_alerts = [
+        item
+        for item in alerts_raw
+        if str(item.get("severity")) == "1"
+        or str(item.get("action") or "").lower() in ("blocked", "drop", "reject")
+    ][:5]
+    cfg_now = load_config()
+    gui_access = {
+        "enabled": bool(cfg_now.get("gui_access_enabled")),
+        "ips": list(cfg_now.get("gui_access_ips") or []),
+    }
     return page(
         request,
         "dashboard.html",
@@ -879,6 +907,11 @@ def dashboard(request: Request):
         telemetry=telemetry,
         telemetry_error=telemetry_error,
         units=SERVICES,
+        pending=pending,
+        alerts_total=len(alerts_raw),
+        critical_alerts=critical_alerts,
+        alerts_error=alerts_error,
+        gui_access=gui_access,
     )
 
 
