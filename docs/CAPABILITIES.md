@@ -1330,9 +1330,11 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 
 ## Phase 63 - Firewall-Menü IPv4/IPv6 und aktuelle Kernel-Routen
 
-- **Firewall-Menü** (`base.html`, `style.css`): Dreistufige Navigation
-  **Firewall → IPv4/IPv6 → Filter/NAT/Adresslisten** mit aufklappbaren
-  Untergruppen; aktive Familie und aktiver Tab werden hervorgehoben.
+- **Firewall-Menü** (`base.html`, `style.css`): Seit Phase 65 ein flacher
+  Firewall-Einstieg in der Sidebar; IPv4/IPv6 werden als Segmented Control und
+  Filter/NAT/Adresslisten als Link-Tabs auf der Firewall-Seite umgeschaltet
+  (Deep Links mit `family=`/`tab=` bleiben gültig; die frühere dreistufige
+  Untergruppe wurde entfernt).
 - **Firewall-Seite** (`main.py`, `templates/firewall.html`, `rules.py`):
   `family=ipv4|ipv6` filtert Filterregeln und Adresslisten nach passender
   Familie; gemeinsame Regeln ohne Familienbezug erscheinen in beiden Ansichten
