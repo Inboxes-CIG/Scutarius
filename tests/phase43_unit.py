@@ -494,16 +494,16 @@ def main() -> int:
         and "interfaces-apply-initial" in install_text,
     )
     mig = (APP / "migrations.py").read_text(encoding="utf-8")
-    check("schema 26 migration keeps geoip/default rules and refreshes descriptions", "CURRENT_SCHEMA = 26" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig)
+    check("schema 27 migration keeps geoip/default rules and refreshes descriptions", "CURRENT_SCHEMA = 27" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig and "_migrate_v27" in mig)
     backup = (APP / "configbackup.py").read_text(encoding="utf-8")
     check(
         "config backup includes geoip state and systemd units",
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.23",
+        "version bumped to 0.8.24",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.23"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.24"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

@@ -768,11 +768,29 @@ def normalize_filter_rule(
         families.add(4 if info["family"] == "ipv4" else 6)
     if len(families) > 1:
         raise RuleError("Quelle und Ziel muessen dieselbe IP-Familie haben")
-    family = next(iter(families), 0)
-    if proto == "icmp" and family == 6:
+    hinted_family = next(iter(families), 0)
+    if proto == "icmp" and hinted_family == 6:
         raise RuleError("ICMP-Regel passt nicht zu IPv6-Adressen")
-    if proto == "icmpv6" and family == 4:
+    if proto == "icmpv6" and hinted_family == 4:
         raise RuleError("ICMPv6-Regel passt nicht zu IPv4-Adressen")
+    raw_family = str(rule.get("family", "") or "").strip().lower()
+    if raw_family in ("auto", "automatisch"):
+        raw_family = ""
+    if raw_family and raw_family not in ("ipv4", "ipv6"):
+        raise RuleError("Adressfamilie muss ipv4 oder ipv6 sein")
+    if raw_family:
+        requested_version = 4 if raw_family == "ipv4" else 6
+        if hinted_family and hinted_family != requested_version:
+            raise RuleError(
+                f"Regel passt nicht zur Adressfamilie {raw_family}"
+            )
+        if proto == "icmp" and raw_family != "ipv4":
+            raise RuleError("ICMP-Regel passt nicht zur Adressfamilie ipv6")
+        if proto == "icmpv6" and raw_family != "ipv6":
+            raise RuleError("ICMPv6-Regel passt nicht zur Adressfamilie ipv4")
+        family = raw_family
+    else:
+        family = "ipv6" if hinted_family == 6 else "ipv4"
 
     dport = str(rule.get("dport", "")).strip()
     if dport:
@@ -834,6 +852,8 @@ def normalize_filter_rule(
             raise RuleError(f"Ungueltige IPv6-Hop-Limit: {hoplimit_raw!r}") from exc
         if not 0 <= hoplimit <= 255:
             raise RuleError("IPv6-Hop-Limit muss zwischen 0 und 255 liegen")
+    if hoplimit is not None and family != "ipv6":
+        raise RuleError("IPv6-Hop-Limit ist nur bei Adressfamilie ipv6 erlaubt")
 
     is_default = _flag(rule.get("default"), False)
     hook = str(rule.get("hook", "")).strip().lower()
@@ -854,6 +874,7 @@ def normalize_filter_rule(
         "chain": chain,
         "action": action,
         "target": target,
+        "family": family,
         "proto": proto,
         "source": source,
         "source_list": source_list,
@@ -875,14 +896,17 @@ def normalize_filter_rule(
 
 
 def filter_rule_families(rule: object, address_lists: object = None) -> tuple[str, ...]:
-    """Return the IP families a filter rule applies to.
+    """Return the IP family of a filter rule.
 
-    Rules without family-specific addresses, protocol or hop limit are shared
-    and apply to both IPv4 and IPv6. Address-list families are resolved via the
-    supplied list index/state.
+    Family-specific rules carry exactly one ``family`` (ipv4 or ipv6). Legacy
+    rules without that field fall back to inference; shared legacy rules are
+    split by migration and are no longer rendered as both families.
     """
     if not isinstance(rule, dict):
         return ("ipv4", "ipv6")
+    explicit = str(rule.get("family") or "").strip().lower()
+    if explicit in ("ipv4", "ipv6"):
+        return (explicit,)
     list_index = _ensure_list_index(address_lists) if address_lists is not None else {}
     families: set[str] = set()
 
@@ -1053,6 +1077,11 @@ def _filter_conditions(
 ) -> list[str]:
     list_index = list_index or {}
     parts: list[str] = []
+    rule_family = str(rule.get("family") or "").strip().lower()
+    if rule_family == "ipv4":
+        parts.append("meta nfproto ipv4")
+    elif rule_family == "ipv6":
+        parts.append("meta nfproto ipv6")
     if rule.get("iif"):
         parts.append(f'iifname "{rule["iif"]}"')
     if rule.get("oif"):
@@ -1195,6 +1224,8 @@ DEFAULT_WAN_DROP_DESC = "Block WAN traffic unless explicitly allowed"
 
 def default_rule_description(rule_id: str) -> str:
     rid = str(rule_id or "")
+    if rid.endswith("-v6"):
+        rid = rid[:-3]
     if rid.startswith("defconf-forward-wan-drop-"):
         return DEFAULT_WAN_DROP_DESC
     return DEFAULT_RULE_DESCRIPTIONS.get(rid, "")
@@ -1228,6 +1259,65 @@ def refresh_default_rule_descriptions(rules: object) -> tuple[list, int]:
     return updated, changed
 
 
+def _unique_rule_id(base: str, used: set[str]) -> str:
+    candidate = base[:64]
+    if candidate not in used:
+        return candidate
+    for number in range(2, 10000):
+        suffix = f"-{number}"
+        candidate = base[: 64 - len(suffix)] + suffix
+        if candidate not in used:
+            return candidate
+    return base[:64]
+
+
+def split_filter_rules_to_families(
+    rules: object, address_lists: object = None
+) -> tuple[list, int]:
+    """Assign every legacy rule a single family; duplicate shared rules.
+
+    Rules with an explicit family stay unchanged. Legacy family-specific rules
+    receive that family. Legacy shared rules (no family hints) are duplicated
+    into IPv4 (keeping the original id) and IPv6 (id + ``-v6``).
+    """
+    if not isinstance(rules, list):
+        return rules, 0  # type: ignore[return-value]
+    list_index = _ensure_list_index(address_lists) if address_lists is not None else {}
+    used = {
+        str(entry.get("id"))
+        for entry in rules
+        if isinstance(entry, dict) and entry.get("id")
+    }
+    result: list = []
+    changed = 0
+    for index, entry in enumerate(rules):
+        if not isinstance(entry, dict):
+            result.append(entry)
+            continue
+        raw_family = str(entry.get("family") or "").strip().lower()
+        if raw_family in ("ipv4", "ipv6"):
+            result.append(entry)
+            continue
+        families = filter_rule_families(entry, list_index)
+        if len(families) == 1:
+            rule = dict(entry)
+            rule["family"] = families[0]
+            result.append(rule)
+            changed += 1
+            continue
+        base = str(entry.get("id") or f"rule-{index:04d}").strip()[:64] or f"rule-{index:04d}"
+        v4 = dict(entry)
+        v4["family"] = "ipv4"
+        v4["id"] = base
+        v6 = dict(entry)
+        v6["family"] = "ipv6"
+        v6["id"] = _unique_rule_id(base + "-v6", used)
+        used.add(v6["id"])
+        result.extend([v4, v6])
+        changed += 1
+    return result, changed
+
+
 def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
     """Return editable built-in default firewall rules with stable ids."""
     if isinstance(wan_ifaces, str):
@@ -1247,6 +1337,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
     raw_rules: list[dict] = [
         {
             "id": "defconf-input-invalid",
+            "family": "both",
             "chain": "input",
             "action": "drop",
             "proto": "any",
@@ -1258,6 +1349,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-input-icmp",
+            "family": "ipv4",
             "chain": "input",
             "action": "accept",
             "proto": "icmp",
@@ -1269,6 +1361,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-input-icmpv6",
+            "family": "ipv6",
             "chain": "input",
             "action": "accept",
             "proto": "icmpv6",
@@ -1279,6 +1372,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-input-traceroute",
+            "family": "both",
             "chain": "input",
             "action": "accept",
             "proto": "udp",
@@ -1290,6 +1384,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-input-dhcpv6-client",
+            "family": "ipv6",
             "chain": "input",
             "action": "accept",
             "proto": "udp",
@@ -1302,6 +1397,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-input-established",
+            "family": "both",
             "chain": "input",
             "action": "accept",
             "proto": "any",
@@ -1313,6 +1409,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-input-untracked",
+            "family": "both",
             "chain": "input",
             "action": "accept",
             "proto": "any",
@@ -1324,6 +1421,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-invalid",
+            "family": "both",
             "chain": "forward",
             "action": "drop",
             "proto": "any",
@@ -1335,6 +1433,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-bad-ipv6-src",
+            "family": "ipv6",
             "chain": "forward",
             "action": "drop",
             "proto": "any",
@@ -1346,6 +1445,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-bad-ipv6-dst",
+            "family": "ipv6",
             "chain": "forward",
             "action": "drop",
             "proto": "any",
@@ -1357,6 +1457,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-hoplimit1",
+            "family": "ipv6",
             "chain": "forward",
             "action": "drop",
             "proto": "icmpv6",
@@ -1368,6 +1469,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-established",
+            "family": "both",
             "chain": "forward",
             "action": "accept",
             "proto": "any",
@@ -1379,6 +1481,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-untracked",
+            "family": "both",
             "chain": "forward",
             "action": "accept",
             "proto": "any",
@@ -1390,6 +1493,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-icmpv6",
+            "family": "ipv6",
             "chain": "forward",
             "action": "accept",
             "proto": "icmpv6",
@@ -1400,6 +1504,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         },
         {
             "id": "defconf-forward-hip",
+            "family": "both",
             "chain": "forward",
             "action": "accept",
             "proto": "hip",
@@ -1409,21 +1514,35 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "stage": "post",
         },
     ]
+    expanded: list[dict] = []
+    for rule in raw_rules:
+        if rule.get("family") == "both":
+            v4 = dict(rule)
+            v4["family"] = "ipv4"
+            v6 = dict(rule)
+            v6["family"] = "ipv6"
+            v6["id"] = f"{rule['id']}-v6"
+            expanded.extend([v4, v6])
+        else:
+            expanded.append(rule)
+    raw_rules = expanded
     for wan in checked_wans:
         suffix = wan.replace(".", "-")
-        raw_rules.append(
-            {
-                "id": f"defconf-forward-wan-drop-{suffix}",
-                "chain": "forward",
-                "action": "drop",
-                "proto": "any",
-                "iif": wan,
-                "desc": DEFAULT_WAN_DROP_DESC,
-                "default": True,
-                "hook": "forward_wan_drop",
-                "stage": "post",
-            }
-        )
+        for id_suffix, family in (("", "ipv4"), ("-v6", "ipv6")):
+            raw_rules.append(
+                {
+                    "id": f"defconf-forward-wan-drop-{suffix}{id_suffix}",
+                    "family": family,
+                    "chain": "forward",
+                    "action": "drop",
+                    "proto": "any",
+                    "iif": wan,
+                    "desc": DEFAULT_WAN_DROP_DESC,
+                    "default": True,
+                    "hook": "forward_wan_drop",
+                    "stage": "post",
+                }
+            )
     return [normalize_filter_rule(rule, []) for rule in raw_rules]
 
 

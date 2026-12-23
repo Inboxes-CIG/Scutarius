@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.24 - 2026-12-23
+
+### Firewall-Regeln strikt IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl
+
+- **Firewall strikt getrennt**: Jede Filterregel hat genau eine Familie
+  (`ipv4` oder `ipv6`); gemischte Regeln entfallen. `normalize_filter_rule()`
+  lehnt Widersprüche ab, `_filter_conditions()` setzt je Regel explizit
+  `meta nfproto ipv4|ipv6`. Standardregeln sind in 25 Einzelregeln aufgeteilt
+  (gemeinsame Regeln als IPv4-Original + `-v6`-Kopie, WAN-Drop je WAN als
+  IPv4+IPv6-Paar). Die IPv4-/IPv6-Ansichten zeigen nur noch Regeln der eigenen
+  Familie (keine Familien-Spalte); familienfremde Update-/Delete-Aufrufe werden
+  abgelehnt. **Migration Schema 27** teilt bestehende Regeln idempotent auf.
+- **OpenConnect-Tabs**: **Lokale Benutzer** und **Aktive Sitzungen** sind jetzt
+  eigene Tabs; Benutzer-Links, Redirects und Bearbeiten-Formulare bleiben im
+  Tab `users`.
+- **Optionale Gruppen-Auswahl im Client**: Neue Checkbox `group_select`
+  (Standard aus) im Server-Tab schreibt `select-group = vpn-<id>[<Label>]` je
+  Gruppe in `ocserv.conf` und `group_select` in `auth.json`. Der PAM-Helfer
+  trägt bei Aktivierung Zusatzmitgliedschaften in allen wählbaren
+  `extrausers`-Gruppen ein (Entfernung bei Deaktivierung) und erzwingt TOTP
+  für alle Logins, sobald eine wählbare Gruppe TOTP verlangt.
+- **OpenConnect-Gruppenregeln**: Filterregeln pro Gruppe sind jetzt
+  **bearbeitbar** (Aktion, Protokoll, Ziel, Port, Beschreibung, Aktiv) und
+  **verschiebbar** (Drag-Griff und ▲/▼); die Reihenfolge wird per
+  `/openconnect/groups/filter/reorder` gespeichert und sofort angewendet.
+- **Version**: 0.8.24 (nur letzte Stelle erhöht). **Tests**:
+  `tests/phase64_unit.py`; VM-Live-Prüfung und `verify.sh`.
+
 ## 0.8.23 - 2026-12-23
 
 ### Firewall-Menü nach IPv4/IPv6 getrennt und aktuelle Kernel-Routen

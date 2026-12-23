@@ -231,6 +231,7 @@ def default_settings() -> dict:
         "full_tunnel": True,
         "max_clients": 16,
         "max_same_clients": 2,
+        "group_select": False,
     }
 
 
@@ -277,6 +278,9 @@ def normalize_settings(raw: object) -> dict:
             "Max. Clients pro Benutzer",
             1,
             64,
+        ),
+        "group_select": _as_bool(
+            raw.get("group_select"), defaults["group_select"], "group_select"
         ),
     }
 
@@ -997,7 +1001,9 @@ def normalize_routes(routes: object) -> list[str]:
     return result
 
 
-def render_config(settings: dict, routes: list[str]) -> str:
+def render_config(
+    settings: dict, routes: list[str], groups: list[dict] | None = None
+) -> str:
     net = ipaddress.ip_network(settings["network"], strict=False)
     netmask = str(net.netmask)
     ipv6_raw = str(settings.get("ipv6_network") or "").strip()
@@ -1008,6 +1014,20 @@ def render_config(settings: dict, routes: list[str]) -> str:
     dns_lines = "\n".join(f"dns = {server}" for server in settings["dns"])
     bind_ip = str(settings.get("bind_ip") or "").strip()
     bind_line = f"listen-host = {bind_ip}\n" if bind_ip else ""
+    select_lines = ""
+    if settings.get("group_select") and groups:
+        entries: list[str] = []
+        for group in groups:
+            if not isinstance(group, dict) or not group.get("id"):
+                continue
+            unix = group_unix_name(str(group["id"]))
+            label = _clean_text(group.get("label"), 64)
+            if label and label != unix:
+                entries.append(f"select-group = {unix}[{label}]")
+            else:
+                entries.append(f"select-group = {unix}")
+        if entries:
+            select_lines = "\n".join(entries) + "\n"
     ipv6_lines = ""
     if ipv6_raw:
         net6 = ipaddress.ip_network(ipv6_raw, strict=False)
@@ -1053,7 +1073,7 @@ ipv4-netmask = {netmask}
 
 config-per-group = {OCSERV_GROUPS_DIR}
 default-group-config = {OCSERV_GROUPS_DIR}vpn-default
-
+{select_lines}
 {route_lines}
 """
 
@@ -1098,6 +1118,7 @@ def render_auth_config(
     ldap_state: dict,
     radius_state: dict | None = None,
     totp_state: dict | None = None,
+    settings: dict | None = None,
 ) -> str:
     groups_map: dict[str, dict] = {}
     order: list[str] = []
@@ -1141,6 +1162,7 @@ def render_auth_config(
         "default_unix_group": group_unix_name("default"),
         "groups": groups_map,
         "group_order": order,
+        "group_select": bool((settings or {}).get("group_select", False)),
         "ldap": ldap,
         "radius": radius,
         "totp": totp_payload,

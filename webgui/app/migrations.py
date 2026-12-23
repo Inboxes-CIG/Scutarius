@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 26
+CURRENT_SCHEMA = 27
 SCHEMA_FILE = "schema.json"
 
 
@@ -521,6 +521,29 @@ def _migrate_v26(state: Path) -> None:
         _write_json(path, updated)
 
 
+def _migrate_v27(state: Path) -> None:
+    """Phase 64: split firewall filter rules into explicit IPv4/IPv6 families."""
+    import rules as rulemod
+
+    path = state / "filter-rules.json"
+    existing = _read_json(path, None)
+    if not isinstance(existing, list):
+        return
+    lists_raw = _read_json(state / "address-lists.json", {"lists": []})
+    addresses = []
+    if isinstance(lists_raw, dict):
+        addresses = lists_raw.get("lists") or []
+    elif isinstance(lists_raw, list):
+        addresses = lists_raw
+    try:
+        list_index = rulemod.address_lists_index(addresses)
+    except rulemod.RuleError:
+        list_index = {}
+    updated, changed = rulemod.split_filter_rules_to_families(existing, list_index)
+    if changed:
+        _write_json(path, updated)
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -581,6 +604,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v25(state)
     if version < 26:
         _migrate_v26(state)
+    if version < 27:
+        _migrate_v27(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

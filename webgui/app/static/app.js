@@ -145,7 +145,7 @@
     });
   }
 
-  // Reorderable firewall/NAT rule tables (drag handle + up/down buttons)
+  // Reorderable firewall/NAT/OpenConnect rule tables (drag handle + up/down buttons)
   function firewallCsrf() {
     var meta = document.querySelector('meta[name="csrf-token"]');
     return meta ? (meta.getAttribute("content") || "") : "";
@@ -172,8 +172,12 @@
     function persistOrder() {
       var ids = ruleRows().map(function (row) { return row.getAttribute("data-rule-id"); });
       var token = firewallCsrf();
+      var reorderUrl = tbody.getAttribute("data-reorder-url") || "/firewall/reorder";
+      var reorderGroup = tbody.getAttribute("data-reorder-group") || "";
+      var payload = { csrf: token, kind: kind, ids: ids };
+      if (reorderGroup) payload.group = reorderGroup;
       setReorderStatus(tr("Speichere Reihenfolge...", "Saving order..."), false);
-      fetch("/firewall/reorder", {
+      fetch(reorderUrl, {
         method: "POST",
         credentials: "same-origin",
         headers: {
@@ -181,7 +185,7 @@
           "Accept": "application/json",
           "X-CSRF-Token": token
         },
-        body: JSON.stringify({ csrf: token, kind: kind, ids: ids })
+        body: JSON.stringify(payload)
       })
         .then(function (response) {
           return response.json().then(function (data) {

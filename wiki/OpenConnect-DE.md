@@ -14,7 +14,7 @@ Es gibt **keinen Standard-Benutzer**. Der Installer legt keinen lokalen
 OpenConnect-Benutzer und kein Standardpasswort an. Den ersten Benutzer legst du
 in der GUI an:
 
-1. **OpenConnect → Server → Benutzer**: Name, Gruppe `default` und Passwort
+1. **OpenConnect → Lokale Benutzer**: Name, Gruppe `default` und Passwort
    setzen (mindestens 8 Zeichen).
 2. Verbindung: `https://<WAN-IP-oder-DDNS>:443` mit OpenConnect/AnyConnect.
 
@@ -23,8 +23,9 @@ in der GUI an:
    (`listen-host`), und die Firewall öffnet den Port nur für diese
    Ziel-IP. So bleibt derselbe Port (z. B. 443) auf einer anderen WAN-IP
    frei, etwa für eine DNAT-Weiterleitung.
-3. Weitere Benutzer, Gruppen und Auth-Quellen in den Tabs **Gruppen**,
-   **LDAP / AD** und **RADIUS & TOTP** verwalten.
+3. Weitere Benutzer, Gruppen, aktive Sitzungen und Auth-Quellen in den Tabs
+   **Lokale Benutzer**, **Aktive Sitzungen**, **Gruppen**, **LDAP / AD**,
+   **RADIUS** und **TOTP** verwalten.
 
 Bestehende Benutzer bleiben beim Re-Provisioning erhalten. Der Screenshot
 zeigt einen Bestand aus der Entwicklungs-VM; auf neuer Installation ist die
@@ -40,6 +41,38 @@ Benutzerliste zunächst leer.
 - Lokale Benutzer werden in `/etc/ocserv/ocpasswd`
   (`benutzer:vpn-<gruppe>:hash`) gespeichert; die Gruppe steuert Pool, Split
   Tunnel, DNS und Filter.
+
+## Optional: Gruppen-Auswahl im Client
+
+Standardmäßig wird jeder Benutzer automatisch seiner hinterlegten Gruppe
+zugeordnet; der Client fragt nicht nach einer Gruppe. Unter
+**OpenConnect → Server → Globale Einstellungen** kann optional
+**Gruppen-Auswahl im Client anzeigen** aktiviert werden:
+
+- Dann schreibt die GUI je VPN-Gruppe `select-group = vpn-<id>[<Label>]` in
+  `/etc/ocserv/ocserv.conf`; der Client zeigt beim Verbinden eine Auswahl aller
+  Gruppen. Ohne Aktivierung steht kein `select-group` in der Konfiguration.
+- Der PAM-Helfer trägt bei aktivierter Auswahl zusätzlich alle wählbaren
+  Gruppen als Mitgliedschaften in `/var/lib/extrausers/group` ein, damit
+  `getgrouplist()` die gewählte Gruppe akzeptiert. Wird die Auswahl wieder
+  deaktiviert, entfernt der Helfer diese Zusatzmitgliedschaften.
+- **TOTP-Hinweis:** Sobald irgendeine wählbare Gruppe TOTP verlangt, erzwingt
+  der Helfer bei aktivierter Auswahl TOTP für alle Logins, damit die
+  TOTP-Pflicht nicht durch Gruppenwechsel umgangen werden kann.
+
+## Gruppen-Filterregeln bearbeiten und verschieben
+
+Im Tab **Gruppen** bei **Bearbeiten** einer Gruppe (oder unterhalb des
+Gruppenformulars) stehen die Filterregeln der Gruppe:
+
+- **Bearbeiten**: Jede Regel hat **Bearbeiten**; Aktion (`accept`/`drop`/
+  `reject`), Protokoll, Ziel, Port/Range, Beschreibung und **Regel aktiv**
+  lassen sich ändern.
+- **Verschieben**: Zeile am Griff `⋮⋮` ziehen oder `▲`/`▼` verwenden. Die
+  Reihenfolge wird sofort gespeichert und gilt für die Auswertung der
+  Gruppen-Filterregeln (vor den allgemeinen VPN-Regeln).
+- **Hinzufügen/Löschen**: Wie bisher über `+ Hinzufügen` und **Löschen**;
+  Änderungen werden mit `ocserv -t` geprüft und sofort angewendet.
 
 ## IPv6
 
@@ -78,7 +111,8 @@ sudo occtl -s /run/ocserv-occtl.socket show users
 
 ## Authentifizierung
 
-- **Lokal:** `ocpasswd` + PAM-Helfer (`scutarius-vpn-auth`).
+- **Lokal:** `ocpasswd` + PAM-Helfer (`scutarius-vpn-auth`), inklusive
+  optionaler Client-Gruppenauswahl (`select-group`, `group_select`).
 - **LDAP/AD:** Bind-Test in der GUI; Gruppen können explizit oder per
   Standardgruppe zugeordnet werden.
 - **RADIUS:** Client mit Filter-Id/Class- und expliziten Benutzerzuordnungen.

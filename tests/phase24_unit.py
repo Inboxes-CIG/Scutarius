@@ -157,7 +157,7 @@ check(
 check(
     "OpenConnect-Benutzer-Tabelle verlinkt Bearbeiten",
     'id="edit-user"' in oc_html
-    and 'href="/openconnect?tab=server&amp;edit_user={{ u.username|urlencode }}#edit-user"' in oc_html,
+    and 'href="/openconnect?tab=users&amp;edit_user={{ u.username|urlencode }}#edit-user"' in oc_html,
 )
 check(
     "OpenConnect-Bearbeiten-Formular mit Gruppe + optionalem Passwort",

@@ -1195,6 +1195,33 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Firewall-Regeln nach Familien und optionale OpenConnect-Gruppenauswahl (Phase 64)
+
+- **Firewall** (`rules.py`): Jede Filterregel hat genau eine `family`
+  (`ipv4`/`ipv6`); `normalize_filter_rule()` erzwingt Familienkonsistenz,
+  `_filter_conditions()` setzt immer `meta nfproto ipv4|ipv6`.
+  `default_filter_rules()` liefert 25 Einzelregeln (gemischte Regeln als
+  IPv4-Original + `-v6`-Kopie, WAN-Drop je WAN IPv4+IPv6).
+  `split_filter_rules_to_families()` und Migration Schema 27 teilen
+  bestehende Regeln auf und sind idempotent.
+- **Firewall-GUI**: nur Regeln der aktiven Familie (keine Familien-Spalte);
+  Update/Delete/Listenaktionen prüfen die Familienzugehörigkeit.
+- **OpenConnect**: Tabs **Lokale Benutzer** und **Aktive Sitzungen** sind
+  eigenständig; die Filterregeln einer Gruppe werden im Gruppen-Tab bearbeitet
+  (`/openconnect/groups/filter/update`) und verschoben
+  (`/openconnect/groups/filter/reorder`, Drag-Griff und `▲`/`▼`). Das generische
+  Reorder-JS nutzt `data-reorder-url`/`data-reorder-group`, sodass dieselbe
+  Mechanik Firewall-, NAT- und OpenConnect-Gruppenregeln bedient.
+  `openconnect.json` speichert `group_select` (Standard aus).
+  `render_config()` erzeugt bei Aktivierung `select-group = vpn-<id>[<Label>]`
+  je Gruppe, `auth.json` enthält das Flag. Der PAM-Helfer pflegt bei
+  Aktivierung Zusatzmitgliedschaften in allen wählbaren
+  `extrausers`-Gruppen und erzwingt TOTP für alle Logins, sobald eine
+  wählbare Gruppe TOTP verlangt; `roothelper._build_extrausers()` bleibt
+  kompatibel.
+- **Version**: `config.PRODUCT_VERSION = "0.8.24"`.
+- **Tests**: `tests/phase64_unit.py`.
+
 ## Firewall IPv4/IPv6-Menü und Live-Kernel-Routen (Phase 63)
 
 - **Sidebar** (`base.html`, `style.css`): verschachtelte `<details>`-Gruppen

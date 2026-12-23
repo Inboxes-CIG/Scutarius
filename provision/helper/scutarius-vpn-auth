@@ -183,8 +183,18 @@ def _atomic_write(path: Path, text: str) -> None:
             os.unlink(tmp_name)
 
 
-def ensure_extrauser(username: str, group_name: str, gid: int) -> bool:
-    """Create/update the extrausers NSS stub so getpwnam() returns the VPN group."""
+def ensure_extrauser(
+    username: str,
+    group_name: str,
+    gid: int,
+    member_groups: list[tuple[str, int]] | None = None,
+) -> bool:
+    """Create/update the extrausers NSS stub so getpwnam() returns the VPN group.
+
+    When ``member_groups`` is set (client group selection enabled), the user
+    is added as a supplementary member to all listed groups so ocserv's PAM
+    group check can accept the client-selected group.
+    """
     if username in system_usernames():
         log(syslog.LOG_WARNING, f"username '{username}' kollidiert mit /etc/passwd")
         return False
@@ -211,21 +221,39 @@ def ensure_extrauser(username: str, group_name: str, gid: int) -> bool:
             log(syslog.LOG_ERR, f"extrausers nicht lesbar: {exc}")
             return False
 
-        group_changed = False
-        found_group = False
+        selectable = member_groups is not None
+        desired_groups: dict[str, int] = {}
+        if selectable:
+            for name, group_gid in member_groups or []:
+                if name:
+                    desired_groups[str(name)] = int(group_gid)
+        if group_name not in desired_groups:
+            desired_groups[group_name] = int(gid)
+
+        new_group_lines: list[str] = []
+        present_groups: set[str] = set()
         for line in group_lines:
             parts = line.split(":")
-            if len(parts) >= 3 and parts[0] == group_name and parts[2] == str(gid):
-                found_group = True
-                break
-        if not found_group:
-            group_lines = [
-                line
-                for line in group_lines
-                if not (line.split(":")[0] == group_name)
-            ]
-            group_lines.append(f"{group_name}:x:{gid}:")
-            group_changed = True
+            if len(parts) < 3:
+                new_group_lines.append(line)
+                continue
+            name = parts[0].strip()
+            line_gid = parts[2].strip()
+            members = [item for item in (parts[3] if len(parts) > 3 else "").split(",") if item]
+            if name in desired_groups:
+                line_gid = str(desired_groups[name])
+                present_groups.add(name)
+            if selectable and name in desired_groups:
+                if username not in members:
+                    members.append(username)
+            elif username in members:
+                members.remove(username)
+            new_group_lines.append(f"{name}:x:{line_gid}:{','.join(members)}")
+        for name, group_gid in desired_groups.items():
+            if name not in present_groups:
+                members = username if selectable else ""
+                new_group_lines.append(f"{name}:x:{group_gid}:{members}")
+        group_changed = new_group_lines != group_lines
 
         used_uids = system_uids()
         new_lines: list[str] = []
@@ -273,7 +301,7 @@ def ensure_extrauser(username: str, group_name: str, gid: int) -> bool:
 
         try:
             if group_changed:
-                _atomic_write(EXTRAUSERS_GROUP, "\n".join(group_lines) + "\n")
+                _atomic_write(EXTRAUSERS_GROUP, "\n".join(new_group_lines) + "\n")
             if passwd_changed:
                 _atomic_write(EXTRAUSERS_PASSWD, "\n".join(new_lines) + "\n")
         except OSError as exc:
@@ -756,18 +784,38 @@ def authenticate() -> int:
             auth_password = candidate
             totp_verified = True
 
+    group_select_enabled = bool(cfg.get("group_select"))
+    all_groups = [
+        (str(name), int(info.get("gid") or 0))
+        for name, info in groups.items()
+        if isinstance(info, dict) and info.get("gid") is not None
+    ]
+    any_totp_required = any(
+        bool(info.get("totp_required"))
+        for info in groups.values()
+        if isinstance(info, dict)
+    )
+
     def finish_login(unix_group: str, source: str) -> int:
         info = groups.get(unix_group)
         if not isinstance(info, dict):
             log(syslog.LOG_WARNING, f"{source}-Login: unbekannte Gruppe '{unix_group}'")
             return 1
-        if info.get("totp_required") and not totp_verified:
+        totp_required = bool(info.get("totp_required")) or (
+            group_select_enabled and any_totp_required
+        )
+        if totp_required and not totp_verified:
             log(
                 syslog.LOG_NOTICE,
                 f"{source}-Login abgelehnt: TOTP erforderlich fuer user='{username}' group='{unix_group}'",
             )
             return 1
-        if not ensure_extrauser(username, unix_group, int(info.get("gid") or 0)):
+        if not ensure_extrauser(
+            username,
+            unix_group,
+            int(info.get("gid") or 0),
+            all_groups if group_select_enabled else None,
+        ):
             return 1
         log(
             syslog.LOG_INFO,

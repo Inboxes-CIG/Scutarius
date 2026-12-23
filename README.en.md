@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 - **Product:** Scutarius by Inboxes
-- **Version:** `0.8.23` (patch versioning: only the last digit is incremented)
+- **Version:** `0.8.24` (patch versioning: only the last digit is incremented)
 - **Target system:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
 
@@ -213,11 +213,15 @@ WireGuard is only activated in the web GUI.
 ### 5. First VPN access
 
 - **OpenConnect:** `https://<WAN-IP-or-DDNS>:443`. There is no default user;
-  create the first local user in the GUI under **OpenConnect → Server**
+  create the first local user in the GUI under **OpenConnect → Local users**
   (group `default`). Optionally choose a **bind IP** under **OpenConnect →
   Server**; ocserv then listens only on that WAN address, leaving the same
-  port (e.g. 443) free on another WAN IP for DNAT. Manage additional users and groups there as well. IPv6 is
-  optional: set a global ULA network (e.g. `fd30::/48`, empty = off) under
+  port (e.g. 443) free on another WAN IP for DNAT. Manage additional users and
+  groups under **OpenConnect → Local users** and **Groups**; **Active sessions**
+  has its own tab. The optional **group selection in client** (`select-group`
+  in `ocserv.conf`) makes the client ask for a VPN group when connecting;
+  without activation the user is assigned automatically to their group. IPv6
+  is optional: set a global ULA network (e.g. `fd30::/48`, empty = off) under
   **OpenConnect → Server**; each group automatically receives a `/64` from it
   (a custom `/64` is possible) and uses IPv6 routes, DNS, and filter rules
   including `icmpv6`.

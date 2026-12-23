@@ -1,6 +1,6 @@
 # Scutarius - Agenda
 
-Stand: nach Phase 63 (Version 0.8.23; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
+Stand: nach Phase 64 (Version 0.8.24; Patch-Versionierung: nur die letzte Stelle wird erhöht; IPv6-OpenConnect + Routing-Filter + DHCP/DNS-Umbau + IDS-/Interface-/Installer-Update + Blocklisten/Regelkategorien + Deutsch/Englisch + Geo-IP/Mehrfach-WAN-IPs/OpenConnect-Bind-IP)
 
 ## Offen
 
@@ -48,7 +48,8 @@ Stand: nach Phase 63 (Version 0.8.23; Patch-Versionierung: nur die letzte Stelle
 - **Phase 61 - Optionaler NDP-Proxy für Shared-/64**: IPv6-Server-Option pro Interface mit WAN-Upstream-Auswahl (oder Auto), `ndppd`-Managed-Service/Configtest/Backup/Restore, Netplan-`/128`-Adressen + Link-Scope-Routen, Validierung der Shared-/64-Überlappung, Statusanzeige im DHCP-Tab. Produktversion 0.8.21.
 - **Phase 62 - Eigene Beschreibungen der Standardregeln**: Default-Regeln ohne `defconf:`-Präfix und ohne MikroTik-Formulierungen, eigene klare Beschreibungen; Migration Schema 26 aktualisiert bestehende Default-Texte und bewahrt eigene Anpassungen/Benutzerregeln. Produktversion 0.8.22.
 - **Phase 63 - Firewall IPv4/IPv6 und Live-Kernel-Routen**: Links dreistufiges Firewall-Menü (Firewall → IPv4/IPv6 → Filter/NAT/Adresslisten), Filterregeln/Adresslisten nach Familie getrennt, familienübergreifendes gefiltertes Umsortieren, IPv6-NAT-Hinweis; unter Routing → Kernel-Routen zusätzliche schreibgeschützte Live-Tabelle der aktuellen main-Routen inkl. dynamischer Routen (DHCP/RA/BGP/OSPF/FRR), Multipath und verwaltet/System/dynamisch-Badges. Produktversion 0.8.23.
+- **Phase 64 - Firewall strikt IPv4/IPv6, OpenConnect-Tabs/Gruppenauswahl und Gruppenregeln**: Jede Filterregel genau einer Familie (`ipv4`/`ipv6`) mit `meta nfproto`, 25 familiengetrennte Standardregeln, Migration Schema 27, familienfremde Aktionen abgelehnt; OpenConnect-Tabs **Lokale Benutzer** und **Aktive Sitzungen**; optionale Client-Gruppenauswahl (`select-group`/`group_select`) inkl. TOTP-Absicherung und `extrausers`-Mitgliedschaften; OpenConnect-Gruppenfilterregeln bearbeitbar und per Drag/▲▼ verschiebbar. Produktversion 0.8.24.
 
-Die umgesetzten Phasen 0–63 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
+Die umgesetzten Phasen 0–64 sind in [docs/OPERATIONS.md](docs/OPERATIONS.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) und
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md) dokumentiert.

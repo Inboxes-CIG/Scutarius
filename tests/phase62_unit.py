@@ -41,10 +41,12 @@ def main() -> int:
     defaults = rules.default_filter_rules(["ens18"])
     descs = [rule["desc"] for rule in defaults]
     check(
-        "default rules keep stable ids and count",
-        len(defaults) == 16
+        "default rules keep stable ids, count and explicit families",
+        len(defaults) == 25
         and [r["id"] for r in defaults][0] == "defconf-input-invalid"
-        and [r["id"] for r in defaults][-1] == "defconf-forward-wan-drop-ens18",
+        and [r["id"] for r in defaults][-1] == "defconf-forward-wan-drop-ens18-v6"
+        and all(r.get("family") in ("ipv4", "ipv6") for r in defaults)
+        and len({r["family"] for r in defaults}) == 2,
         str([r["id"] for r in defaults]),
     )
     check(
@@ -61,6 +63,8 @@ def main() -> int:
         "description helper resolves static and WAN-specific ids",
         rules.default_rule_description("defconf-input-icmpv6")
         == "Allow ICMPv6 discovery and diagnostics"
+        and rules.default_rule_description("defconf-input-invalid-v6")
+        == "Drop invalid input connection state"
         and rules.default_rule_description("defconf-forward-wan-drop-ens18")
         == "Block WAN traffic unless explicitly allowed"
         and rules.default_rule_description("unknown") == "",
@@ -179,20 +183,24 @@ def main() -> int:
         m_by_id = {r["id"]: r for r in migrated}
         backups = list((state_dir / "migration-backups").glob("schema-before-*"))
         check(
-            "migration v26 refreshes old default descriptions without touching custom rules",
-            version == migrations.CURRENT_SCHEMA == 26
+            "migration v26/v27 refreshes descriptions and splits shared rules into families",
+            version == migrations.CURRENT_SCHEMA == 27
             and m_by_id["defconf-input-invalid"]["desc"]
             == "Drop invalid input connection state"
+            and m_by_id["defconf-input-invalid"]["family"] == "ipv4"
+            and m_by_id["defconf-input-invalid-v6"]["family"] == "ipv6"
             and m_by_id["defconf-forward-wan-drop-ens18"]["desc"]
             == "Block WAN traffic unless explicitly allowed"
+            and m_by_id["defconf-forward-wan-drop-ens18-v6"]["family"] == "ipv6"
             and m_by_id["defconf-input-icmp"]["desc"] == "Eigene Anpassung"
             and m_by_id["user-1"]["desc"] == "defconf: keep custom user text"
+            and m_by_id["user-1"]["family"] == "ipv4"
             and bool(backups),
             str(migrated),
         )
         migrations.ensure_current(state_dir)
         migrated2 = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
-        check("migration v26 is idempotent", migrated2 == migrated)
+        check("migration v26/v27 is idempotent", migrated2 == migrated)
 
     with tempfile.TemporaryDirectory(prefix="scutarius-p62-fresh-") as tmp:
         state_dir = Path(tmp)
@@ -205,13 +213,15 @@ def main() -> int:
         version = migrations.ensure_current(state_dir)
         seeded = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
         check(
-            "fresh migration seeds new descriptions directly",
-            version == 26
-            and len(seeded) == 16
-            and all("defconf:" not in str(r.get("desc", "")) for r in seeded),
+            "fresh migration seeds family-specific defaults with new descriptions",
+            version == 27
+            and len(seeded) == 25
+            and all("defconf:" not in str(r.get("desc", "")) for r in seeded)
+            and all(r.get("family") in ("ipv4", "ipv6") for r in seeded),
+            str(seeded)[:500],
         )
 
-    check("product version is 0.8.23", config.PRODUCT_VERSION == "0.8.23", config.PRODUCT_VERSION)
+    check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
     print()
     if FAILURES:
         print(f"FAILURES ({len(FAILURES)}): " + "; ".join(FAILURES))

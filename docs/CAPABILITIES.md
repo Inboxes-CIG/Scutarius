@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.23** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.24** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,36 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl (umgesetzt)
+
+- **Familien** (`rules.py`, `templates/firewall.html`, `main.py`):
+  `normalize_filter_rule()` verlangt genau eine Familie (`ipv4` oder `ipv6`)
+  und lehnt widersprüchliche Adressen, Listen, Protokolle, ICMP-Typen und
+  Hop-Limits ab. Jede gerenderte Filterregel enthält `meta nfproto ipv4|ipv6`.
+  Die IPv4-/IPv6-Ansichten zeigen ausschließlich Regeln ihrer Familie (keine
+  Familien-Spalte, keine gemeinsamen Regeln mehr); familienfremde Update- und
+  Delete-Aufrufe werden abgelehnt. Standardregeln werden in 25 Einzelregeln
+  aufgeteilt (IPv4-Original + `-v6`-Kopie, WAN-Drop je WAN IPv4+IPv6).
+  Migration Schema 27 teilt `filter-rules.json` in Einzelfamilien-Regeln auf
+  und ist idempotent.
+- **OpenConnect-Tabs und Gruppenregeln** (`openconnect.html`, `main.py`,
+  `static/app.js`): **Lokale Benutzer** und **Aktive Sitzungen** sind eigene
+  Tabs/Panels statt Teil des Server-Tabs; Benutzer-Links und Redirects bleiben
+  im Tab `users`. Die Filterregeln einer Gruppe sind editierbar
+  (`/openconnect/groups/filter/update`, `edit_rule`) und per Drag-Griff bzw.
+  `▲`/`▼` verschiebbar (`/openconnect/groups/filter/reorder`, CSRF-geschützt,
+  `ocserv-apply`). `openconnect.py` normalisiert die bearbeiteten Regeln
+  unverändert; die Reihenfolge bleibt in `openconnect-groups.json` erhalten
+  und steuert die Gruppenregel-Auswertung.
+- **Optionale Client-Gruppenauswahl** (`openconnect.py`, `openconnect.html`,
+  `roothelper.py`, `scutarius-vpn-auth`): Checkbox `group_select` (Standard
+  aus) erzeugt pro Gruppe `select-group = vpn-<id>[<Label>]` in `ocserv.conf`
+  und `group_select` in `auth.json`. Der PAM-Helfer trägt bei aktivierter
+  Auswahl alle wählbaren Gruppen als Zusatzmitgliedschaften in
+  `/var/lib/extrausers/group` ein (Entfernung bei deaktivierter Auswahl) und
+  erzwingt TOTP für alle Logins, sobald eine wählbare Gruppe TOTP verlangt.
+- **Version**: 0.8.24. **Tests**: `tests/phase64_unit.py`; VM-Live-Prüfung.
 
 ## Phase 63 - Firewall-Menü IPv4/IPv6 und aktuelle Kernel-Routen
 

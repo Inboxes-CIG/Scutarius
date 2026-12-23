@@ -45,18 +45,19 @@ def main() -> int:
     ids = [rule["id"] for rule in defaults]
     check(
         "default rules are individual normalized rules",
-        len(defaults) == 16 and len(set(ids)) == len(ids)
-        and all(rule["default"] is True and rule["enabled"] is True for rule in defaults),
+        len(defaults) == 25 and len(set(ids)) == len(ids)
+        and all(rule["default"] is True and rule["enabled"] is True for rule in defaults)
+        and all(rule.get("family") in ("ipv4", "ipv6") for rule in defaults),
         str(len(defaults)),
         )
     hooks = {hook: [r for r in defaults if r["hook"] == hook] for hook in rules.DEFAULT_RULE_HOOKS}
     check(
         "default rules cover all hooks with expected counts",
-        len(hooks["input_pre"]) == 1
-        and len(hooks["input_post"]) == 6
-        and len(hooks["forward_pre"]) == 4
-        and len(hooks["forward_auth"]) == 4
-        and len(hooks["forward_wan_drop"]) == 1,
+        len(hooks["input_pre"]) == 2
+        and len(hooks["input_post"]) == 9
+        and len(hooks["forward_pre"]) == 5
+        and len(hooks["forward_auth"]) == 7
+        and len(hooks["forward_wan_drop"]) == 2,
         str({k: len(v) for k, v in hooks.items()}),
     )
     check(
@@ -66,12 +67,14 @@ def main() -> int:
         and any(r["id"] == "defconf-forward-hip" and r["proto"] == "hip" for r in defaults)
         and any(r["id"] == "defconf-forward-bad-ipv6-src" and r["source"] == "@bad_ipv6" for r in defaults)
         and any(r["id"] == "defconf-forward-hoplimit1" and r["hoplimit"] == 1 for r in defaults)
-        and any(r["id"] == "defconf-forward-wan-drop-wan0" and r["iif"] == "wan0" for r in defaults),
+        and any(r["id"] == "defconf-forward-wan-drop-wan0" and r["iif"] == "wan0" and r["family"] == "ipv4" for r in defaults)
+        and any(r["id"] == "defconf-forward-wan-drop-wan0-v6" and r["iif"] == "wan0" and r["family"] == "ipv6" for r in defaults),
     )
     defaults_two = rules.default_filter_rules(["wan0", "wan1"])
     check(
-        "default rules create one WAN drop rule per WAN interface",
-        [r["iif"] for r in defaults_two if r["hook"] == "forward_wan_drop"] == ["wan0", "wan1"],
+        "default rules create IPv4+IPv6 WAN drop rules per WAN interface",
+        [(r["iif"], r["family"]) for r in defaults_two if r["hook"] == "forward_wan_drop"]
+        == [("wan0", "ipv4"), ("wan0", "ipv6"), ("wan1", "ipv4"), ("wan1", "ipv6")],
     )
 
     # normalize special fields validation
@@ -164,7 +167,7 @@ def main() -> int:
     )
     disabled = copy.deepcopy(defaults)
     for rule in disabled:
-        if rule["id"] == "defconf-forward-invalid":
+        if rule["id"] in ("defconf-forward-invalid", "defconf-forward-invalid-v6"):
             rule["enabled"] = False
     text_disabled = rules.render_firewall(
         cfg, [], [], state=state, filter_rules=disabled
@@ -176,7 +179,7 @@ def main() -> int:
     )
     edited = copy.deepcopy(defaults)
     for rule in edited:
-        if rule["id"] == "defconf-input-traceroute":
+        if rule["id"] in ("defconf-input-traceroute", "defconf-input-traceroute-v6"):
             rule["action"] = "drop"
             rule["desc"] = "Custom traceroute"
     text_edited = rules.render_firewall(cfg, [], [], state=state, filter_rules=edited)
@@ -193,10 +196,10 @@ def main() -> int:
     merged, added = rules.merge_default_filter_rules(existing_user, ["wan0"])
     check(
         "merge seeds defaults before/after existing user rules",
-        added == 16
+        added == 25
         and merged[0]["id"] == "defconf-input-invalid"
         and any(r["id"] == "user-1" for r in merged)
-        and merged[-1]["id"] == "defconf-forward-wan-drop-wan0"
+        and merged[-1]["id"] == "defconf-forward-wan-drop-wan0-v6"
         and [r["id"] for r in merged].index("defconf-forward-wan-drop-wan0")
         > [r["id"] for r in merged].index("user-1")
         > [r["id"] for r in merged].index("defconf-input-invalid"),
@@ -238,7 +241,7 @@ def main() -> int:
         ids = [r["id"] for r in seeded]
         check(
             "migration v25 seeds defaults with configured WAN interface and keeps user rules",
-            version == migrations.CURRENT_SCHEMA == 26
+            version == migrations.CURRENT_SCHEMA == 27
             and "defconf-forward-wan-drop-enp1s0" in ids
             and "defconf-forward-wan-drop-wan0" not in ids
             and "keep" in ids

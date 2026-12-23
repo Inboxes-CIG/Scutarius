@@ -11,6 +11,15 @@ from __future__ import annotations
 
 # Template catalog is appended below by the release tooling / phase 41 tests.
 TEXT_EN: dict[str, str] = {
+  "verwenden (gilt für die Auswertung in dieser Reihenfolge).": "use (applies to evaluation in this order).",
+  "Filterregel speichern": "Save filter rule",
+  "Gruppen-Auswahl": "Group selection",
+  "Client fragt beim Verbinden nach der Gruppe": "Client asks for the group when connecting",
+  "automatische Gruppenzuordnung": "automatic group assignment",
+  "Gruppen-Auswahl im Client anzeigen (optional)": "Show group selection in client (optional)",
+  "Wenn aktiviert, zeigt der Client beim Verbinden eine Auswahl aller VPN-Gruppen (ocserv": "When enabled, the client shows a selection of all VPN groups when connecting (ocserv",
+  "select-group": "select-group",
+  "). Ohne Aktivierung wird der Benutzer automatisch seiner zugewiesenen Gruppe zugeordnet. Bei aktivierter Auswahl gilt eine TOTP-Pflicht, sobald irgendeine wählbare Gruppe TOTP erfordert.": "). Without activation, the user is automatically assigned to their configured group. With selection enabled, TOTP is required as soon as any selectable group requires TOTP.",
   "§0§Nur IPv4-Filterregeln, IPv4-NAT und IPv4-Adresslisten.§1§Nur IPv6-Filterregeln und IPv6-Adresslisten; IPv6 wird geroutet (kein NAT66).§2§": "{0}Only IPv4 filter rules, IPv4 NAT and IPv4 address lists.{1}Only IPv6 filter rules and IPv6 address lists; IPv6 is routed (no NAT66).{2}",
   "NAT (IPv6)": "NAT (IPv6)",
   "Für IPv6 ist kein NAT66 konfiguriert. IPv6-Pakete werden geroutet und über die IPv6-Filterregeln gesteuert; NAT-Regeln sind IPv4-only.": "No NAT66 is configured for IPv6. IPv6 packets are routed and controlled by the IPv6 filter rules; NAT rules are IPv4-only.",

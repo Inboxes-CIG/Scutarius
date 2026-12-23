@@ -1651,9 +1651,9 @@ def ocserv_apply() -> dict:
                 )
 
         routes = _ocserv_routes(settings, cfg)
-        config_text = ocmod.render_config(settings, routes)
+        config_text = ocmod.render_config(settings, routes, groups_state["groups"])
         auth_text = ocmod.render_auth_config(
-            groups_state, ldap_state, radius_state, totp_state
+            groups_state, ldap_state, radius_state, totp_state, settings
         )
         pam_text = ocmod.pam_ocserv_config()
         group_text, passwd_text = _build_extrausers(

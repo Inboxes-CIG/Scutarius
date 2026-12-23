@@ -80,7 +80,7 @@
     {% if filter_rules %}
     <div class="table-scroll">
     <table class="table reorder-table">
-      <thead><tr><th></th><th>Chain</th><th>Aktion</th><th>Proto</th><th>Familie</th><th>Quelle</th><th>Ziel</th><th>Port</th><th>Match</th><th>Beschreibung</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Chain</th><th>Aktion</th><th>Proto</th><th>Quelle</th><th>Ziel</th><th>Port</th><th>Match</th><th>Beschreibung</th><th></th></tr></thead>
       <tbody data-sortable="filter">
       {% for r in filter_rules %}
         {% set cts = r.get('ct_state') or [] %}
@@ -100,7 +100,6 @@
             {% if not r.get('enabled', True) %}<span class="badge">aus</span>{% endif %}
           </td>
           <td>{{ r.proto }}</td>
-          <td class="small"><span class="badge">{{ r.get('families', [])|join(' / ') }}</span></td>
           <td class="small">
             {% if r.get('source') %}<code>{{ r.source }}</code>
             {% elif r.get('source_list') %}<span class="badge">Liste: {{ r.source_list }}</span>
@@ -171,14 +170,14 @@
             <option value="any">any</option>
             <option value="tcp">TCP</option>
             <option value="udp">UDP</option>
-            <option value="icmp">ICMP (v4)</option>
-            <option value="icmpv6">ICMPv6</option>
+            {% if family == 'ipv4' %}<option value="icmp">ICMP (v4)</option>{% endif %}
+            {% if family == 'ipv6' %}<option value="icmpv6">ICMPv6</option>{% endif %}
             <option value="ospf">OSPF/OSPFv3 (IP-Protokoll 89)</option>
             <option value="hip">HIP (IP-Protokoll 139)</option>
           </select>
         </label>
         <label>Quelle (CIDR/@bad_ipv6, optional)
-          <input name="source" list="wan-address-options" placeholder="192.168.56.0/24, fd00::/8 oder @bad_ipv6">
+          <input name="source" list="wan-address-options" placeholder="{{ source_placeholder }}">
         </label>
         <label>Quell-Adressliste (optional)
           <select name="source_list">
@@ -187,7 +186,7 @@
           </select>
         </label>
         <label>Ziel (CIDR/@bad_ipv6, optional)
-          <input name="dest" list="wan-address-options" placeholder="192.168.56.50/32 oder @bad_ipv6">
+          <input name="dest" list="wan-address-options" placeholder="{{ dest_placeholder }}">
         </label>
         <label>Ziel-Adressliste (optional)
           <select name="dest_list">
@@ -213,9 +212,11 @@
         <label>ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)
           <input name="icmp_types" placeholder="echo-request, time-exceeded">
         </label>
+        {% if family == 'ipv6' %}
         <label>IPv6-Hop-Limit (optional, 0-255)
           <input name="hoplimit" type="number" min="0" max="255" placeholder="1">
         </label>
+        {% endif %}
         <label>Beschreibung
           <input name="desc" maxlength="48">
         </label>
@@ -269,13 +270,18 @@
       </label>
       <label>Protokoll
         <select name="proto">
-          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP'), ('icmp', 'ICMP (v4)'), ('icmpv6', 'ICMPv6'), ('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)'), ('hip', 'HIP (IP-Protokoll 139)')] %}
+          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP')] %}
+            <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
+          {% endfor %}
+          {% if family == 'ipv4' %}<option value="icmp" {{ 'selected' if edit_rule.proto == 'icmp' }}>ICMP (v4)</option>{% endif %}
+          {% if family == 'ipv6' %}<option value="icmpv6" {{ 'selected' if edit_rule.proto == 'icmpv6' }}>ICMPv6</option>{% endif %}
+          {% for p, label in [('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)'), ('hip', 'HIP (IP-Protokoll 139)')] %}
             <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
       <label>Quelle (CIDR/@bad_ipv6, optional)
-        <input name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="192.168.56.0/24, fd00::/8 oder @bad_ipv6">
+        <input name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="{{ source_placeholder }}">
       </label>
       <label>Quell-Adressliste (optional)
         <select name="source_list">
@@ -284,7 +290,7 @@
         </select>
       </label>
       <label>Ziel (CIDR/@bad_ipv6, optional)
-        <input name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="192.168.56.50/32 oder @bad_ipv6">
+        <input name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="{{ dest_placeholder }}">
       </label>
       <label>Ziel-Adressliste (optional)
         <select name="dest_list">
@@ -310,9 +316,11 @@
       <label>ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)
         <input name="icmp_types" value="{{ edit_rule.get('icmp_types', '') }}" placeholder="echo-request, time-exceeded">
       </label>
+      {% if family == 'ipv6' %}
       <label>IPv6-Hop-Limit (optional, 0-255)
         <input name="hoplimit" type="number" min="0" max="255" value="{{ '' if edit_rule.get('hoplimit') is none else edit_rule.get('hoplimit') }}" placeholder="1">
       </label>
+      {% endif %}
       <label>Beschreibung
         <input name="desc" value="{{ edit_rule.get('desc', '') }}" maxlength="48">
       </label>

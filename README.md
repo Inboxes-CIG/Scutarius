@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.8.23` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
+- **Version:** `0.8.24` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
@@ -217,14 +217,18 @@ WireGuard-Standardwerte; aktiviert wird WireGuard erst in der WebGUI.
 
 - **OpenConnect:** `https://<WAN-IP-oder-DDNS>:443`. Es gibt keinen
   Standard-Benutzer; den ersten lokalen Benutzer in der GUI unter
-  **OpenConnect → Server** anlegen (Gruppe `default`). Optional kann unter
-  **OpenConnect → Server** eine **Bind-IP** gewählt werden; ocserv lauscht
-  dann nur auf dieser WAN-Adresse, sodass derselbe Port (z. B. 443) auf einer
-  anderen WAN-IP per DNAT frei bleibt. Weitere Benutzer und
-  Gruppen ebenfalls dort verwalten. IPv6 ist optional: unter **OpenConnect →
-  Server** ein globales ULA-Netz (z. B. `fd30::/48`, leer = aus) eintragen;
-  jede Gruppe erhält automatisch ein `/64` daraus (eigenes `/64` möglich) und
-  nutzt IPv6-Routen, DNS und Filterregeln inkl. `icmpv6`.
+  **OpenConnect → Lokale Benutzer** anlegen (Gruppe `default`). Optional kann
+  unter **OpenConnect → Server** eine **Bind-IP** gewählt werden; ocserv
+  lauscht dann nur auf dieser WAN-Adresse, sodass derselbe Port (z. B. 443)
+  auf einer anderen WAN-IP per DNAT frei bleibt. Weitere Benutzer und Gruppen
+  unter **OpenConnect → Lokale Benutzer** bzw. **Gruppen** verwalten,
+  **Aktive Sitzungen** stehen in einem eigenen Tab. Die optionale
+  **Gruppen-Auswahl im Client** (`select-group` in `ocserv.conf`) lässt den
+  Client beim Verbinden eine VPN-Gruppe abfragen; ohne Aktivierung wird der
+  Benutzer automatisch seiner Gruppe zugeordnet. IPv6 ist optional: unter
+  **OpenConnect → Server** ein globales ULA-Netz (z. B. `fd30::/48`, leer = aus)
+  eintragen; jede Gruppe erhält automatisch ein `/64` daraus (eigenes `/64`
+  möglich) und nutzt IPv6-Routen, DNS und Filterregeln inkl. `icmpv6`.
 - **IPsec:** nur Site-to-Site/LAN-to-LAN (kein Roadwarrior, keine vorgefertigten
   Verbindungen), standardmäßig deaktiviert. In der GUI unter **IPsec** eine
   Verbindung anlegen und pro Verbindung **VTI (route-based)** oder

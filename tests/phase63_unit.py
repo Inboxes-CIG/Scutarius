@@ -44,6 +44,8 @@ def main() -> int:
     list_index = rules.address_lists_index(lists)
     family_cases = [
         ({"proto": "tcp", "dport": "443"}, ("ipv4", "ipv6")),
+        ({"proto": "tcp", "dport": "443", "family": "ipv6"}, ("ipv6",)),
+        ({"proto": "any", "source": "192.168.1.0/24", "family": "ipv4"}, ("ipv4",)),
         ({"proto": "any", "source": "192.168.1.0/24"}, ("ipv4",)),
         ({"proto": "tcp", "dest": "fd00::/8"}, ("ipv6",)),
         ({"proto": "icmp"}, ("ipv4",)),
@@ -54,7 +56,7 @@ def main() -> int:
         ({"proto": "any", "source": "@bad_ipv6"}, ("ipv6",)),
     ]
     check(
-        "filter rule family inference covers shared, addresses, lists, ICMP and hoplimit",
+        "legacy filter family inference covers addresses, lists, ICMP and hoplimit",
         all(
             rules.filter_rule_families(rule, list_index) == expected
             for rule, expected in family_cases
@@ -62,13 +64,15 @@ def main() -> int:
         str([(rule, rules.filter_rule_families(rule, list_index)) for rule, _ in family_cases]),
     )
     check(
-        "filter rule matching selects IPv4/IPv6 views correctly",
-        rules.filter_rule_matches_family({"proto": "any", "source": "10.0.0.0/8"}, "ipv4", list_index)
+        "normalized filter rules always carry exactly one family",
+        rules.normalize_filter_rule({"chain": "input", "proto": "tcp", "dport": "443"}, [])["family"] == "ipv4"
+        and rules.normalize_filter_rule({"chain": "input", "proto": "tcp", "dport": "443", "family": "ipv6"}, [])["family"] == "ipv6"
+        and rules.filter_rule_matches_family({"proto": "any", "source": "10.0.0.0/8"}, "ipv4", list_index)
         and not rules.filter_rule_matches_family({"proto": "any", "source": "10.0.0.0/8"}, "ipv6", list_index)
-        and rules.filter_rule_matches_family({"proto": "tcp", "dport": "22"}, "ipv4", list_index)
-        and rules.filter_rule_matches_family({"proto": "tcp", "dport": "22"}, "ipv6", list_index)
-        and rules.filter_rule_matches_family({"proto": "icmpv6"}, "ipv6", list_index)
-        and not rules.filter_rule_matches_family({"proto": "icmp"}, "ipv6", list_index),
+        and rules.filter_rule_matches_family({"proto": "tcp", "dport": "22", "family": "ipv6"}, "ipv6", list_index)
+        and not rules.filter_rule_matches_family({"proto": "tcp", "dport": "22", "family": "ipv6"}, "ipv4", list_index)
+        and rules.filter_rule_matches_family({"proto": "icmpv6", "family": "ipv6"}, "ipv6", list_index)
+        and not rules.filter_rule_matches_family({"proto": "icmp", "family": "ipv4"}, "ipv6", list_index),
     )
 
     items = [
@@ -115,7 +119,10 @@ def main() -> int:
         and "NAT (IPv6)" in firewall_html
         and "kein NAT66" in firewall_html
         and "Adresslisten <span" in firewall_html
-        and "r.get('families', [])" in firewall_html
+        and "<th>Aktion</th><th>Proto</th><th>Quelle</th>" in firewall_html
+        and "{% if family == 'ipv4' %}<option value=\"icmp\"" in firewall_html
+        and "{% if family == 'ipv6' %}<option value=\"icmpv6\"" in firewall_html
+        and "{% if family == 'ipv6' %}\n        <label>IPv6-Hop-Limit" in firewall_html
         and 'name="family"' in firewall_html
         and 'data-fw-panel="nat"' in firewall_html,
         f"forms={firewall_html.count('<form')} "
@@ -258,7 +265,7 @@ def main() -> int:
         and "action=" not in current_block,
         current_block[:800],
     )
-    check("product version is 0.8.23", config.PRODUCT_VERSION == "0.8.23", config.PRODUCT_VERSION)
+    check("product version is 0.8.24", config.PRODUCT_VERSION == "0.8.24", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

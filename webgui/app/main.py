@@ -1080,6 +1080,7 @@ def filter_rule_from_form(form, existing: dict | None = None) -> dict:
         "chain": str(existing.get("chain") if is_default else form.get("chain", "input")),
         "action": str(form.get("action", "accept")),
         "target": str(form.get("target", "")),
+        "family": str(form.get("family") or existing.get("family") or "").strip(),
         "proto": str(form.get("proto", "any")),
         "source": str(form.get("source", "")).strip(),
         "source_list": str(form.get("source_list", "")).strip(),
@@ -1241,7 +1242,7 @@ def firewall(request: Request):
         if not isinstance(entry, dict):
             continue
         families = fwrules.filter_rule_families(entry, lists_index)
-        if family not in families:
+        if str(entry.get("family") or "").strip().lower() != family or families != (family,):
             continue
         shown = dict(entry)
         shown["families"] = list(families)
@@ -1252,7 +1253,7 @@ def firewall(request: Request):
     edit_rule = None
     if edit_rule_raw is not None:
         families = fwrules.filter_rule_families(edit_rule_raw, lists_index)
-        if family in families:
+        if str(edit_rule_raw.get("family") or "").strip().lower() == family and families == (family,):
             edit_rule = dict(edit_rule_raw)
             edit_rule["families"] = list(families)
     edit_list = edit_list_raw if edit_list_raw and edit_list_raw.get("family") == family else None
@@ -1291,6 +1292,8 @@ def firewall(request: Request):
         wan_address_options=wan_opts,
         interface_labels={entry["name"]: entry["label"] for entry in iface_options},
         interface_display={entry["name"]: entry["display"] for entry in iface_options},
+        source_placeholder="fd00::/8 oder @bad_ipv6" if family == "ipv6" else "192.168.56.0/24",
+        dest_placeholder="2001:db8::1/128 oder @bad_ipv6" if family == "ipv6" else "192.168.56.50/32",
         edit_rule=edit_rule,
         edit_list=edit_list,
         edit_srcnat=edit_srcnat,
@@ -1347,6 +1350,8 @@ async def firewall_filter_update(request: Request):
     )
     if existing is None:
         return back(target, err="Filterregel nicht gefunden")
+    if fwrules.filter_rule_families(existing, firewall_lists_index()) != (family,):
+        return back(target, err="Filterregel gehoert zur anderen Adressfamilie")
     candidate = filter_rule_from_form(form, existing)
     candidate["id"] = rule_id
     lists_index = firewall_lists_index()
@@ -1421,8 +1426,11 @@ async def firewall_list_update(request: Request):
         normalized = fwrules.normalize_address_list(candidate)
         before = store.load("address-lists.json", {"lists": []})
         current = fwrules.normalize_address_lists(before)
-        if not any(entry["name"] == name for entry in current):
+        existing_list = next((entry for entry in current if entry["name"] == name), None)
+        if existing_list is None:
             return back(target, err="Adressliste nicht gefunden")
+        if existing_list.get("family") != family:
+            return back(target, err="Adressliste gehoert zur anderen Adressfamilie")
         updated = [
             normalized if entry["name"] == name else entry for entry in current
         ]
@@ -1456,9 +1464,12 @@ async def firewall_list_delete(request: Request):
         current = fwrules.normalize_address_lists(before)
     except fwrules.RuleError as exc:
         return back(target, err=str(exc))
-    updated = [entry for entry in current if entry["name"] != name]
-    if len(updated) == len(current):
+    existing_list = next((entry for entry in current if entry["name"] == name), None)
+    if existing_list is None:
         return back(target, err="Adressliste nicht gefunden")
+    if existing_list.get("family") != family:
+        return back(target, err="Adressliste gehoert zur anderen Adressfamilie")
+    updated = [entry for entry in current if entry["name"] != name]
     store.save("address-lists.json", {"lists": updated})
     error = _apply_firewall_or_revert(
         "address-lists.json", before, "Adressliste abgelehnt"
@@ -1478,9 +1489,15 @@ async def firewall_filter_delete(request: Request):
         return back(target, err="CSRF-Token ungueltig")
     rule_id = str(form.get("id", ""))
     before = store.load("filter-rules.json", [])
-    after = [entry for entry in before if entry.get("id") != rule_id]
-    if len(after) == len(before):
+    existing = next(
+        (entry for entry in before if isinstance(entry, dict) and entry.get("id") == rule_id),
+        None,
+    )
+    if existing is None:
         return back(target, err="Filterregel nicht gefunden")
+    if fwrules.filter_rule_families(existing, firewall_lists_index()) != (family,):
+        return back(target, err="Filterregel gehoert zur anderen Adressfamilie")
+    after = [entry for entry in before if not (isinstance(entry, dict) and entry.get("id") == rule_id)]
     store.save("filter-rules.json", after)
     error = _apply_firewall_or_revert("filter-rules.json", before, "Loeschen abgelehnt")
     if error:
@@ -4029,6 +4046,17 @@ def openconnect_page(request: Request):
         }
     edit_group_id = request.query_params.get("edit_group", "")
     edit_group = next((g for g in groups_state["groups"] if g["id"] == edit_group_id), None)
+    edit_group_rule_id = request.query_params.get("edit_rule", "").strip()
+    edit_group_rule = None
+    if edit_group and edit_group_rule_id:
+        edit_group_rule = next(
+            (
+                rule
+                for rule in (edit_group.get("filter_rules") or [])
+                if isinstance(rule, dict) and str(rule.get("id")) == edit_group_rule_id
+            ),
+            None,
+        )
     edit_username = request.query_params.get("edit_user", "").strip()
     edit_user = next(
         (u for u in (status.get("users") if isinstance(status, dict) else []) if str(u.get("username")) == edit_username),
@@ -4080,13 +4108,13 @@ def openconnect_page(request: Request):
     if active_tab == "auth":
         # Backwards-compatible old combined RADIUS/TOTP tab URL
         active_tab = "totp" if edit_totp_raw else "radius"
-    if active_tab not in ("server", "groups", "ldap", "radius", "totp"):
+    if active_tab not in ("server", "groups", "users", "sessions", "ldap", "radius", "totp"):
         active_tab = "server"
     if "tab" not in request.query_params:
         if edit_group_id:
             active_tab = "groups"
         elif edit_username:
-            active_tab = "server"
+            active_tab = "users"
         elif edit_ldap_raw:
             active_tab = "ldap"
         elif edit_radius_raw:
@@ -4125,6 +4153,7 @@ def openconnect_page(request: Request):
         totp_entries=totp_entries,
         active_tab=active_tab,
         edit_group=edit_group,
+        edit_group_rule=edit_group_rule,
         edit_user=edit_user,
         edit_ldap_user=edit_ldap_user,
         edit_radius_user=edit_radius_user,
@@ -4153,6 +4182,7 @@ async def openconnect_settings(request: Request):
         "max_clients": str(form.get("max_clients", "16")),
         "max_same_clients": str(form.get("max_same_clients", "2")),
         "bind_ip": str(form.get("bind_ip", "")).strip(),
+        "group_select": form.get("group_select") == "on",
     }
     try:
         settings = ocmod.normalize_settings(candidate)
@@ -4184,15 +4214,15 @@ async def openconnect_settings(request: Request):
 async def openconnect_user_set(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=users", err="CSRF-Token ungueltig")
     username = str(form.get("username", "")).strip()
     group_id = str(form.get("group", "default")).strip() or "default"
     password = str(form.get("password", ""))
     confirm = str(form.get("password_confirm", ""))
     if password != confirm:
-        return back("/openconnect", err="Passwoerter stimmen nicht ueberein")
+        return back("/openconnect?tab=users", err="Passwoerter stimmen nicht ueberein")
     if password and len(password) < 8:
-        return back("/openconnect", err="Passwort muss mindestens 8 Zeichen haben")
+        return back("/openconnect?tab=users", err="Passwort muss mindestens 8 Zeichen haben")
     try:
         await run_in_threadpool(
             json_call,
@@ -4203,25 +4233,25 @@ async def openconnect_user_set(request: Request):
             input_text=password,
         )
     except HelperError as exc:
-        return back("/openconnect", err=f"Benutzer konnte nicht gespeichert werden: {exc}")
+        return back("/openconnect?tab=users", err=f"Benutzer konnte nicht gespeichert werden: {exc}")
     if password:
         msg = f"Benutzer {username} gespeichert (Passwort und Gruppe gesetzt)"
     else:
         msg = f"Gruppe fuer Benutzer {username} gesetzt"
-    return back("/openconnect", ok=msg)
+    return back("/openconnect?tab=users", ok=msg)
 
 
 @app.post("/openconnect/users/update")
 async def openconnect_user_update(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect?tab=server", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=users", err="CSRF-Token ungueltig")
     username = str(form.get("username", "")).strip()
     new_username = str(form.get("new_username", "")).strip()
     group_id = str(form.get("group", "default")).strip() or "default"
-    error_url = f"/openconnect?tab=server&edit_user={urllib.parse.quote(username)}#edit-user"
+    error_url = f"/openconnect?tab=users&edit_user={urllib.parse.quote(username)}#edit-user"
     if not username:
-        return back("/openconnect?tab=server", err="Benutzername fehlt")
+        return back("/openconnect?tab=users", err="Benutzername fehlt")
     password = str(form.get("password", ""))
     confirm = str(form.get("password_confirm", ""))
     if password != confirm:
@@ -4240,7 +4270,7 @@ async def openconnect_user_update(request: Request):
         return back(error_url, err=f"OpenConnect-Status nicht verfuegbar: {exc}")
     users = status.get("users") if isinstance(status, dict) else []
     if not any(str(item.get("username")) == username for item in users or []):
-        return back("/openconnect?tab=server", err=f"Benutzer {username} nicht gefunden")
+        return back("/openconnect?tab=users", err=f"Benutzer {username} nicht gefunden")
     renamed = False
     if rename_target:
         try:
@@ -4290,20 +4320,20 @@ async def openconnect_user_update(request: Request):
         )
     else:
         msg = f"Benutzer {username} gespeichert (Gruppe {group_id}{', Passwort geändert' if password else ', Passwort unverändert'})"
-    return back("/openconnect?tab=server", ok=msg)
+    return back("/openconnect?tab=users", ok=msg)
 
 
 @app.post("/openconnect/users/delete")
 async def openconnect_user_delete(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/openconnect", err="CSRF-Token ungueltig")
+        return back("/openconnect?tab=users", err="CSRF-Token ungueltig")
     username = str(form.get("username", "")).strip()
     try:
         await run_in_threadpool(json_call, "ocserv-user-delete", username, timeout=30)
     except HelperError as exc:
-        return back("/openconnect", err=f"Benutzer konnte nicht geloescht werden: {exc}")
-    return back("/openconnect", ok=f"Benutzer {username} geloescht")
+        return back("/openconnect?tab=users", err=f"Benutzer konnte nicht geloescht werden: {exc}")
+    return back("/openconnect?tab=users", ok=f"Benutzer {username} geloescht")
 
 
 @app.post("/openconnect/groups/add")
@@ -4500,6 +4530,121 @@ async def openconnect_group_filter_add(request: Request):
             err=f"Filterregel konnte nicht angewendet werden: {error}",
         )
     return back(f"/openconnect?tab=groups&edit_group={gid}", ok="Gruppen-Filterregel angelegt")
+
+
+@app.post("/openconnect/groups/filter/update")
+async def openconnect_group_filter_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=groups", err="CSRF-Token ungueltig")
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    try:
+        gid = ocmod.normalize_group_id(form.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return back("/openconnect?tab=groups", err=str(exc))
+    rule_id = str(form.get("rule", "")).strip()
+    existing = next((g for g in groups_state["groups"] if g["id"] == gid), None)
+    if existing is None:
+        return back("/openconnect?tab=groups", err="Gruppe nicht gefunden")
+    current_rules = list(existing.get("filter_rules") or [])
+    rule_index = next(
+        (
+            idx
+            for idx, rule in enumerate(current_rules)
+            if isinstance(rule, dict) and str(rule.get("id")) == rule_id
+        ),
+        None,
+    )
+    edit_url = (
+        f"/openconnect?tab=groups&edit_group={gid}&edit_rule={urllib.parse.quote(rule_id)}#edit-group-rule"
+    )
+    if rule_index is None:
+        return back(f"/openconnect?tab=groups&edit_group={gid}", err="Filterregel nicht gefunden")
+    candidate = {
+        "id": rule_id,
+        "action": str(form.get("action", "accept")),
+        "proto": str(form.get("proto", "any")),
+        "dest": str(form.get("dest", "")),
+        "dport": str(form.get("dport", "")),
+        "desc": str(form.get("desc", "")),
+        "enabled": form.get("enabled") == "on",
+    }
+    try:
+        rule = ocmod.normalize_group_filter_rule(candidate)
+        updated_rules = list(current_rules)
+        updated_rules[rule_index] = rule
+        group = dict(existing)
+        group["filter_rules"] = updated_rules
+        group = ocmod.normalize_group(group)
+        after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
+        after = ocmod.normalize_groups_state(
+            {"groups": after_groups}, settings.get("ipv6_network", "")
+        )
+    except ocmod.OpenConnectError as exc:
+        return back(edit_url, err=str(exc))
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return back(
+            edit_url,
+            err=f"Filterregel konnte nicht angewendet werden: {error}",
+        )
+    return back(f"/openconnect?tab=groups&edit_group={gid}", ok="Gruppen-Filterregel gespeichert")
+
+
+@app.post("/openconnect/groups/filter/reorder")
+async def openconnect_group_filter_reorder(request: Request):
+    session = request.state.session
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "Ungueltige Anfrage"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "Ungueltige Anfrage"}, status_code=400)
+    token = str(payload.get("csrf") or request.headers.get("x-csrf-token") or "")
+    if not token or not hmac.compare_digest(token, str(session.get("csrf", ""))):
+        return JSONResponse({"ok": False, "error": "CSRF-Token ungueltig"}, status_code=403)
+    try:
+        gid = ocmod.normalize_group_id(payload.get("group", ""))
+    except ocmod.OpenConnectError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    ids = payload.get("ids")
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or any(not isinstance(value, str) or not value for value in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        return JSONResponse({"ok": False, "error": "Ungueltige Reihenfolge"}, status_code=400)
+    settings, _ = ocserv_settings()
+    groups_state, _ = ocserv_groups(settings)
+    existing = next((g for g in groups_state["groups"] if g["id"] == gid), None)
+    if existing is None:
+        return JSONResponse({"ok": False, "error": "Gruppe nicht gefunden"}, status_code=404)
+    current_rules = list(existing.get("filter_rules") or [])
+    new_rules = fwrules.reorder_selected_items(current_rules, ids)
+    if new_rules is None:
+        return JSONResponse(
+            {"ok": False, "error": "Regelliste ist nicht mehr aktuell - bitte neu laden"},
+            status_code=409,
+        )
+    if new_rules == current_rules:
+        return JSONResponse({"ok": True})
+    group = dict(existing)
+    group["filter_rules"] = new_rules
+    try:
+        after_groups = [group if g["id"] == gid else g for g in groups_state["groups"]]
+        after = ocmod.normalize_groups_state(
+            {"groups": after_groups}, settings.get("ipv6_network", "")
+        )
+    except ocmod.OpenConnectError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    error = await _apply_ocserv_file("openconnect-groups.json", groups_state, after)
+    if error:
+        return JSONResponse(
+            {"ok": False, "error": f"Reihenfolge abgelehnt: {error}"}, status_code=400
+        )
+    return JSONResponse({"ok": True})
 
 
 @app.post("/openconnect/groups/filter/delete")

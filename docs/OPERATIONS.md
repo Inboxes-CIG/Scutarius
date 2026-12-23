@@ -36,8 +36,8 @@ PY
 
 Dann in `users.json` unter `admin.hash` eintragen und `sudo systemctl restart scutarius`.
 
-OpenConnect-Benutzer: GUI → **OpenConnect** → **Benutzer** (anlegen, Passwort
-zurücksetzen, löschen) oder direkt:
+OpenConnect-Benutzer: GUI → **OpenConnect** → **Lokale Benutzer** (anlegen,
+Passwort zurücksetzen, löschen) oder direkt:
 
 ```bash
 sudo ocpasswd -c /etc/ocserv/ocpasswd BENUTZER
@@ -342,8 +342,8 @@ und IPv6-Traffic ins WAN wird per NAT66 maskiert.
 - URL: `https://<WAN-IP-oder-DDNS>:443`
 - **Kein Standard-Benutzer**: Beim Provisioning wird kein OpenConnect-Benutzer
   angelegt und kein Standardpasswort erzeugt. Lokale Benutzer werden in der GUI
-  unter **OpenConnect → Server** angelegt (erste Gruppe `default`); bestehende
-  Benutzer älterer Installationen bleiben erhalten.
+  unter **OpenConnect → Lokale Benutzer** angelegt (erste Gruppe `default`);
+  bestehende Benutzer älterer Installationen bleiben erhalten.
 - Serverzertifikat: self-signed unter `/etc/ocserv/ssl/server.crt`
   (SAN `fw01` + LAN-IP); der Client zeigt eine Zertifikatswarnung → akzeptieren.
 - Client: OpenConnect (Windows/macOS/Linux/Android) oder AnyConnect-kompatibel.
@@ -353,8 +353,8 @@ und IPv6-Traffic ins WAN wird per NAT66 maskiert.
 
 Seite **OpenConnect**:
 
-Die Seite hat vier Tabs: **Server**, **Gruppen**, **LDAP / AD** und
-**RADIUS & TOTP** (Phase 5).
+Die Seite hat getrennte Tabs: **Server**, **Gruppen**, **Lokale Benutzer**,
+**Aktive Sitzungen**, **LDAP / AD**, **RADIUS** und **TOTP**.
 
 **Server**:
 
@@ -365,15 +365,32 @@ Die Seite hat vier Tabs: **Server**, **Gruppen**, **LDAP / AD** und
   (RFC1918, `/30` oder größer; Fallback + Auto-Pool-Basis), optionales globales
   IPv6-VPN-Netz (ULA `fc00::/7`, Präfix `/48`–`/64`; leer = IPv6 aus; dient als
   Auto-Pool-Basis für Gruppen-`/64`), globale DNS-Server (kommagetrennt, IPv4
-  und/oder IPv6, max. 4), Full-Tunnel-Fallback, Max. Clients und Max. Clients
-  pro Benutzer.
-- **Lokale Benutzer**: anlegen, Passwort zurücksetzen (gleicher Benutzername),
-  Gruppe ändern (Passwort leer lassen) und löschen. Benutzer werden in
-  `/etc/ocserv/ocpasswd` im Format `benutzer:vpn-<gruppe>:hash` gespeichert;
-  die Gruppe wird beim Anlegen/Ändern mitgegeben. Löschen trennt aktive
-  Sitzungen des Benutzers. Im Bearbeiten-Formular kann optional ein **neuer Benutzername** gesetzt werden (leer = unverändert); die Umbenennung aktualisiert `ocpasswd`, `extrausers` und einen vorhandenen TOTP-Eintrag und trennt alte Sitzungen.
-- **Aktive Sitzungen**: aus `occtl` (Benutzer, Gruppe, Quelle, VPN-IP, Gerät,
-  verbunden seit, Traffic, Status/TLS/DTLS).
+  und/oder IPv6, max. 4), Full-Tunnel-Fallback, Max. Clients, Max. Clients
+  pro Benutzer und die optionale **Gruppen-Auswahl im Client**
+  (`group_select`, standardmäßig aus; siehe unten).
+- **Lokale Benutzer** (eigener Tab): anlegen, Passwort zurücksetzen (gleicher
+  Benutzername), Gruppe ändern (Passwort leer lassen) und löschen. Benutzer
+  werden in `/etc/ocserv/ocpasswd` im Format `benutzer:vpn-<gruppe>:hash`
+  gespeichert; die Gruppe wird beim Anlegen/Ändern mitgegeben. Löschen trennt
+  aktive Sitzungen des Benutzers. Im Bearbeiten-Formular kann optional ein
+  **neuer Benutzername** gesetzt werden (leer = unverändert); die Umbenennung
+  aktualisiert `ocpasswd`, `extrausers` und einen vorhandenen TOTP-Eintrag und
+  trennt alte Sitzungen. Benutzer-Aktionen und Redirects bleiben im Tab
+  **Lokale Benutzer**.
+- **Aktive Sitzungen** (eigener Tab): aus `occtl` (Benutzer, Gruppe, Quelle,
+  VPN-IP, Gerät, verbunden seit, Traffic, Status/TLS/DTLS).
+- **Client-Gruppenauswahl (optional)**: Mit aktiviertem Haken
+  **Gruppen-Auswahl im Client anzeigen** schreibt `openconnect.render_config`
+  für jede VPN-Gruppe `select-group = vpn-<id>[<Label>]` in
+  `/etc/ocserv/ocserv.conf`; ohne Haken wird kein `select-group` erzeugt und
+  jeder Benutzer bleibt automatisch seiner hinterlegten Gruppe zugeordnet.
+  Bei aktivierter Auswahl trägt der PAM-Helfer den Benutzer zusätzlich als
+  Mitglied in alle wählbaren `extrausers`-Gruppen ein, damit `getgrouplist()`
+  die vom Client gewählte Gruppe akzeptiert; ohne Auswahl werden diese
+  Zusatzmitgliedschaften entfernt. Solange irgendeine wählbare Gruppe TOTP
+  verlangt, erzwingt der Helfer bei aktivierter Auswahl TOTP für alle Logins
+  (verhindert die Umgehung der TOTP-Pflicht durch Gruppenwechsel). Status und
+  Hinweis stehen im Tab **Server**.
 - Änderungen an Einstellungen, Gruppen oder LDAP/AD werden sofort angewendet:
   Konfiguration wird mit `ocserv -t` geprüft, Dienst neu gestartet (aktive
   VPN-Sitzungen werden getrennt) und Firewall neu geladen. Bei einem Fehler
@@ -464,6 +481,10 @@ PAM-Helfer `/usr/local/sbin/scutarius-vpn-auth` (`pam_exec` in `/etc/pam.d/ocser
   `vpn-<gruppe>`) an; ocserv liest die Gruppe per `getpwnam()`/NSS und lädt
   `/etc/ocserv/config-per-group/vpn-<gruppe>`. Gruppen selbst stehen in
   `/var/lib/extrausers/group`; `/etc/passwd` und `/etc/group` bleiben unberührt.
+  Ist die optionale Client-Gruppenauswahl aktiv, werden in
+  `/var/lib/extrausers/group` zusätzlich alle wählbaren Gruppen als
+  Zusatzmitgliedschaften für den Benutzer eingetragen (siehe oben). Bei
+  deaktivierter Auswahl werden diese Einträge wieder entfernt.
   Systembenutzernamen (z. B. `root`, `fwadmin`) sind als VPN-Login gesperrt.
 - **Einstellungen** (Tab **LDAP / AD**):
   - Server (Hostname/IP), Port (389/636), Verschlüsselung `starttls`, `ldaps`
@@ -496,7 +517,7 @@ PAM-Helfer `/usr/local/sbin/scutarius-vpn-auth` (`pam_exec` in `/etc/pam.d/ocser
 
 ### RADIUS (Phase 5)
 
-Im Tab **RADIUS & TOTP** der OpenConnect-Seite:
+Im Tab **RADIUS** der OpenConnect-Seite:
 
 - **Einstellungen**: `RADIUS-Client aktiv`, Server (Hostname, IPv4 oder IPv6),
   Port (Default `1812`), Shared Secret (Passwortfeld; wird nie im HTML
@@ -543,7 +564,7 @@ Das Secret liegt in `/etc/scutarius/openconnect-radius.json` (scutarius 0600) un
 - **Aktivierung pro Gruppe**: Im Tab **Gruppen** bei der VPN-Gruppe
   `TOTP als zweiter Faktor für diese Gruppe erzwingen` setzen. Die Gruppe
   zeigt danach in der Übersicht das Badge `TOTP`.
-- **Secrets pro Benutzer**: Im Tab **RADIUS & TOTP** unter
+- **Secrets pro Benutzer**: Im Tab **TOTP** unter
   **TOTP für Benutzer anlegen** den Login-Namen (lokal, LDAP/AD oder RADIUS)
   und optional ein eigenes Base32-Secret eingeben; leer erzeugt ein
   kryptographisch zufälliges 160-Bit-Secret. In der Tabelle stehen Secret,
@@ -2289,6 +2310,46 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Tests**: `tests/phase38_unit.py`, aktualisierte `tests/phase22_unit.py`,
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
+
+## Phase 64 - Firewall-Regeln strikt nach IPv4/IPv6, OpenConnect-Tabs und optionale Gruppenauswahl
+
+- **Strikte Adressfamilien** (`rules.py`, `migrations.py`): Jede Filterregel
+  trägt genau eine Familie (`family: ipv4|ipv6`); Regeln mit gemischten
+  Familien gibt es nicht mehr. `normalize_filter_rule()` lehnt Widersprüche ab
+  (z. B. IPv6-Familie mit IPv4-Quelle, `icmp` mit `family: ipv6`, Hop-Limit
+  mit IPv4, Adressliste der anderen Familie). `default_filter_rules()` liefert
+  25 familiengetrennte Standardregeln (gemeinsame Regeln als IPv4-Original und
+  `-v6`-Kopie, WAN-Drop je WAN als IPv4+IPv6-Paar). `_filter_conditions()`
+  setzt für jede Regel explizit `meta nfproto ipv4|ipv6`; die nftables-Tabelle
+  bleibt `table inet fw`, die NAT-Tabellen bleiben getrennt (`ip nat`/`ip6 nat`).
+- **Migration Schema 27** (`_migrate_v27`): bestehende `filter-rules.json` wird
+  in Einzelfamilien-Regeln aufgeteilt; familienneutrale Altregeln werden in
+  IPv4 (Original-ID) und IPv6 (`-v6`) dupliziert, bereits familienspezifische
+  Regeln erhalten nur das Feld `family`. Die Migration ist idempotent und
+  erstellt wie üblich ein Backup.
+- **Firewall-GUI** (`templates/firewall.html`, `main.py`): Die getrennten
+  IPv4-/IPv6-Ansichten zeigen nur noch Regeln der jeweiligen Familie (keine
+  Familien-Spalte mehr); Protokollauswahl, Hop-Limit, Adresslisten und
+  Platzhalter sind familienspezifisch. Update/Delete-Aufrufe lehnen Regeln und
+  Adresslisten der anderen Familie ab.
+- **OpenConnect-Tabs und Gruppenregeln** (`templates/openconnect.html`,
+  `main.py`, `static/app.js`): **Lokale Benutzer** und **Aktive Sitzungen**
+  sind eigene Tabs/Panels statt Teil des Server-Tabs; Benutzer-Links und
+  Redirects bleiben im Tab `users`. Die Filterregeln einer OpenConnect-Gruppe
+  sind im Gruppen-Tab **bearbeitbar** (`/openconnect/groups/filter/update`,
+  Edit-Karte mit `edit_rule`) und **verschiebbar** (Drag-Griff `⋮⋮` sowie
+  `▲`/`▼`, `/openconnect/groups/filter/reorder` mit CSRF-Prüfung und
+  `ocserv-apply`). Die Reihenfolge wird in `openconnect-groups.json` gespeichert
+  und bestimmt die Auswertung der Gruppenregeln.
+- **Optionale Client-Gruppenauswahl** (`openconnect.py`,
+  `templates/openconnect.html`, `scutarius-vpn-auth`, `roothelper.py`):
+  Checkbox `group_select` (Standard aus) erzeugt pro Gruppe
+  `select-group = vpn-<id>[<Label>]` in `ocserv.conf`; `auth.json` trägt das
+  Flag. Der PAM-Helfer pflegt bei aktivierter Auswahl Zusatzmitgliedschaften in
+  allen wählbaren `extrausers`-Gruppen und erzwingt TOTP konservativ, sobald
+  eine wählbare Gruppe TOTP verlangt.
+- **Version**: 0.8.24. **Tests**: `tests/phase64_unit.py`; VM-Live-Prüfung von
+  Migration, Firewall-Ansichten, OpenConnect-Tabs/Konfigtest und `verify.sh`.
 
 ## Phase 63 - Firewall-Menü IPv4/IPv6 und aktuelle Kernel-Routen
 
