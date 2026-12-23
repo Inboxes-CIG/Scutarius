@@ -874,6 +874,90 @@ def normalize_filter_rule(
     }
 
 
+def filter_rule_families(rule: object, address_lists: object = None) -> tuple[str, ...]:
+    """Return the IP families a filter rule applies to.
+
+    Rules without family-specific addresses, protocol or hop limit are shared
+    and apply to both IPv4 and IPv6. Address-list families are resolved via the
+    supplied list index/state.
+    """
+    if not isinstance(rule, dict):
+        return ("ipv4", "ipv6")
+    list_index = _ensure_list_index(address_lists) if address_lists is not None else {}
+    families: set[str] = set()
+
+    def _add_address(value: object) -> None:
+        text = str(value or "").strip()
+        if not text:
+            return
+        if text == "@bad_ipv6":
+            families.add("ipv6")
+            return
+        try:
+            network = ipaddress.ip_network(text, strict=False)
+        except ValueError:
+            return
+        families.add("ipv4" if network.version == 4 else "ipv6")
+
+    _add_address(rule.get("source"))
+    _add_address(rule.get("dest"))
+    for key in ("source_list", "dest_list"):
+        name = str(rule.get(key) or "").strip().lower()
+        if not name:
+            continue
+        info = list_index.get(name)
+        if isinstance(info, dict) and info.get("family") in ("ipv4", "ipv6"):
+            families.add(str(info["family"]))
+    proto = str(rule.get("proto") or "any").strip().lower()
+    if proto == "icmp":
+        families.add("ipv4")
+    elif proto == "icmpv6":
+        families.add("ipv6")
+    hoplimit = rule.get("hoplimit")
+    if hoplimit is not None and str(hoplimit).strip() not in ("", "none"):
+        families.add("ipv6")
+    if not families:
+        return ("ipv4", "ipv6")
+    return tuple(family for family in ("ipv4", "ipv6") if family in families)
+
+
+def filter_rule_matches_family(
+    rule: object, family: str, address_lists: object = None
+) -> bool:
+    return str(family).strip().lower() in filter_rule_families(rule, address_lists)
+
+
+def reorder_selected_items(items: object, ids: object) -> list | None:
+    """Reorder selected item ids while keeping unselected items in their slots.
+
+    This lets filtered IPv4/IPv6 views reorder only the visible rules without
+    moving rules of the other family. Returns None for invalid/unknown ids.
+    """
+    if not isinstance(items, list) or not isinstance(ids, list) or not ids:
+        return None
+    if any(not isinstance(value, str) or not value for value in ids):
+        return None
+    if len(set(ids)) != len(ids):
+        return None
+    by_id = {
+        str(entry.get("id")): entry
+        for entry in items
+        if isinstance(entry, dict) and entry.get("id")
+    }
+    if any(ident not in by_id for ident in ids):
+        return None
+    selected = set(ids)
+    queue = iter(ids)
+    result: list = []
+    for entry in items:
+        entry_id = str(entry.get("id")) if isinstance(entry, dict) and entry.get("id") else ""
+        if entry_id in selected:
+            result.append(by_id[next(queue)])
+        else:
+            result.append(entry)
+    return result
+
+
 def _normalize_v4_list_ref(list_index: dict[str, dict], name: str, what: str) -> str:
     name = name.strip().lower()
     if not name:

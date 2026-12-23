@@ -28,7 +28,21 @@
       <div class="nav-section">Netzwerk</div>
       <a class="{{ 'active' if page == 'interfaces' }}" href="/interfaces"><span class="ico">⇄</span>Interfaces</a>
       <a class="{{ 'active' if page == 'dhcp' }}" href="/dhcp"><span class="ico">⇋</span>DHCP</a>
-      <a class="{{ 'active' if page == 'firewall' }}" href="/firewall"><span class="ico">▤</span>Firewall</a>
+      <details class="nav-group" {% if page == 'firewall' %}open{% endif %}>
+        <summary class="{{ 'active' if page == 'firewall' }}"><span class="ico">▤</span>Firewall</summary>
+        <div class="nav-sub">
+          {% for fam, fam_label in [('ipv4', 'IPv4'), ('ipv6', 'IPv6')] %}
+          <details class="nav-subgroup" open>
+            <summary class="{{ 'active' if page == 'firewall' and fw_family == fam }}">{{ fam_label }}</summary>
+            <div class="nav-subnav">
+              {% for tab, tab_label in [('filter', 'Filter'), ('nat', 'NAT'), ('lists', 'Adresslisten')] %}
+              <a class="{{ 'active' if page == 'firewall' and fw_family == fam and fw_tab == tab }}" href="/firewall?family={{ fam }}&amp;tab={{ tab }}">{{ tab_label }}</a>
+              {% endfor %}
+            </div>
+          </details>
+          {% endfor %}
+        </div>
+      </details>
       <a class="{{ 'active' if page == 'routing' }}" href="/routing"><span class="ico">↝</span>Routing</a>
       <a class="{{ 'active' if page == 'multiwan' }}" href="/multiwan"><span class="ico">⇄</span>Multi-WAN</a>
       <a class="{{ 'active' if page == 'dns' }}" href="/dns"><span class="ico">◎</span>DNS</a>

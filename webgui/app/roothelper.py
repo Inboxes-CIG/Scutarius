@@ -9358,6 +9358,49 @@ def kernel_routes_apply() -> dict:
     }
 
 
+def _kernel_routes_live(state: dict, runtime: dict | None = None) -> dict:
+    runtime = runtime if isinstance(runtime, dict) else _kernel_routes_runtime()
+    specs = [
+        kernmod.route_spec(route)
+        for route in state.get("routes") or []
+        if isinstance(route, dict) and route.get("enabled", True)
+    ]
+    for spec in runtime.get("applied") or []:
+        if isinstance(spec, dict) and spec not in specs:
+            specs.append(spec)
+    routes: list[dict] = []
+    errors: list[str] = []
+    for family, flag in (("ipv4", "-4"), ("ipv6", "-6")):
+        try:
+            proc = run(["ip", "-j", flag, "route", "show", "table", "main"], timeout=10)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{family}: {exc}")
+            continue
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[-300:]
+            errors.append(f"{family}: {detail or 'ip route fehlgeschlagen'}")
+            continue
+        try:
+            parsed = kernmod.parse_live_routes(proc.stdout, family)
+        except kernmod.KernelRoutesError as exc:
+            errors.append(f"{family}: {exc}")
+            continue
+        for route in parsed:
+            route["managed"] = kernmod.live_route_is_managed(route, specs)
+            routes.append(route)
+    return {
+        "routes": routes,
+        "errors": errors,
+        "counts": {
+            "total": len(routes),
+            "ipv4": sum(1 for r in routes if r.get("family") == "ipv4"),
+            "ipv6": sum(1 for r in routes if r.get("family") == "ipv6"),
+            "managed": sum(1 for r in routes if r.get("managed")),
+            "unmanaged": sum(1 for r in routes if not r.get("managed")),
+        },
+    }
+
+
 def kernel_routes_status() -> dict:
     try:
         state = _load_kernel_routes_state()
@@ -9369,6 +9412,7 @@ def kernel_routes_status() -> dict:
         "summary": kernmod.summary(state),
         "runtime": runtime,
         "service": service_state(KERNEL_ROUTES_SERVICE_NAME),
+        "current": _kernel_routes_live(state, runtime),
     }
 
 

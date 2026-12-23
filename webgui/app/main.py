@@ -185,6 +185,8 @@ def page(request: Request, name: str, title: str, page_name: str, **ctx):
         "network_adopted": network_adopted(),
         "ok": i18n.translate_runtime(ok, lang),
         "err": i18n.translate_runtime(err, lang),
+        "fw_family": _firewall_family(request.query_params.get("family", "")) if page_name == "firewall" else "",
+        "fw_tab": (request.query_params.get("tab", "filter") if page_name == "firewall" else ""),
         **ctx,
     }
     return templates_for(request).TemplateResponse(request=request, name=name, context=context)
@@ -1149,6 +1151,33 @@ def _address_list_in_use(name: str) -> bool:
     return False
 
 
+FIREWALL_FAMILIES = ("ipv4", "ipv6")
+
+
+def _firewall_family(value: object = None) -> str:
+    text = str(value or "").strip().lower()
+    return "ipv6" if text in ("ipv6", "v6", "6") else "ipv4"
+
+
+def _firewall_url(family: str, tab: str = "filter", **params: str) -> str:
+    query = {"family": _firewall_family(family), "tab": tab}
+    for key, value in params.items():
+        if value:
+            query[key] = value
+    return "/firewall?" + urllib.parse.urlencode(query)
+
+
+def _firewall_form_family(form, request: Request | None = None) -> str:
+    value = ""
+    try:
+        value = str(form.get("family", "") or "").strip()
+    except AttributeError:
+        value = ""
+    if not value and request is not None:
+        value = str(request.query_params.get("family", "") or "").strip()
+    return _firewall_family(value)
+
+
 @app.get("/firewall", response_class=HTMLResponse)
 def firewall(request: Request):
     try:
@@ -1177,35 +1206,81 @@ def firewall(request: Request):
         "srcnat": list(nat.get("srcnat") or []) if isinstance(nat.get("srcnat"), list) else [],
         "dstnat": list(nat.get("dstnat") or []) if isinstance(nat.get("dstnat"), list) else [],
     }
-    filter_rules = store.load("filter-rules.json", [])
-    if not isinstance(filter_rules, list):
-        filter_rules = []
+    all_filter_rules = store.load("filter-rules.json", [])
+    if not isinstance(all_filter_rules, list):
+        all_filter_rules = []
     chains = store.load("filter-chains.json", [])
     if not isinstance(chains, list):
         chains = []
     try:
-        address_lists = fwrules.normalize_address_lists(firewall_address_lists_raw())
+        all_address_lists = fwrules.normalize_address_lists(firewall_address_lists_raw())
     except fwrules.RuleError:
-        address_lists = firewall_address_lists_raw()
-    edit_rule = next(
-        (entry for entry in filter_rules if entry.get("id") == edit_rule_id), None
+        all_address_lists = fwrules.normalize_address_lists([])
+    lists_index = {entry["name"]: entry for entry in all_address_lists}
+    edit_rule_raw = next(
+        (entry for entry in all_filter_rules if isinstance(entry, dict) and entry.get("id") == edit_rule_id),
+        None,
     )
-    edit_list = next(
-        (entry for entry in address_lists if entry.get("name") == edit_list_name), None
+    edit_list_raw = next(
+        (entry for entry in all_address_lists if entry.get("name") == edit_list_name),
+        None,
     )
-    edit_srcnat = next(
-        (entry for entry in nat["srcnat"] if entry.get("id") == edit_srcnat_id), None
-    )
-    edit_dstnat = next(
-        (entry for entry in nat["dstnat"] if entry.get("id") == edit_dstnat_id), None
-    )
+    family_query = request.query_params.get("family", "")
+    if family_query:
+        family = _firewall_family(family_query)
+    elif edit_rule_raw is not None:
+        families = fwrules.filter_rule_families(edit_rule_raw, lists_index)
+        family = "ipv6" if families == ("ipv6",) else "ipv4"
+    elif edit_list_raw is not None:
+        family = _firewall_family(edit_list_raw.get("family"))
+    else:
+        family = "ipv4"
+
+    filter_rules: list[dict] = []
+    for entry in all_filter_rules:
+        if not isinstance(entry, dict):
+            continue
+        families = fwrules.filter_rule_families(entry, lists_index)
+        if family not in families:
+            continue
+        shown = dict(entry)
+        shown["families"] = list(families)
+        filter_rules.append(shown)
+    address_lists = [
+        entry for entry in all_address_lists if entry.get("family") == family
+    ]
+    edit_rule = None
+    if edit_rule_raw is not None:
+        families = fwrules.filter_rule_families(edit_rule_raw, lists_index)
+        if family in families:
+            edit_rule = dict(edit_rule_raw)
+            edit_rule["families"] = list(families)
+    edit_list = edit_list_raw if edit_list_raw and edit_list_raw.get("family") == family else None
+    if family == "ipv4":
+        edit_srcnat = next(
+            (entry for entry in nat["srcnat"] if entry.get("id") == edit_srcnat_id), None
+        )
+        edit_dstnat = next(
+            (entry for entry in nat["dstnat"] if entry.get("id") == edit_dstnat_id), None
+        )
+    else:
+        nat = {"srcnat": [], "dstnat": []}
+        edit_srcnat = None
+        edit_dstnat = None
     fw_ifaces = firewall_interfaces()
     iface_options = interface_choices(fw_ifaces)
+    wan_opts = [
+        entry
+        for entry in wan_address_options()
+        if entry.get("version") == (6 if family == "ipv6" else 4)
+    ]
     return page(
         request,
         "firewall.html",
         "Firewall",
         "firewall",
+        family=family,
+        family_label="IPv6" if family == "ipv6" else "IPv4",
         filter_rules=filter_rules,
         chains=chains,
         nat=nat,
@@ -1213,7 +1288,7 @@ def firewall(request: Request):
         address_lists=address_lists,
         bridge_interfaces=fw_ifaces,
         interface_options=iface_options,
-        wan_address_options=wan_address_options(),
+        wan_address_options=wan_opts,
         interface_labels={entry["name"]: entry["label"] for entry in iface_options},
         interface_display={entry["name"]: entry["display"] for entry in iface_options},
         edit_rule=edit_rule,
@@ -1229,33 +1304,40 @@ def firewall(request: Request):
 @app.post("/firewall/filter/add")
 async def firewall_filter_add(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
 
     chains = store.load("filter-chains.json", [])
     candidate = filter_rule_from_form(form)
+    lists_index = firewall_lists_index()
     try:
         candidate = fwrules.normalize_filter_rule(
-            candidate, chains, firewall_lists_index()
+            candidate, chains, lists_index
         )
     except fwrules.RuleError as exc:
-        return back("/firewall", err=str(exc))
+        return back(target, err=str(exc))
+    if not fwrules.filter_rule_matches_family(candidate, family, lists_index):
+        return back(target, err="Filterregel passt nicht zur gewaehlten Adressfamilie")
 
     before = store.load("filter-rules.json", [])
     store.save("filter-rules.json", before + [candidate])
     error = _apply_firewall_or_revert("filter-rules.json", before, "Filterregel abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="Filterregel angelegt")
+        return back(target, err=error)
+    return back(target, ok="Filterregel angelegt")
 
 
 @app.post("/firewall/filter/update")
 async def firewall_filter_update(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     rule_id = str(form.get("id", "")).strip()
     chains = store.load("filter-chains.json", [])
     before = store.load("filter-rules.json", [])
@@ -1264,15 +1346,18 @@ async def firewall_filter_update(request: Request):
         None,
     )
     if existing is None:
-        return back("/firewall", err="Filterregel nicht gefunden")
+        return back(target, err="Filterregel nicht gefunden")
     candidate = filter_rule_from_form(form, existing)
     candidate["id"] = rule_id
+    lists_index = firewall_lists_index()
     try:
         candidate = fwrules.normalize_filter_rule(
-            candidate, chains, firewall_lists_index()
+            candidate, chains, lists_index
         )
     except fwrules.RuleError as exc:
-        return back("/firewall", err=str(exc))
+        return back(target, err=str(exc))
+    if not fwrules.filter_rule_matches_family(candidate, family, lists_index):
+        return back(target, err="Filterregel passt nicht zur gewaehlten Adressfamilie")
     after = [
         candidate if isinstance(entry, dict) and entry.get("id") == rule_id else entry
         for entry in before
@@ -1280,19 +1365,21 @@ async def firewall_filter_update(request: Request):
     store.save("filter-rules.json", after)
     error = _apply_firewall_or_revert("filter-rules.json", before, "Filterregel abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="Filterregel gespeichert")
+        return back(target, err=error)
+    return back(target, ok="Filterregel gespeichert")
 
 
 @app.post("/firewall/lists/add")
 async def firewall_list_add(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "lists")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall?tab=lists", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     candidate = {
         "name": str(form.get("name", "")).strip(),
-        "family": str(form.get("family", "ipv4")).strip(),
+        "family": family,
         "entries": str(form.get("entries", "")),
         "description": str(form.get("description", "")),
     }
@@ -1301,30 +1388,32 @@ async def firewall_list_add(request: Request):
         before = store.load("address-lists.json", {"lists": []})
         current = fwrules.normalize_address_lists(before)
         if any(entry["name"] == normalized["name"] for entry in current):
-            return back("/firewall?tab=lists", err="Adressliste existiert bereits")
+            return back(target, err="Adressliste existiert bereits")
         updated = fwrules.normalize_address_lists(current + [normalized])
     except fwrules.RuleError as exc:
-        return back("/firewall?tab=lists", err=str(exc))
+        return back(target, err=str(exc))
     payload = {"lists": updated}
     store.save("address-lists.json", payload)
     error = _apply_firewall_or_revert(
         "address-lists.json", before, "Adressliste abgelehnt"
     )
     if error:
-        return back("/firewall?tab=lists", err=error)
-    return back("/firewall?tab=lists", ok=f"Adressliste {normalized['name']} angelegt")
+        return back(target, err=error)
+    return back(target, ok=f"Adressliste {normalized['name']} angelegt")
 
 
 @app.post("/firewall/lists/update")
 async def firewall_list_update(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "lists")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall?tab=lists", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     name = str(form.get("name", "")).strip().lower()
     candidate = {
         "name": name,
-        "family": str(form.get("family", "ipv4")).strip(),
+        "family": family,
         "entries": str(form.get("entries", "")),
         "description": str(form.get("description", "")),
     }
@@ -1333,139 +1422,153 @@ async def firewall_list_update(request: Request):
         before = store.load("address-lists.json", {"lists": []})
         current = fwrules.normalize_address_lists(before)
         if not any(entry["name"] == name for entry in current):
-            return back("/firewall?tab=lists", err="Adressliste nicht gefunden")
+            return back(target, err="Adressliste nicht gefunden")
         updated = [
             normalized if entry["name"] == name else entry for entry in current
         ]
     except fwrules.RuleError as exc:
-        return back("/firewall?tab=lists", err=str(exc))
+        return back(target, err=str(exc))
     store.save("address-lists.json", {"lists": updated})
     error = _apply_firewall_or_revert(
         "address-lists.json", before, "Adressliste abgelehnt"
     )
     if error:
-        return back("/firewall?tab=lists", err=error)
-    return back("/firewall?tab=lists", ok=f"Adressliste {name} gespeichert")
+        return back(target, err=error)
+    return back(target, ok=f"Adressliste {name} gespeichert")
 
 
 @app.post("/firewall/lists/delete")
 async def firewall_list_delete(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "lists")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall?tab=lists", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     name = str(form.get("name", "")).strip().lower()
     if _address_list_in_use(name):
         return back(
-            "/firewall?tab=lists",
+            target,
             err=f"Adressliste {name} wird noch von Filter-/NAT-Regeln verwendet",
         )
     try:
         before = store.load("address-lists.json", {"lists": []})
         current = fwrules.normalize_address_lists(before)
     except fwrules.RuleError as exc:
-        return back("/firewall?tab=lists", err=str(exc))
+        return back(target, err=str(exc))
     updated = [entry for entry in current if entry["name"] != name]
     if len(updated) == len(current):
-        return back("/firewall?tab=lists", err="Adressliste nicht gefunden")
+        return back(target, err="Adressliste nicht gefunden")
     store.save("address-lists.json", {"lists": updated})
     error = _apply_firewall_or_revert(
         "address-lists.json", before, "Adressliste abgelehnt"
     )
     if error:
-        return back("/firewall?tab=lists", err=error)
-    return back("/firewall?tab=lists", ok=f"Adressliste {name} entfernt")
+        return back(target, err=error)
+    return back(target, ok=f"Adressliste {name} entfernt")
 
 
 @app.post("/firewall/filter/delete")
 async def firewall_filter_delete(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     rule_id = str(form.get("id", ""))
     before = store.load("filter-rules.json", [])
     after = [entry for entry in before if entry.get("id") != rule_id]
     if len(after) == len(before):
-        return back("/firewall", err="Filterregel nicht gefunden")
+        return back(target, err="Filterregel nicht gefunden")
     store.save("filter-rules.json", after)
     error = _apply_firewall_or_revert("filter-rules.json", before, "Loeschen abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="Filterregel entfernt")
+        return back(target, err=error)
+    return back(target, ok="Filterregel entfernt")
 
 
 @app.post("/firewall/filter/defaults")
 async def firewall_filter_defaults(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     if not check_csrf(request.state.session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     before = store.load("filter-rules.json", [])
     if not isinstance(before, list):
         before = []
     merged, added = fwrules.merge_default_filter_rules(before, _wan_interfaces())
     if not added:
-        return back("/firewall", ok="Alle Standardregeln sind bereits vorhanden")
+        return back(target, ok="Alle Standardregeln sind bereits vorhanden")
     store.save("filter-rules.json", merged)
     error = _apply_firewall_or_revert("filter-rules.json", before, "Standardregeln abgelehnt")
     if error:
-        return back("/firewall", err=error)
+        return back(target, err=error)
     _audit_action(request, "firewall.defaults", f"added={added}")
-    return back("/firewall", ok=f"Standardregeln wiederhergestellt ({added} hinzugefuegt)")
+    return back(target, ok=f"Standardregeln wiederhergestellt ({added} hinzugefuegt)")
 
 
 @app.post("/firewall/chain/add")
 async def firewall_chain_add(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     try:
         name = fwrules.normalize_chain_name(form.get("name", ""))
     except fwrules.RuleError as exc:
-        return back("/firewall", err=str(exc))
+        return back(target, err=str(exc))
     before = store.load("filter-chains.json", [])
     if name in before:
-        return back("/firewall", err="Chain existiert bereits")
+        return back(target, err="Chain existiert bereits")
     store.save("filter-chains.json", before + [name])
     error = _apply_firewall_or_revert("filter-chains.json", before, "Chain abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok=f"Chain {name} angelegt")
+        return back(target, err=error)
+    return back(target, ok=f"Chain {name} angelegt")
 
 
 @app.post("/firewall/chain/delete")
 async def firewall_chain_delete(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     name = str(form.get("name", ""))
     rules = store.load("filter-rules.json", [])
     if any(r.get("chain") == name or r.get("target") == name for r in rules):
-        return back("/firewall", err="Chain wird noch von Regeln verwendet")
+        return back(target, err="Chain wird noch von Regeln verwendet")
     before = store.load("filter-chains.json", [])
     after = [c for c in before if c != name]
     if len(after) == len(before):
-        return back("/firewall", err="Chain nicht gefunden")
+        return back(target, err="Chain nicht gefunden")
     store.save("filter-chains.json", after)
     error = _apply_firewall_or_revert("filter-chains.json", before, "Loeschen abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok=f"Chain {name} entfernt")
+        return back(target, err=error)
+    return back(target, ok=f"Chain {name} entfernt")
 
 
 @app.post("/firewall/nat/srcnat/add")
 async def firewall_srcnat_add(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "nat")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
+    if family != "ipv4":
+        return back(target, err="IPv6-NAT wird nicht unterstuetzt (IPv6 wird geroutet)")
     candidate = srcnat_from_form(form)
     try:
         candidate = fwrules.normalize_srcnat(candidate, firewall_lists_index())
     except fwrules.RuleError as exc:
-        return back("/firewall", err=str(exc))
+        return back(target, err=str(exc))
     before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
     if not isinstance(before, dict):
         before = {"srcnat": [], "dstnat": []}
@@ -1474,15 +1577,19 @@ async def firewall_srcnat_add(request: Request):
     store.save("nat-rules.json", state)
     error = _apply_firewall_or_revert("nat-rules.json", before, "srcnat-Regel abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="srcnat-Regel angelegt")
+        return back(target, err=error)
+    return back(target, ok="srcnat-Regel angelegt")
 
 
 @app.post("/firewall/nat/srcnat/update")
 async def firewall_srcnat_update(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "nat")
     if not check_csrf(request.state.session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
+    if family != "ipv4":
+        return back(target, err="IPv6-NAT wird nicht unterstuetzt (IPv6 wird geroutet)")
     rule_id = str(form.get("id", "")).strip()
     before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
     if not isinstance(before, dict):
@@ -1492,13 +1599,13 @@ async def firewall_srcnat_update(request: Request):
         (entry for entry in src_before if entry.get("id") == rule_id), None
     )
     if existing is None:
-        return back("/firewall?tab=nat", err="srcnat-Regel nicht gefunden")
+        return back(target, err="srcnat-Regel nicht gefunden")
     candidate = srcnat_from_form(form, existing)
     candidate["id"] = rule_id
     try:
         candidate = fwrules.normalize_srcnat(candidate, firewall_lists_index())
     except fwrules.RuleError as exc:
-        return back("/firewall?tab=nat", err=str(exc))
+        return back(target, err=str(exc))
     state = {
         "srcnat": [candidate if entry.get("id") == rule_id else entry for entry in src_before],
         "dstnat": list(before.get("dstnat") or []),
@@ -1506,54 +1613,66 @@ async def firewall_srcnat_update(request: Request):
     store.save("nat-rules.json", state)
     error = _apply_firewall_or_revert("nat-rules.json", before, "srcnat-Regel abgelehnt")
     if error:
-        return back("/firewall?tab=nat", err=error)
-    return back("/firewall?tab=nat", ok="srcnat-Regel gespeichert")
+        return back(target, err=error)
+    return back(target, ok="srcnat-Regel gespeichert")
 
 
 @app.post("/firewall/nat/srcnat/delete")
 async def firewall_srcnat_delete(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "nat")
     if not check_csrf(request.state.session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
+    if family != "ipv4":
+        return back(target, err="IPv6-NAT wird nicht unterstuetzt (IPv6 wird geroutet)")
     rule_id = str(form.get("id", ""))
     before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
     state = {"srcnat": [r for r in before.get("srcnat", []) if r.get("id") != rule_id], "dstnat": list(before.get("dstnat", []))}
     if len(state["srcnat"]) == len(before.get("srcnat", [])):
-        return back("/firewall", err="srcnat-Regel nicht gefunden")
+        return back(target, err="srcnat-Regel nicht gefunden")
     store.save("nat-rules.json", state)
     error = _apply_firewall_or_revert("nat-rules.json", before, "Loeschen abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="srcnat-Regel entfernt")
+        return back(target, err=error)
+    return back(target, ok="srcnat-Regel entfernt")
 
 
 @app.post("/firewall/nat/dstnat/add")
 async def firewall_dstnat_add(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "nat")
     if not check_csrf(request.state.session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
+    if family != "ipv4":
+        return back(target, err="IPv6-NAT wird nicht unterstuetzt (IPv6 wird geroutet)")
     candidate = dstnat_from_form(form)
     try:
         candidate = fwrules.normalize_dstnat(
             candidate, _wan_name(), firewall_lists_index()
         )
     except fwrules.RuleError as exc:
-        return back("/firewall", err=str(exc))
+        return back(target, err=str(exc))
     before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
     state = {"srcnat": list(before.get("srcnat") or []), "dstnat": list(before.get("dstnat") or [])}
     state["dstnat"].append(candidate)
     store.save("nat-rules.json", state)
     error = _apply_firewall_or_revert("nat-rules.json", before, "dstnat-Regel abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="dstnat-Regel angelegt")
+        return back(target, err=error)
+    return back(target, ok="dstnat-Regel angelegt")
 
 
 @app.post("/firewall/nat/dstnat/update")
 async def firewall_dstnat_update(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "nat")
     if not check_csrf(request.state.session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
+    if family != "ipv4":
+        return back(target, err="IPv6-NAT wird nicht unterstuetzt (IPv6 wird geroutet)")
     rule_id = str(form.get("id", "")).strip()
     before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
     if not isinstance(before, dict):
@@ -1563,7 +1682,7 @@ async def firewall_dstnat_update(request: Request):
         (entry for entry in dst_before if entry.get("id") == rule_id), None
     )
     if existing is None:
-        return back("/firewall?tab=nat", err="dstnat-Regel nicht gefunden")
+        return back(target, err="dstnat-Regel nicht gefunden")
     candidate = dstnat_from_form(form, existing)
     candidate["id"] = rule_id
     try:
@@ -1571,7 +1690,7 @@ async def firewall_dstnat_update(request: Request):
             candidate, _wan_name(), firewall_lists_index()
         )
     except fwrules.RuleError as exc:
-        return back("/firewall?tab=nat", err=str(exc))
+        return back(target, err=str(exc))
     state = {
         "srcnat": list(before.get("srcnat") or []),
         "dstnat": [candidate if entry.get("id") == rule_id else entry for entry in dst_before],
@@ -1579,25 +1698,29 @@ async def firewall_dstnat_update(request: Request):
     store.save("nat-rules.json", state)
     error = _apply_firewall_or_revert("nat-rules.json", before, "dstnat-Regel abgelehnt")
     if error:
-        return back("/firewall?tab=nat", err=error)
-    return back("/firewall?tab=nat", ok="dstnat-Regel gespeichert")
+        return back(target, err=error)
+    return back(target, ok="dstnat-Regel gespeichert")
 
 
 @app.post("/firewall/nat/dstnat/delete")
 async def firewall_dstnat_delete(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "nat")
     if not check_csrf(request.state.session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
+    if family != "ipv4":
+        return back(target, err="IPv6-NAT wird nicht unterstuetzt (IPv6 wird geroutet)")
     rule_id = str(form.get("id", ""))
     before = store.load("nat-rules.json", {"srcnat": [], "dstnat": []})
     state = {"srcnat": list(before.get("srcnat", [])), "dstnat": [r for r in before.get("dstnat", []) if r.get("id") != rule_id]}
     if len(state["dstnat"]) == len(before.get("dstnat", [])):
-        return back("/firewall", err="dstnat-Regel nicht gefunden")
+        return back(target, err="dstnat-Regel nicht gefunden")
     store.save("nat-rules.json", state)
     error = _apply_firewall_or_revert("nat-rules.json", before, "Loeschen abgelehnt")
     if error:
-        return back("/firewall", err=error)
-    return back("/firewall", ok="dstnat-Regel entfernt")
+        return back(target, err=error)
+    return back(target, ok="dstnat-Regel entfernt")
 
 
 @app.post("/firewall/reorder")
@@ -1627,17 +1750,12 @@ async def firewall_reorder(request: Request):
         before = store.load("filter-rules.json", [])
         if not isinstance(before, list):
             return JSONResponse({"ok": False, "error": "Filter-State korrupt"}, status_code=400)
-        by_id = {
-            str(entry.get("id")): entry
-            for entry in before
-            if isinstance(entry, dict) and entry.get("id")
-        }
-        if len(ids) != len(before) or set(ids) != set(by_id):
+        after = fwrules.reorder_selected_items(before, ids)
+        if after is None:
             return JSONResponse(
                 {"ok": False, "error": "Regelliste ist nicht mehr aktuell - bitte neu laden"},
                 status_code=409,
             )
-        after = [by_id[ident] for ident in ids]
         if after == before:
             return JSONResponse({"ok": True})
         store.save("filter-rules.json", after)
@@ -1654,17 +1772,12 @@ async def firewall_reorder(request: Request):
     if not isinstance(before, dict):
         before = {"srcnat": [], "dstnat": []}
     current = list(before.get(kind) or [])
-    by_id = {
-        str(entry.get("id")): entry
-        for entry in current
-        if isinstance(entry, dict) and entry.get("id")
-    }
-    if len(ids) != len(current) or set(ids) != set(by_id):
+    new_list = fwrules.reorder_selected_items(current, ids)
+    if new_list is None:
         return JSONResponse(
             {"ok": False, "error": "Regelliste ist nicht mehr aktuell - bitte neu laden"},
             status_code=409,
         )
-    new_list = [by_id[ident] for ident in ids]
     if new_list == current:
         return JSONResponse({"ok": True})
     after_nat = {
@@ -1686,14 +1799,16 @@ async def firewall_reorder(request: Request):
 @app.post("/firewall/reload")
 async def firewall_reload(request: Request):
     form = await request.form()
+    family = _firewall_form_family(form)
+    target = _firewall_url(family, "filter")
     session = request.state.session
     if not check_csrf(session, form):
-        return back("/firewall", err="CSRF-Token ungueltig")
+        return back(target, err="CSRF-Token ungueltig")
     try:
         json_call("firewall-apply", timeout=60)
     except HelperError as exc:
-        return back("/firewall", err=str(exc))
-    return back("/firewall", ok="Ruleset validiert und neu geladen")
+        return back(target, err=str(exc))
+    return back(target, ok="Ruleset validiert und neu geladen")
 
 
 # --------------------------------------------------------------------------

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.22** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.23** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1272,6 +1272,33 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   abgewartet. `--update --dry-run` prüft nur.
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
+
+## Phase 63 - Firewall-Menü IPv4/IPv6 und aktuelle Kernel-Routen
+
+- **Firewall-Menü** (`base.html`, `style.css`): Dreistufige Navigation
+  **Firewall → IPv4/IPv6 → Filter/NAT/Adresslisten** mit aufklappbaren
+  Untergruppen; aktive Familie und aktiver Tab werden hervorgehoben.
+- **Firewall-Seite** (`main.py`, `templates/firewall.html`, `rules.py`):
+  `family=ipv4|ipv6` filtert Filterregeln und Adresslisten nach passender
+  Familie; gemeinsame Regeln ohne Familienbezug erscheinen in beiden Ansichten
+  (Spalte **Familie**). Formulare tragen die Familie als Hidden-Feld und
+  leiten nach Speichern/Löschen zurück in die richtige Ansicht; Filter- und
+  NAT-Reihenfolge kann auch in gefilterten Ansichten geändert werden, ohne
+  Regeln der anderen Familie zu verschieben (`reorder_selected_items`).
+  IPv6-NAT zeigt einen Hinweis (kein NAT66; IPv6 wird geroutet); NAT-Formulare
+  lehnen IPv6 ab. Adresslisten-Formulare sind auf die gewählte Familie
+  festgelegt.
+- **Routing / Kernel-Routen** (`kernelroutes.py`, `roothelper.py`,
+  `templates/routing.html`): Der Tab **Kernel-Routen** zeigt zusätzlich die
+  aktuelle `main`-Tabelle aus `ip -j -4/-6 route show table main` als
+  schreibgeschützte Tabelle – inklusive dynamischer Routen (DHCP, RA,
+  BGP/OSPF/FRR), Connected-Routen, Multipath-Nexthops, Protokoll, Metrik,
+  Scope/Pref und Flags. Verwaltete Routen werden als **verwaltet** markiert,
+  alle anderen als **System** bzw. **dynamisch**; keine Bearbeitungsaktionen
+  und keine Änderungen am Kernel.
+- **Version**: 0.8.23. **Tests**: `tests/phase63_unit.py`; VM-Live: getrennte
+  IPv4/IPv6-Ansichten, Filter-/Listenfilterung, Live-Kernel-Routen mit
+  dynamischer Default-Route, `verify.sh`.
 
 ## Phase 62 - Eigene Beschreibungen der Standardregeln (umgesetzt)
 

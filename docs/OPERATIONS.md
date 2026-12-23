@@ -2290,6 +2290,25 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 63 - Firewall-Menü IPv4/IPv6 und aktuelle Kernel-Routen
+
+- **Firewall-Navigation**: Links **Firewall** → **IPv4/IPv6** → **Filter /
+  NAT / Adresslisten**; jede Seite trägt `family=ipv4|ipv6` und zeigt nur
+  Filterregeln der passenden Familie (gemeinsame Regeln in beiden) sowie nur
+  Adresslisten dieser Familie. NAT ist IPv4-only; unter IPv6 erscheint ein
+  Hinweis statt NAT-Formularen.
+- **Formulare/Redirects**: Hidden-Feld `family` in allen Firewall-Formularen;
+  Fehler-/Erfolgsmeldungen und Bearbeiten-Links bleiben in der Familie.
+  Gefilterte Reorder-Aufrufe ordnen nur die sichtbaren Regeln und lassen die
+  Positionen der anderen Familie unverändert.
+- **Kernel-Routen live**: Der Tab **Kernel-Routen** listet zusätzlich die
+  aktuelle `main`-Tabelle (`ip -j -4/-6 route show table main`) in einer
+  schreibgeschützten Karte. Dynamische Routen (DHCP, RA, BGP/OSPF/FRR),
+  Connected-Routen und Multipath-Nexthops sind sichtbar; Badges unterscheiden
+  **verwaltet** von **System/dynamisch**. Keine Bearbeitungsbuttons, keine
+  State-Änderung.
+- **Version**: 0.8.23. **Tests**: `tests/phase63_unit.py`; VM-Live-Prüfung.
+
 ## Phase 62 - Eigene Beschreibungen für die Standard-Firewallregeln
 
 - **Beschreibungen** (`rules.py`): Die eingebauten Default-Regeln tragen eigene,

@@ -15,6 +15,7 @@ for cleanup and rollback.
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import uuid
 
@@ -232,6 +233,161 @@ def render_command(route: dict, action: str = "replace") -> list[str]:
     metric = _int(route.get("metric"), "Metrik", 100, 1, 65535)
     command += ["metric", str(metric)]
     return command
+
+
+def _live_int(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        text = str(value).strip()
+        return int(text) if text else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _live_destination(value: object, family: str) -> str:
+    text = str(value or "").strip()
+    if not text or text == "default":
+        return "0.0.0.0/0" if family == "ipv4" else "::/0"
+    try:
+        return str(ipaddress.ip_network(text, strict=False))
+    except ValueError:
+        return text
+
+
+def _live_base_route(item: dict, family: str) -> dict:
+    flags = [str(flag).lower() for flag in (item.get("flags") or []) if str(flag).strip()]
+    route_type = str(item.get("type") or "unicast").strip().lower() or "unicast"
+    return {
+        "family": family,
+        "destination": _live_destination(item.get("dst"), family),
+        "gateway": str(item.get("gateway") or "").strip(),
+        "device": str(item.get("dev") or "").strip(),
+        "protocol": str(item.get("protocol") or "boot").strip().lower() or "boot",
+        "metric": _live_int(item.get("metric")),
+        "scope": str(item.get("scope") or "").strip().lower(),
+        "prefsrc": str(item.get("prefsrc") or "").strip(),
+        "type": route_type,
+        "flags": flags,
+        "onlink": "onlink" in flags,
+        "pref": str(item.get("pref") or "").strip().lower(),
+        "expires": _live_int(item.get("expires")),
+        "mtu": _live_int(item.get("mtu")),
+        "nexthop_index": 0,
+        "nexthop_count": 0,
+        "managed": False,
+    }
+
+
+def _live_sort_key(route: dict) -> tuple:
+    family = 0 if route.get("family") == "ipv4" else 1
+    destination = str(route.get("destination") or "")
+    try:
+        network = ipaddress.ip_network(destination, strict=False)
+        network_key: tuple = (
+            0 if network.prefixlen == 0 else 1,
+            int(network.network_address),
+            network.prefixlen,
+        )
+    except ValueError:
+        network_key = (2, 0, 0, destination)
+    metric = route.get("metric")
+    return (
+        family,
+        network_key,
+        int(metric) if isinstance(metric, int) else 10**9,
+        str(route.get("protocol") or ""),
+        str(route.get("device") or ""),
+        str(route.get("gateway") or ""),
+        int(route.get("nexthop_index") or 0),
+    )
+
+
+def parse_live_routes(payload: object, family: str = "ipv4") -> list[dict]:
+    """Parse ``ip -j route show table main`` JSON into read-only rows.
+
+    Dynamic routes (DHCP, RA, BGP/OSPF, FRR) are included unchanged; multipath
+    entries are expanded into one row per nexthop so each gateway/interface is
+    visible. No route is modified or saved.
+    """
+    fam = str(family or "").strip().lower()
+    if fam in ("v4", "4", "ipv4"):
+        fam = "ipv4"
+    elif fam in ("v6", "6", "ipv6"):
+        fam = "ipv6"
+    else:
+        raise KernelRoutesError("Familie muss ipv4 oder ipv6 sein")
+    data = payload
+    if isinstance(payload, str):
+        text = payload.strip()
+        if not text:
+            return []
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise KernelRoutesError("ip -j route lieferte ungueltiges JSON") from exc
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        raise KernelRoutesError("ip -j route lieferte keine Liste")
+    routes: list[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        base = _live_base_route(item, fam)
+        nexthops = item.get("nexthops")
+        if isinstance(nexthops, list) and nexthops:
+            count = 0
+            for index, nh in enumerate(nexthops, start=1):
+                if not isinstance(nh, dict):
+                    continue
+                row = dict(base)
+                row["gateway"] = str(nh.get("gateway") or "").strip()
+                row["device"] = str(nh.get("dev") or "").strip()
+                row["metric"] = _live_int(nh.get("metric")) if nh.get("metric") is not None else base["metric"]
+                nh_flags = [str(flag).lower() for flag in (nh.get("flags") or []) if str(flag).strip()]
+                if nh_flags:
+                    row["flags"] = list(dict.fromkeys([*row["flags"], *nh_flags]))
+                row["onlink"] = "onlink" in row["flags"]
+                row["nexthop_index"] = index
+                row["nexthop_count"] = len(nexthops)
+                if nh.get("weight") is not None:
+                    row["weight"] = _live_int(nh.get("weight"))
+                routes.append(row)
+                count += 1
+            for row in routes[-count:] if count else []:
+                row["nexthop_count"] = count
+            continue
+        routes.append(base)
+    return sorted(routes, key=_live_sort_key)
+
+
+def live_route_is_managed(route: dict, specs: list[dict]) -> bool:
+    if not isinstance(route, dict) or not isinstance(specs, list):
+        return False
+    family = str(route.get("family") or "")
+    destination = str(route.get("destination") or "")
+    gateway = str(route.get("gateway") or "")
+    device = str(route.get("device") or "")
+    metric = int(route.get("metric") or 0)
+    onlink = bool(route.get("onlink"))
+    for spec in specs:
+        if not isinstance(spec, dict):
+            continue
+        if str(spec.get("family") or "") != family:
+            continue
+        if str(spec.get("destination") or "") != destination:
+            continue
+        if str(spec.get("gateway") or "") != gateway:
+            continue
+        if str(spec.get("device") or "") != device:
+            continue
+        if int(spec.get("metric") or 0) != metric:
+            continue
+        if bool(spec.get("onlink")) != onlink:
+            continue
+        return True
+    return False
 
 
 def summary(state: dict) -> dict:

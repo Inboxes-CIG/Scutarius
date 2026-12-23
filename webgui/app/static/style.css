@@ -246,6 +246,72 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 }
 .nav a.active .ico { color: var(--accent); }
 
+/* Phase 63: nested navigation (Firewall -> IPv4/IPv6 -> Filter/NAT/Adresslisten) */
+.nav-group,
+.nav-subgroup { margin: 0; }
+.nav details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--nav-text);
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+.nav details > summary::-webkit-details-marker { display: none; }
+.nav details > summary::after {
+  content: "▸";
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10px;
+  transition: transform 0.15s ease;
+}
+.nav details[open] > summary::after { transform: rotate(90deg); }
+.nav details > summary:hover { background: var(--nav-hover-bg); color: var(--text); }
+.nav details > summary.active {
+  background: var(--nav-active-bg);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.nav details > summary .ico { width: 18px; text-align: center; color: var(--muted); }
+.nav details > summary.active .ico { color: var(--accent); }
+.nav-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 3px 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-soft);
+}
+.nav-subgroup > summary {
+  padding: 6px 9px !important;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.nav-subgroup > summary.active {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--accent);
+}
+.nav-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 0 3px 10px;
+  padding-left: 9px;
+  border-left: 1px solid var(--border-soft);
+}
+.nav-subnav a {
+  padding: 6px 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.nav-subnav a.active { box-shadow: inset 2px 0 0 var(--accent); }
+
 .side-foot { margin-top: auto; border-top: 1px solid var(--border-soft); padding-top: 14px; }
 .user { display: flex; align-items: center; gap: 9px; color: var(--muted); padding: 0 6px 8px; }
 .avatar {
@@ -557,6 +623,8 @@ details[open] summary { margin-bottom: 8px; color: var(--text); }
   .sidebar { width: 100%; height: auto; position: static; flex: none; }
   .nav { flex-direction: row; flex-wrap: wrap; }
   .nav-section { display: none; }
+  .nav-group, .nav-subgroup { flex: 1 1 100%; }
+  .nav-sub, .nav-subnav { margin-left: 8px; }
   .side-foot { margin-top: 14px; }
   .main { padding: 20px; }
   .grid.two, .grid.stats { grid-template-columns: 1fr; }

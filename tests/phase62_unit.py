@@ -211,7 +211,7 @@ def main() -> int:
             and all("defconf:" not in str(r.get("desc", "")) for r in seeded),
         )
 
-    check("product version is 0.8.22", config.PRODUCT_VERSION == "0.8.22", config.PRODUCT_VERSION)
+    check("product version is 0.8.23", config.PRODUCT_VERSION == "0.8.23", config.PRODUCT_VERSION)
     print()
     if FAILURES:
         print(f"FAILURES ({len(FAILURES)}): " + "; ".join(FAILURES))

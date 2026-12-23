@@ -128,9 +128,12 @@ lädt die Feeds manuell neu.
 - Die eingebauten Standardregeln (invalid/established/untracked,
   ICMP/ICMPv6, Traceroute, DHCPv6-Client, bad-IPv6-Drops, Hop-Limit 1, HIP,
   WAN-Drop ohne DSTNAT) stehen als **einzelne Regeln mit Badge „Standard“** in
-  der Filter-Tabelle unter **Firewall → Filter**. Sie lassen sich deaktivieren,
-  bearbeiten und entfernen; **Standardregeln wiederherstellen** ergänzt
-  fehlende Regeln, ohne eigene Anpassungen zu überschreiben.
+  der Filter-Tabelle unter **Firewall → IPv4/IPv6 → Filter**. Jede
+  Familienansicht zeigt nur passende Filterregeln und Adresslisten (gemeinsame
+  Regeln in beiden); NAT ist nur unter IPv4 verfügbar, IPv6 wird geroutet
+  (kein NAT66). Sie lassen sich deaktivieren, bearbeiten und entfernen;
+  **Standardregeln wiederherstellen** ergänzt fehlende Regeln, ohne eigene
+  Anpassungen zu überschreiben.
 
 ### Suricata-Log-Warnung
 
@@ -195,8 +198,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.22**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.22` …).
+- **Version**: aktuell **0.8.23**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.23` …).
 
 ## Bestehende Installation aktualisieren
 

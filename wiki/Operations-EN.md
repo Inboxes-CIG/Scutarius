@@ -121,9 +121,16 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - The built-in default rules (invalid/established/untracked,
   ICMP/ICMPv6, traceroute, DHCPv6 client, bad-IPv6 drops, hop-limit 1, HIP,
   WAN drop without DSTNAT) are shown as **individual rows with a "Standard"
-  badge** in the filter table under **Firewall → Filter**. They can be
-  disabled, edited and removed; **Restore default rules** adds missing rules
-  without overwriting custom changes.
+  badge** in the filter table under **Firewall → IPv4/IPv6 → Filter**. Each
+  family view shows only matching filter rules and address lists (shared
+  rules appear in both); NAT is available under IPv4 only and IPv6 is routed
+  (no NAT66). They can be disabled, edited and removed; **Restore default
+  rules** adds missing rules without overwriting custom changes.
+
+- **Routing → Kernel routes**: besides managed persistent routes, the tab
+  shows a read-only **current main-table** table from `ip -j -4/-6 route show
+  table main`, including dynamic routes (DHCP, RA, BGP/OSPF/FRR), connected
+  and multipath routes, with managed/system/dynamic badges.
 
 ### Suricata log warning
 
@@ -185,8 +192,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.22**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.22` ...).
+- **Version**: currently **0.8.23**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.23` ...).
 
 ## Update an existing installation
 

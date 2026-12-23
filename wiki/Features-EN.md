@@ -12,10 +12,10 @@ LAN/management network, never directly from the WAN.
 
 | Area | Brief overview |
 |---|---|
-| Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), source/destination NAT (optionally WAN-IP-bound), **built-in baseline default rules as individual editable rows in the filter table**, IPv4/IPv6 |
+| Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), **IPv4/IPv6-separated menu (Firewall → IPv4/IPv6 → Filter/NAT/Address lists)**, source/destination NAT (IPv4, optionally WAN-IP-bound; no NAT66), **built-in baseline default rules as individual editable rows in the filter table**, IPv4/IPv6 |
 | Interfaces / L2 | Physical interfaces, VLANs, bridges, bonds/LACP, VXLAN, VRRP, MTU, MAC override, **multiple IPv4/IPv6 addresses per interface** (e.g. several WAN IPs) |
 | IP addresses / DHCP / services | Static addresses, DHCPv4/v6, SLAAC; dedicated **DHCP** menu (DHCPv4 server, IPv6/SLAAC incl. optional NDP proxy for shared /64, static and current leases via dnsmasq/Kea), **DNS** with DNS server per interface |
-| Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes |
+| Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes incl. read-only live view of current main-table routes (also dynamic/DHCP/RA/BGP/OSPF) |
 | Multi-WAN / QoS | Up to eight providers, failover/balance, health checks, HTB QoS |
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |

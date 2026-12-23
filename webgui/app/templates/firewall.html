@@ -2,6 +2,7 @@
 {% block actions %}
 <form method="post" action="/firewall/reload" data-confirm="Ruleset validieren und neu laden?">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="family" value="{{ family }}">
   <button class="btn" type="submit">Neu laden</button>
 </form>
 {% endblock %}
@@ -11,6 +12,10 @@
 </datalist>
 {% set lists_v4 = address_lists|selectattr('family', 'equalto', 'ipv4')|list %}
 {% set ct_choices = [('new', 'new'), ('established', 'established'), ('related', 'related'), ('invalid', 'invalid'), ('untracked', 'untracked')] %}
+<div class="chip-row">
+  <span class="badge ok">{{ family_label }}</span>
+  <span class="muted small">{% if family == 'ipv4' %}Nur IPv4-Filterregeln, IPv4-NAT und IPv4-Adresslisten.{% else %}Nur IPv6-Filterregeln und IPv6-Adresslisten; IPv6 wird geroutet (kein NAT66).{% endif %}</span>
+</div>
 <div class="tabs" data-fw-tabs>
   <button class="tab {{ 'active' if active_tab == 'filter' }}" type="button" data-fw-tab="filter">Filter</button>
   <button class="tab {{ 'active' if active_tab == 'nat' }}" type="button" data-fw-tab="nat">NAT</button>
@@ -37,6 +42,7 @@
           <form method="post" action="/firewall/chain/delete" class="inline"
                 data-confirm="Chain {{ chain }} loeschen?">
             <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="family" value="{{ family }}">
             <input type="hidden" name="name" value="{{ chain }}">
             <button class="linkbtn" type="submit" title="Chain loeschen">×</button>
           </form>
@@ -47,6 +53,7 @@
       <summary class="btn primary">+ Hinzufügen</summary>
       <form method="post" action="/firewall/chain/add" class="inline-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="family" value="{{ family }}">
         <label>Name
           <input name="name" pattern="[a-z][a-z0-9_-]{1,15}" placeholder="meine_chain" required>
         </label>
@@ -61,6 +68,7 @@
       <form method="post" action="/firewall/filter/defaults" class="inline"
             data-confirm="Fehlende Standardregeln wiederherstellen?">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="family" value="{{ family }}">
         <button class="btn" type="submit">Standardregeln wiederherstellen</button>
       </form>
     </div>
@@ -72,7 +80,7 @@
     {% if filter_rules %}
     <div class="table-scroll">
     <table class="table reorder-table">
-      <thead><tr><th></th><th>Chain</th><th>Aktion</th><th>Proto</th><th>Quelle</th><th>Ziel</th><th>Port</th><th>Match</th><th>Beschreibung</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Chain</th><th>Aktion</th><th>Proto</th><th>Familie</th><th>Quelle</th><th>Ziel</th><th>Port</th><th>Match</th><th>Beschreibung</th><th></th></tr></thead>
       <tbody data-sortable="filter">
       {% for r in filter_rules %}
         {% set cts = r.get('ct_state') or [] %}
@@ -92,6 +100,7 @@
             {% if not r.get('enabled', True) %}<span class="badge">aus</span>{% endif %}
           </td>
           <td>{{ r.proto }}</td>
+          <td class="small"><span class="badge">{{ r.get('families', [])|join(' / ') }}</span></td>
           <td class="small">
             {% if r.get('source') %}<code>{{ r.source }}</code>
             {% elif r.get('source_list') %}<span class="badge">Liste: {{ r.source_list }}</span>
@@ -113,9 +122,10 @@
           </td>
           <td>{{ r.get('desc', '') }}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/firewall?tab=filter&amp;edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
+            <a class="btn tiny" href="/firewall?family={{ family }}&amp;tab=filter&amp;edit_rule={{ r.id|urlencode }}#edit-rule">Bearbeiten</a>
             <form method="post" action="/firewall/filter/delete" class="inline" data-confirm="Regel loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="family" value="{{ family }}">
               <input type="hidden" name="id" value="{{ r.id }}">
               <button class="btn tiny danger" type="submit">Entfernen</button>
             </form>
@@ -133,6 +143,7 @@
       <summary class="btn primary">+ Hinzufügen</summary>
       <form method="post" action="/firewall/filter/add" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="family" value="{{ family }}">
         <label>Chain
           <select name="chain">
             <option value="input">input</option>
@@ -229,6 +240,7 @@
     <h2>Filterregel bearbeiten</h2>
     <form method="post" action="/firewall/filter/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="family" value="{{ family }}">
       <input type="hidden" name="id" value="{{ edit_rule.id }}">
       <label>Chain
         {% if edit_rule.get('default') %}
@@ -315,7 +327,7 @@
       <label class="check"><input type="checkbox" name="log" {{ 'checked' if edit_rule.get('log') }}> Logging (nft log prefix)</label>
       <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_rule.get('enabled', True) }}> aktiv</label>
       <div class="span2 right">
-        <a class="btn" href="/firewall?tab=filter">Abbrechen</a>
+        <a class="btn" href="/firewall?family={{ family }}&amp;tab=filter">Abbrechen</a>
         <button class="btn primary" type="submit">Speichern</button>
       </div>
     </form>
@@ -325,6 +337,7 @@
 
 <!-- ------------------------------------------------------------------ nat -->
 <section data-fw-panel="nat" {{ 'hidden' if active_tab != 'nat' }}>
+  {% if family == 'ipv4' %}
   <section class="card">
     <h2>srcnat</h2>
     <p class="muted small">Quell-NAT im Postrouting (IPv4). Benutzerregeln laufen vor der System-Masquerade. Adresslisten sind IPv4-Listen.</p>
@@ -369,9 +382,10 @@
           <td><code>{{ r.to or '-' }}</code></td>
           <td>{{ r.desc }}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/firewall?tab=nat&amp;edit_srcnat={{ r.id|urlencode }}#edit-srcnat">Bearbeiten</a>
+            <a class="btn tiny" href="/firewall?family={{ family }}&amp;tab=nat&amp;edit_srcnat={{ r.id|urlencode }}#edit-srcnat">Bearbeiten</a>
             <form method="post" action="/firewall/nat/srcnat/delete" class="inline" data-confirm="srcnat-Regel loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="family" value="{{ family }}">
               <input type="hidden" name="id" value="{{ r.id }}">
               <button class="btn tiny danger" type="submit">Entfernen</button>
             </form>
@@ -386,6 +400,7 @@
       <summary class="btn primary">+ Hinzufügen</summary>
       <form method="post" action="/firewall/nat/srcnat/add" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="family" value="{{ family }}">
         <label>Aktion
           <select name="action"><option value="masquerade">masquerade</option><option value="snat">snat</option></select>
         </label>
@@ -427,6 +442,7 @@
     <h2>srcnat-Regel bearbeiten</h2>
     <form method="post" action="/firewall/nat/srcnat/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="family" value="{{ family }}">
       <input type="hidden" name="id" value="{{ edit_srcnat.id }}">
       <label>Aktion
         <select name="action">
@@ -463,7 +479,7 @@
       </label>
       <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_srcnat.get('enabled', True) }}> aktiv</label>
       <div class="span2 right">
-        <a class="btn" href="/firewall?tab=nat">Abbrechen</a>
+        <a class="btn" href="/firewall?family={{ family }}&amp;tab=nat">Abbrechen</a>
         <button class="btn primary" type="submit">Speichern</button>
       </div>
     </form>
@@ -502,9 +518,10 @@
           <td><code>{{ r.int_ip }}:{{ r.int_port }}</code></td>
           <td>{{ r.desc }}{% if not r.enabled %} <span class="badge">aus</span>{% endif %}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/firewall?tab=nat&amp;edit_dstnat={{ r.id|urlencode }}#edit-dstnat">Bearbeiten</a>
+            <a class="btn tiny" href="/firewall?family={{ family }}&amp;tab=nat&amp;edit_dstnat={{ r.id|urlencode }}#edit-dstnat">Bearbeiten</a>
             <form method="post" action="/firewall/nat/dstnat/delete" class="inline" data-confirm="Portfreigabe loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="family" value="{{ family }}">
               <input type="hidden" name="id" value="{{ r.id }}">
               <button class="btn tiny danger" type="submit">Entfernen</button>
             </form>
@@ -522,6 +539,7 @@
       <summary class="btn primary">+ Hinzufügen</summary>
       <form method="post" action="/firewall/nat/dstnat/add" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="family" value="{{ family }}">
         <label>Protokoll
           <select name="proto"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
         </label>
@@ -566,6 +584,7 @@
     <h2>dstnat-Regel bearbeiten</h2>
     <form method="post" action="/firewall/nat/dstnat/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="family" value="{{ family }}">
       <input type="hidden" name="id" value="{{ edit_dstnat.id }}">
       <label>Protokoll
         <select name="proto">
@@ -605,10 +624,16 @@
       </label>
       <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_dstnat.get('enabled', True) }}> aktiv</label>
       <div class="span2 right">
-        <a class="btn" href="/firewall?tab=nat">Abbrechen</a>
+        <a class="btn" href="/firewall?family={{ family }}&amp;tab=nat">Abbrechen</a>
         <button class="btn primary" type="submit">Speichern</button>
       </div>
     </form>
+  </section>
+  {% endif %}
+  {% else %}
+  <section class="card">
+    <h2>NAT (IPv6)</h2>
+    <p class="muted small">Für IPv6 ist kein NAT66 konfiguriert. IPv6-Pakete werden geroutet und über die IPv6-Filterregeln gesteuert; NAT-Regeln sind IPv4-only.</p>
   </section>
   {% endif %}
 </section>
@@ -616,8 +641,8 @@
 <!-- --------------------------------------------------------------- lists -->
 <section data-fw-panel="lists" {{ 'hidden' if active_tab != 'lists' }}>
   <section class="card">
-    <h2>Adresslisten</h2>
-    <p class="muted small">Benannte IPv4-/IPv6-Listen (einzelne Adressen oder CIDR, Komma/Zeilen). Sie werden als nftables-Sets <code>al_&lt;name&gt;</code> erzeugt und koennen in Filter- und NAT-Regeln verwendet werden. Eintraege werden beim Speichern zusammengefasst (Overlaps entfernt).</p>
+    <h2>Adresslisten <span class="badge {{ 'ok' if family == 'ipv4' else 'sev3' }}">{{ family_label }}</span></h2>
+    <p class="muted small">Benannte Listen der gewählten Adressfamilie (einzelne Adressen oder CIDR, Komma/Zeilen). Sie werden als nftables-Sets <code>al_&lt;name&gt;</code> erzeugt und koennen in Filter- und NAT-Regeln verwendet werden. Eintraege werden beim Speichern zusammengefasst (Overlaps entfernt).</p>
     {% if address_lists %}
     <div class="table-scroll">
     <table class="table">
@@ -630,10 +655,11 @@
           <td class="small"><code>{{ (lst.get('entries') or [])|join(', ') }}</code></td>
           <td>{{ lst.get('description') or '' }}</td>
           <td class="right nowrap">
-            <a class="btn tiny" href="/firewall?tab=lists&amp;edit_list={{ lst.name|urlencode }}#edit-list">Bearbeiten</a>
+            <a class="btn tiny" href="/firewall?family={{ family }}&amp;tab=lists&amp;edit_list={{ lst.name|urlencode }}#edit-list">Bearbeiten</a>
             <form method="post" action="/firewall/lists/delete" class="inline"
                   data-confirm="Adressliste {{ lst.name }} loeschen?">
               <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="family" value="{{ family }}">
               <input type="hidden" name="name" value="{{ lst.name }}">
               <button class="btn tiny danger" type="submit">Entfernen</button>
             </form>
@@ -653,13 +679,11 @@
     <h2>Adressliste {{ edit_list.name }} bearbeiten</h2>
     <form method="post" action="/firewall/lists/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="family" value="{{ family }}">
       <input type="hidden" name="name" value="{{ edit_list.name }}">
       <label>Name <input value="{{ edit_list.name }}" disabled></label>
       <label>Familie
-        <select name="family">
-          <option value="ipv4" {{ 'selected' if edit_list.family == 'ipv4' }}>IPv4</option>
-          <option value="ipv6" {{ 'selected' if edit_list.family == 'ipv6' }}>IPv6</option>
-        </select>
+        <span class="badge {{ 'ok' if family == 'ipv4' else 'sev3' }}">{{ family_label }}</span>
       </label>
       <label class="span2">Eintraege (eine Adresse/CIDR pro Zeile oder Komma)
         <textarea name="entries" rows="5" required>{{ (edit_list.get('entries') or [])|join('\n') }}</textarea>
@@ -668,7 +692,7 @@
         <input name="description" value="{{ edit_list.get('description') or '' }}" maxlength="64">
       </label>
       <div class="span2 right">
-        <a class="btn" href="/firewall?tab=lists">Abbrechen</a>
+        <a class="btn" href="/firewall?family={{ family }}&amp;tab=lists">Abbrechen</a>
         <button class="btn primary" type="submit">Speichern</button>
       </div>
     </form>
@@ -680,11 +704,12 @@
       <summary class="btn primary">+ Hinzufügen</summary>
       <form method="post" action="/firewall/lists/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="family" value="{{ family }}">
       <label>Name (a-z, 0-9, _, max. 32)
         <input name="name" pattern="[a-z][a-z0-9_]{0,31}" placeholder="admin_net" required>
       </label>
       <label>Familie
-        <select name="family"><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option></select>
+        <span class="badge {{ 'ok' if family == 'ipv4' else 'sev3' }}">{{ family_label }}</span>
       </label>
       <label class="span2">Eintraege (Adresse/CIDR, Komma oder Zeilen)
         <textarea name="entries" rows="4" placeholder="192.168.56.0/24, 10.0.0.5" required></textarea>

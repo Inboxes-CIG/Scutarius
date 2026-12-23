@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.23 - 2026-12-23
+
+### Firewall-Menü nach IPv4/IPv6 getrennt und aktuelle Kernel-Routen
+
+- **Firewall-Navigation**: Links dreistufig **Firewall → IPv4/IPv6 →
+  Filter/NAT/Adresslisten**. Die Filteransicht zeigt nur Regeln der gewählten
+  Familie (familienneutrale Regeln in beiden, mit Familien-Spalte), die
+  Adresslisten nur die jeweilige Familie; NAT bleibt IPv4 und zeigt unter
+  IPv6 einen Hinweis statt NAT66. Formulare, Links und Redirects behalten
+  die Familie; gefiltertes Umsortieren verschiebt keine Regeln der anderen
+  Familie.
+- **Routing → Kernel-Routen**: Zusätzliche schreibgeschützte Tabelle mit den
+  **aktuellen Kernel-Routen** der `main`-Tabelle aus `ip -j -4/-6 route show
+  table main` – inklusive dynamischer Routen (DHCP, RA, BGP/OSPF/FRR),
+  Connected- und Multipath-Routen. Badges **verwaltet**, **dynamisch** und
+  **System**; keine Bearbeitung.
+- **Version**: 0.8.23 (nur letzte Stelle erhöht). **Tests**:
+  `tests/phase63_unit.py`; VM-Live-Prüfung und `verify.sh`.
+
 ## 0.8.22 - 2026-12-22
 
 ### Eigene Beschreibungen für die Standard-Firewallregeln

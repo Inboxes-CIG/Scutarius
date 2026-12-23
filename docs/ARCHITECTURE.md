@@ -1195,6 +1195,26 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Firewall IPv4/IPv6-Menü und Live-Kernel-Routen (Phase 63)
+
+- **Sidebar** (`base.html`, `style.css`): verschachtelte `<details>`-Gruppen
+  `Firewall` → `IPv4`/`IPv6` → `Filter`/`NAT`/`Adresslisten`; aktive Familie
+  und Tab kommen aus `fw_family`/`fw_tab` (in `main.page()` aus der Query).
+- **Firewall-Backend** (`main.py`): `family` wird validiert und filtert
+  `filter_rules` per `rules.filter_rule_families()` sowie `address_lists` per
+  Familie; NAT wird nur für IPv4 geladen, IPv6 erhält eine Hinweiskarte.
+  `rules.reorder_selected_items()` ordnet nur ausgewählte IDs und bewahrt die
+  Plätze anderer Familienregeln; alle POST-Formulare tragen `family` und
+  leiten per `_firewall_url(family, tab)` zurück.
+- **Live-Kernel-Routen** (`kernelroutes.parse_live_routes()`,
+  `live_route_is_managed()`): parst `ip -j -4/-6 route show table main`
+  (inkl. Multipath-Nexthops, dynamischer Protokolle, Flags, Pref).
+  `roothelper._kernel_routes_live()` ergänzt `managed`-Flags aus State und
+  Runtime und liefert `current` in `kernel-routes-status`; Template rendert
+  eine reine Lesetabelle mit Badges **verwaltet/System/dynamisch**.
+- **Version**: `config.PRODUCT_VERSION = "0.8.23"`.
+- **Tests**: `tests/phase63_unit.py`.
+
 ## Eigene Standardregel-Beschreibungen (Phase 62)
 
 - **`rules.py`**: `DEFAULT_RULE_DESCRIPTIONS`/`DEFAULT_WAN_DROP_DESC` halten die

@@ -371,7 +371,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Verarbeite Logs…") == "Processing logs…"
         and i18n_catalog.TEXT_EN.get("Verbindungen (Conntrack)") == "Connections (conntrack)",
     )
-    check("product version is 0.8.22", config.PRODUCT_VERSION == "0.8.22", config.PRODUCT_VERSION)
+    check("product version is 0.8.23", config.PRODUCT_VERSION == "0.8.23", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:
