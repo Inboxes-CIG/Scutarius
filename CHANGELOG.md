@@ -50,7 +50,9 @@
   verwenden weiterhin kompakte Add-Panels.
 - **Version**: 0.8.25 (Patch-Stand unverändert). **Tests**:
   `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py` sowie
-  angepasste Phase-23/24/27/38/39/41/60/63/64-Tests.
+  angepasste Phase-23/24/27/51/63/64/65-Tests; Browser-Prüfung (Headless
+  Chrome, Desktop/Mobil, Light/Dark) für Firewall, OpenConnect, Dashboard,
+  Interfaces, IDS/IPS und Logs; VM-Live/verify.sh.
 
 ## 0.8.24 - 2026-12-23
 
