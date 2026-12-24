@@ -84,8 +84,15 @@ def _normalize_events(raw: object, service: str) -> list[dict]:
     if isinstance(raw, list):
         for item in raw[-MAX_EVENTS:]:
             event = _normalize_event(item, service)
-            if event is not None:
-                events.append(event)
+            if event is None:
+                continue
+            if (
+                service == "openconnect"
+                and event.get("type") in ("connect", "disconnect")
+                and not _valid_oc_user(event.get("user"))
+            ):
+                continue
+            events.append(event)
     return events
 
 
@@ -113,6 +120,13 @@ def _normalize_wg_active(raw: object) -> dict:
     return result
 
 
+_ANON_USERS = {"", "(none)", "none", "-", "(null)"}
+
+
+def _valid_oc_user(value: object) -> bool:
+    return _text(value, 120).casefold() not in _ANON_USERS
+
+
 def _normalize_oc_active(raw: object) -> dict:
     result: dict[str, dict] = {}
     if not isinstance(raw, dict):
@@ -121,7 +135,7 @@ def _normalize_oc_active(raw: object) -> dict:
         if not isinstance(item, dict):
             continue
         k = _text(key, 300)
-        if not k:
+        if not k or not _valid_oc_user(item.get("user")):
             continue
         result[k] = {
             "session_id": _text(item.get("session_id"), 80),
@@ -331,6 +345,8 @@ def record_openconnect_snapshot(
         if not isinstance(raw, dict):
             continue
         user = _text(raw.get("user") or raw.get("username"), 120)
+        if not _valid_oc_user(user):
+            continue
         sid = _text(raw.get("id") or raw.get("session_id"), 80)
         remote_ip = _text(raw.get("remote_ip"), 120)
         vpn_ip = _text(raw.get("vpn_ip"), 120)
@@ -406,6 +422,12 @@ def record_openconnect_snapshot(
         )
         del active[key]
         changed = True
+    # Drop anonymous placeholder entries silently (failed auth attempts are
+    # logged separately by the PAM helper with the attempted username/IP).
+    for key, session in list(active.items()):
+        if not _valid_oc_user(session.get("user")):
+            del active[key]
+            changed = True
     if changed:
         _trim_events(events)
     return changed
@@ -426,7 +448,13 @@ def wireguard_events(state: dict) -> list[dict]:
 
 
 def openconnect_events(state: dict) -> list[dict]:
-    return list(normalize_state(state)["openconnect"]["events"][::-1])
+    events = normalize_state(state)["openconnect"]["events"]
+    return [
+        event
+        for event in events[::-1]
+        if event.get("type") not in ("connect", "disconnect")
+        or _valid_oc_user(event.get("user"))
+    ]
 
 
 def active_counts(state: dict) -> dict:

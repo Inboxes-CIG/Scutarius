@@ -2311,6 +2311,37 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
+
+- **Brute-Force-Schutz (OpenConnect)**: Einstellungen unter **OpenConnect →
+  Server**: `lockout_enabled`, `lockout_attempts` (1–20, Standard 5) und
+  `lockout_minutes` (1–1440, Standard 15). Sie werden in
+  `/etc/ocserv/auth.json` als `lockout: {enabled, attempts, seconds}`
+  gespeichert. `scutarius-vpn-auth` zählt Fehlversuche je Quell-IP
+  (`PAM_RHOST`/`PAM_RADDR`) im Zeitfenster der Sperrdauer, sperrt die IP nach
+  der konfigurierten Anzahl und lehnt weitere Versuche bis zum Ablauf ab.
+  Zustand und Ereignisse liegen in `/etc/scutarius/vpn-auth-state.json`
+  (modus 0640, root:scutarius, flock-geschützt); Passwörter werden nicht
+  gespeichert. Erfolgreiche Anmeldung setzt den Fehlerzähler der IP zurück.
+  Sperren lassen sich im Verbindungsprotokoll über
+  `/openconnect/lockout/clear` (Root-Helfer-Action `vpn-auth-unban`) aufheben.
+- **OpenConnect-Protokoll**: Fehlgeschlagene Anmeldeversuche (`auth_fail`),
+  blockierte Versuche (`auth_blocked`) und manuelle Aufhebungen (`unblock`)
+  werden mit Zeitpunkt, versuchtem Benutzernamen, Quell-IP, Grund und
+  Sperrzeit angezeigt; `vpnlog.py` blendet anonyme `(none)`-Sitzungen aus und
+  entfernt sie beim Normalisieren. Die Seite kombiniert Sitzungsereignisse und
+  Auth-Ereignisse chronologisch.
+- **Aktive Sitzungen trennen**: `POST /openconnect/sessions/disconnect`
+  (CSRF, Audit) ruft die Root-Helfer-Action `ocserv-disconnect` auf
+  (`occtl disconnect id <ID>` bzw. `user <NAME>`); der Button **Trennen** steht
+  in der Sitzungstabelle.
+- **Mobiles Menue**: Unter 900 px zeigt `base.html` eine Kopfleiste
+  (`mobile-topbar`) mit Menü-Button; `ui.js initMobileNav()` schaltet
+  `body.nav-open`, zeigt die Sidebar als Drawer (`transform`, `visibility`)
+  und den Scrim. Schließen per X, Scrim, Escape, Link oder Resize >900 px.
+- **Version**: 0.8.28. **Tests**: `tests/phase67_unit.py`, bestehende
+  Phase-Tests, Browser-/VM-Pruefungen.
+
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
 
 - **Dashboard**: Eine konsolidierte Karte **VPN-Dienste** zeigt WireGuard-Peers
@@ -2356,7 +2387,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Normalisieren migriert.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
   tababhängiger Kopf-Aktionen und Job-Redirects.
-- **Version**: 0.8.27. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.28. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
   Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
   `verify.sh`.
@@ -2415,7 +2446,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.27. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.28. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

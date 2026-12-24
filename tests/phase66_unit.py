@@ -272,7 +272,7 @@ check(
     'data-oc-tab="log"' in oc_html
     and oc_html.count('data-oc-panel="log"') == 1
     and 'data-ds-table="oc-log"' in oc_html
-    and "vpn_log=vpn_log_load()" in main_py
+    and "vpn_log = vpn_log_load()" in main_py
     and '"server", "groups", "users", "sessions", "log", "ldap", "radius", "totp"' in main_py,
 )
 
@@ -367,7 +367,7 @@ check(
     ),
 )
 
-check("product version is 0.8.27", config.PRODUCT_VERSION == "0.8.27", config.PRODUCT_VERSION)
+check("product version is 0.8.28", config.PRODUCT_VERSION == "0.8.28", config.PRODUCT_VERSION)
 
 print()
 if failures:

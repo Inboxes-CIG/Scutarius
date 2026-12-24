@@ -271,7 +271,7 @@ def main() -> int:
         and "action=" not in current_block,
         current_block[:800],
     )
-    check("product version is 0.8.27", config.PRODUCT_VERSION == "0.8.27", config.PRODUCT_VERSION)
+    check("product version is 0.8.28", config.PRODUCT_VERSION == "0.8.28", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

@@ -78,6 +78,17 @@ the corresponding VPN port rules are absent.
   with multiple targets and per-target source selection, and Scripts & Cron
   with three tabs.
 
+- **OpenConnect protection & log (0.8.28)**: **OpenConnect → Server** lets
+  you configure brute-force protection (default: enabled, 5 failed attempts,
+  15 minute IP lock per source IP); the PAM helper keeps state in
+  `/etc/scutarius/vpn-auth-state.json`. Failed logins appear in the
+  **Connection log** with the attempted username, source IP, reason and lock
+  time; active IP locks can be lifted there. Each row in **Active sessions**
+  has a **Disconnect** button.
+- **Mobile menu (0.8.28)**: Below 900 px a menu button in the top bar opens
+  the navigation as a drawer (close via X, scrim, Escape or after selection);
+  menu items are no longer expanded at the top.
+
 ## DHCP, DNS and current leases
 
 - **DHCP** is a dedicated menu (`/dhcp`) with the tabs **DHCPv4 server**,
@@ -240,8 +251,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.27**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.27` ...).
+- **Version**: currently **0.8.28**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.28` ...).
 
 ## Update an existing installation
 

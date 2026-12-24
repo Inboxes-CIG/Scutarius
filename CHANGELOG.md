@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.28 - 2026-12-24
+
+### OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Aufklappmenü (Phase 67)
+
+- **OpenConnect Brute-Force-Schutz**: Unter **OpenConnect → Server** konfigurierbar
+  (Standard: aktiv, 5 Fehlversuche, 15 Minuten). Der PAM-Helfer zählt
+  Fehlversuche je Quell-IP, sperrt die IP nach der eingestellten Anzahl für die
+  gewählte Dauer und lehnt weitere Anmeldeversuche bis zum Ablauf ab. Die
+  Richtlinie steht in `/etc/ocserv/auth.json` (`lockout`), der Zustand in
+  `/etc/scutarius/vpn-auth-state.json`. Aktive Sperren können im
+  Verbindungsprotokoll aufgehoben werden. Passwörter werden nie protokolliert.
+- **Fehlversuche im OpenConnect-Protokoll**: Fehlgeschlagene Anmeldeversuche
+  erscheinen mit Zeitpunkt, verwendetem Benutzernamen, Quell-IP, Grund und ggf.
+  Sperrzeit; blockierte Versuche als „IP gesperrt“. Anonyme `(none)`-Sitzungen
+  aus älteren Protokollen werden ausgeblendet und nicht mehr erfasst.
+- **Aktive Sitzungen trennen**: Die Tabelle **Aktive Sitzungen** hat je Sitzung
+  einen Button **Trennen** (`occtl disconnect id/user`) mit Bestätigung und
+  Audit-Eintrag.
+- **Mobiles Menü**: Auf schmalen Bildschirmen (≤900 px) werden die Menüpunkte
+  nicht mehr oben ausgebreitet; eine Kopfleiste mit Menü-Button öffnet die
+  Sidebar als Drawer mit Scrim (Schließen per X, Scrim, Escape, Navigation oder
+  Fensterverbreiterung).
+- **Version**: 0.8.28. **Tests**: `tests/phase67_unit.py` (Lockout-Konfiguration,
+  PAM-Helfer, Protokoll-/Trennen-Routen, anonyme Filterung, mobiles Menü) und
+  bestehende Phase-Tests.
+
 ## 0.8.27 - 2026-12-24
 
 ### Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog (Phase 66)

@@ -73,6 +73,8 @@
         <dt>DNS (global)</dt>
         <dd>{% for d in settings.dns %}<code>{{ d }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
         <dt>Max. Clients</dt><dd>{{ settings.max_clients }} (pro Benutzer: {{ settings.max_same_clients }})</dd>
+        <dt>Brute-Force-Schutz</dt>
+        <dd>{% if settings.lockout_enabled %}{{ ui.status('ok', 'IP-Sperre aktiv', 'shield-check') }} <span class="muted small">nach {{ settings.lockout_attempts }} Fehlversuchen für {{ settings.lockout_minutes }} Minuten</span>{% else %}{{ ui.status('disabled', 'IP-Sperre aus', 'minus-circle') }}{% endif %}</dd>
         <dt>Gruppen-Auswahl</dt>
         <dd>{% if settings.group_select %}{{ ui.status('ok', 'aktiv', 'check-circle') }} <span class="muted small">Client fragt beim Verbinden nach der Gruppe</span>{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }} <span class="muted small">automatische Gruppenzuordnung</span>{% endif %}</dd>
         {% if status and status.certificate %}
@@ -119,6 +121,13 @@
         </div>
         <div class="ds-field"><label for="oc-max-same">Max. Clients pro Benutzer</label>
           <input id="oc-max-same" name="max_same_clients" type="number" min="1" max="64" value="{{ settings.max_same_clients }}" required>
+        </div>
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="lockout_enabled" {% if settings.lockout_enabled %}checked{% endif %}> IP-Sperre nach Fehlversuchen aktivieren</label>
+        <div class="ds-field"><label for="oc-lockout-attempts">Fehlversuche bis zur IP-Sperre (1–20)</label>
+          <input id="oc-lockout-attempts" name="lockout_attempts" type="number" min="1" max="20" value="{{ settings.lockout_attempts }}" required>
+        </div>
+        <div class="ds-field"><label for="oc-lockout-minutes">Sperrdauer der IP (Minuten, 1–1440)</label>
+          <input id="oc-lockout-minutes" name="lockout_minutes" type="number" min="1" max="1440" value="{{ settings.lockout_minutes }}" required>
         </div>
         <label class="ds-check ds-field--wide"><input type="checkbox" name="group_select" {% if settings.group_select %}checked{% endif %}> Gruppen-Auswahl im Client anzeigen (optional)</label>
         <details class="ds-help ds-field--wide">
@@ -275,7 +284,7 @@
     </div>
     <div class="ds-table-wrap">
     <table class="ds-table" data-ds-table="oc-sessions">
-      <thead><tr><th>Benutzer</th><th>Gruppe</th><th>Quelle</th><th>VPN-IP</th><th>Gerät</th><th>Verbunden seit</th><th>Traffic</th><th>Status</th></tr></thead>
+      <thead><tr><th>Benutzer</th><th>Gruppe</th><th>Quelle</th><th>VPN-IP</th><th>Gerät</th><th>Verbunden seit</th><th>Traffic</th><th>Status</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
       <tbody>
       {% for s in status.sessions %}
         <tr data-ds-row>
@@ -290,9 +299,17 @@
           </td>
           <td class="muted small">↓ {{ s.rx or '-' }} · ↑ {{ s.tx or '-' }}</td>
           <td>{% if s.state == 'connected' %}{{ ui.status('ok', s.state, 'check-circle') }}{% else %}{{ ui.status('warn', s.state or '-', 'alert-triangle') }}{% endif %}{% if s.dtls %} <span class="muted small">DTLS</span>{% endif %}</td>
+          <td class="ds-col-actions">
+            <form method="post" action="/openconnect/sessions/disconnect" class="inline" data-confirm="Sitzung von {{ s.user }} ({{ s.remote_ip or '-' }}) wirklich trennen?" data-confirm-title="Sitzung trennen" data-confirm-tone="danger" data-confirm-action="Trennen">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="session_id" value="{{ s.id or '' }}">
+              <input type="hidden" name="username" value="{{ s.user or '' }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('x-circle', 13) }} Trennen</button>
+            </form>
+          </td>
         </tr>
       {% endfor %}
-        <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Sitzungen entsprechen der Suche.</td></tr>
+        <tr data-ds-table-nomatch hidden><td colspan="9" class="ds-table-empty-row">Keine Sitzungen entsprechen der Suche.</td></tr>
       </tbody>
     </table>
     </div>
@@ -310,17 +327,49 @@
   <section class="card ds-card">
     <div class="ds-section-head">
       <h2>Verbindungsprotokoll</h2>
-      <span class="muted small">Anmeldungen, Abmeldungen, Quell-IP, Gruppe und Verbindungsdauer</span>
+      <span class="muted small">An-/Abmeldungen, fehlgeschlagene Anmeldeversuche, Quell-IP, Gruppe und Dauer</span>
     </div>
     <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
       <summary>Hinweise zur Erfassung des OpenConnect-Protokolls</summary>
       <p class="muted small">
         Der Root-Helfer liest alle 15 Sekunden die aktiven Sitzungen über <code>occtl show users</code> und speichert An- und
-        Abmeldungen unter <code>/etc/scutarius/vpn-sessions.json</code>. Die Anmeldezeit entspricht der Sitzungszeit aus
-        <code>occtl</code>; beim Abmelden wird die Verbindungsdauer bis zum Erkennungszeitpunkt berechnet.
+        Abmeldungen unter <code>/etc/scutarius/vpn-sessions.json</code>. Fehlgeschlagene Anmeldeversuche (inkl. verwendetem
+        Benutzernamen und Quell-IP) sowie IP-Sperren schreibt der PAM-Helfer nach <code>/etc/scutarius/vpn-auth-state.json</code>.
+        Bei aktivem Brute-Force-Schutz wird eine Quell-IP nach {{ settings.lockout_attempts }} Fehlversuchen für
+        {{ settings.lockout_minutes }} Minuten gesperrt (weitere Versuche werden als „IP gesperrt“ protokolliert).
+        Anonyme Verbindungsversuche ohne Benutzername werden nicht mehr als Sitzung geführt.
       </p>
     </details>
-    {% set oc_events = vpn_log.openconnect.events|list|reverse|list %}
+    {% if auth_lockouts %}
+    <div class="ds-section-head" style="margin-top:8px;">
+      <h3 class="subhead">Aktive IP-Sperren</h3>
+      <span class="muted small">{{ auth_lockouts|length }} gesperrt</span>
+    </div>
+    <div class="ds-table-wrap">
+      <table class="ds-table" data-ds-table="oc-lockouts">
+        <thead><tr><th>Quell-IP</th><th>Letzter Benutzer</th><th class="right">Fehlversuche</th><th>Gesperrt seit</th><th>Gesperrt bis</th><th class="right">Restzeit</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+        <tbody>
+        {% for lock in auth_lockouts %}
+          <tr data-ds-row>
+            <td><code>{{ lock.ip }}</code></td>
+            <td><code>{{ lock.user or '-' }}</code></td>
+            <td class="right">{{ lock.attempts }}</td>
+            <td class="small">{{ lock.since|ts }}</td>
+            <td class="small">{{ lock.until|ts }}</td>
+            <td class="right small">{{ lock.remaining_s|elapsed }}</td>
+            <td class="ds-col-actions">
+              <form method="post" action="/openconnect/lockout/clear" class="inline" data-confirm="IP-Sperre für {{ lock.ip }} wirklich aufheben?" data-confirm-title="IP-Sperre aufheben" data-confirm-action="Aufheben">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="ip" value="{{ lock.ip }}">
+                <button class="ds-btn ds-btn--sm" type="submit">{{ ui.icon('rotate-ccw', 13) }} Sperre aufheben</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
     {% if oc_events %}
     <div class="ds-filter-bar">
       <div class="ds-field ds-field--search">
@@ -336,13 +385,29 @@
       {% for e in oc_events %}
         <tr data-ds-row>
           <td class="nowrap">{{ e.time|ts }}</td>
-          <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Angemeldet', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Abgemeldet', 'minus-circle') }}{% endif %}</td>
-          <td><code>{{ e.user or '-' }}</code></td>
-          <td><span class="ds-badge ds-badge--ok">{{ e.group_label or e.group or '-' }}</span>{% if e.group and e.group != e.group_label %}<br><span class="muted small">{{ e.group }}</span>{% endif %}</td>
-          <td class="small"><code>{{ e.remote_ip or '-' }}</code></td>
-          <td><code>{{ e.vpn_ip or '-' }}</code></td>
-          <td><code>{{ e.device or '-' }}</code></td>
-          <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
+          {% if e.event_kind == 'auth' %}
+            <td>
+              {% if e.type == 'auth_fail' %}{{ ui.status('danger', 'Anmeldefehler', 'x-circle') }}
+                {% if e.locked_until %}<br><span class="muted small">IP gesperrt bis {{ e.locked_until|ts }}</span>{% endif %}
+              {% elif e.type == 'auth_blocked' %}{{ ui.status('warn', 'IP gesperrt', 'lock') }}
+                {% if e.locked_until %}<br><span class="muted small">bis {{ e.locked_until|ts }}</span>{% endif %}
+              {% else %}{{ ui.status('info', 'Sperre aufgehoben', 'rotate-ccw') }}{% endif %}
+            </td>
+            <td><code>{{ e.user or '-' }}</code>{% if e.reason and e.type == 'auth_fail' %}<br><span class="muted small">{{ e.reason }}</span>{% endif %}</td>
+            <td><span class="muted">-</span></td>
+            <td class="small"><code>{{ e.ip or '-' }}</code></td>
+            <td><span class="muted">-</span></td>
+            <td><span class="muted">-</span></td>
+            <td class="right small"><span class="muted">-</span></td>
+          {% else %}
+            <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Angemeldet', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Abgemeldet', 'minus-circle') }}{% endif %}</td>
+            <td><code>{{ e.user or '-' }}</code></td>
+            <td><span class="ds-badge ds-badge--ok">{{ e.group_label or e.group or '-' }}</span>{% if e.group and e.group != e.group_label %}<br><span class="muted small">{{ e.group }}</span>{% endif %}</td>
+            <td class="small"><code>{{ e.remote_ip or '-' }}</code></td>
+            <td><code>{{ e.vpn_ip or '-' }}</code></td>
+            <td><code>{{ e.device or '-' }}</code></td>
+            <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
+          {% endif %}
         </tr>
       {% endfor %}
         <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Protokolleinträge passen zur Suche.</td></tr>

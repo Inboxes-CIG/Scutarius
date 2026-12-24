@@ -12,8 +12,16 @@
 </head>
 <body data-lang="{{ lang or 'de' }}">
 <a class="ds-skip-link" href="#main-content">Zum Inhalt springen</a>
+<header class="mobile-topbar">
+  <div class="mobile-brand">
+    <span class="brand-mark">S</span>
+    <span class="mobile-brand-text"><strong>{{ cfg.site_name }}</strong><span>{{ product_version }}</span></span>
+  </div>
+  <button type="button" class="ds-icon-btn mobile-nav-toggle" data-nav-toggle aria-controls="app-sidebar" aria-expanded="false" aria-label="Menü öffnen">{{ ui.icon('list', 18) }}</button>
+</header>
+<div class="nav-scrim" data-nav-close hidden></div>
 <div class="shell">
-  <aside class="sidebar" aria-label="Hauptnavigation">
+  <aside class="sidebar" id="app-sidebar" aria-label="Hauptnavigation">
     <div class="brand">
       <div class="brand-mark">S</div>
       <div>
@@ -21,6 +29,7 @@
         <div class="brand-sub">{{ product_name }} by {{ product_vendor }}</div>
         <div class="brand-version">{{ product_version }}</div>
       </div>
+      <button type="button" class="ds-icon-btn sidebar-close" data-nav-close aria-label="Menü schließen">{{ ui.icon('x', 18) }}</button>
     </div>
 
     <nav class="nav" aria-label="Navigation">

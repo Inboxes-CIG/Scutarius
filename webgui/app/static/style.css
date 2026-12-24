@@ -188,6 +188,9 @@ h3 { font-size: var(--ds-text-base); color: var(--ds-text); }
 .ds-spacer { flex: 1 1 auto; }
 
 /* ----------------------------------------------------------------- shell */
+.mobile-topbar { display: none; }
+.nav-scrim { display: none; }
+.sidebar-close { display: none; }
 .shell { display: flex; min-height: 100vh; }
 .sidebar {
   width: 232px; flex: 0 0 232px;
@@ -684,11 +687,36 @@ details[open] summary { color: var(--ds-text); }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
+  .mobile-topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 14px; background: var(--ds-surface);
+    border-bottom: 1px solid var(--ds-border); position: sticky; top: 0; z-index: 40;
+  }
+  .mobile-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .mobile-brand .brand-mark { width: 28px; height: 28px; font-size: 14px; }
+  .mobile-brand-text { display: flex; flex-direction: column; line-height: 1.15; font-size: 12px; }
+  .mobile-brand-text span { color: var(--ds-text-faint); font-size: 10px; font-family: var(--ds-font-mono); }
+  .mobile-nav-toggle { width: 36px; height: 36px; }
   .shell { flex-direction: column; }
-  .sidebar { width: 100%; flex-basis: auto; height: auto; position: static; padding: 12px 14px; }
-  .nav { flex-direction: row; flex-wrap: wrap; }
-  .nav-section { display: none; }
-  .side-foot { margin-top: 10px; }
+  .sidebar {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 60;
+    width: min(290px, 86vw); max-width: 290px; height: 100dvh;
+    flex-basis: auto; padding: 12px 10px;
+    transform: translateX(-105%); visibility: hidden; transition: transform 0.18s ease;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  }
+  body.nav-open .sidebar { transform: none; visibility: visible; }
+  body.nav-open { overflow: hidden; }
+  .nav-scrim {
+    display: block; position: fixed; inset: 0; z-index: 50;
+    background: rgba(3, 8, 12, 0.55);
+  }
+  .nav-scrim[hidden] { display: none; }
+  .sidebar-close { display: inline-flex; margin-left: auto; }
+  .nav { flex-direction: column; flex-wrap: nowrap; gap: 1px; }
+  .nav-section { display: block; }
+  .nav a { padding: 8px; }
+  .side-foot { margin-top: auto; }
   .main { padding: 16px; }
   .grid.two, .grid.stats, .kpi-grid { grid-template-columns: 1fr; }
   .form-grid, .ds-form-grid { grid-template-columns: 1fr; }

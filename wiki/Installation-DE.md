@@ -36,7 +36,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Aktuelle Version: **0.8.27** (künftig wird nur die letzte Stelle erhöht).
+Aktuelle Version: **0.8.28** (künftig wird nur die letzte Stelle erhöht).
 Alternativ kann das Repository als Archiv über die
 [GitHub-Release-Seite](https://github.com/Inboxes-CIG/Scutarius/releases)
 heruntergeladen und entpackt werden.

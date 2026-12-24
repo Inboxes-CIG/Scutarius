@@ -4283,6 +4283,7 @@ def openconnect_page(request: Request):
             "occtl": None,
             "routes": [],
             "certificate": None,
+            "auth": {"events": [], "lockouts": []},
             "groups_count": len(groups_state["groups"]),
             "ldap_enabled": bool(ldap_state.get("enabled")),
             "radius_enabled": bool(radius_state.get("enabled")),
@@ -4395,6 +4396,23 @@ def openconnect_page(request: Request):
         )
         totp_entries.append({**entry, "uri": uri, "qr": wg_qr_data_uri(uri)})
     page_name = "openconnect"
+    vpn_log = vpn_log_load()
+    auth_state = status.get("auth") if isinstance(status, dict) else {}
+    if not isinstance(auth_state, dict):
+        auth_state = {}
+    oc_events = []
+    for entry in vpnlogmod.openconnect_events(vpn_log):
+        oc_events.append({**entry, "event_kind": "session"})
+    for entry in auth_state.get("events") or []:
+        if isinstance(entry, dict):
+            oc_events.append({**entry, "event_kind": "auth"})
+    oc_events.sort(
+        key=lambda item: (
+            int(item.get("time") or 0),
+            1 if item.get("type") in ("disconnect", "auth_blocked") else 0,
+        ),
+        reverse=True,
+    )
     return page(
         request,
         "openconnect.html",
@@ -4404,7 +4422,9 @@ def openconnect_page(request: Request):
         wan_address_options=wan_address_options(),
         status=status,
         status_error=status_error,
-        vpn_log=vpn_log_load(),
+        vpn_log=vpn_log,
+        oc_events=oc_events[:600],
+        auth_lockouts=auth_state.get("lockouts") or [],
         groups=groups_state["groups"],
         ldap=ldap_state,
         radius=radius_state,
@@ -4426,6 +4446,42 @@ def openconnect_page(request: Request):
     )
 
 
+@app.post("/openconnect/sessions/disconnect")
+async def openconnect_session_disconnect(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=sessions", err="CSRF-Token ungueltig")
+    session_id = str(form.get("session_id", "")).strip()
+    username = str(form.get("username", "")).strip()
+    try:
+        result = await run_in_threadpool(
+            json_call, "ocserv-disconnect", session_id, username, timeout=20
+        )
+    except HelperError as exc:
+        return back("/openconnect?tab=sessions", err=f"Trennen fehlgeschlagen: {exc}")
+    _audit_action(
+        request,
+        "openconnect.session.disconnect",
+        f"id={session_id[:60]} user={username[:60]}",
+    )
+    label = username or session_id or "Sitzung"
+    return back("/openconnect?tab=sessions", ok=f"Sitzung {label} getrennt")
+
+
+@app.post("/openconnect/lockout/clear")
+async def openconnect_lockout_clear(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openconnect?tab=log", err="CSRF-Token ungueltig")
+    ip = str(form.get("ip", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "vpn-auth-unban", ip, timeout=20)
+    except HelperError as exc:
+        return back("/openconnect?tab=log", err=f"Sperre nicht aufhebbar: {exc}")
+    _audit_action(request, "openconnect.lockout.clear", f"ip={ip[:64]}")
+    return back("/openconnect?tab=log", ok=f"IP-Sperre für {ip} aufgehoben")
+
+
 @app.post("/openconnect/settings")
 async def openconnect_settings(request: Request):
     form = await request.form()
@@ -4442,6 +4498,9 @@ async def openconnect_settings(request: Request):
         "max_same_clients": str(form.get("max_same_clients", "2")),
         "bind_ip": str(form.get("bind_ip", "")).strip(),
         "group_select": form.get("group_select") == "on",
+        "lockout_enabled": form.get("lockout_enabled") == "on",
+        "lockout_attempts": str(form.get("lockout_attempts", "5") or "5"),
+        "lockout_minutes": str(form.get("lockout_minutes", "15") or "15"),
     }
     try:
         settings = ocmod.normalize_settings(candidate)

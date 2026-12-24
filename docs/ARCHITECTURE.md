@@ -1195,6 +1195,37 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Phase 67: OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
+
+- **PAM-Helfer** (`provision/helper/scutarius-vpn-auth`): `auth_policy()`
+  liest `lockout` aus `/etc/ocserv/auth.json`; `normalize_client_ip()` wertet
+  `PAM_RHOST`/`PAM_RADDR`/`REMOTE_ADDR` aus; `auth_record_failure()`,
+  `auth_lock_for()`, `auth_record_blocked()` und `auth_clear_ip()` pflegen
+  `/etc/scutarius/vpn-auth-state.json` unter `/run/scutarius-vpn-auth.lock`.
+  `authenticate()` prüft die Sperre vor der Authentifizierung, protokolliert
+  Fehler (`auth_fail` mit Benutzername, Quell-IP, Grund, Zähler) und Sperren
+  sowie blockierte Versuche (`auth_blocked`).
+- **Konfiguration** (`openconnect.py`, `main.py`): `default_settings()` und
+  `normalize_settings()` um `lockout_enabled/lockout_attempts/lockout_minutes`
+  erweitert; `render_auth_config()` schreibt `lockout`; das Server-Formular
+  speichert die Felder.
+- **Root-Helfer/Status** (`roothelper.py`): `_vpn_auth_state_view()` liefert
+  aktive Sperren und Auth-Ereignisse an `ocserv_status()`; `vpn_auth_unban()`
+  entfernt Sperre/Fehlerzähler, schreibt ein `unblock`-Ereignis und ruft
+  `occtl unban ip`; `ocserv_disconnect()` trennt per Session-ID oder Benutzer.
+  Actions `ocserv-disconnect` und `vpn-auth-unban`.
+- **Web-Routen** (`main.py`): `POST /openconnect/sessions/disconnect` und
+  `POST /openconnect/lockout/clear`; `openconnect_page()` kombiniert
+  `vpnlog.openconnect_events()` mit den Auth-Ereignissen und übergibt
+  `oc_events`/`auth_lockouts`.
+- **Protokoll** (`vpnlog.py`): `_valid_oc_user()` filtert anonyme
+  Platzhalter (`(none)`, leer, `-`) aus aktiven Sitzungen, Events und
+  normalisiertem Zustand.
+- **Mobiles Menue** (`base.html`, `style.css`, `ui.js`): `mobile-topbar`,
+  `data-nav-toggle`, `#app-sidebar`, Scrim und `initMobileNav()`; unter 900 px
+  Sidebar als Drawer, Desktop unverändert.
+- **Version**: 0.8.28. **Tests**: `tests/phase67_unit.py`.
+
 ## Phase 66: Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Syslog
 
 - **VPN-Session-Log** (`vpnlog.py`, `/etc/scutarius/vpn-sessions.json`):
@@ -1236,7 +1267,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `tab=kernel`); Skripte/Cron mit Tabs Skripte/Jobs/Log; WireGuard-Tabs
   Interfaces/Peers/Log; OpenConnect-Tab Log; Interfaces-Zonen als Tabelle;
   IPsec-S2S-Dropdowns mit Profil-Reset und Proposal-Vorlage.
-- **Version**: 0.8.27. **Tests**: `tests/phase66_unit.py` und angepasste
+- **Version**: 0.8.28. **Tests**: `tests/phase66_unit.py` und angepasste
   Phase-Tests; Browser-/VM-Live-Prüfungen.
 
 ## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
@@ -1281,7 +1312,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.27"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.28"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

@@ -232,6 +232,9 @@ def default_settings() -> dict:
         "max_clients": 16,
         "max_same_clients": 2,
         "group_select": False,
+        "lockout_enabled": True,
+        "lockout_attempts": 5,
+        "lockout_minutes": 15,
     }
 
 
@@ -281,6 +284,25 @@ def normalize_settings(raw: object) -> dict:
         ),
         "group_select": _as_bool(
             raw.get("group_select"), defaults["group_select"], "group_select"
+        ),
+        "lockout_enabled": _as_bool(
+            raw.get("lockout_enabled"),
+            defaults["lockout_enabled"],
+            "lockout_enabled",
+        ),
+        "lockout_attempts": _as_int(
+            raw.get("lockout_attempts"),
+            defaults["lockout_attempts"],
+            "Fehlversuche bis IP-Sperre",
+            1,
+            20,
+        ),
+        "lockout_minutes": _as_int(
+            raw.get("lockout_minutes"),
+            defaults["lockout_minutes"],
+            "Dauer der IP-Sperre (Minuten)",
+            1,
+            1440,
         ),
     }
 
@@ -1163,6 +1185,11 @@ def render_auth_config(
         "groups": groups_map,
         "group_order": order,
         "group_select": bool((settings or {}).get("group_select", False)),
+        "lockout": {
+            "enabled": bool((settings or {}).get("lockout_enabled", True)),
+            "attempts": int((settings or {}).get("lockout_attempts", 5)),
+            "seconds": int((settings or {}).get("lockout_minutes", 15)) * 60,
+        },
         "ldap": ldap,
         "radius": radius,
         "totp": totp_payload,

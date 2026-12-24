@@ -304,6 +304,8 @@ OCSERV_AUTH_JSON = Path(ocmod.OCSERV_AUTH_JSON)
 PAM_OCSERV = Path(ocmod.PAM_OCSERV)
 VPN_AUTH_SCRIPT = Path(ocmod.VPN_AUTH_SCRIPT)
 OCSERV_DROPIN = Path("/etc/systemd/system/ocserv.service.d/10-scutarius-startlimit.conf")
+VPN_AUTH_STATE_FILE = STATE / "vpn-auth-state.json"
+VPN_AUTH_LOCK_FILE = Path("/run/scutarius-vpn-auth.lock")
 OCSERV_DROPIN_TEXT = "[Unit]\nStartLimitIntervalSec=0\n"
 EXTRAUSERS_DIR = Path("/var/lib/extrausers")
 EXTRAUSERS_PASSWD = EXTRAUSERS_DIR / "passwd"
@@ -1926,6 +1928,127 @@ def ocserv_apply() -> dict:
     }
 
 
+def _vpn_auth_state_raw() -> dict:
+    try:
+        raw = read_json(VPN_AUTH_STATE_FILE, None)
+    except HelperError:
+        raw = None
+    if not isinstance(raw, dict):
+        raw = {}
+    failures = raw.get("failures") if isinstance(raw.get("failures"), dict) else {}
+    locked = raw.get("locked") if isinstance(raw.get("locked"), dict) else {}
+    events = raw.get("events") if isinstance(raw.get("events"), list) else []
+    return {"version": 1, "failures": failures, "locked": locked, "events": events}
+
+
+def _vpn_auth_state_view() -> dict:
+    state = _vpn_auth_state_raw()
+    now = int(time.time())
+    lockouts: list[dict] = []
+    for ip, entry in (state.get("locked") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            until = int(entry.get("until") or 0)
+        except (TypeError, ValueError):
+            until = 0
+        if until <= now:
+            continue
+        lockouts.append(
+            {
+                "ip": str(ip),
+                "user": str(entry.get("user") or ""),
+                "attempts": int(entry.get("attempts") or 0),
+                "since": int(entry.get("since") or 0),
+                "until": until,
+                "remaining_s": until - now,
+            }
+        )
+    lockouts.sort(key=lambda item: item.get("until", 0), reverse=True)
+    events = [
+        event
+        for event in (state.get("events") or [])
+        if isinstance(event, dict)
+        and event.get("type") in ("auth_fail", "auth_blocked", "unblock")
+    ]
+    return {"events": events[-500:], "lockouts": lockouts}
+
+
+def _save_vpn_auth_state(state: dict) -> None:
+    VPN_AUTH_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_file(
+        VPN_AUTH_STATE_FILE,
+        json.dumps(state, indent=2, ensure_ascii=False) + "\n",
+        0o640,
+    )
+    try:
+        shutil.chown(VPN_AUTH_STATE_FILE, "root", "scutarius")
+    except (OSError, LookupError):
+        pass
+
+
+def vpn_auth_unban(ip: str) -> dict:
+    text = str(ip or "").strip()
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError as exc:
+        return {"ok": False, "error": "Ungueltige IP-Adresse"}
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    ip = str(address)
+    VPN_AUTH_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(VPN_AUTH_LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        state = _vpn_auth_state_raw()
+        removed_lock = bool((state.get("locked") or {}).pop(ip, None))
+        removed_fail = bool((state.get("failures") or {}).pop(ip, None))
+        state.setdefault("events", []).append(
+            {
+                "service": "openconnect",
+                "type": "unblock",
+                "time": int(time.time()),
+                "ip": ip,
+                "user": "",
+                "reason": "manual",
+            }
+        )
+        events = state.get("events") or []
+        if len(events) > 500:
+            del events[: len(events) - 500]
+        _save_vpn_auth_state(state)
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+    run(["occtl", "-s", str(OCSERV_OCCTL_SOCKET), "unban", "ip", ip], timeout=10)
+    return {"ok": True, "ip": ip, "removed_lock": removed_lock, "removed_failures": removed_fail}
+
+
+def ocserv_disconnect(session_id: str, username: str = "") -> dict:
+    ident = str(session_id or "").strip()
+    user = str(username or "").strip()
+    cmd: list[str]
+    if ident:
+        if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,128}", ident):
+            return {"ok": False, "error": "Ungueltige Sitzungs-ID"}
+        cmd = ["occtl", "-s", str(OCSERV_OCCTL_SOCKET), "disconnect", "id", ident]
+    elif user:
+        if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", user):
+            return {"ok": False, "error": "Ungueltiger Benutzername"}
+        cmd = ["occtl", "-s", str(OCSERV_OCCTL_SOCKET), "disconnect", "user", user]
+    else:
+        return {"ok": False, "error": "Sitzungs-ID oder Benutzername fehlt"}
+    proc = run(cmd, timeout=15)
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "error": (proc.stderr.strip() or proc.stdout.strip() or "occtl disconnect fehlgeschlagen")[:300],
+        }
+    return {"ok": True, "output": (proc.stdout or "").strip()[:200]}
+
+
 def ocserv_status() -> dict:
     cfg = config()
     errors: list[str] = []
@@ -2067,6 +2190,7 @@ def ocserv_status() -> dict:
         "certificate": _ocserv_cert_info(),
         "config_file": str(OCSERV_CONF),
         "passwd_file": str(OCSERV_PASSWD),
+        "auth": _vpn_auth_state_view(),
         "groups_count": len(groups_state["groups"]),
         "ldap_enabled": bool(ldap_state.get("enabled")),
         "radius_enabled": bool(radius_state.get("enabled")),
@@ -9759,6 +9883,13 @@ def main(argv: list[str]) -> int:
             )
         elif action == "ocserv-user-delete":
             result = ocserv_user_delete(args[0] if args else "")
+        elif action == "ocserv-disconnect":
+            result = ocserv_disconnect(
+                args[0] if len(args) > 0 else "",
+                args[1] if len(args) > 1 else "",
+            )
+        elif action == "vpn-auth-unban":
+            result = vpn_auth_unban(args[0] if args else "")
         elif action == "dashboard-data":
             result = dashboard_data()
         elif action == "ntp-status":

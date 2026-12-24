@@ -23,6 +23,7 @@ import ctypes.util
 import fcntl
 import grp
 import hashlib
+import ipaddress
 import hmac
 import json
 import os
@@ -51,6 +52,11 @@ LOCK_FILE = Path("/run/scutarius-extrausers.lock")
 SYSTEM_PASSWD = Path("/etc/passwd")
 USERNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}")
 DYNAMIC_UID_START = 60000
+AUTH_STATE_FILE = Path("/etc/scutarius/vpn-auth-state.json")
+AUTH_LOCK_FILE = Path("/run/scutarius-vpn-auth.lock")
+AUTH_MAX_EVENTS = 500
+AUTH_DEFAULT_POLICY = {"enabled": True, "attempts": 5, "seconds": 900}
+_BAD_LOGIN_USERS = {"", "(none)", "none", "-"}
 
 _libcrypt = None
 
@@ -60,6 +66,235 @@ def log(level: int, message: str) -> None:
         syslog.syslog(level, message)
     except Exception:  # pragma: no cover
         pass
+
+
+def normalize_client_ip(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("[") and "]" in text:
+        text = text[1:text.find("]")]
+    elif text.count(":") == 1 and "." in text:
+        text = text.rsplit(":", 1)[0]
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return ""
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return str(address)
+
+
+def client_ip() -> str:
+    for name in ("PAM_RHOST", "PAM_RADDR", "REMOTE_ADDR"):
+        value = normalize_client_ip(os.environ.get(name, ""))
+        if value:
+            return value
+    return ""
+
+
+@contextmanager
+def auth_state_lock():
+    AUTH_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(AUTH_LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _load_auth_state_raw() -> dict:
+    try:
+        raw = json.loads(AUTH_STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    failures = raw.get("failures") if isinstance(raw.get("failures"), dict) else {}
+    locked = raw.get("locked") if isinstance(raw.get("locked"), dict) else {}
+    events = raw.get("events") if isinstance(raw.get("events"), list) else []
+    return {"version": 1, "failures": failures, "locked": locked, "events": events}
+
+
+def _save_auth_state_raw(state: dict) -> None:
+    AUTH_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(AUTH_STATE_FILE.parent), prefix=".vpn-auth-", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o640)
+        try:
+            gid = grp.getgrnam("scutarius").gr_gid
+        except KeyError:
+            gid = 0
+        try:
+            os.chown(tmp_name, 0, gid)
+        except PermissionError:
+            pass
+        os.replace(tmp_name, AUTH_STATE_FILE)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _prune_auth_state(state: dict, now: int, window_seconds: int) -> bool:
+    changed = False
+    locked = state.get("locked") or {}
+    for ip, entry in list(locked.items()):
+        try:
+            until = int(entry.get("until") or 0)
+        except (AttributeError, TypeError, ValueError):
+            until = 0
+        if until <= now:
+            locked.pop(ip, None)
+            changed = True
+    failures = state.get("failures") or {}
+    for ip, entry in list(failures.items()):
+        try:
+            first = int(entry.get("first") or entry.get("last") or 0)
+        except (AttributeError, TypeError, ValueError):
+            first = 0
+        if not first or now - first > window_seconds:
+            failures.pop(ip, None)
+            changed = True
+    return changed
+
+
+def _truncate_events(state: dict) -> None:
+    events = state.setdefault("events", [])
+    if len(events) > AUTH_MAX_EVENTS:
+        del events[: len(events) - AUTH_MAX_EVENTS]
+
+
+def auth_policy(cfg: dict | None) -> dict:
+    raw = (cfg or {}).get("lockout") if isinstance(cfg, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    enabled = raw.get("enabled", AUTH_DEFAULT_POLICY["enabled"])
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        enabled = bool(enabled)
+    try:
+        attempts = int(raw.get("attempts", AUTH_DEFAULT_POLICY["attempts"]))
+    except (TypeError, ValueError):
+        attempts = AUTH_DEFAULT_POLICY["attempts"]
+    try:
+        seconds = int(raw.get("seconds", AUTH_DEFAULT_POLICY["seconds"]))
+    except (TypeError, ValueError):
+        seconds = AUTH_DEFAULT_POLICY["seconds"]
+    return {
+        "enabled": enabled,
+        "attempts": max(1, min(attempts, 20)),
+        "seconds": max(60, min(seconds, 86400)),
+    }
+
+
+def auth_lock_for(ip: str, now: int, window_seconds: int = 900) -> dict | None:
+    if not ip:
+        return None
+    with auth_state_lock():
+        state = _load_auth_state_raw()
+        changed = _prune_auth_state(state, now, int(window_seconds))
+        if changed:
+            _save_auth_state_raw(state)
+        entry = state["locked"].get(ip)
+        if isinstance(entry, dict) and int(entry.get("until") or 0) > now:
+            return dict(entry)
+    return None
+
+
+def auth_record_blocked(ip: str, user: str, until: int, now: int) -> None:
+    with auth_state_lock():
+        state = _load_auth_state_raw()
+        _prune_auth_state(state, now, AUTH_DEFAULT_POLICY["seconds"])
+        state["events"].append(
+            {
+                "service": "openconnect",
+                "type": "auth_blocked",
+                "time": now,
+                "ip": ip,
+                "user": user,
+                "reason": "locked",
+                "locked_until": int(until),
+            }
+        )
+        _truncate_events(state)
+        _save_auth_state_raw(state)
+
+
+def auth_record_failure(
+    ip: str, user: str, reason: str, policy: dict, now: int
+) -> dict:
+    attempts_limit = int(policy.get("attempts", 5))
+    lock_seconds = int(policy.get("seconds", 900))
+    enabled = bool(policy.get("enabled", True))
+    result = {"count": 0, "locked_until": 0}
+    with auth_state_lock():
+        state = _load_auth_state_raw()
+        _prune_auth_state(state, now, lock_seconds)
+        count = 0
+        if ip:
+            entry = state["failures"].get(ip)
+            if isinstance(entry, dict):
+                try:
+                    count = int(entry.get("count") or 0)
+                except (TypeError, ValueError):
+                    count = 0
+                first = int(entry.get("first") or now)
+            else:
+                first = now
+            count += 1
+            state["failures"][ip] = {
+                "count": count,
+                "first": first,
+                "last": now,
+                "user": user,
+            }
+        else:
+            count = 1
+        locked_until = 0
+        if ip and enabled and count >= attempts_limit:
+            locked_until = now + lock_seconds
+            state["locked"][ip] = {
+                "until": locked_until,
+                "since": now,
+                "attempts": count,
+                "user": user,
+            }
+            state["failures"].pop(ip, None)
+        event = {
+            "service": "openconnect",
+            "type": "auth_fail",
+            "time": now,
+            "ip": ip,
+            "user": user,
+            "reason": reason[:40],
+            "attempts": count,
+        }
+        if locked_until:
+            event["locked_until"] = locked_until
+        state["events"].append(event)
+        _truncate_events(state)
+        _save_auth_state_raw(state)
+        result = {"count": count, "locked_until": locked_until}
+    return result
+
+
+def auth_clear_ip(ip: str) -> None:
+    if not ip:
+        return
+    with auth_state_lock():
+        state = _load_auth_state_raw()
+        if state["failures"].pop(ip, None) is not None:
+            _save_auth_state_raw(state)
 
 
 def load_auth_config() -> dict | None:
@@ -754,21 +989,47 @@ def authenticate() -> int:
     if os.geteuid() != 0:
         log(syslog.LOG_ERR, "scutarius-vpn-auth muss als root laufen")
         return 1
-    username = os.environ.get("PAM_USER", "").strip()
+    raw_username = os.environ.get("PAM_USER", "").strip()
+    safe_user = re.sub(r"[\x00-\x1f\x7f]", "", raw_username)[:64] or "-"
     raw = sys.stdin.buffer.read()
     try:
         password = raw.decode("utf-8")
     except UnicodeDecodeError:
-        log(syslog.LOG_WARNING, f"ungueltige Passwortkodierung fuer '{username}'")
-        return 1
+        log(syslog.LOG_WARNING, f"ungueltige Passwortkodierung fuer '{safe_user}'")
+        password = ""
     if password.endswith("\n"):
         password = password[:-1]
     if password.endswith("\r"):
         password = password[:-1]
-    if not USERNAME_RE.fullmatch(username) or not password or "\x00" in password:
-        log(syslog.LOG_WARNING, f"ungueltiger Login-Versuch fuer '{username or '-'}'")
-        return 1
     cfg = load_auth_config()
+    policy = auth_policy(cfg)
+    ip = client_ip()
+    now = int(time.time())
+    if policy.get("enabled") and ip:
+        lock = auth_lock_for(ip, now, int(policy.get("seconds", 900)))
+        if lock is not None:
+            until = int(lock.get("until") or 0)
+            auth_record_blocked(ip, safe_user, until, now)
+            log(
+                syslog.LOG_NOTICE,
+                f"Login blockiert: IP {ip} gesperrt bis {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until))} user='{safe_user}'",
+            )
+            return 1
+
+    def fail(reason: str) -> int:
+        info = auth_record_failure(ip, safe_user, reason, policy, now=int(time.time()))
+        if info.get("locked_until"):
+            log(
+                syslog.LOG_WARNING,
+                f"IP {ip or '-'} nach {info.get('count', 0)} Fehlversuchen gesperrt bis "
+                f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(int(info['locked_until'])))}",
+            )
+        return 1
+
+    username = raw_username
+    if not USERNAME_RE.fullmatch(username) or not password or "\x00" in password:
+        log(syslog.LOG_WARNING, f"ungueltiger Login-Versuch fuer '{safe_user}'")
+        return fail("invalid_input")
     if cfg is None:
         return 1
     groups = cfg.get("groups") or {}
@@ -800,7 +1061,7 @@ def authenticate() -> int:
         info = groups.get(unix_group)
         if not isinstance(info, dict):
             log(syslog.LOG_WARNING, f"{source}-Login: unbekannte Gruppe '{unix_group}'")
-            return 1
+            return fail("no_group")
         totp_required = bool(info.get("totp_required")) or (
             group_select_enabled and any_totp_required
         )
@@ -809,14 +1070,15 @@ def authenticate() -> int:
                 syslog.LOG_NOTICE,
                 f"{source}-Login abgelehnt: TOTP erforderlich fuer user='{username}' group='{unix_group}'",
             )
-            return 1
+            return fail("totp_required")
         if not ensure_extrauser(
             username,
             unix_group,
             int(info.get("gid") or 0),
             all_groups if group_select_enabled else None,
         ):
-            return 1
+            return fail("extrauser")
+        auth_clear_ip(ip)
         log(
             syslog.LOG_INFO,
             f"{source}-Login OK user='{username}' group='{unix_group}' totp={'yes' if totp_verified else 'no'}",
@@ -828,16 +1090,16 @@ def authenticate() -> int:
         group_field, stored_hash = local
         if not verify_crypt(auth_password, stored_hash):
             log(syslog.LOG_NOTICE, f"lokaler Login fehlgeschlagen fuer '{username}'")
-            return 1
+            return fail("bad_credentials")
         unix_group = local_group_for(cfg, group_field)
         if not unix_group:
             log(syslog.LOG_WARNING, f"lokaler Benutzer '{username}' hat keine gueltige VPN-Gruppe")
-            return 1
+            return fail("no_group")
         return finish_login(unix_group, "lokaler")
 
     if username in system_usernames():
         log(syslog.LOG_WARNING, f"Login fuer Systembenutzer '{username}' abgelehnt")
-        return 1
+        return fail("system_user")
 
     rc = cfg.get("radius") or {}
     if rc.get("enabled"):
@@ -849,7 +1111,7 @@ def authenticate() -> int:
                     syslog.LOG_NOTICE,
                     f"RADIUS-Login abgelehnt: keine VPN-Gruppe fuer '{username}'",
                 )
-                return 1
+                return fail("no_group")
             return finish_login(unix_group, "RADIUS")
         if status == "reject":
             log(syslog.LOG_NOTICE, f"RADIUS-Login fehlgeschlagen fuer '{username}'")
@@ -863,8 +1125,7 @@ def authenticate() -> int:
             return finish_login(unix_group, "LDAP")
         log(syslog.LOG_NOTICE, f"LDAP-Login fehlgeschlagen fuer '{username}'")
     log(syslog.LOG_NOTICE, f"Login fehlgeschlagen fuer '{username}'")
-    return 1
-
+    return fail("bad_credentials")
 
 def main() -> int:
     try:
