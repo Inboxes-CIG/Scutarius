@@ -6304,12 +6304,28 @@ def system_page(request: Request):
         "log_tail": "",
     }
     update_error = ""
+    os_update_info: dict = {
+        "os_name": "",
+        "auto_upgrades": False,
+        "reboot_required": False,
+        "check": {},
+        "status": {},
+        "running": False,
+        "update_available": False,
+        "log_tail": "",
+    }
+    os_update_error = ""
     if tab == "update":
         try:
             update_info = json_call("update-status", timeout=20)
             update_error = ""
         except HelperError as exc:
             update_error = str(exc)
+        try:
+            os_update_info = json_call("os-update-status", timeout=20)
+            os_update_error = ""
+        except HelperError as exc:
+            os_update_error = str(exc)
     ntp_errors: list[str] = []
     try:
         raw_ntp = store.load("ntp.json", systemconf.default_ntp())
@@ -6379,6 +6395,8 @@ def system_page(request: Request):
         gui_access=giamod.load_settings(),
         update_info=update_info,
         update_error=update_error,
+        os_update_info=os_update_info,
+        os_update_error=os_update_error,
         ntp_state=ntp_state,
         ntp_status=ntp_status_res,
         ntp_error=ntp_error,
@@ -6541,6 +6559,70 @@ async def system_update_install(request: Request):
             f"Update auf {result.get('target_version')} wird im Hintergrund "
             f"installiert ({result.get('from_version')} -> {result.get('target_version')})"
         ),
+    )
+
+
+@app.post("/system/os-update/check")
+async def system_os_update_check(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=update", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "os-update-check", timeout=300)
+    except HelperError as exc:
+        _audit_action(request, "system.os_update.check", f"error={str(exc)[:160]}")
+        return back("/system?tab=update", err=f"Ubuntu-Update-Pruefung: {exc}")
+    if result.get("error"):
+        detail = str(result.get("error") or "")[:200]
+        _audit_action(request, "system.os_update.check", f"error={detail}")
+        return back("/system?tab=update", err=f"Ubuntu-Update-Pruefung: {detail}")
+    count = int(result.get("count") or 0)
+    security = int(result.get("security_count") or 0)
+    _audit_action(
+        request,
+        "system.os_update.check",
+        f"count={count} security={security}",
+    )
+    if count:
+        return back(
+            "/system?tab=update",
+            ok=(
+                f"Ubuntu-Updates verfuegbar: {count} Pakete "
+                f"({security} Sicherheitsupdates)"
+            ),
+        )
+    return back(
+        "/system?tab=update",
+        ok="Ubuntu ist aktuell (0 Updates verfuegbar)",
+    )
+
+
+@app.post("/system/os-update/install")
+async def system_os_update_install(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=update", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "os-update-install", timeout=90)
+    except HelperError as exc:
+        _audit_action(request, "system.os_update.install", f"error={str(exc)[:160]}")
+        return back("/system?tab=update", err=f"Ubuntu-Update: {exc}")
+    if not isinstance(result, dict) or not result.get("ok"):
+        detail = str((result or {}).get("error") or "Ubuntu-Update konnte nicht gestartet werden")[:200]
+        _audit_action(request, "system.os_update.install", f"error={detail}")
+        return back("/system?tab=update", err=f"Ubuntu-Update: {detail}")
+    count = int(result.get("package_count") or 0)
+    security = int(result.get("security_count") or 0)
+    _audit_action(
+        request,
+        "system.os_update.install",
+        f"packages={count} security={security} unit={result.get('unit', '')}",
+    )
+    return back(
+        "/system?tab=update",
+        ok=f"Ubuntu-Updates ({count} Pakete) werden im Hintergrund installiert",
     )
 
 

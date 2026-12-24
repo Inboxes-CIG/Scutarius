@@ -831,7 +831,7 @@
 })();
 
 (function () {
-  if (document.querySelector("[data-update-running]")) {
+  if (document.querySelector("[data-update-running], [data-os-update-running]")) {
     window.setTimeout(function () { window.location.reload(); }, 5000);
   }
 })();

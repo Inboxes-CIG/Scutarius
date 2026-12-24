@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.8.29` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
+- **Version:** `0.8.30` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 

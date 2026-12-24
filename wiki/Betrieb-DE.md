@@ -79,20 +79,27 @@ VPN-Portregeln fehlen entsprechend.
   mit mehreren Zielen und Quellenauswahl pro Ziel sowie Skripte/Cron mit drei
   Tabs.
 
-- **OpenConnect-Schutz & Protokoll (0.8.29)**: Unter **OpenConnect → Server**
+- **OpenConnect-Schutz & Protokoll (0.8.30)**: Unter **OpenConnect → Server**
   ist der Brute-Force-Schutz konfigurierbar (Standard: aktiv, 5 Fehlversuche,
   15 Minuten Sperre je Quell-IP); der PAM-Helfer führt den Zustand in
   `/etc/scutarius/vpn-auth-state.json`. Fehlgeschlagene Anmeldeversuche stehen
   mit versuchtem Benutzernamen, Quell-IP, Grund und Sperrzeit im
   **Verbindungsprotokoll**; aktive IP-Sperren lassen sich dort aufheben. Die
   Tabelle **Aktive Sitzungen** bietet je Sitzung **Trennen**.
-- **Mobiles Menü (0.8.29)**: Unter 900 px öffnet der Menü-Button in der
+- **Mobiles Menü (0.8.30)**: Unter 900 px öffnet der Menü-Button in der
   Kopfleiste die Navigation als Drawer (Schließen per X, Scrim, Escape oder
   nach Auswahl); die Menüpunkte werden nicht mehr oben ausgebreitet.
 
-- **TOTP-QR-Code (0.8.29)**: In der Tabelle **TOTP** öffnet der Button
+- **TOTP-QR-Code (0.8.30)**: In der Tabelle **TOTP** öffnet der Button
   **QR-Code** je Eintrag einen Dialog mit großem QR-Code, Benutzername,
   Beschreibung und otpauth-URI; die Tabelle bleibt kompakt.
+
+- **Ubuntu-Systemupdates (0.8.30)**: Unter **System → Update** zeigt die
+  WebGUI verfügbare Ubuntu- und Sicherheitsupdates, `unattended-upgrades` und
+  einen Neustart-Hinweis. **Nach Ubuntu-Updates suchen** führt `apt-get update`
+  und `apt list --upgradable` aus; **Ubuntu-Updates installieren** startet
+  `apt-get dist-upgrade` nichtinteraktiv im Hintergrund (Log/Status, Auto-
+  Refresh, Konflikt-Schutz mit dem Scutarius-Update).
 
 ## DHCP, DNS und aktuelle Leases
 
@@ -262,8 +269,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.29**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.29` …).
+- **Version**: aktuell **0.8.30**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.30` …).
 
 ## Bestehende Installation aktualisieren
 

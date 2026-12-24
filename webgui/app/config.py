@@ -11,7 +11,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 PRODUCT_NAME = "Scutarius"
 PRODUCT_VENDOR = "Inboxes"
-PRODUCT_VERSION = "0.8.29"
+PRODUCT_VERSION = "0.8.30"
 
 STATE_DIR = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
 ROOT_HELPER = "/usr/local/sbin/scutarius-root"

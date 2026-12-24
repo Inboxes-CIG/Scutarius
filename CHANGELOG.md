@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.30 - 2026-12-24
+
+### Ubuntu-Systemupdates unter System -> Update (Phase 69)
+
+- **Ubuntu-Systemupdates**: Neue Karten im Tab **Update**: Systemname
+  (`/etc/os-release`), verfügbare Updates, Sicherheitsupdates, letzte Prüfung,
+  Status, automatische Updates (`unattended-upgrades`) und Neustart-Hinweis
+  (`/run/reboot-required`).
+- **Nach Ubuntu-Updates suchen**: Führt im Root-Helfer `apt-get update` und
+  `apt list --upgradable` aus, speichert die paketierte Liste unter
+  `/var/lib/scutarius/os-update-check.json` und zeigt Paket, Versionen, Quelle
+  und Security-Markierung in einer aufklappbaren Liste.
+- **Ubuntu-Updates installieren**: Startet `apt-get update` und
+  `apt-get -y dist-upgrade` nichtinteraktiv (`DEBIAN_FRONTEND=noninteractive`,
+  `NEEDRESTART_MODE=l`, `--force-confdef/--force-confold`, Lock-Timeout) als
+  systemd-Transient-Unit `scutarius-osupdate-*` im Hintergrund; Log unter
+  `/var/log/scutarius/os-update.log`, Status unter
+  `/var/lib/scutarius/os-update-status.json`. Seite aktualisiert sich während
+  des Laufs automatisch; Scutarius- und Ubuntu-Update blockieren sich
+  gegenseitig. Nach Abschluss wird die Paketliste neu erfasst; ein fälliger
+  Reboot wird angezeigt und verlinkt zur Steuerung.
+- **Version**: 0.8.30. **Tests**: `tests/phase69_unit.py`, bestehende
+  Phase-Tests, VM-/Browser-Pruefung.
+
 ## 0.8.29 - 2026-12-24
 
 ### TOTP-QR-Code im Dialog (Phase 68)

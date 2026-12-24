@@ -65,6 +65,7 @@ import routing  # noqa: E402
 import rules  # noqa: E402  (local module next to this file)
 import suricata as surmod  # noqa: E402
 import systemconf  # noqa: E402  (local module next to this file)
+import osupdate as osumod  # noqa: E402
 import updater as updatermod  # noqa: E402  (local module next to this file)
 import vpnlog as vpnlogmod  # noqa: E402  (local module next to this file)
 import wireguard as wgmod  # noqa: E402
@@ -5134,6 +5135,29 @@ def _update_log_tail(max_bytes: int = 16000) -> str:
         return ""
 
 
+def _os_update_log_tail(max_bytes: int = 16000) -> str:
+    try:
+        with open(osumod.LOG_FILE, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - max_bytes))
+            return handle.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _update_job_active(status_file: Path) -> bool:
+    try:
+        status = read_json(status_file, {})
+    except HelperError:
+        return False
+    return (
+        isinstance(status, dict)
+        and status.get("state") == "running"
+        and _update_unit_active(str(status.get("unit") or ""))
+    )
+
+
 def update_check() -> dict:
     current = appconfig.PRODUCT_VERSION
     result = updatermod.check_for_update(current, timeout=20)
@@ -5208,6 +5232,8 @@ def update_install(expected_version: str = "") -> dict:
         and _update_unit_active(str(old_status.get("unit") or ""))
     ):
         return {"ok": False, "error": "Update laeuft bereits"}
+    if _update_job_active(osumod.STATUS_FILE):
+        return {"ok": False, "error": "Ubuntu-Update laeuft bereits"}
     try:
         latest = updatermod.fetch_latest(timeout=20)
     except updatermod.UpdateError as exc:
@@ -5401,6 +5427,329 @@ def update_run(token: str) -> dict:
         "error": error,
         "installed_version": installed,
         "exit_code": exit_code,
+    }
+
+
+# --------------------------------------------------------------------------
+# Ubuntu/Debian OS updates (apt-get update + dist-upgrade)
+# --------------------------------------------------------------------------
+OS_UPDATE_ENV = [
+    "env",
+    "LC_ALL=C",
+    "DEBIAN_FRONTEND=noninteractive",
+    "NEEDRESTART_MODE=l",
+    "APT_LISTCHANGES_FRONTEND=none",
+]
+
+
+def _os_update_apt_upgradable() -> list[dict]:
+    proc = run(
+        ["env", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "apt", "list", "--upgradable"],
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:500]
+        raise HelperError(detail or f"apt list --upgradable exit {proc.returncode}")
+    return osumod.parse_upgradable(proc.stdout)
+
+
+def os_update_status() -> dict:
+    try:
+        check = read_json(osumod.CHECK_FILE, {})
+    except HelperError:
+        check = {}
+    if not isinstance(check, dict):
+        check = {}
+    try:
+        status = read_json(osumod.STATUS_FILE, {})
+    except HelperError:
+        status = {}
+    if not isinstance(status, dict):
+        status = {}
+    if status.get("state") == "running":
+        unit = str(status.get("unit") or "")
+        started = int(status.get("started_at") or 0)
+        if not _update_unit_active(unit) and time.time() - started > 8:
+            status.update(
+                state="failed",
+                finished_at=int(time.time()),
+                exit_code=-1,
+                error="Update-Prozess nicht mehr aktiv (Log pruefen)",
+            )
+            try:
+                _write_update_json(osumod.STATUS_FILE, status)
+            except OSError:
+                pass
+    check = {
+        "checked_at": 0,
+        "count": 0,
+        "security_count": 0,
+        "packages": [],
+        "truncated": False,
+        "error": "",
+        **check,
+    }
+    return {
+        "ok": True,
+        "os_name": osumod.os_pretty_name(),
+        "auto_upgrades": osumod.auto_upgrades_enabled(),
+        "reboot_required": osumod.reboot_required(),
+        "check": check,
+        "status": status,
+        "running": status.get("state") == "running",
+        "update_available": int(check.get("count") or 0) > 0
+        and not bool(check.get("error")),
+        "log_tail": _os_update_log_tail() if status else "",
+    }
+
+
+def os_update_check() -> dict:
+    if _update_job_active(updatermod.STATUS_FILE) or _update_job_active(osumod.STATUS_FILE):
+        return {"ok": False, "error": "Update laeuft bereits"}
+    proc = run(
+        OS_UPDATE_ENV
+        + [
+            "apt-get",
+            "-o",
+            "DPkg::Lock::Timeout=120",
+            "-o",
+            "Acquire::Languages=none",
+            "-o",
+            "Acquire::http::Timeout=30",
+            "-o",
+            "Acquire::https::Timeout=30",
+            "-o",
+            "Acquire::Retries=1",
+            "update",
+            "-qq",
+        ],
+        timeout=240,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:500] or f"apt-get update exit {proc.returncode}"
+        check = osumod.build_check([], error=detail)
+    else:
+        try:
+            packages = _os_update_apt_upgradable()
+            check = osumod.build_check(packages)
+        except HelperError as exc:
+            check = osumod.build_check([], error=str(exc))
+    try:
+        _write_update_json(osumod.CHECK_FILE, check)
+    except OSError as exc:
+        return {"ok": False, "error": f"Ubuntu-Update-Pruefung konnte nicht gespeichert werden: {exc}"}
+    return {"ok": True, **check}
+
+
+def os_update_install() -> dict:
+    if not shutil.which("systemd-run"):
+        return {"ok": False, "error": "systemd-run nicht gefunden"}
+    if _update_job_active(osumod.STATUS_FILE):
+        return {"ok": False, "error": "Ubuntu-Update laeuft bereits"}
+    if _update_job_active(updatermod.STATUS_FILE):
+        return {"ok": False, "error": "Software-Update laeuft bereits"}
+    try:
+        check = read_json(osumod.CHECK_FILE, {})
+    except HelperError:
+        check = {}
+    if not isinstance(check, dict):
+        check = {}
+    count = int(check.get("count") or 0) if not check.get("error") else 0
+    if count <= 0:
+        return {
+            "ok": False,
+            "error": "Keine Ubuntu-Updates verfuegbar - bitte zuerst nach Updates suchen",
+        }
+    token = secrets.token_hex(12)
+    unit = f"scutarius-osupdate-{token[:10]}"
+    now = int(time.time())
+    status = {
+        "state": "running",
+        "token": token,
+        "unit": unit,
+        "started_at": now,
+        "finished_at": 0,
+        "exit_code": None,
+        "error": "",
+        "target_count": count,
+        "target_security_count": int(check.get("security_count") or 0),
+        "log_path": str(osumod.LOG_FILE),
+    }
+    try:
+        osumod.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(osumod.LOG_FILE, "w", encoding="utf-8") as handle:
+            handle.write(
+                f"Ubuntu update started at {now} ({count} packages, "
+                f"{status['target_security_count']} security)\n"
+            )
+        os.chmod(osumod.LOG_FILE, 0o644)
+        _write_update_json(osumod.STATUS_FILE, status)
+    except OSError as exc:
+        return {"ok": False, "error": f"Ubuntu-Update-Status/Log nicht schreibbar: {exc}"}
+    proc = run(
+        [
+            "systemd-run",
+            f"--unit={unit}",
+            "--collect",
+            "--description=Scutarius Ubuntu update",
+            "--property=TimeoutStartSec=infinity",
+            "/usr/local/sbin/scutarius-root",
+            "os-update-run",
+            token,
+        ],
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:500] or "systemd-run fehlgeschlagen"
+        status.update(
+            state="failed",
+            finished_at=int(time.time()),
+            exit_code=-1,
+            error=detail,
+        )
+        try:
+            _write_update_json(osumod.STATUS_FILE, status)
+        except OSError:
+            pass
+        return {"ok": False, "error": detail}
+    return {
+        "ok": True,
+        "state": "running",
+        "unit": unit,
+        "started_at": now,
+        "package_count": count,
+        "security_count": status["target_security_count"],
+    }
+
+
+def os_update_run(token: str) -> dict:
+    try:
+        status = read_json(osumod.STATUS_FILE, {})
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if (
+        not isinstance(status, dict)
+        or not token
+        or not hmac.compare_digest(str(status.get("token") or ""), str(token))
+    ):
+        return {"ok": False, "error": "Ungueltiger Update-Token"}
+    log_path = Path(str(status.get("log_path") or osumod.LOG_FILE))
+    env = dict(
+        os.environ,
+        PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        LANG="C.UTF-8",
+        LC_ALL="C.UTF-8",
+        DEBIAN_FRONTEND="noninteractive",
+        NEEDRESTART_MODE="l",
+        APT_LISTCHANGES_FRONTEND="none",
+    )
+    commands: list[tuple[str, list[str]]] = [
+        (
+            "apt-get update",
+            [
+                "apt-get",
+                "-o",
+                "DPkg::Lock::Timeout=180",
+                "-o",
+                "Acquire::Languages=none",
+                "-o",
+                "Acquire::http::Timeout=30",
+                "-o",
+                "Acquire::https::Timeout=30",
+                "-o",
+                "Acquire::Retries=1",
+                "update",
+                "-qq",
+            ],
+        ),
+        (
+            "apt-get dist-upgrade",
+            [
+                "apt-get",
+                "-y",
+                "-o",
+                "DPkg::Lock::Timeout=180",
+                "-o",
+                "Dpkg::Options::=--force-confdef",
+                "-o",
+                "Dpkg::Options::=--force-confold",
+                "-o",
+                "Acquire::Languages=none",
+                "dist-upgrade",
+            ],
+        ),
+    ]
+    error = ""
+    exit_code = 1
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "ab") as handle:
+            for label, cmd in commands:
+                handle.write(f"\n$ {label}\n".encode("utf-8"))
+                handle.flush()
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        stdout=handle,
+                        stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL,
+                        timeout=3600,
+                        env=env,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    exit_code = 124
+                    error = "Ubuntu-Update-Zeitlimit (3600s) ueberschritten"
+                    break
+                except OSError as exc:
+                    exit_code = 1
+                    error = f"Ubuntu-Update-Ausfuehrung fehlgeschlagen: {exc}"
+                    break
+                exit_code = proc.returncode
+                if exit_code != 0:
+                    error = f"{label} exit {exit_code}"
+                    break
+    except OSError as exc:
+        exit_code = 1
+        error = f"Ubuntu-Update-Log nicht schreibbar: {exc}"
+    remaining_packages: list[dict] | None = None
+    try:
+        remaining_packages = _os_update_apt_upgradable()
+        try:
+            _write_update_json(osumod.CHECK_FILE, osumod.build_check(remaining_packages))
+        except OSError:
+            pass
+    except Exception:  # noqa: BLE001 - keep the install result even if listing fails
+        remaining_packages = None
+    reboot_required = osumod.reboot_required()
+    status.update(
+        state="success" if exit_code == 0 else "failed",
+        finished_at=int(time.time()),
+        exit_code=exit_code,
+        error=error,
+        reboot_required=reboot_required,
+    )
+    if remaining_packages is not None:
+        status["remaining_count"] = len(remaining_packages)
+    try:
+        _write_update_json(osumod.STATUS_FILE, status)
+    except OSError:
+        pass
+    try:
+        with open(log_path, "a", encoding="utf-8") as handle:
+            handle.write(
+                f"\n=== finished state={status['state']} exit={exit_code} "
+                f"remaining={len(remaining_packages) if remaining_packages is not None else '?'} "
+                f"reboot_required={reboot_required} ===\n"
+            )
+    except OSError:
+        pass
+    return {
+        "ok": exit_code == 0,
+        "state": status["state"],
+        "error": error,
+        "exit_code": exit_code,
+        "reboot_required": reboot_required,
     }
 
 
@@ -10100,6 +10449,14 @@ def main(argv: list[str]) -> int:
             result = update_install(args[0] if args else "")
         elif action == "update-run":
             result = update_run(args[0] if args else "")
+        elif action == "os-update-status":
+            result = os_update_status()
+        elif action == "os-update-check":
+            result = os_update_check()
+        elif action == "os-update-install":
+            result = os_update_install()
+        elif action == "os-update-run":
+            result = os_update_run(args[0] if args else "")
         else:
             raise HelperError(f"unbekannte Aktion: {action}")
     except (HelperError, ValueError) as exc:

@@ -37,7 +37,7 @@ def main() -> int:
     i18n_catalog = load("i18n_catalog")
 
     parsed = security.parse_audit_line(
-        "2026-12-22 12:34:56 user=admin action=system.update.install ip=192.168.56.1 detail=from=0.8.18 target=0.8.29 unit=scutarius-update-x"
+        "2026-12-22 12:34:56 user=admin action=system.update.install ip=192.168.56.1 detail=from=0.8.18 target=0.8.30 unit=scutarius-update-x"
     )
     check(
         "Audit parser extracts time/user/action/ip/detail and category",
@@ -45,7 +45,7 @@ def main() -> int:
         and parsed["user"] == "admin"
         and parsed["action"] == "system.update.install"
         and parsed["ip"] == "192.168.56.1"
-        and parsed["detail"] == "from=0.8.18 target=0.8.29 unit=scutarius-update-x"
+        and parsed["detail"] == "from=0.8.18 target=0.8.30 unit=scutarius-update-x"
         and parsed["category"] == "update"
         and parsed["category_label"] == "Update"
         and parsed["badge"] == "warn"
@@ -91,7 +91,7 @@ def main() -> int:
                     "2026-12-22 10:00:00 user=admin action=login.ok ip=192.168.56.1 detail=",
                     "2026-12-22 10:01:00 user=admin action=system.user.add ip=192.168.56.1 detail=user=operator1 role=operator",
                     "2026-12-22 10:02:00 user=ops action=firewall.defaults ip=192.168.56.1 detail=restored=2",
-                    "2026-12-22 10:03:00 user=admin action=system.update.check ip=192.168.56.1 detail=current=0.8.29 latest=0.8.29",
+                    "2026-12-22 10:03:00 user=admin action=system.update.check ip=192.168.56.1 detail=current=0.8.30 latest=0.8.30",
                 ]
             )
             + "\n",
@@ -162,7 +162,7 @@ def main() -> int:
         and i18n_catalog.RUNTIME_EN.get("Login fehlgeschlagen") == "Login failed"
         and i18n.translate_runtime("Anmeldung/Zugriff", "en") == "Login/Access",
     )
-    check("product version is 0.8.29", config.PRODUCT_VERSION == "0.8.29", config.PRODUCT_VERSION)
+    check("product version is 0.8.30", config.PRODUCT_VERSION == "0.8.30", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

@@ -187,8 +187,14 @@
 
 <div data-sys-panel="update" {% if active_tab != 'update' %}hidden{% endif %}>
   {% if update_error %}<div class="flash err">Update-Status nicht verfügbar: {{ update_error }}</div>{% endif %}
+  {% if os_update_error %}<div class="flash err">Ubuntu-Update-Status nicht verfügbar: {{ os_update_error }}</div>{% endif %}
   {% set uc = update_info.check or {} %}
   {% set us = update_info.status or {} %}
+  {% set ou = os_update_info %}
+  {% set ouc = ou.check or {} %}
+  {% set ou_st = ou.status or {} %}
+  {% set ou_count = ouc.get('count', 0)|int %}
+  {% set ou_sec = ouc.get('security_count', 0)|int %}
   <div class="grid two">
     <section class="card ds-card">
       <h2>Software-Update</h2>
@@ -206,7 +212,7 @@
       </dl>
       <form method="post" action="/system/update/check" class="inline" style="margin-top: 8px;">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="ds-btn" type="submit" {% if update_info.running %}disabled{% endif %}>Nach Updates suchen</button>
+        <button class="ds-btn" type="submit" {% if update_info.running or ou.running %}disabled{% endif %}>Nach Updates suchen</button>
       </form>
       {% if update_info.update_available and not update_info.running %}
       <form method="post" action="/system/update/install" class="stack" style="margin-top: 14px;"
@@ -251,6 +257,93 @@
       <details style="margin-top: 12px;">
         <summary class="ds-btn ds-btn--sm">Update-Log anzeigen</summary>
         <pre class="code tall">{{ update_info.log_tail }}</pre>
+      </details>
+      {% endif %}
+    </section>
+    <section class="card ds-card">
+      <h2>Ubuntu-Systemupdates</h2>
+      <dl class="kv">
+        <dt>System</dt><dd>{% if ou.os_name %}<code>{{ ou.os_name }}</code>{% else %}-{% endif %}</dd>
+        <dt>Verfügbare Updates</dt><dd>{% if ouc.get('checked_at') %}{{ ou_count }}{% else %}-{% endif %}</dd>
+        <dt>Sicherheitsupdates</dt><dd>{% if ouc.get('checked_at') %}{{ ou_sec }}{% else %}-{% endif %}</dd>
+        <dt>Letzte Prüfung</dt><dd>{% if ouc.get('checked_at') %}{{ ouc.get('checked_at')|ts }}{% else %}-{% endif %}</dd>
+        <dt>Status</dt>
+        <dd>
+          {% if ouc.get('error') %}<span class="badge bad">Fehler</span> <span class="small">{{ ouc.get('error') }}</span>
+          {% elif ouc.get('checked_at') and ou_count == 0 %}<span class="badge ok">aktuell</span>
+          {% elif ou.update_available %}<span class="badge warn">{{ ou_count }} Updates verfügbar</span>
+          {% else %}<span class="badge">nicht geprüft</span>{% endif %}
+        </dd>
+        <dt>Automatische Updates</dt>
+        <dd>{% if ou.auto_upgrades %}{{ ui.status('ok', 'aktiv', 'check-circle') }} <span class="muted small">unattended-upgrades</span>{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</dd>
+        <dt>Neustart</dt>
+        <dd>{% if ou.reboot_required %}{{ ui.status('warn', 'erforderlich', 'alert-triangle') }} <a href="/system?tab=control">Zur Steuerung</a>{% else %}<span class="muted small">nicht erforderlich</span>{% endif %}</dd>
+      </dl>
+      <form method="post" action="/system/os-update/check" class="inline" style="margin-top: 8px;">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn" type="submit" {% if update_info.running or ou.running %}disabled{% endif %}>{{ ui.icon('refresh', 14) }} Nach Ubuntu-Updates suchen</button>
+      </form>
+      {% if ou.update_available and not ou.running and not update_info.running %}
+      <form method="post" action="/system/os-update/install" class="stack" style="margin-top: 14px;"
+            data-confirm="Ubuntu-Updates ({{ ou_count }} Pakete) jetzt installieren? Das läuft im Hintergrund, aktualisiert die Paketlisten und installiert alle verfügbaren Updates; bestehende Konfigurationsdateien bleiben erhalten."
+            data-confirm-title="Ubuntu-Updates installieren" data-confirm-action="Installieren">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn{{ ' ds-btn--primary' if not update_info.update_available and not update_info.running else '' }}" type="submit">{{ ui.icon('save', 14) }} Ubuntu-Updates installieren ({{ ou_count }})</button>
+      </form>
+      {% endif %}
+      <p class="muted small" style="margin-top: 12px;">
+        Führt <code>apt-get update</code> und <code>apt-get dist-upgrade</code> im Hintergrund aus
+        (nichtinteraktiv, bestehende Konfigurationsdateien bleiben erhalten). Kernel- und
+        Bibliotheksupdates erfordern ggf. einen Neustart. Automatische Sicherheitsupdates steuert
+        <code>unattended-upgrades</code>.
+      </p>
+      {% if ouc.get('packages') %}
+      <details style="margin-top: 10px;">
+        <summary class="ds-btn ds-btn--sm">Ubuntu-Paketliste anzeigen ({{ ou_count }})</summary>
+        <div class="table-scroll os-update-packages" style="margin-top: 8px;">
+          <table class="table">
+            <thead><tr><th>Paket</th><th>Installiert</th><th>Verfügbar</th><th>Quelle</th></tr></thead>
+            <tbody>
+            {% for p in ouc.get('packages') %}
+              <tr>
+                <td><code>{{ p.name }}</code>{% if p.security %} <span class="ds-badge ds-badge--warn">Security</span>{% endif %}</td>
+                <td><code>{{ p.old_version }}</code></td>
+                <td><code>{{ p.new_version }}</code></td>
+                <td class="small">{{ p.repos }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if ouc.get('truncated') %}<p class="muted small">Weitere Pakete werden hier nicht angezeigt.</p>{% endif %}
+      </details>
+      {% endif %}
+    </section>
+    <section class="card ds-card">
+      <h2>Ubuntu-Update-Status</h2>
+      {% if ou_st.get('state') %}
+      <dl class="kv">
+        <dt>Zustand</dt>
+        <dd>
+          {% if ou_st.get('state') == 'running' %}<span class="badge warn">läuft</span>
+          {% elif ou_st.get('state') == 'success' %}<span class="badge ok">erfolgreich</span>
+          {% else %}<span class="badge bad">fehlgeschlagen</span>{% endif %}
+        </dd>
+        <dt>Pakete</dt><dd>{{ ou_st.get('target_count', 0) }} zur Aktualisierung{% if 'remaining_count' in ou_st and ou_st.get('state') != 'running' %} · {{ ou_st.get('remaining_count') }} verbleibend{% endif %}</dd>
+        <dt>Start</dt><dd>{{ ou_st.get('started_at')|ts }}</dd>
+        <dt>Ende</dt><dd>{% if ou_st.get('finished_at') %}{{ ou_st.get('finished_at')|ts }}{% else %}-{% endif %}</dd>
+        {% if ou_st.get('error') %}<dt>Fehler</dt><dd>{{ ou_st.get('error') }}</dd>{% endif %}
+      </dl>
+      {% else %}
+      <p class="muted">Noch kein Ubuntu-Update über die GUI gestartet.</p>
+      {% endif %}
+      {% if ou.running %}
+      <p class="muted small" data-os-update-running>Ubuntu-Update läuft im Hintergrund – Seite aktualisiert sich automatisch.</p>
+      {% endif %}
+      {% if ou.log_tail %}
+      <details style="margin-top: 12px;">
+        <summary class="ds-btn ds-btn--sm">Ubuntu-Update-Log anzeigen</summary>
+        <pre class="code tall">{{ ou.log_tail }}</pre>
       </details>
       {% endif %}
     </section>
