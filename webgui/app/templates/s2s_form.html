@@ -66,11 +66,31 @@
     {% for cert in pki_certs %}{% if cert.status == 'active' %}<option value="{{ cert.id }}" {% if c and c.remote_cert_id == cert.id %}selected{% endif %}>{{ cert.name }} ({{ cert.cn }})</option>{% endif %}{% endfor %}
   </select>
 </label>
-<label>IKE-Proposals (leer = Standard)
-  <input name="proposals" value="{{ c.proposals if c else '' }}" maxlength="200" data-s2s-field="proposals">
+{% set cur_ike = c.proposals if c else '' %}
+{% set cur_esp = c.esp_proposals if c else '' %}
+{% set ike_values = ike_proposals|map(attribute='value')|list %}
+{% set esp_values = esp_proposals|map(attribute='value')|list %}
+<label>IKE-Proposals (Standard oder eigenes Proposal)
+  <select name="proposals" data-s2s-field="proposals">
+    <option value="" {% if not cur_ike %}selected{% endif %}>Standard (aes256gcm16-prfsha384-ecp384, aes256-sha256-prfsha256-modp2048)</option>
+    {% if cur_ike and cur_ike not in ike_values %}
+      <option value="{{ cur_ike }}" selected>Benutzerdefiniert: {{ cur_ike }}</option>
+    {% endif %}
+    {% for prop in ike_proposals %}
+      <option value="{{ prop.value }}" {% if cur_ike == prop.value %}selected{% endif %}>{{ prop.name }} – {{ prop.value }}</option>
+    {% endfor %}
+  </select>
 </label>
-<label>ESP-Proposals (leer = Standard)
-  <input name="esp_proposals" value="{{ c.esp_proposals if c else '' }}" maxlength="200" data-s2s-field="esp_proposals">
+<label>ESP-Proposals (Standard oder eigenes Proposal)
+  <select name="esp_proposals" data-s2s-field="esp_proposals">
+    <option value="" {% if not cur_esp %}selected{% endif %}>Standard (aes256gcm16-ecp384, aes256-sha256-modp2048)</option>
+    {% if cur_esp and cur_esp not in esp_values %}
+      <option value="{{ cur_esp }}" selected>Benutzerdefiniert: {{ cur_esp }}</option>
+    {% endif %}
+    {% for prop in esp_proposals %}
+      <option value="{{ prop.value }}" {% if cur_esp == prop.value %}selected{% endif %}>{{ prop.name }} – {{ prop.value }}</option>
+    {% endfor %}
+  </select>
 </label>
 <label>Lokale Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0)
   <input name="local_ts" value="{{ (c.local_ts or [])|join(', ') if c else '' }}" placeholder="192.168.56.0/24">

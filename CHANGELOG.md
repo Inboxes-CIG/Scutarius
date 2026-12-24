@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.8.27 - 2026-12-24
+
+### Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog (Phase 66)
+
+- **Dashboard konsolidiert**: Nur noch eine Karte **VPN-Dienste** mit
+  getrennten Zahlen (WireGuard-Peers, OpenConnect-Clients); die doppelte
+  VPN-Karte entfällt. Neue Karte **Letzte VPN-Verbindungen** aus dem
+  persistenten Sitzungsprotokoll. Interface-Status normalisiert TUN/TAP-,
+  WireGuard- und VXLAN-Schnittstellen mit `IFF_UP`/Carrier korrekt als `up`
+  statt `unknown` (u. a. `vpns0`, `wg0`, `vxlan100`).
+- **Interfaces**: Texte im Bearbeiten-Drawer bereinigt (Umlaute, klare
+  Verweise auf **DHCP → DHCPv4-Server / IPv6-Server** und **DNS → DNS-Server**);
+  Zonen als Tabelle mit Inline-Bearbeitung statt Karten; tababhängige
+  Kopf-Aktionen werden beim Tab-Wechsel ohne Reload aktualisiert, sodass
+  „Zone hinzufügen“ / „VRRP hinzufügen“ sofort funktionieren.
+- **Firewall**: Filterregel-Dialoge (Anlegen/Bearbeiten) in thematische Tabs
+  **Basis**, **Quelle & Ziel**, **Protokoll & Ports** und **Erweitert**
+  gegliedert; alle Felder und Validierungen bleiben erhalten.
+- **Routing**: Tab **Statische Kernel-Routen** an erster Stelle und als
+  Standard-Tab; übrige Tabs unverändert.
+- **DNS-Filter**: 2-MB-Limit sowie Domain-Obergrenzen pro Quelle/Gesamt
+  entfernt (Timeout 60 s); Parser unterstützt dnsmasq-Listen
+  (`local=/domain/`, `address=/domain/0.0.0.0`) neben Hosts-/Adblock-Listen.
+  Verifiziert mit HaGeZi Multi PRO (~240.000 Domains, ~6,7 MB, ohne Kürzung).
+- **QoS**: Verständlichere Fehlermeldungen (Vorprüfung fehlender Interfaces,
+  gefilterte Journal-Fehler statt Systemd-Rauschen); Klassen um Flower-Filter
+  für Protokoll sowie Quell-/Zielport erweitert.
+- **WireGuard**: Eigene Tabs **Interfaces**, **Peers** und
+  **Verbindungsprotokoll** (Peer-Tabelle im eigenen Tab). **OpenConnect**
+  erhält den Tab **Verbindungsprotokoll**. Neuer Root-Helfer-Action und
+  15-s-Timer (`scutarius-vpnlog.timer`) erfassen An-/Abmeldungen, Quell-IPs,
+  Gruppen/Peers und Verbindungsdauern in `/etc/scutarius/vpn-sessions.json`
+  (WireGuard über Handshake-Fenster 180 s, OpenConnect über `occtl`).
+- **IPsec**: IKE-/ESP-Proposals in der Site-to-Site-Konfiguration als
+  Dropdowns mit Standard-Presets oder eigenen Proposals; manuelle Auswahl
+  setzt das Profil zurück; Standard-Vorlagen im Proposal-Dialog.
+- **Diagnose/Torch**: Conntrack-Verbindungen zeigen `vpns*`-Schnittstellen
+  korrekt an (Live-Adressen und Routen-Netze fließen in die Interface-
+  Zuordnung ein; `in=`/`out=` werden zusätzlich ausgewertet).
+- **System/Überwachung**: Remote-Syslog mit mehreren Zielen und Auswahl der
+  Quellen pro Ziel (Alles, Audit-Log, Authentifizierung, Firewall/Kernel,
+  IDS/IPS-Alerts, Skript-/Monitoring-/Netzwerk-Logs); UI mit Ziel-Tabelle,
+  Dialog/Drawer, Aktivieren/Deaktivieren und Löschen; rsyslog-Drop-in mit
+  `imfile`-Tail für Datei-Logs, Validierung und Rollback; Altformat wird
+  automatisch migriert.
+- **Skripte & Cron**: Tabs **Skripte**, **Cron-Jobs** und
+  **Ausführungsprotokoll**; Tab-Aktionen und Redirects bleiben im jeweiligen
+  Tab.
+- **Version**: 0.8.27 (Patch-Stand erhöht). **Tests**: neuer
+  `tests/phase66_unit.py`; lokale und VM-Unit-Suites, erweiterte
+  `verify.sh`, Browser-Prüfung und Live-Checks (Details in den Docs).
+
 ## 0.8.26 - 2026-12-23
 
 ### Versionskennzeichnung des vollständig migrierten Phase-65-Stands

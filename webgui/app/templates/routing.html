@@ -12,27 +12,20 @@
 </div>
 {% endblock %}
 {% block actions %}
-{% if active_tab == 'bgp' %}
-<a class="ds-btn ds-btn--primary" href="/routing?tab=bgp&amp;dialog=neighbor-add#neighbor-add" data-drawer-open="neighbor-add">{{ ui.icon('plus', 14) }} Neighbor hinzufügen</a>
-{% elif active_tab == 'ospf' %}
-<a class="ds-btn ds-btn--primary" href="/routing?tab=ospf&amp;dialog=ospf-network-add#ospf-network-add" data-dialog-open="ospf-network-add">{{ ui.icon('plus', 14) }} OSPF-Network hinzufügen</a>
-{% elif active_tab == 'static' %}
-<a class="ds-btn ds-btn--primary" href="/routing?tab=static&amp;dialog=static-add#static-add" data-dialog-open="static-add">{{ ui.icon('plus', 14) }} Route hinzufügen</a>
-{% elif active_tab == 'kernel' %}
-<a class="ds-btn ds-btn--primary" href="/routing?tab=kernel&amp;dialog=kernel-add#kernel-add" data-drawer-open="kernel-add">{{ ui.icon('plus', 14) }} Kernel-Route hinzufügen</a>
-{% elif active_tab == 'policies' %}
-<a class="ds-btn ds-btn--primary" href="/routing?tab=policies&amp;dialog=prefix-list-add#prefix-list-add" data-drawer-open="prefix-list-add">{{ ui.icon('plus', 14) }} Prefix-Liste hinzufügen</a>
-{% elif active_tab == 'policy' %}
-<a class="ds-btn ds-btn--primary" href="/routing?tab=policy&amp;dialog=pbr-add#edit-pbr" data-drawer-open="edit-pbr">{{ ui.icon('plus', 14) }} Regel hinzufügen</a>
-{% endif %}
+<a class="ds-btn ds-btn--primary" data-tab-action="kernel" {{ 'hidden' if active_tab != 'kernel' }} href="/routing?tab=kernel&amp;dialog=kernel-add#kernel-add" data-drawer-open="kernel-add">{{ ui.icon('plus', 14) }} Kernel-Route hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="bgp" {{ 'hidden' if active_tab != 'bgp' }} href="/routing?tab=bgp&amp;dialog=neighbor-add#neighbor-add" data-drawer-open="neighbor-add">{{ ui.icon('plus', 14) }} Neighbor hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="ospf" {{ 'hidden' if active_tab != 'ospf' }} href="/routing?tab=ospf&amp;dialog=ospf-network-add#ospf-network-add" data-dialog-open="ospf-network-add">{{ ui.icon('plus', 14) }} OSPF-Network hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="static" {{ 'hidden' if active_tab != 'static' }} href="/routing?tab=static&amp;dialog=static-add#static-add" data-dialog-open="static-add">{{ ui.icon('plus', 14) }} Route hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="policies" {{ 'hidden' if active_tab != 'policies' }} href="/routing?tab=policies&amp;dialog=prefix-list-add#prefix-list-add" data-drawer-open="prefix-list-add">{{ ui.icon('plus', 14) }} Prefix-Liste hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="policy" {{ 'hidden' if active_tab != 'policy' }} href="/routing?tab=policy&amp;dialog=pbr-add#edit-pbr" data-drawer-open="edit-pbr">{{ ui.icon('plus', 14) }} Regel hinzufügen</a>
 {% endblock %}
 {% block content %}
 {% if routing_error %}{{ ui.feedback('err', 'Routing-State ungueltig: ' ~ routing_error, False) }}{% endif %}
 <nav class="tabs ds-tabs" data-fw-tabs data-initial-tab="{{ active_tab }}" aria-label="Routing-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'kernel' }}" href="/routing?tab=kernel" data-fw-tab="kernel">Statische Kernel-Routen</a>
   <a class="tab {{ 'active' if active_tab == 'bgp' }}" href="/routing?tab=bgp" data-fw-tab="bgp">BGP</a>
   <a class="tab {{ 'active' if active_tab == 'ospf' }}" href="/routing?tab=ospf" data-fw-tab="ospf">OSPF / OSPFv3</a>
   <a class="tab {{ 'active' if active_tab == 'static' }}" href="/routing?tab=static" data-fw-tab="static">Statische Routen (FRR)</a>
-  <a class="tab {{ 'active' if active_tab == 'kernel' }}" href="/routing?tab=kernel" data-fw-tab="kernel">Kernel-Routen</a>
   <a class="tab {{ 'active' if active_tab == 'policies' }}" href="/routing?tab=policies" data-fw-tab="policies">Listen &amp; Route-Maps</a>
   <a class="tab {{ 'active' if active_tab == 'policy' }}" href="/routing?tab=policy" data-fw-tab="policy">Policy-Routing</a>
 </nav>

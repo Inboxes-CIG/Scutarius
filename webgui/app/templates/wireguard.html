@@ -16,10 +16,10 @@
 {% block actions %}
 {% if can_manage %}
   {% if suggested_interface %}
-  <a class="ds-btn ds-btn--primary" href="/wireguard?dialog=iface-add#iface-add" data-drawer-open="iface-add">{{ ui.icon('plus', 14) }} Interface hinzufügen</a>
+  <a class="ds-btn ds-btn--primary" data-tab-action="interfaces" {{ 'hidden' if active_tab != 'interfaces' }} href="/wireguard?tab=interfaces&amp;dialog=iface-add#iface-add" data-drawer-open="iface-add">{{ ui.icon('plus', 14) }} Interface hinzufügen</a>
   {% endif %}
   {% if enabled_interfaces %}
-  <a class="ds-btn {{ 'ds-btn--primary' if not suggested_interface }}" href="/wireguard?dialog=peer-add#peer-add" data-drawer-open="peer-add">{{ ui.icon('plus', 14) }} Peer hinzufügen</a>
+  <a class="ds-btn ds-btn--primary" data-tab-action="peers" {{ 'hidden' if active_tab != 'peers' }} href="/wireguard?tab=peers&amp;dialog=peer-add#peer-add" data-drawer-open="peer-add">{{ ui.icon('plus', 14) }} Peer hinzufügen</a>
   {% endif %}
 {% endif %}
 {% endblock %}
@@ -33,6 +33,13 @@
   </div>
 {% endif %}
 
+<nav class="tabs ds-tabs" data-fw-tabs data-initial-tab="{{ active_tab }}" aria-label="WireGuard-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'interfaces' }}" href="/wireguard?tab=interfaces" data-fw-tab="interfaces">Interfaces</a>
+  <a class="tab {{ 'active' if active_tab == 'peers' }}" href="/wireguard?tab=peers" data-fw-tab="peers">Peers</a>
+  <a class="tab {{ 'active' if active_tab == 'log' }}" href="/wireguard?tab=log" data-fw-tab="log">Verbindungsprotokoll</a>
+</nav>
+
+<div data-fw-panel="interfaces" {% if active_tab != 'interfaces' %}hidden{% endif %}>
 <section class="card ds-card">
     <div class="ds-section-head">
       <h2>WireGuard-Interfaces</h2>
@@ -150,6 +157,36 @@
     <p class="muted small">Der Standard-Endpoint wird für neue Interfaces vorgeschlagen; bestehende Interfaces haben einen eigenen Endpoint. UDP-Ports werden in der Firewall für alle aktiven Interfaces freigegeben.</p>
 </section>
 
+{% if can_manage %}
+<section class="card ds-card" id="wg-transfer">
+  <div class="ds-section-head">
+    <h2>Import / Export</h2>
+    <span class="muted small">JSON-Sicherung aller Interfaces und Peers</span>
+  </div>
+  <div class="grid two">
+    <div class="stack">
+      <h3>Export</h3>
+      <p class="muted small">Lädt die vollständige WireGuard-Konfiguration als JSON herunter. <strong>Achtung: enthält private Schlüssel und Preshared Keys</strong> – Datei sicher aufbewahren und nicht ungeschützt weitergeben.</p>
+      <a class="ds-btn" href="/wireguard/export">{{ ui.icon('arrow-down', 14) }} Konfiguration exportieren (JSON)</a>
+    </div>
+    <form method="post" action="/wireguard/import" enctype="multipart/form-data" class="ds-form-grid" data-confirm="WireGuard-Konfiguration aus Datei importieren? Bestehende Interfaces und Peers werden ersetzt und WireGuard neu geladen.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <h3 class="ds-field--wide">Import</h3>
+      <div class="ds-field ds-field--wide">
+        <label for="wg-import-file">Exportdatei (<code>.json</code>, max. 2&nbsp;MB)</label>
+        <input id="wg-import-file" type="file" name="import_file" accept=".json,application/json" required>
+      </div>
+      <p class="muted small ds-field--wide">Die Datei wird vollständig validiert (Format, Schlüssel, Netze, Ports, Adressen) und erst nach erfolgreicher Prüfung übernommen; bei einem Fehler bleibt die bestehende Konfiguration erhalten.</p>
+      <div class="ds-form-foot ds-field--wide">
+        <button class="ds-btn" type="submit">{{ ui.icon('arrow-up', 14) }} Konfiguration importieren</button>
+      </div>
+    </form>
+  </div>
+</section>
+{% endif %}
+</div>
+
+<div data-fw-panel="peers" {% if active_tab != 'peers' %}hidden{% endif %}>
 <section class="card ds-card">
   <div class="ds-section-head">
     <h2>Peers</h2>
@@ -240,37 +277,64 @@
   <p class="muted small">Read-only-Ansicht: Peers können nicht angelegt oder geändert werden.</p>
   {% endif %}
 </section>
+</div>
 
-{% if can_manage %}
-<section class="card ds-card" id="wg-transfer">
+<div data-fw-panel="log" {% if active_tab != 'log' %}hidden{% endif %}>
+<section class="card ds-card">
   <div class="ds-section-head">
-    <h2>Import / Export</h2>
-    <span class="muted small">JSON-Sicherung aller Interfaces und Peers</span>
+    <h2>Verbindungsprotokoll</h2>
+    <span class="muted small">Anmeldungen, Abmeldungen, Quell-IP und Verbindungsdauer</span>
   </div>
-  <div class="grid two">
-    <div class="stack">
-      <h3>Export</h3>
-      <p class="muted small">Lädt die vollständige WireGuard-Konfiguration als JSON herunter. <strong>Achtung: enthält private Schlüssel und Preshared Keys</strong> – Datei sicher aufbewahren und nicht ungeschützt weitergeben.</p>
-      <a class="ds-btn" href="/wireguard/export">{{ ui.icon('arrow-down', 14) }} Konfiguration exportieren (JSON)</a>
+  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <summary>Hinweise zur Erfassung des WireGuard-Protokolls</summary>
+    <p class="muted small">
+      Der Root-Helfer prüft alle 15 Sekunden die WireGuard-Handshakes (<code>wg show &lt;Interface&gt; dump</code>) und speichert
+      Verbindungsereignisse unter <code>/etc/scutarius/vpn-sessions.json</code>. Ein Peer gilt als verbunden, solange sein letzter
+      Handshake jünger als 180 Sekunden ist; die Abmeldezeit und Dauer werden aus dem letzten Handshake plus diesem Fenster
+      abgeleitet (WireGuard kennt kein eigenes Logout-Ereignis). Die Quell-IP stammt aus dem zuletzt gesehenen Endpoint.
+    </p>
+  </details>
+  {% if wg_events %}
+  <div class="ds-filter-bar">
+    <div class="ds-field ds-field--search">
+      <label for="wg-log-search">Suche</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="wg-log-search" type="search" placeholder="Peer, IP, Interface..." data-ds-table-search="wg-log"></div>
     </div>
-    <form method="post" action="/wireguard/import" enctype="multipart/form-data" class="ds-form-grid" data-confirm="WireGuard-Konfiguration aus Datei importieren? Bestehende Interfaces und Peers werden ersetzt und WireGuard neu geladen.">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <h3 class="ds-field--wide">Import</h3>
-      <div class="ds-field ds-field--wide">
-        <label for="wg-import-file">Exportdatei (<code>.json</code>, max. 2&nbsp;MB)</label>
-        <input id="wg-import-file" type="file" name="import_file" accept=".json,application/json" required>
-      </div>
-      <p class="muted small ds-field--wide">Die Datei wird vollständig validiert (Format, Schlüssel, Netze, Ports, Adressen) und erst nach erfolgreicher Prüfung übernommen; bei einem Fehler bleibt die bestehende Konfiguration erhalten.</p>
-      <div class="ds-form-foot ds-field--wide">
-        <button class="ds-btn" type="submit">{{ ui.icon('arrow-up', 14) }} Konfiguration importieren</button>
-      </div>
-    </form>
+    <span class="ds-filter-meta" data-ds-table-count="wg-log"></span>
   </div>
+  <div class="ds-table-wrap">
+  <table class="ds-table" data-ds-table="wg-log">
+    <thead>
+      <tr><th>Zeitpunkt</th><th>Ereignis</th><th>Peer</th><th>Interface</th><th>VPN-IP</th><th>Quell-IP / Endpoint</th><th class="right">Dauer</th></tr>
+    </thead>
+    <tbody>
+    {% for e in wg_events %}
+      <tr data-ds-row>
+        <td class="nowrap">{{ e.time|ts }}</td>
+        <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Getrennt', 'minus-circle') }}{% endif %}</td>
+        <td>{% if e.peer_id %}<a href="/wireguard/peer/{{ e.peer_id }}">{{ e.peer }}</a>{% else %}{{ e.peer or '-' }}{% endif %}</td>
+        <td><code>{{ e.interface or '-' }}</code></td>
+        <td><code>{{ e.vpn_ip or '-' }}</code></td>
+        <td class="small"><code>{{ e.remote_ip or '-' }}</code>{% if e.endpoint %}<br><span class="muted">{{ e.endpoint }}</span>{% endif %}</td>
+        <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+      <tr data-ds-table-nomatch hidden><td colspan="7" class="ds-table-empty-row">Keine Protokolleinträge passen zur Suche.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="ds-empty">
+    <span class="ds-empty-icon">{{ ui.icon('logs', 22) }}</span>
+    <span class="ds-empty-title">Noch keine Verbindungsereignisse protokolliert.</span>
+    <span class="ds-empty-text">Sobald sich ein Peer verbindet oder trennt, erscheint das Ereignis hier.</span>
+  </div>
+  {% endif %}
 </section>
-{% endif %}
+</div>
 
 {% if can_manage and edit_interface %}
-{% call ui.drawer('edit-iface', 'Interface ' ~ edit_interface.name ~ ' bearbeiten', open=True, wide=True, close_href='/wireguard', subtitle='Änderungen werden beim Speichern angewendet und WireGuard neu geladen.') %}
+{% call ui.drawer('edit-iface', 'Interface ' ~ edit_interface.name ~ ' bearbeiten', open=True, wide=True, close_href='/wireguard?tab=interfaces', subtitle='Änderungen werden beim Speichern angewendet und WireGuard neu geladen.') %}
   <form method="post" action="/wireguard/interface/update" class="form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="name" value="{{ edit_interface.name }}">
@@ -307,7 +371,7 @@
 {% endif %}
 
 {% if can_manage and suggested_interface %}
-{% call ui.drawer('iface-add', 'WireGuard-Interface hinzufügen', open=(open_dialog == 'iface-add'), wide=True, close_href='/wireguard', subtitle='Neues Interface mit eigenem Netz, Port, Endpoint und Schlüsselpaar anlegen.') %}
+{% call ui.drawer('iface-add', 'WireGuard-Interface hinzufügen', open=(open_dialog == 'iface-add'), wide=True, close_href='/wireguard?tab=interfaces', subtitle='Neues Interface mit eigenem Netz, Port, Endpoint und Schlüsselpaar anlegen.') %}
   <form method="post" action="/wireguard/interface/add" class="form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Name (wg0 bis wg999)
@@ -344,7 +408,7 @@
 {% endif %}
 
 {% if can_manage %}
-{% call ui.drawer('peer-add', 'Peer hinzufügen', open=(open_dialog == 'peer-add'), wide=True, close_href='/wireguard', subtitle='Neuen Client-Peer mit Schlüsselpaar und optionalem Preshared Key erzeugen.') %}
+{% call ui.drawer('peer-add', 'Peer hinzufügen', open=(open_dialog == 'peer-add'), wide=True, close_href='/wireguard?tab=peers', subtitle='Neuen Client-Peer mit Schlüsselpaar und optionalem Preshared Key erzeugen.') %}
   {% if enabled_interfaces %}
   <form method="post" action="/wireguard/add" class="form-grid" data-wg-peer-form>
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -379,7 +443,7 @@
 {% endif %}
 
 {% if can_manage and edit_peer %}
-{% call ui.drawer('edit-peer', 'Peer ' ~ edit_peer.name ~ ' bearbeiten', open=True, wide=True, close_href='/wireguard', subtitle='Schlüssel, Tunnelmodus und Adresse des Peers anpassen.') %}
+{% call ui.drawer('edit-peer', 'Peer ' ~ edit_peer.name ~ ' bearbeiten', open=True, wide=True, close_href='/wireguard?tab=peers', subtitle='Schlüssel, Tunnelmodus und Adresse des Peers anpassen.') %}
   <form method="post" action="/wireguard/peer/update" class="form-grid" data-wg-peer-form>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="id" value="{{ edit_peer.id }}">

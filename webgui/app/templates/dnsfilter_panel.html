@@ -175,10 +175,11 @@
   <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
     <summary>Hinweise zu Format, Grenzen und Aktualisierung der Quellen</summary>
     <p class="muted small">
-      Quellen werden per HTTP/HTTPS geladen (max. 2 MB, Timeout 15 s, max. 25.000 Domains je Quelle, 50.000 insgesamt; Format:
-      Hosts-Datei wie <code>0.0.0.0 domain</code>, einfache Domainliste oder Adblock-Zeilen <code>||domain^</code>). Nur aktive Quellen
-      werden beim Aktualisieren geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains bleiben erhalten. Verarbeitung
-      erfolgt über den Root-Helfer (<code>dns-filter-fetch</code>).
+      Quellen werden per HTTP/HTTPS ohne Größen- oder Domainlimit geladen (Timeout 60 s). Unterstützt werden Hosts-Dateien wie
+      <code>0.0.0.0 domain</code>, einfache Domainlisten, Adblock-Zeilen <code>||domain^</code> sowie dnsmasq-Listen
+      (<code>local=/domain/</code>, <code>address=/domain/0.0.0.0</code>), z. B. große HaGeZi-Listen. Nur aktive Quellen werden beim
+      Aktualisieren geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains bleiben erhalten. Verarbeitung erfolgt über
+      den Root-Helfer (<code>dns-filter-fetch</code>).
     </p>
   </details>
   {% if dns_state.sources %}

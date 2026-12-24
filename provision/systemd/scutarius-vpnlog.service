@@ -1,0 +1,11 @@
+[Unit]
+Description=scutarius VPN session log collector
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root vpn-log-collect
+TimeoutStartSec=60
+Nice=5

@@ -206,7 +206,7 @@ def main() -> int:
         and any('data-oc-panel="sessions"' in line for line in panels)
         and 'href="/openconnect?tab=users&amp;edit_user=' in oc_html
         and 'href="/openconnect?tab=users">Abbrechen</a>' in oc_html
-        and "if active_tab not in (\"server\", \"groups\", \"users\", \"sessions\", \"ldap\", \"radius\", \"totp\")" in main_py
+        and "if active_tab not in (\"server\", \"groups\", \"users\", \"sessions\", \"log\", \"ldap\", \"radius\", \"totp\")" in main_py
         and "elif edit_username:\n            active_tab = \"users\"" in main_py
         and 'return back("/openconnect?tab=users"' in main_py,
     )
@@ -348,7 +348,7 @@ def main() -> int:
             for key in i18n.extract_template_keys(page.read_text(encoding="utf-8"))
         ),
     )
-    check("product version is 0.8.26", config.PRODUCT_VERSION == "0.8.26", config.PRODUCT_VERSION)
+    check("product version is 0.8.27", config.PRODUCT_VERSION == "0.8.27", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

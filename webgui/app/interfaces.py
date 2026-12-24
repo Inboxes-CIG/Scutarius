@@ -1615,6 +1615,37 @@ def _ip_json(args: list[str]) -> Any:
         raise InterfaceError("ip -j lieferte ungueltiges JSON") from exc
 
 
+def link_state(name: str, operstate: object = "unknown") -> str:
+    """Return a usable up/down/unknown state for Linux link quirks.
+
+    TUN/TAP, WireGuard and VXLAN links often report ``UNKNOWN`` as operstate
+    even while IFF_UP + carrier/LOWER_UP is present. Treat those as up.
+    """
+    oper = str(operstate or "unknown").strip().lower() or "unknown"
+    if oper in ("up", "down"):
+        return oper
+    ifname = str(name or "").strip()
+    if not ifname:
+        return oper
+    sysdir = Path("/sys/class/net") / ifname
+    flags = 0
+    try:
+        flags = int((sysdir / "flags").read_text(encoding="utf-8").strip(), 16)
+    except (OSError, ValueError):
+        flags = 0
+    carrier: int | None = None
+    try:
+        carrier = int((sysdir / "carrier").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        carrier = None
+    if flags & 0x1 or carrier == 1:  # IFF_UP
+        if carrier == 1 or flags & 0x10000 or flags & 0x40:  # LOWER_UP / IFF_RUNNING
+            return "up"
+    if oper == "lowerlayerdown" or oper == "notpresent":
+        return "down"
+    return oper
+
+
 def inventory() -> list[dict]:
     links = _ip_json(["link", "show"])
     addrs = _ip_json(["addr", "show"])
@@ -1655,7 +1686,7 @@ def inventory() -> list[dict]:
             "name": name,
             "kind": kind,
             "mac": mac if MAC_RE.fullmatch(mac) else "",
-            "state": link.get("operstate", "unknown").lower(),
+            "state": link_state(name, link.get("operstate", "unknown")),
             "master": link.get("master", "") or "",
             "mtu": int(link.get("mtu") or 0),
             "addresses": addr_map.get(name, []),

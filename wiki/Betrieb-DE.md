@@ -66,6 +66,19 @@ VPN-Portregeln fehlen entsprechend.
   sofortigem Rollback. Logs pausieren den Follow-Modus beim manuellen Scrollen
   und bieten „Neue Einträge anzeigen“ an.
 
+- **VPN-Protokolle & Dienste**: WireGuard hat die Tabs **Interfaces**,
+  **Peers** und **Verbindungsprotokoll**; OpenConnect den Tab
+  **Verbindungsprotokoll**. Ein 15-s-Timer erfasst An-/Abmeldungen mit Quell-IP,
+  Gruppe/Peer und Dauer. Das Dashboard zeigt eine konsolidierte VPN-Karte
+  (WireGuard-Peers/OpenConnect-Clients) und letzte VPN-Verbindungen; TUN-/
+  WireGuard-/VXLAN-Interfaces (`vpns0`, `wg0`) erscheinen als `up`.
+- **Interfaces/Firewall/Routing/DNS/QoS/Syslog**: Zonen-Tabelle, tab-synchrone
+  Kopf-Aktionen, Firewall-Regeltabs (Basis/Quelle & Ziel/Protokoll & Ports/
+  Erweitert), Statische Kernel-Routen zuerst, DNS-Filter ohne Größen-/Domain-
+  limit (inkl. dnsmasq-Listen), QoS mit Protokoll-/Portfiltern, Remote-Syslog
+  mit mehreren Zielen und Quellenauswahl pro Ziel sowie Skripte/Cron mit drei
+  Tabs.
+
 ## DHCP, DNS und aktuelle Leases
 
 - **DHCP** ist ein eigener Menüpunkt (`/dhcp`) mit den Tabs
@@ -234,8 +247,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.26**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.26` …).
+- **Version**: aktuell **0.8.27**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.27` …).
 
 ## Bestehende Installation aktualisieren
 

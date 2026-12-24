@@ -1,4 +1,18 @@
 {% set editing = p is not none %}
+{% if not editing %}
+<div class="ds-field ds-field--wide">
+  <label for="ipsec-prop-preset">Standard-Vorlage (optional, füllt die Felder darunter)</label>
+  <select id="ipsec-prop-preset" data-ipsec-proposal-preset>
+    <option value="">– eigene Eingabe –</option>
+    <option value="IKEv2 Modern (AES-GCM)" data-ipsec-kind="ike" data-ipsec-name="IKEv2 Modern (AES-GCM)" data-ipsec-value="aes256gcm16-prfsha384-ecp384,aes256gcm16-prfsha256-ecp256,aes256gcm16-prfsha256-modp2048" data-ipsec-desc="IKEv2 mit AES-256-GCM, ECP384/ECP256 und MODP2048-Fallback">IKEv2 Modern (AES-GCM)</option>
+    <option value="IKEv2 Standard (AES-CBC)" data-ipsec-kind="ike" data-ipsec-name="IKEv2 Standard (AES-CBC)" data-ipsec-value="aes256-sha256-prfsha256-modp2048,aes256-sha512-prfsha512-modp3072,aes256-sha256-prfsha256-ecp256" data-ipsec-desc="IKEv2 mit AES-256-CBC/SHA-2 und verbreiteten DH-Gruppen">IKEv2 Standard (AES-CBC)</option>
+    <option value="IKEv1 Kompatibel (Legacy)" data-ipsec-kind="ike" data-ipsec-name="IKEv1 Kompatibel (Legacy)" data-ipsec-value="aes256-sha256-modp2048,aes128-sha256-modp1024" data-ipsec-desc="IKEv1-Fallback fuer aeltere Geraete">IKEv1 Kompatibel (Legacy)</option>
+    <option value="ESP Modern (AES-GCM)" data-ipsec-kind="esp" data-ipsec-name="ESP Modern (AES-GCM)" data-ipsec-value="aes256gcm16-ecp384,aes256gcm16-ecp256" data-ipsec-desc="ESP mit AES-256-GCM und ECP384/ECP256">ESP Modern (AES-GCM)</option>
+    <option value="ESP Standard (AES-CBC)" data-ipsec-kind="esp" data-ipsec-name="ESP Standard (AES-CBC)" data-ipsec-value="aes256-sha256-modp2048,aes256-sha512-modp3072,aes256-sha256-ecp256" data-ipsec-desc="ESP mit AES-256-CBC/SHA-2 und DH-Gruppen">ESP Standard (AES-CBC)</option>
+    <option value="ESP Legacy (AES-CBC)" data-ipsec-kind="esp" data-ipsec-name="ESP Legacy (AES-CBC)" data-ipsec-value="aes256-sha256-modp2048,aes128-sha256-modp1024" data-ipsec-desc="ESP-Fallback fuer aeltere Geraete">ESP Legacy (AES-CBC)</option>
+  </select>
+</div>
+{% endif %}
 <div class="ds-field">
   <label for="ipsec-prop-kind">Typ</label>
   <select id="ipsec-prop-kind" name="kind" required>

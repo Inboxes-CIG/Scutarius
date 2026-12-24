@@ -12,14 +12,21 @@
 </div>
 {% endblock %}
 {% block actions %}
-<a class="ds-btn ds-btn--primary" href="/scripts?dialog=script-add#script-add" data-drawer-open="script-add">{{ ui.icon('plus', 14) }} Skript hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="scripts" {{ 'hidden' if active_tab != 'scripts' }} href="/scripts?dialog=script-add#script-add" data-drawer-open="script-add">{{ ui.icon('plus', 14) }} Skript hinzufügen</a>
 {% if scripts %}
-<a class="ds-btn" href="/scripts?dialog=job-add#job-add" data-drawer-open="job-add">{{ ui.icon('plus', 14) }} Cron-Job hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="jobs" {{ 'hidden' if active_tab != 'jobs' }} href="/scripts?tab=jobs&amp;dialog=job-add#job-add" data-drawer-open="job-add">{{ ui.icon('plus', 14) }} Cron-Job hinzufügen</a>
 {% endif %}
 {% endblock %}
 {% block content %}
 {% for e in scripts_errors %}{{ ui.feedback('err', e, False) }}{% endfor %}
 
+<nav class="tabs ds-tabs" data-fw-tabs data-initial-tab="{{ active_tab }}" aria-label="Skripte-und-Cron-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'scripts' }}" href="/scripts?tab=scripts" data-fw-tab="scripts">Skripte</a>
+  <a class="tab {{ 'active' if active_tab == 'jobs' }}" href="/scripts?tab=jobs" data-fw-tab="jobs">Cron-Jobs</a>
+  <a class="tab {{ 'active' if active_tab == 'log' }}" href="/scripts?tab=log" data-fw-tab="log">Ausführungsprotokoll</a>
+</nav>
+
+<div data-fw-panel="scripts" {% if active_tab != 'scripts' %}hidden{% endif %}>
 {% if run_result %}
 <section class="card ds-card">
   <div class="ds-section-head">
@@ -101,7 +108,9 @@
     </div>
   {% endif %}
 </section>
+</div>
 
+<div data-fw-panel="jobs" {% if active_tab != 'jobs' %}hidden{% endif %}>
 <section class="card ds-card">
   <div class="ds-section-head">
     <h2>Cron-Jobs</h2>
@@ -163,7 +172,9 @@
     </div>
   {% endif %}
 </section>
+</div>
 
+<div data-fw-panel="log" {% if active_tab != 'log' %}hidden{% endif %}>
 <section class="card ds-card">
   <div class="ds-section-head">
     <h2>Skript-Ausführungsprotokoll</h2>
@@ -171,6 +182,7 @@
   <pre class="code tall">{{ script_log|join('\n') if script_log else 'Noch keine Skript-Ausführungen protokolliert.' }}</pre>
   <p class="muted small">Datei: <code>/var/log/scutarius/scripts.log</code> (root:scutarius 0640), Laufzeitstatus unter <code>/run/scutarius-script-runtime.json</code>.</p>
 </section>
+</div>
 
 {% call ui.drawer('script-add', 'Skript hinzufügen', open=(open_dialog == 'script-add'), wide=True, close_href='/scripts', subtitle='Bash-Skript als root speichern; Inhalt wird mit bash -n geprüft.') %}
   <form method="post" action="/scripts/script/add" class="ds-form-grid">

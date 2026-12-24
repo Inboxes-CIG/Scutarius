@@ -107,7 +107,8 @@ check(
     and 'data-net-panel="dns"' not in interfaces
     and 'name="dhcp_enabled"' not in interfaces
     and 'name="dns_enabled"' not in interfaces
-    and "DHCP-Server pro Interface wird unter" in interfaces
+    and "DHCP-Server pro Interface: unter" in interfaces
+    and "DNS-Server pro Interface: unter" in interfaces
     and 'href="/dhcp"' in interfaces
     and 'href="/dns?tab=server"' in interfaces,
 )

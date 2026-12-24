@@ -1,0 +1,12 @@
+[Unit]
+Description=scutarius WireGuard/OpenConnect session log timer
+Documentation=file:/opt/scutarius/README.md
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=1s
+Unit=scutarius-vpnlog.service
+
+[Install]
+WantedBy=timers.target

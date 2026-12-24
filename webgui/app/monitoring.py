@@ -2,7 +2,8 @@
 
 State /etc/scutarius/monitoring.json (version 1):
   * snmp    - read-only SNMP v2c agent (community + allowed networks)
-  * syslog  - remote syslog forwarding (rsyslog, UDP/TCP)
+  * syslog  - remote syslog forwarding to multiple targets (rsyslog, UDP/TCP)
+             with per-target source selection (all/audit/auth/firewall/ids/scripts)
   * webhook - HTTP(S) notifications for Netwatch transitions + script failures
 
 The root helper renders /etc/snmp/snmpd.conf and
@@ -29,6 +30,16 @@ COMMUNITY_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 SAFE_TEXT_RE = re.compile(r'^[^\x00-\x1f\x7f"\\#]{0,160}$')
 URL_FORBIDDEN_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 WEBHOOK_EVENTS = ("netwatch", "scripts")
+
+SYSLOG_MAX_TARGETS = 10
+SYSLOG_SOURCES = {
+    "all": "Alles (alle Syslog-Meldungen inkl. Audit-/IDS-/Skript-Logs)",
+    "audit": "Scutarius-Audit-Log (/var/log/scutarius/audit.log)",
+    "auth": "Authentifizierung (auth/authpriv + Scutarius-Auth-Log)",
+    "firewall": "Firewall/Kernel (nftables-Logs, kern.*)",
+    "ids": "IDS/IPS-Alerts (Suricata fast.log)",
+    "scripts": "Skripte, Monitoring & Netzwerk-Logs",
+}
 MAX_NETWORKS = 16
 MAX_URL = 500
 MAX_SECRET = 200
@@ -138,25 +149,96 @@ def normalize_snmp(raw: object) -> dict:
     }
 
 
-def normalize_syslog(raw: object) -> dict:
+def _normalize_syslog_sources(value: object) -> list[str]:
+    if value is None:
+        return ["all"]
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise MonitoringError("Syslog-Quellen muessen eine Liste sein")
+    chosen = {str(item or "").strip().lower() for item in value if str(item or "").strip()}
+    unknown = chosen - set(SYSLOG_SOURCES)
+    if unknown:
+        raise MonitoringError(f"Unbekannte Syslog-Quellen: {', '.join(sorted(unknown))}")
+    if not chosen:
+        raise MonitoringError("Remote-Syslog-Ziel: mindestens eine Quelle auswaehlen")
+    if "all" in chosen:
+        return ["all"]
+    return [name for name in SYSLOG_SOURCES if name in chosen]
+
+
+def _normalize_syslog_target(raw: object, fallback_id: str = "") -> dict:
     if not isinstance(raw, dict):
-        raise MonitoringError("Syslog-Konfiguration ist korrupt")
-    enabled = _bool(raw.get("enabled"), False)
+        raise MonitoringError("Syslog-Ziel ist korrupt")
     host_raw = str(raw.get("host") or "").strip()
-    if host_raw:
-        try:
-            host = diagnostics.clean_host(host_raw, "Syslog-Server").lower()
-        except diagnostics.DiagnosticsError as exc:
-            raise MonitoringError(str(exc)) from exc
-    else:
-        host = ""
-    if enabled and not host:
-        raise MonitoringError("Remote-Syslog aktiv: Server/Host angeben")
+    if not host_raw:
+        raise MonitoringError("Remote-Syslog-Ziel: Server/Host angeben")
+    try:
+        host = diagnostics.clean_host(host_raw, "Syslog-Server").lower()
+    except diagnostics.DiagnosticsError as exc:
+        raise MonitoringError(str(exc)) from exc
     port = _int(raw.get("port"), "Syslog-Port", 514, 1, 65535)
     proto = str(raw.get("proto") or "udp").strip().lower()
     if proto not in ("udp", "tcp"):
         raise MonitoringError("Syslog-Protokoll muss udp oder tcp sein")
-    return {"enabled": enabled, "host": host, "port": port, "proto": proto}
+    ident = str(raw.get("id") or "").strip().lower()
+    if ident:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,31}", ident):
+            raise MonitoringError("Ungueltige Syslog-Ziel-ID")
+    else:
+        ident = fallback_id
+    name = _safe_text(raw.get("name"), "Syslog-Ziel-Name")[:64] or host
+    return {
+        "id": ident,
+        "name": name,
+        "enabled": _bool(raw.get("enabled"), True),
+        "host": host,
+        "port": port,
+        "proto": proto,
+        "sources": _normalize_syslog_sources(raw.get("sources")),
+    }
+
+
+def normalize_syslog(raw: object) -> dict:
+    if not isinstance(raw, dict):
+        raise MonitoringError("Syslog-Konfiguration ist korrupt")
+    if "targets" in raw:
+        raw_targets = raw.get("targets")
+        if not isinstance(raw_targets, list):
+            raise MonitoringError("Syslog-targets muss eine Liste sein")
+        legacy = False
+    else:
+        legacy = True
+        # Validate legacy fields even when the target is disabled/empty.
+        _int(raw.get("port"), "Syslog-Port", 514, 1, 65535)
+        legacy_proto = str(raw.get("proto") or "udp").strip().lower()
+        if legacy_proto not in ("udp", "tcp"):
+            raise MonitoringError("Syslog-Protokoll muss udp oder tcp sein")
+        host_raw = str(raw.get("host") or "").strip()
+        raw_targets = []
+        if host_raw or _bool(raw.get("enabled"), False):
+            raw_targets = [
+                {
+                    "id": "legacy000001",
+                    "name": "",
+                    "enabled": _bool(raw.get("enabled"), False),
+                    "host": host_raw,
+                    "port": raw.get("port", 514),
+                    "proto": raw.get("proto", "udp"),
+                    "sources": ["all"],
+                }
+            ]
+    if len(raw_targets) > SYSLOG_MAX_TARGETS:
+        raise MonitoringError(f"Hoechstens {SYSLOG_MAX_TARGETS} Syslog-Ziele erlaubt")
+    targets: list[dict] = []
+    ids: set[str] = set()
+    for index, item in enumerate(raw_targets):
+        target = _normalize_syslog_target(item, fallback_id=f"target{index + 1:04d}")
+        if target["id"] in ids:
+            raise MonitoringError(f"Doppelte Syslog-Ziel-ID {target['id']}")
+        ids.add(target["id"])
+        targets.append(target)
+    return {"targets": targets}
 
 
 def normalize_webhook_url(value: object) -> str:
@@ -238,7 +320,7 @@ def default_state() -> dict:
             "contact": "",
             "location": "",
         },
-        "syslog": {"enabled": False, "host": "", "port": 514, "proto": "udp"},
+        "syslog": {"targets": []},
         "webhook": {
             "enabled": False,
             "url": "",
@@ -288,6 +370,12 @@ def render_snmpd_conf(state: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def syslog_enabled(state: dict) -> bool:
+    syslog = state.get("syslog") or {}
+    targets = syslog.get("targets") or []
+    return any(bool(t.get("enabled")) for t in targets if isinstance(t, dict))
+
+
 def render_syslog_conf(state: dict) -> str:
     lines = [
         "# ============================================================================",
@@ -296,15 +384,82 @@ def render_syslog_conf(state: dict) -> str:
         "# ============================================================================",
     ]
     syslog = state.get("syslog") or {}
-    if not syslog.get("enabled"):
+    targets = [
+        t for t in (syslog.get("targets") or [])
+        if isinstance(t, dict) and t.get("enabled")
+    ]
+    if not targets:
         lines.append("# Remote-Syslog deaktiviert")
         return "\n".join(lines) + "\n"
-    host = syslog.get("host", "")
-    port = int(syslog.get("port", 514))
-    proto = syslog.get("proto", "udp")
-    lines.append(
-        f'*.* action(type="omfwd" target="{host}" port="{port}" protocol="{proto}")'
-    )
+
+    used_sources: set[str] = set()
+    for target in targets:
+        used_sources.update(target.get("sources") or ["all"])
+    wants_all = "all" in used_sources
+    imfile_inputs: list[str] = []
+    if wants_all or "audit" in used_sources:
+        imfile_inputs.append(
+            'input(type="imfile" File="/var/log/scutarius/audit.log" Tag="scutarius-audit" '
+            'Severity="info" Facility="local5" addMetadata="off" freshStartTail="on" readMode="0")'
+        )
+    if wants_all or "auth" in used_sources:
+        imfile_inputs.append(
+            'input(type="imfile" File="/var/log/scutarius/auth.log" Tag="scutarius-auth" '
+            'Severity="info" Facility="local5" addMetadata="off" freshStartTail="on" readMode="0")'
+        )
+    if wants_all or "ids" in used_sources:
+        imfile_inputs.append(
+            'input(type="imfile" File="/var/log/suricata/fast.log" Tag="scutarius-ids" '
+            'Severity="warning" Facility="local4" addMetadata="off" freshStartTail="on" readMode="0")'
+        )
+    if wants_all or "scripts" in used_sources:
+        for file_name, tag, severity in (
+            ("scripts.log", "scutarius-scripts", "info"),
+            ("monitoring.log", "scutarius-monitoring", "info"),
+            ("net.log", "scutarius-net", "info"),
+        ):
+            imfile_inputs.append(
+                f'input(type="imfile" File="/var/log/scutarius/{file_name}" '
+                f'Tag="{tag}" Severity="{severity}" Facility="local6" '
+                'addMetadata="off" freshStartTail="on" readMode="0")'
+            )
+    if imfile_inputs:
+        lines.append('module(load="imfile" PollingInterval="10")')
+        lines.extend(imfile_inputs)
+        lines.append("")
+    for target in targets:
+        host = target.get("host", "")
+        port = int(target.get("port", 514))
+        proto = target.get("proto", "udp")
+        action = (
+            f'action(type="omfwd" target="{host}" port="{port}" protocol="{proto}")'
+        )
+        sources = target.get("sources") or ["all"]
+        name = re.sub(r"[^A-Za-z0-9 _.:-]", "", str(target.get("name") or host))[:60]
+        lines.append(f"# Ziel: {name} -> {host}:{port}/{proto}")
+        if "all" in sources:
+            lines.append(f"*.* {action}")
+            continue
+        predicates: list[str] = []
+        if "audit" in sources:
+            predicates.append("$syslogtag startswith 'scutarius-audit'")
+        if "auth" in sources:
+            predicates.append("$syslogfacility-text == 'authpriv'")
+            predicates.append("$syslogfacility-text == 'auth'")
+            predicates.append("$syslogtag startswith 'scutarius-auth'")
+        if "firewall" in sources:
+            predicates.append("$syslogfacility-text == 'kern'")
+        if "ids" in sources:
+            predicates.append("$syslogtag startswith 'scutarius-ids'")
+        if "scripts" in sources:
+            predicates.append("$syslogtag startswith 'scutarius-scripts'")
+            predicates.append("$syslogtag startswith 'scutarius-monitoring'")
+            predicates.append("$syslogtag startswith 'scutarius-net'")
+        if not predicates:
+            continue
+        lines.append(f"if ({' or '.join(predicates)}) then {{")
+        lines.append(f"    {action}")
+        lines.append("}")
     return "\n".join(lines) + "\n"
 
 
@@ -312,14 +467,17 @@ def summary(state: dict) -> dict:
     snmp = state.get("snmp") or {}
     syslog = state.get("syslog") or {}
     webhook = state.get("webhook") or {}
+    targets = [t for t in (syslog.get("targets") or []) if isinstance(t, dict)]
+    enabled_targets = [t for t in targets if t.get("enabled")]
     return {
         "snmp_enabled": bool(snmp.get("enabled")),
         "snmp_networks": len(snmp.get("allowed_networks") or []),
-        "syslog_enabled": bool(syslog.get("enabled")),
-        "syslog_target": (
-            f"{syslog.get('host')}:{syslog.get('port')}/{syslog.get('proto')}"
-            if syslog.get("enabled")
-            else ""
+        "syslog_enabled": bool(enabled_targets),
+        "syslog_targets": len(targets),
+        "syslog_targets_enabled": len(enabled_targets),
+        "syslog_target": ", ".join(
+            f"{t.get('host')}:{t.get('port')}/{t.get('proto')}"
+            for t in enabled_targets
         ),
         "webhook_enabled": bool(webhook.get("enabled")),
         "webhook_url": str(webhook.get("url") or ""),

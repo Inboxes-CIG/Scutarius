@@ -59,6 +59,7 @@ import routing as routingmod
 import rules as fwrules
 import s2s as s2smod
 import suricata as surmod
+import vpnlog as vpnlogmod
 import wireguard as wgmod
 import security
 import state as store
@@ -139,6 +140,33 @@ def fmt_ts(value: Any) -> str:
         return "-"
 
 
+def fmt_elapsed(value: Any) -> str:
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        return "?"
+    if seconds < 0:
+        return "?"
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, sec = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {sec}s"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours}h {minutes}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d {hours}h"
+
+
+def vpn_log_load() -> dict:
+    try:
+        raw = store.load(vpnlogmod.STATE_FILE, vpnlogmod.default_state())
+        return vpnlogmod.normalize_state(copy.deepcopy(raw))
+    except Exception:  # noqa: BLE001 - history is optional
+        return vpnlogmod.default_state()
+
+
 for _env in (templates.env, templates_en.env):
     _env.globals.update(
         product_name=appconfig.PRODUCT_NAME,
@@ -147,6 +175,7 @@ for _env in (templates.env, templates_en.env):
     )
     _env.filters["bytes"] = human_bytes
     _env.filters["duration"] = human_duration
+    _env.filters["elapsed"] = fmt_elapsed
     _env.filters["ts"] = fmt_ts
     _env.filters["ipv4"] = lambda values: next(
         (value for value in (values or []) if ":" not in value), ""
@@ -897,6 +926,7 @@ def dashboard(request: Request):
         "enabled": bool(cfg_now.get("gui_access_enabled")),
         "ips": list(cfg_now.get("gui_access_ips") or []),
     }
+    vpn_log = vpn_log_load()
     return page(
         request,
         "dashboard.html",
@@ -912,6 +942,8 @@ def dashboard(request: Request):
         critical_alerts=critical_alerts,
         alerts_error=alerts_error,
         gui_access=gui_access,
+        vpn_events=vpnlogmod.recent_events(vpn_log, 6),
+        vpn_active=vpnlogmod.active_counts(vpn_log),
     )
 
 
@@ -2002,9 +2034,9 @@ def _split_entry_lines(text: str) -> list[str]:
 
 @app.get("/routing", response_class=HTMLResponse)
 def routing_page(request: Request):
-    tab = request.query_params.get("tab", "bgp")
+    tab = request.query_params.get("tab", "kernel")
     if tab not in ("bgp", "ospf", "static", "kernel", "policies", "policy"):
-        tab = "bgp"
+        tab = "kernel"
     open_dialog = request.query_params.get("dialog", "").strip()
     dialog_tabs = {
         "neighbor-add": "bgp",
@@ -3090,6 +3122,9 @@ async def qos_class_add(request: Request):
             "ceil_kbps": str(form.get("ceil_kbps", "")),
             "match_src": str(form.get("match_src", "")),
             "match_dst": str(form.get("match_dst", "")),
+            "match_proto": str(form.get("match_proto", "")),
+            "match_sport": str(form.get("match_sport", "")),
+            "match_dport": str(form.get("match_dport", "")),
         }
     )
     return _qos_finish(
@@ -3127,6 +3162,9 @@ async def qos_class_update(request: Request):
             "ceil_kbps": str(form.get("ceil_kbps", "")),
             "match_src": str(form.get("match_src", "")),
             "match_dst": str(form.get("match_dst", "")),
+            "match_proto": str(form.get("match_proto", "")),
+            "match_sport": str(form.get("match_sport", "")),
+            "match_dport": str(form.get("match_dport", "")),
         }
     )
     return _qos_finish(
@@ -3409,6 +3447,14 @@ def wireguard(request: Request):
             edit_interface["public_key"] = ""
     edit_peer_id = request.query_params.get("edit_peer", "").strip()
     edit_peer = wgmod.find_peer(wg_state, edit_peer_id) if can_manage else None
+    active_tab = request.query_params.get("tab", "interfaces")
+    if active_tab not in ("interfaces", "peers", "log"):
+        active_tab = "interfaces"
+    open_dialog_raw = request.query_params.get("dialog", "").strip()
+    if edit_iface_name or open_dialog_raw == "iface-add":
+        active_tab = "interfaces"
+    if edit_peer_id or open_dialog_raw == "peer-add":
+        active_tab = "peers"
     suggested = None
     if can_manage and len(wg_state["interfaces"]) < wgmod.MAX_INTERFACES:
         try:
@@ -3423,13 +3469,14 @@ def wireguard(request: Request):
                 health["running"] += 1
             else:
                 health["stopped"] += 1
-    open_dialog = request.query_params.get("dialog", "").strip()
+    open_dialog = open_dialog_raw
     if open_dialog not in ("iface-add", "peer-add"):
         open_dialog = ""
     if open_dialog == "iface-add" and (not can_manage or suggested is None):
         open_dialog = ""
     if open_dialog == "peer-add" and not can_manage:
         open_dialog = ""
+    vpn_log = vpn_log_load()
     return page(
         request,
         "wireguard.html",
@@ -3448,6 +3495,8 @@ def wireguard(request: Request):
         wg_error=wg_error,
         can_manage=can_manage,
         config=cfg,
+        active_tab=active_tab,
+        wg_events=vpnlogmod.wireguard_events(vpn_log),
     )
 
 @app.post("/wireguard/settings")
@@ -4316,7 +4365,7 @@ def openconnect_page(request: Request):
     if active_tab == "auth":
         # Backwards-compatible old combined RADIUS/TOTP tab URL
         active_tab = "totp" if edit_totp_raw else "radius"
-    if active_tab not in ("server", "groups", "users", "sessions", "ldap", "radius", "totp"):
+    if active_tab not in ("server", "groups", "users", "sessions", "log", "ldap", "radius", "totp"):
         active_tab = "server"
     if "tab" not in request.query_params:
         if edit_group_id or open_dialog == "group-rule-add":
@@ -4355,6 +4404,7 @@ def openconnect_page(request: Request):
         wan_address_options=wan_address_options(),
         status=status,
         status_error=status_error,
+        vpn_log=vpn_log_load(),
         groups=groups_state["groups"],
         ldap=ldap_state,
         radius=radius_state,
@@ -6170,7 +6220,13 @@ def system_page(request: Request):
     if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
     open_dialog = request.query_params.get("dialog", "").strip()
-    if open_dialog not in ("users-add", "pki-ca-add", "pki-issue-add", "add-cert-panel"):
+    if open_dialog not in (
+        "users-add",
+        "pki-ca-add",
+        "pki-issue-add",
+        "add-cert-panel",
+        "syslog-add",
+    ):
         open_dialog = ""
     if open_dialog == "users-add":
         tab = "users"
@@ -6178,6 +6234,8 @@ def system_page(request: Request):
         tab = "pki"
     elif open_dialog == "add-cert-panel":
         tab = "certs"
+    elif open_dialog == "syslog-add":
+        tab = "monitoring"
     update_info: dict = {
         "current": appconfig.PRODUCT_VERSION,
         "check": {},
@@ -6214,6 +6272,17 @@ def system_page(request: Request):
         certificates = []
         cert_error = str(exc)
     monitoring_state, monitoring_errors = monitoring_load()
+    edit_syslog_id = request.query_params.get("edit_syslog", "").strip()
+    edit_syslog = next(
+        (
+            target
+            for target in (monitoring_state.get("syslog") or {}).get("targets") or []
+            if target.get("id") == edit_syslog_id
+        ),
+        None,
+    )
+    if edit_syslog:
+        tab = "monitoring"
     try:
         monitoring_status = json_call("monitoring-status", timeout=20)
         monitoring_error = ""
@@ -6259,6 +6328,8 @@ def system_page(request: Request):
         monitoring_errors=monitoring_errors,
         monitoring_status=monitoring_status,
         monitoring_error=monitoring_error,
+        edit_syslog=edit_syslog,
+        syslog_sources=monmod.SYSLOG_SOURCES,
         webhook_events=monmod.WEBHOOK_EVENTS,
         backups=backups,
         backup_error=backup_error,
@@ -7715,11 +7786,19 @@ def _render_scripts(request: Request, **extra):
     open_dialog = request.query_params.get("dialog", "").strip()
     if open_dialog not in ("script-add", "job-add"):
         open_dialog = ""
+    active_tab = request.query_params.get("tab", "scripts")
+    if active_tab not in ("scripts", "jobs", "log"):
+        active_tab = "scripts"
+    if edit_script or open_dialog == "script-add":
+        active_tab = "scripts"
+    if edit_job or open_dialog == "job-add":
+        active_tab = "jobs"
     return page(
         request,
         "scripts.html",
         "Skripte & Cron",
         "scripts",
+        active_tab=active_tab,
         scripts=state["scripts"],
         script_names={item["id"]: item["name"] for item in state["scripts"]},
         jobs=state["jobs"],
@@ -7849,7 +7928,7 @@ async def scripts_script_delete(request: Request):
 @app.post("/scripts/job/add")
 async def scripts_job_add(request: Request):
     form = await request.form()
-    add_target = "/scripts?dialog=job-add#job-add"
+    add_target = "/scripts?tab=jobs&dialog=job-add#job-add"
     if not check_csrf(request.state.session, form):
         return back(add_target, err="CSRF-Token ungueltig")
     before, _ = scripts_load()
@@ -7870,7 +7949,7 @@ async def scripts_job_add(request: Request):
         request, "scripts.job.add",
         f"id={job['id']} name={job['name'][:50]} schedule={job['schedule'][:60]}",
     )
-    return back("/scripts", ok=f"Cron-Job {job['name']} angelegt")
+    return back("/scripts?tab=jobs", ok=f"Cron-Job {job['name']} angelegt")
 
 
 @app.post("/scripts/job/update")
@@ -7878,7 +7957,7 @@ async def scripts_job_update(request: Request):
     form = await request.form()
     ident = str(form.get("id", "")).strip()
     error_url = (
-        f"/scripts?edit_job={urllib.parse.quote(ident)}#edit-job"
+        f"/scripts?tab=jobs&edit_job={urllib.parse.quote(ident)}#edit-job"
         if ident
         else "/scripts"
     )
@@ -7904,49 +7983,49 @@ async def scripts_job_update(request: Request):
     if error:
         return error
     _audit_action(request, "scripts.job.update", f"id={ident}")
-    return back("/scripts", ok="Cron-Job gespeichert")
+    return back("/scripts?tab=jobs", ok="Cron-Job gespeichert")
 
 
 @app.post("/scripts/job/delete")
 async def scripts_job_delete(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/scripts", err="CSRF-Token ungueltig")
+        return back("/scripts?tab=jobs", err="CSRF-Token ungueltig")
     before, _ = scripts_load()
     ident = str(form.get("id", "")).strip()
     jobs = [j for j in before["jobs"] if j["id"] != ident]
     if len(jobs) == len(before["jobs"]):
-        return back("/scripts", err="Cron-Job nicht gefunden")
+        return back("/scripts?tab=jobs", err="Cron-Job nicht gefunden")
     candidate = copy.deepcopy(before)
     candidate["jobs"] = jobs
-    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    normalized, error = await _scripts_commit(before, candidate, "/scripts?tab=jobs")
     if error:
         return error
     _audit_action(request, "scripts.job.delete", f"id={ident}")
-    return back("/scripts", ok="Cron-Job geloescht")
+    return back("/scripts?tab=jobs", ok="Cron-Job geloescht")
 
 
 @app.post("/scripts/job/toggle")
 async def scripts_job_toggle(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
-        return back("/scripts", err="CSRF-Token ungueltig")
+        return back("/scripts?tab=jobs", err="CSRF-Token ungueltig")
     before, _ = scripts_load()
     ident = str(form.get("id", "")).strip()
     existing = next((j for j in before["jobs"] if j["id"] == ident), None)
     if existing is None:
-        return back("/scripts", err="Cron-Job nicht gefunden")
+        return back("/scripts?tab=jobs", err="Cron-Job nicht gefunden")
     candidate = copy.deepcopy(before)
     for job in candidate["jobs"]:
         if job["id"] == ident:
             job["enabled"] = not bool(job.get("enabled", True))
             new_enabled = job["enabled"]
             break
-    normalized, error = await _scripts_commit(before, candidate, "/scripts")
+    normalized, error = await _scripts_commit(before, candidate, "/scripts?tab=jobs")
     if error:
         return error
     _audit_action(request, "scripts.job.toggle", f"id={ident} enabled={new_enabled}")
-    return back("/scripts", ok=f"Cron-Job {'aktiviert' if new_enabled else 'deaktiviert'}")
+    return back("/scripts?tab=jobs", ok=f"Cron-Job {'aktiviert' if new_enabled else 'deaktiviert'}")
 
 
 @app.post("/scripts/run")
@@ -8846,11 +8925,7 @@ async def dnsfilter_update(request: Request):
                 domains = []
             source["domains"] = domains
             source["updated_at"] = now
-            source["error"] = (
-                f"gekuerzt auf {dnsfmod.MAX_SOURCE_DOMAINS} Domains"
-                if result.get("truncated")
-                else ""
-            )
+            source["error"] = ""
             ok_count += 1
             loaded_domains += len(domains)
         else:
@@ -8883,11 +8958,12 @@ async def _monitoring_commit(
     candidate: dict,
     audit_action: str,
     audit_detail: str,
+    error_url: str = "/system?tab=monitoring",
 ):
     try:
         normalized = monmod.normalize_state(candidate)
     except monmod.MonitoringError as exc:
-        return None, back("/system?tab=monitoring", err=str(exc))
+        return None, back(error_url, err=str(exc))
     store.save(monmod.STATE_FILE, normalized)
     try:
         await run_in_threadpool(
@@ -8898,7 +8974,7 @@ async def _monitoring_commit(
         )
     except HelperError as exc:
         store.save(monmod.STATE_FILE, before)
-        return None, back("/system?tab=monitoring", err=f"Ueberwachung: {exc}")
+        return None, back(error_url, err=f"Ueberwachung: {exc}")
     _audit_action(request, audit_action, audit_detail)
     return normalized, None
 
@@ -8937,6 +9013,27 @@ async def system_monitoring_snmp(request: Request):
     )
 
 
+def _syslog_target_from_form(form, existing: dict | None = None) -> dict:
+    if hasattr(form, "getlist"):
+        sources = form.getlist("sources")
+    else:
+        raw_sources = form.get("sources")
+        sources = raw_sources if isinstance(raw_sources, list) else ([raw_sources] if raw_sources else [])
+    return {
+        "id": str(form.get("id") or (existing or {}).get("id") or uuid.uuid4().hex[:12]),
+        "name": str(form.get("name", "")),
+        "enabled": form.get("enabled") == "on",
+        "host": str(form.get("host", "")),
+        "port": str(form.get("port", "514") or "514"),
+        "proto": str(form.get("proto", "udp")),
+        "sources": list(sources),
+    }
+
+
+def _syslog_target_label(target: dict) -> str:
+    return f"{target.get('name') or target.get('host')} ({target.get('host')}:{target.get('port')}/{target.get('proto')})"
+
+
 @app.post("/system/monitoring/syslog")
 async def system_monitoring_syslog(request: Request):
     form = await request.form()
@@ -8944,26 +9041,158 @@ async def system_monitoring_syslog(request: Request):
         return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
     before, _ = monitoring_load()
     candidate = copy.deepcopy(before)
-    candidate["syslog"] = {
-        "enabled": form.get("enabled") == "on",
-        "host": str(form.get("host", "")),
-        "port": str(form.get("port", "514") or "514"),
-        "proto": str(form.get("proto", "udp")),
-    }
+    target = _syslog_target_from_form(form)
+    candidate["syslog"] = {"targets": [target]}
     normalized, error = await _monitoring_commit(
         request,
         before,
         candidate,
         "system.monitoring.syslog",
-        f"enabled={int(candidate['syslog']['enabled'])} host={candidate['syslog']['host'][:80]} "
-        f"port={candidate['syslog']['port']} proto={candidate['syslog']['proto']}",
+        f"enabled={int(target['enabled'])} host={target['host'][:80]} "
+        f"port={target['port']} proto={target['proto']} sources={','.join(target['sources'])}",
     )
     if error:
         return error
     syslog = normalized["syslog"]
+    active = monmod.syslog_enabled(normalized)
     return back(
         "/system?tab=monitoring",
-        ok=f"Remote-Syslog gespeichert ({'aktiv: ' + syslog['host'] + ':' + str(syslog['port']) + '/' + syslog['proto'] if syslog['enabled'] else 'deaktiviert'})",
+        ok=f"Remote-Syslog gespeichert ({'aktiv: ' + _syslog_target_label(target) if active else 'deaktiviert'})",
+    )
+
+
+@app.post("/system/monitoring/syslog/add")
+async def system_monitoring_syslog_add(request: Request):
+    error_url = "/system?tab=monitoring&dialog=syslog-add#syslog-add"
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _ = monitoring_load()
+    candidate = copy.deepcopy(before)
+    target = _syslog_target_from_form(form)
+    candidate["syslog"]["targets"].append(target)
+    normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.syslog.add",
+        f"id={target['id']} host={target['host'][:80]} port={target['port']} proto={target['proto']} "
+        f"sources={','.join(target['sources'])}",
+        error_url=error_url,
+    )
+    if error:
+        return error
+    saved = next(
+        (t for t in normalized["syslog"]["targets"] if t.get("id") == target["id"]), target
+    )
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Remote-Syslog-Ziel {_syslog_target_label(saved)} gespeichert",
+    )
+
+
+@app.post("/system/monitoring/syslog/update")
+async def system_monitoring_syslog_update(request: Request):
+    form = await request.form()
+    target_id = str(form.get("id", "")).strip()
+    error_url = (
+        f"/system?tab=monitoring&edit_syslog={urllib.parse.quote(target_id)}#edit-syslog"
+        if target_id
+        else "/system?tab=monitoring"
+    )
+    if not check_csrf(request.state.session, form):
+        return back(error_url, err="CSRF-Token ungueltig")
+    before, _ = monitoring_load()
+    targets = before["syslog"]["targets"]
+    existing = next((t for t in targets if t.get("id") == target_id), None)
+    if existing is None:
+        return back("/system?tab=monitoring", err="Remote-Syslog-Ziel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    updated = _syslog_target_from_form(form, existing)
+    updated["id"] = target_id
+    candidate["syslog"]["targets"] = [
+        updated if t.get("id") == target_id else t for t in targets
+    ]
+    normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.syslog.update",
+        f"id={target_id} host={updated['host'][:80]} port={updated['port']} proto={updated['proto']} "
+        f"sources={','.join(updated['sources'])}",
+        error_url=error_url,
+    )
+    if error:
+        return error
+    saved = next(
+        (t for t in normalized["syslog"]["targets"] if t.get("id") == target_id), updated
+    )
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Remote-Syslog-Ziel {_syslog_target_label(saved)} gespeichert",
+    )
+
+
+@app.post("/system/monitoring/syslog/delete")
+async def system_monitoring_syslog_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
+    target_id = str(form.get("id", "")).strip()
+    before, _ = monitoring_load()
+    existing = next(
+        (t for t in before["syslog"]["targets"] if t.get("id") == target_id), None
+    )
+    if existing is None:
+        return back("/system?tab=monitoring", err="Remote-Syslog-Ziel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    candidate["syslog"]["targets"] = [
+        t for t in before["syslog"]["targets"] if t.get("id") != target_id
+    ]
+    _normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.syslog.delete",
+        f"id={target_id} host={existing['host'][:80]}",
+    )
+    if error:
+        return error
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Remote-Syslog-Ziel {_syslog_target_label(existing)} entfernt",
+    )
+
+
+@app.post("/system/monitoring/syslog/toggle")
+async def system_monitoring_syslog_toggle(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=monitoring", err="CSRF-Token ungueltig")
+    target_id = str(form.get("id", "")).strip()
+    before, _ = monitoring_load()
+    existing = next(
+        (t for t in before["syslog"]["targets"] if t.get("id") == target_id), None
+    )
+    if existing is None:
+        return back("/system?tab=monitoring", err="Remote-Syslog-Ziel nicht gefunden")
+    candidate = copy.deepcopy(before)
+    new_enabled = not bool(existing.get("enabled", True))
+    for target in candidate["syslog"]["targets"]:
+        if target.get("id") == target_id:
+            target["enabled"] = new_enabled
+    _normalized, error = await _monitoring_commit(
+        request,
+        before,
+        candidate,
+        "system.monitoring.syslog.toggle",
+        f"id={target_id} enabled={int(new_enabled)}",
+    )
+    if error:
+        return error
+    return back(
+        "/system?tab=monitoring",
+        ok=f"Remote-Syslog-Ziel {_syslog_target_label(existing)} {'aktiviert' if new_enabled else 'deaktiviert'}",
     )
 
 

@@ -178,7 +178,7 @@ def main() -> int:
     main_py = (APP / "main.py").read_text(encoding="utf-8")
     check(
         "OpenConnect page accepts radius/totp tabs and keeps old auth alias",
-        'if active_tab not in ("server", "groups", "users", "sessions", "ldap", "radius", "totp"):' in main_py
+        'if active_tab not in ("server", "groups", "users", "sessions", "log", "ldap", "radius", "totp"):' in main_py
         and 'if active_tab == "auth":' in main_py
         and 'active_tab = "totp" if edit_totp_raw else "radius"' in main_py
         and "totp_issuer = ocmod.default_totp_issuer(cfg)" in main_py
@@ -221,7 +221,7 @@ def main() -> int:
         )
         == "TOTP: {0} entry/entries; required per group (TOTP tab)",
     )
-    check("product version is 0.8.26", config.PRODUCT_VERSION == "0.8.26", config.PRODUCT_VERSION)
+    check("product version is 0.8.27", config.PRODUCT_VERSION == "0.8.27", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

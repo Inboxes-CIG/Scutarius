@@ -11,17 +11,13 @@
 </div>
 {% endblock %}
 {% block actions %}
-{% if active_tab == 'users' %}
-<a class="ds-btn ds-btn--primary" href="/system?tab=users&amp;dialog=users-add#users-add" data-dialog-open="users-add">{{ ui.icon('plus', 14) }} Benutzer hinzufügen</a>
-{% elif active_tab == 'pki' %}
-  {% if pki_status.ca_exists %}
-  <a class="ds-btn ds-btn--primary" href="/system?tab=pki&amp;dialog=pki-issue-add#pki-issue-add" data-drawer-open="pki-issue-add">{{ ui.icon('plus', 14) }} Zertifikat/CSR ausstellen</a>
-  {% else %}
-  <a class="ds-btn ds-btn--primary" href="/system?tab=pki&amp;dialog=pki-ca-add#pki-ca-add" data-dialog-open="pki-ca-add">{{ ui.icon('plus', 14) }} CA erstellen</a>
-  {% endif %}
-{% elif active_tab == 'certs' %}
-<a class="ds-btn ds-btn--primary" href="/system?tab=certs&amp;dialog=add-cert-panel#add-cert-panel" data-drawer-open="add-cert-panel">{{ ui.icon('plus', 14) }} Zertifikat hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="users" {{ 'hidden' if active_tab != 'users' }} href="/system?tab=users&amp;dialog=users-add#users-add" data-dialog-open="users-add">{{ ui.icon('plus', 14) }} Benutzer hinzufügen</a>
+{% if pki_status.ca_exists %}
+<a class="ds-btn ds-btn--primary" data-tab-action="pki" {{ 'hidden' if active_tab != 'pki' }} href="/system?tab=pki&amp;dialog=pki-issue-add#pki-issue-add" data-drawer-open="pki-issue-add">{{ ui.icon('plus', 14) }} Zertifikat/CSR ausstellen</a>
+{% else %}
+<a class="ds-btn ds-btn--primary" data-tab-action="pki" {{ 'hidden' if active_tab != 'pki' }} href="/system?tab=pki&amp;dialog=pki-ca-add#pki-ca-add" data-dialog-open="pki-ca-add">{{ ui.icon('plus', 14) }} CA erstellen</a>
 {% endif %}
+<a class="ds-btn ds-btn--primary" data-tab-action="certs" {{ 'hidden' if active_tab != 'certs' }} href="/system?tab=certs&amp;dialog=add-cert-panel#add-cert-panel" data-drawer-open="add-cert-panel">{{ ui.icon('plus', 14) }} Zertifikat hinzufügen</a>
 {% endblock %}
 {% block content %}
 <nav class="tabs ds-tabs" data-sys-tabs data-initial-tab="{{ active_tab }}" aria-label="System-Bereiche">
@@ -312,72 +308,117 @@
   {% set snmp = monitoring_state.snmp %}
   {% set syslog = monitoring_state.syslog %}
   {% set webhook = monitoring_state.webhook %}
-  <div class="grid two">
-    <section class="card ds-card">
-      <h2>SNMP-Agent (read-only, v2c)</h2>
-      <form method="post" action="/system/monitoring/snmp" class="stack" data-confirm="SNMP-Einstellungen speichern und anwenden? snmpd wird neu gestartet, die Firewall-Freigabe (UDP 161) angepasst.">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label class="check"><input type="checkbox" name="enabled" {% if snmp.enabled %}checked{% endif %}> SNMP-Agent aktiv (snmpd, UDP 161)</label>
-        <label>Community (read-only, 1–64 Zeichen: Buchstaben, Ziffern, . _ -)
-          <input name="community" value="{{ snmp.community }}" maxlength="64" required autocomplete="off">
-        </label>
-        <label>Erlaubte Manager-Netze (CIDR, ein Eintrag pro Zeile; max. 16; kein <code>0.0.0.0/0</code> oder <code>::/0</code>)
-          <textarea name="allowed" rows="3" placeholder="192.168.56.0/24&#10;192.168.88.0/24">{{ snmp.allowed_networks|join('\n') }}</textarea>
-        </label>
-        <label>Kontakt (sysContact, optional)
-          <input name="contact" value="{{ snmp.contact }}" maxlength="160" placeholder="admin@fw01.local">
-        </label>
-        <label>Standort (sysLocation, optional)
-          <input name="location" value="{{ snmp.location }}" maxlength="160" placeholder="Rack 1 / Labor">
-        </label>
-        <button class="ds-btn ds-btn--primary" type="submit">SNMP speichern &amp; anwenden</button>
-        <p class="muted small">
-          Generiert <code>/etc/snmp/snmpd.conf</code> (0640 root:Debian-snmp) mit <code>rocommunity</code>/<code>rocommunity6</code>
-          je erlaubtem Netz; die Firewall erhält passende <code>udp dport 161 accept</code>-Regeln. Validierung/Rollback über
-          Dienst-Neustart, Backup unter <code>/etc/scutarius/backups/monitoring-*</code>. Deaktivieren stoppt und disabled snmpd.
-        </p>
-      </form>
-      <p class="small">
-        Dienst snmpd:
-        {% if monitoring_status and monitoring_status.ok %}
-          <span class="badge {{ 'ok' if monitoring_status.services.snmpd == 'active' else 'warn' }}">{{ monitoring_status.services.snmpd }}</span>
-          <span class="muted small">· Konfiguration {{ 'vorhanden' if monitoring_status.files.snmp else 'fehlt' }}</span>
-        {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+  <section class="card ds-card">
+    <h2>SNMP-Agent (read-only, v2c)</h2>
+    <form method="post" action="/system/monitoring/snmp" class="stack" data-confirm="SNMP-Einstellungen speichern und anwenden? snmpd wird neu gestartet, die Firewall-Freigabe (UDP 161) angepasst.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="enabled" {% if snmp.enabled %}checked{% endif %}> SNMP-Agent aktiv (snmpd, UDP 161)</label>
+      <label>Community (read-only, 1–64 Zeichen: Buchstaben, Ziffern, . _ -)
+        <input name="community" value="{{ snmp.community }}" maxlength="64" required autocomplete="off">
+      </label>
+      <label>Erlaubte Manager-Netze (CIDR, ein Eintrag pro Zeile; max. 16; kein <code>0.0.0.0/0</code> oder <code>::/0</code>)
+        <textarea name="allowed" rows="3" placeholder="192.168.56.0/24&#10;192.168.88.0/24">{{ snmp.allowed_networks|join('\n') }}</textarea>
+      </label>
+      <label>Kontakt (sysContact, optional)
+        <input name="contact" value="{{ snmp.contact }}" maxlength="160" placeholder="admin@fw01.local">
+      </label>
+      <label>Standort (sysLocation, optional)
+        <input name="location" value="{{ snmp.location }}" maxlength="160" placeholder="Rack 1 / Labor">
+      </label>
+      <button class="ds-btn ds-btn--primary" type="submit">SNMP speichern &amp; anwenden</button>
+      <p class="muted small">
+        Generiert <code>/etc/snmp/snmpd.conf</code> (0640 root:Debian-snmp) mit <code>rocommunity</code>/<code>rocommunity6</code>
+        je erlaubtem Netz; die Firewall erhält passende <code>udp dport 161 accept</code>-Regeln. Validierung/Rollback über
+        Dienst-Neustart, Backup unter <code>/etc/scutarius/backups/monitoring-*</code>. Deaktivieren stoppt und disabled snmpd.
       </p>
-    </section>
+    </form>
+    <p class="small">
+      Dienst snmpd:
+      {% if monitoring_status and monitoring_status.ok %}
+        <span class="badge {{ 'ok' if monitoring_status.services.snmpd == 'active' else 'warn' }}">{{ monitoring_status.services.snmpd }}</span>
+        <span class="muted small">· Konfiguration {{ 'vorhanden' if monitoring_status.files.snmp else 'fehlt' }}</span>
+      {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+    </p>
+  </section>
 
-    <section class="card ds-card">
-      <h2>Remote-Syslog (rsyslog)</h2>
-      <form method="post" action="/system/monitoring/syslog" class="stack" data-confirm="Remote-Syslog speichern und rsyslog neu starten?">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label class="check"><input type="checkbox" name="enabled" {% if syslog.enabled %}checked{% endif %}> Remote-Syslog aktiv</label>
-        <label>Server (IP oder Hostname)
-          <input name="host" value="{{ syslog.host }}" maxlength="253" placeholder="z. B. 192.168.56.50 oder log.example.lan">
-        </label>
-        <label>Port (1–65535)
-          <input name="port" type="number" min="1" max="65535" value="{{ syslog.port }}" required>
-        </label>
-        <label>Protokoll
-          <select name="proto">
-            <option value="udp" {% if syslog.proto == 'udp' %}selected{% endif %}>UDP</option>
-            <option value="tcp" {% if syslog.proto == 'tcp' %}selected{% endif %}>TCP</option>
-          </select>
-        </label>
-        <button class="ds-btn" type="submit">Syslog speichern &amp; anwenden</button>
-        <p class="muted small">
-          Generiert <code>/etc/rsyslog.d/60-scutarius-remote.conf</code> mit einer <code>omfwd</code>-Action für <code>*.*</code>;
-          Validierung über <code>rsyslogd -N1</code>, Neustart mit Rollback. Deaktivieren entfernt die Drop-in-Datei und lädt rsyslog neu.
-        </p>
-      </form>
-      <p class="small">
-        Dienst rsyslog:
-        {% if monitoring_status and monitoring_status.ok %}
-          <span class="badge {{ 'ok' if monitoring_status.services.rsyslog == 'active' else 'bad' }}">{{ monitoring_status.services.rsyslog }}</span>
-          <span class="muted small">· Drop-in {{ 'vorhanden' if monitoring_status.files.syslog else 'nicht vorhanden' }}</span>
-        {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+
+  <section class="card ds-card" id="remote-syslog">
+    <div class="ds-section-head">
+      <div>
+        <h2>Remote-Syslog (rsyslog)</h2>
+        <span class="muted small">Mehrere Ziele mit individueller Quellenauswahl</span>
+      </div>
+      <a class="ds-btn ds-btn--primary ds-btn--sm" href="/system?tab=monitoring&amp;dialog=syslog-add#syslog-add" data-dialog-open="syslog-add">{{ ui.icon('plus', 14) }} Ziel hinzufügen</a>
+    </div>
+    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <summary>Was wird geloggt? – verfügbare Quellen pro Ziel</summary>
+      <ul class="small" style="margin:6px 0 0;padding-left:18px;">
+        <li><strong>Alles</strong>: alle Syslog-Meldungen (<code>*.*</code>) inklusive Audit-, Auth-, IDS- und Skript-/Monitoring-Logs.</li>
+        <li><strong>Scutarius-Audit-Log</strong>: GUI-Aktionen aus <code>/var/log/scutarius/audit.log</code> (Login, Änderungen, HTTP-POSTs).</li>
+        <li><strong>Authentifizierung</strong>: System-Auth-Meldungen (<code>auth/authpriv</code>, z. B. SSH/sudo) und <code>/var/log/scutarius/auth.log</code> (Login-Fehler).</li>
+        <li><strong>Firewall/Kernel</strong>: Kernel-/nftables-Meldungen (<code>kern.*</code>), inklusive <code>scutarius:BLOCK:…</code>-Logs.</li>
+        <li><strong>IDS/IPS-Alerts</strong>: Suricata-Alerts aus <code>/var/log/suricata/fast.log</code>.</li>
+        <li><strong>Skripte/Monitoring/Netzwerk</strong>: <code>scripts.log</code>, <code>monitoring.log</code> und <code>net.log</code> aus <code>/var/log/scutarius/</code>.</li>
+      </ul>
+      <p class="muted small">
+        Generiert wird <code>/etc/rsyslog.d/60-scutarius-remote.conf</code> mit einer <code>omfwd</code>-Action je aktivem Ziel und
+        <code>imfile</code>-Eingaben für die Datei-Logs (Tail neuer Zeilen). Validierung über <code>rsyslogd -N1</code>, Neustart mit
+        Rollback. Sind keine Ziele aktiv, wird die Drop-in-Datei entfernt und rsyslog neu geladen.
       </p>
-    </section>
-  </div>
+    </details>
+    {% if syslog.targets %}
+    <div class="ds-table-wrap">
+      <table class="ds-table" data-ds-table="syslog-targets">
+        <thead>
+          <tr><th>Name</th><th>Ziel</th><th>Quellen</th><th>Status</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr>
+        </thead>
+        <tbody>
+        {% for target in syslog.targets %}
+          <tr data-ds-row data-filter-enabled="{{ 'true' if target.enabled else 'false' }}">
+            <td><strong>{{ target.name }}</strong><br><code class="small">{{ target.id }}</code></td>
+            <td class="small"><code>{{ target.host }}:{{ target.port }}/{{ target.proto }}</code></td>
+            <td class="small">
+              {% for src in target.sources %}
+                <span class="ds-badge">{{ syslog_sources.get(src, src) }}</span>
+              {% endfor %}
+            </td>
+            <td>{% if target.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</td>
+            <td class="ds-col-actions">
+              <div class="ds-row-actions">
+                <a class="ds-btn ds-btn--sm" href="/system?tab=monitoring&amp;edit_syslog={{ target.id|urlencode }}#edit-syslog">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+                <form method="post" action="/system/monitoring/syslog/toggle" class="inline">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="id" value="{{ target.id }}">
+                  <button class="ds-btn ds-btn--sm" type="submit">{{ 'Deaktivieren' if target.enabled else 'Aktivieren' }}</button>
+                </form>
+                <form method="post" action="/system/monitoring/syslog/delete" class="inline" data-confirm="Remote-Syslog-Ziel „{{ target.name }}“ ({{ target.host }}:{{ target.port }}) löschen?" data-confirm-title="Syslog-Ziel löschen" data-confirm-tone="danger" data-confirm-action="Ziel löschen">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="id" value="{{ target.id }}">
+                  <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('logs', 22) }}</span>
+      <span class="ds-empty-title">Keine Remote-Syslog-Ziele konfiguriert.</span>
+      <span class="ds-empty-text">Mehrere Ziele mit jeweils eigener Quellenauswahl sind möglich.</span>
+      <a class="ds-btn ds-btn--sm" href="/system?tab=monitoring&amp;dialog=syslog-add#syslog-add" data-dialog-open="syslog-add">{{ ui.icon('plus', 14) }} Ziel hinzufügen</a>
+    </div>
+    {% endif %}
+    <p class="small" style="margin-top:10px;">
+      Dienst rsyslog:
+      {% if monitoring_status and monitoring_status.ok %}
+        <span class="badge {{ 'ok' if monitoring_status.services.rsyslog == 'active' else 'bad' }}">{{ monitoring_status.services.rsyslog }}</span>
+        <span class="muted small">· Drop-in {{ 'vorhanden' if monitoring_status.files.syslog else 'nicht vorhanden' }}</span>
+      {% else %}<span class="badge warn">unbekannt</span>{% endif %}
+    </p>
+  </section>
 
   <section class="card ds-card">
     <h2>Webhook-Alarme</h2>
@@ -427,6 +468,85 @@
       </div>
     </div>
   </section>
+
+  {% call ui.dialog('syslog-add', 'Remote-Syslog-Ziel hinzufügen', open=(open_dialog == 'syslog-add'), size='md', close_href='/system?tab=monitoring', subtitle='Zielserver und zu übertragende Quellen festlegen.') %}
+    <form method="post" action="/system/monitoring/syslog/add" class="ds-form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="ds-field">
+        <label for="syslog-add-name">Name</label>
+        <input id="syslog-add-name" name="name" maxlength="64" placeholder="z. B. SIEM / Log-Server" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-add-host">Server (IP oder Hostname)</label>
+        <input id="syslog-add-host" name="host" maxlength="253" placeholder="z. B. 192.168.56.50 oder log.example.lan" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-add-port">Port (1–65535)</label>
+        <input id="syslog-add-port" name="port" type="number" min="1" max="65535" value="514" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-add-proto">Protokoll</label>
+        <select id="syslog-add-proto" name="proto">
+          <option value="udp">UDP</option>
+          <option value="tcp">TCP</option>
+        </select>
+      </div>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Quellen (was an dieses Ziel übertragen wird)</legend>
+        <div class="ds-check-row">
+          {% for key, label in syslog_sources.items() %}
+            <label class="ds-check"><input type="checkbox" name="sources" value="{{ key }}" {{ 'checked' if key == 'all' }}> {{ label }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" checked> Ziel aktiv</label>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/system?tab=monitoring">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Ziel speichern</button>
+      </div>
+    </form>
+  {% endcall %}
+
+  {% if edit_syslog %}
+  {% call ui.drawer('syslog-edit', 'Remote-Syslog-Ziel bearbeiten', open=True, wide=True, close_href='/system?tab=monitoring', subtitle='Zielserver und Quellen für ' ~ edit_syslog.name) %}
+    <form method="post" action="/system/monitoring/syslog/update" class="ds-form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ edit_syslog.id }}">
+      <div class="ds-field">
+        <label for="syslog-edit-name">Name</label>
+        <input id="syslog-edit-name" name="name" value="{{ edit_syslog.name }}" maxlength="64" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-edit-host">Server (IP oder Hostname)</label>
+        <input id="syslog-edit-host" name="host" value="{{ edit_syslog.host }}" maxlength="253" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-edit-port">Port (1–65535)</label>
+        <input id="syslog-edit-port" name="port" type="number" min="1" max="65535" value="{{ edit_syslog.port }}" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-edit-proto">Protokoll</label>
+        <select id="syslog-edit-proto" name="proto">
+          <option value="udp" {% if edit_syslog.proto == 'udp' %}selected{% endif %}>UDP</option>
+          <option value="tcp" {% if edit_syslog.proto == 'tcp' %}selected{% endif %}>TCP</option>
+        </select>
+      </div>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Quellen (was an dieses Ziel übertragen wird)</legend>
+        <div class="ds-check-row">
+          {% for key, label in syslog_sources.items() %}
+            <label class="ds-check"><input type="checkbox" name="sources" value="{{ key }}" {% if key in edit_syslog.sources %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if edit_syslog.enabled %}checked{% endif %}> Ziel aktiv</label>
+      <div class="ds-form-foot ds-field--wide">
+        <a class="ds-btn" data-dialog-close href="/system?tab=monitoring">Abbrechen</a>
+        <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Ziel speichern</button>
+      </div>
+    </form>
+  {% endcall %}
+  {% endif %}
 </div>
 
 <div data-sys-panel="backup" {% if active_tab != 'backup' %}hidden{% endif %}>

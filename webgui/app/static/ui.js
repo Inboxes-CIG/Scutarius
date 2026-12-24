@@ -266,6 +266,11 @@
         button.setAttribute("aria-selected", active ? "true" : "false");
       });
       if (activatePanel) activatePanel(name);
+      if (!root.closest("dialog")) {
+        document.querySelectorAll("[data-tab-action]").forEach(function (el) {
+          el.hidden = el.getAttribute("data-tab-action") !== name;
+        });
+      }
       if (updateUrl && href) {
         try { window.history.replaceState(null, "", href); } catch (err) { /* ignore */ }
       }
@@ -288,12 +293,16 @@
   function initLegacyTabs(spec) {
     spec = spec || [];
     spec.forEach(function (item) {
-      var root = document.querySelector(item.root);
-      if (!root) return;
-      var panels = Array.prototype.slice.call(document.querySelectorAll(item.panel));
-      initTabs(root, item.tab, item.panel, function (name) {
-        panels.forEach(function (panel) {
-          panel.hidden = panel.getAttribute(item.panelAttr) !== name;
+      var roots = Array.prototype.slice.call(document.querySelectorAll(item.root));
+      roots.forEach(function (root) {
+        var scope = item.scope && root.closest(item.scope);
+        var panels = Array.prototype.slice.call(
+          (scope || document).querySelectorAll(item.panel)
+        );
+        initTabs(root, item.tab, item.panel, function (name) {
+          panels.forEach(function (panel) {
+            panel.hidden = panel.getAttribute(item.panelAttr) !== name;
+          });
         });
       });
     });

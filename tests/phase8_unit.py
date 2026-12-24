@@ -187,10 +187,24 @@ expect_error(
     "normalize_state max sources rejected",
     lambda: dnsf.normalize_state({"sources": [{**source, "id": f"src{i:03d}", "name": f"Source {i}"} for i in range(dnsf.MAX_SOURCES + 1)]}),
 )
-expect_error(
-    "normalize_state too many domains in one source rejected",
-    lambda: dnsf.normalize_state({"sources": [{**source, "domains": [f"d{i}.example.com" for i in range(dnsf.MAX_SOURCE_DOMAINS + 1)]}]}),
+large_source = dnsf.normalize_state(
+    {"sources": [{**source, "domains": [f"d{i}.example.com" for i in range(30000)]}]}
 )
+check(
+    "normalize_state accepts large source lists without domain cap",
+    len(large_source["sources"][0]["domains"]) == 30000,
+)
+for list_line, expected_domain in (
+    ("local=/ads.example.com/", "ads.example.com"),
+    ("address=/tracker.example.org/0.0.0.0", "tracker.example.org"),
+    ("address=/.wild.example.net/::", "wild.example.net"),
+):
+    parsed_line = dnsf.parse_blocklist(list_line)
+    check(
+        f"parse_blocklist supports dnsmasq syntax: {list_line}",
+        parsed_line["domains"] == [expected_domain],
+        str(parsed_line),
+    )
 
 # ---------------------------------------------------------- effective rules
 rule_state = {
@@ -286,7 +300,7 @@ check(
 
 # ----------------------------------------------------------------- historia
 check("MODES has nullip and nxdomain", set(dnsf.MODES) == {"nullip", "nxdomain"})
-check("limits sane", dnsf.MAX_SOURCE_DOMAINS == 25000 and dnsf.MAX_TOTAL_DOMAINS == 50000 and dnsf.MAX_CUSTOM == 5000 and dnsf.MAX_SOURCES == 20)
+check("source size limits removed, custom/source count limits sane", dnsf.MAX_SOURCE_DOMAINS is None and dnsf.MAX_TOTAL_DOMAINS is None and dnsf.MAX_BLOCKLIST_BYTES is None and dnsf.MAX_CUSTOM == 5000 and dnsf.MAX_SOURCES == 20)
 
 # --------------------------------------------------------------- migration
 with tempfile.TemporaryDirectory(prefix="scutarius-p8-mig-") as tmp:

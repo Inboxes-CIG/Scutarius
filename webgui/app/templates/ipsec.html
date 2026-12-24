@@ -17,12 +17,11 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button class="ds-btn" type="submit">{{ ui.icon('refresh', 14) }} Konfiguration neu laden</button>
 </form>
-{% if active_tab == 's2s' %}
-<a class="ds-btn ds-btn--primary" href="/ipsec?dialog=s2s-add#s2s-add" data-drawer-open="s2s-add">{{ ui.icon('plus', 14) }} Verbindung hinzufügen</a>
-{% elif ike_proposals and esp_proposals %}
-<a class="ds-btn ds-btn--primary" href="/ipsec?tab=profiles&amp;dialog=profile-add#profile-add" data-drawer-open="profile-add">{{ ui.icon('plus', 14) }} Profil hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="s2s" {{ 'hidden' if active_tab != 's2s' }} href="/ipsec?dialog=s2s-add#s2s-add" data-drawer-open="s2s-add">{{ ui.icon('plus', 14) }} Verbindung hinzufügen</a>
+{% if ike_proposals and esp_proposals %}
+<a class="ds-btn ds-btn--primary" data-tab-action="profiles" {{ 'hidden' if active_tab != 'profiles' }} href="/ipsec?tab=profiles&amp;dialog=profile-add#profile-add" data-drawer-open="profile-add">{{ ui.icon('plus', 14) }} Profil hinzufügen</a>
 {% else %}
-<a class="ds-btn ds-btn--primary" href="/ipsec?tab=profiles&amp;dialog=proposal-add#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Proposal hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="profiles" {{ 'hidden' if active_tab != 'profiles' }} href="/ipsec?tab=profiles&amp;dialog=proposal-add#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Proposal hinzufügen</a>
 {% endif %}
 {% endblock %}
 {% block content %}

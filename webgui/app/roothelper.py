@@ -66,6 +66,7 @@ import rules  # noqa: E402  (local module next to this file)
 import suricata as surmod  # noqa: E402
 import systemconf  # noqa: E402  (local module next to this file)
 import updater as updatermod  # noqa: E402  (local module next to this file)
+import vpnlog as vpnlogmod  # noqa: E402  (local module next to this file)
 import wireguard as wgmod  # noqa: E402
 
 STATE = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
@@ -884,6 +885,168 @@ def apply_wireguard() -> dict:
     }
 
 
+VPN_LOG_FILE = STATE / vpnlogmod.STATE_FILE
+
+
+def _load_vpn_log() -> dict:
+    try:
+        raw = read_json(VPN_LOG_FILE, None)
+        return vpnlogmod.normalize_state(raw)
+    except Exception:  # noqa: BLE001 - log is best effort
+        return vpnlogmod.default_state()
+
+
+def _save_vpn_log(state: dict) -> None:
+    write_file(
+        VPN_LOG_FILE,
+        json.dumps(state, indent=2, ensure_ascii=False) + "\n",
+        0o644,
+    )
+    _chown_scutarius(VPN_LOG_FILE)
+
+
+def _wg_state_for_log() -> dict:
+    try:
+        cfg = config()
+        raw = read_json(STATE / "wireguard.json", {"peers": []})
+        return wgmod.normalize_state(raw, cfg)
+    except Exception:  # noqa: BLE001
+        return {"interfaces": [], "peers": []}
+
+
+def _wg_samples_from_dump(interface: str, dump: str, state: dict | None = None) -> list[dict]:
+    if state is None:
+        state = _wg_state_for_log()
+    peer_by_key = {}
+    for peer in state.get("peers") or []:
+        key = (str(peer.get("interface") or "wg0"), str(peer.get("pubkey") or ""))
+        peer_by_key[key] = peer
+    name = str(interface or "wg0").strip().lower()
+    samples: list[dict] = []
+    for line in str(dump or "").splitlines()[1:]:
+        fields = line.split("\t")
+        if len(fields) < 8:
+            continue
+        pubkey = fields[0]
+        peer = peer_by_key.get((name, pubkey), {})
+        allowed = [item.strip() for item in fields[3].split(",") if item.strip()]
+        vpn_ip = str(peer.get("address") or (allowed[0] if allowed else ""))
+        handshake_raw = fields[4]
+        try:
+            handshake = int(handshake_raw)
+        except (TypeError, ValueError):
+            handshake = 0
+        samples.append(
+            {
+                "interface": name,
+                "pubkey": pubkey,
+                "peer": peer.get("name") or pubkey[:16],
+                "peer_id": peer.get("id", ""),
+                "vpn_ip": vpn_ip,
+                "endpoint": fields[2] if fields[2] != "(none)" else "",
+                "handshake": handshake,
+            }
+        )
+    return samples
+
+
+def _wg_peer_samples(only_interface: str = "") -> list[dict]:
+    state = _wg_state_for_log()
+    if only_interface:
+        names = [str(only_interface).strip().lower()]
+    else:
+        names = [str(item.get("name") or "").lower() for item in state.get("interfaces") or [] if item.get("name")]
+        if not names:
+            names = ["wg0"]
+    samples: list[dict] = []
+    for name in names:
+        if not name or not wgmod.IFACE_RE.fullmatch(name):
+            continue
+        proc = run(["wg", "show", name, "dump"], timeout=10)
+        if proc.returncode != 0:
+            continue
+        samples.extend(_wg_samples_from_dump(name, proc.stdout, state))
+    return samples
+
+
+def _ocserv_log_samples() -> tuple[bool, bool, list[dict]]:
+    """Return (running, available, sessions) for the VPN session log."""
+    if service_state("ocserv") != "active":
+        return False, False, []
+    proc = run(
+        ["occtl", "-s", OCSERV_OCCTL_SOCKET, "--json", "show", "users"],
+        timeout=10,
+    )
+    if proc.returncode != 0:
+        return True, False, []
+    try:
+        data = json.loads(proc.stdout or "[]")
+    except ValueError:
+        return True, False, []
+    if isinstance(data, dict):
+        data = data.get("users") or data.get("Users") or []
+    labels: dict[str, str] = {}
+    try:
+        raw_settings = read_json(OPENCONNECT_FILE, None)
+        settings = (
+            ocmod.normalize_settings(raw_settings)
+            if raw_settings is not None
+            else ocmod.default_settings()
+        )
+        groups_state = _load_groups_state(settings)
+        labels = {
+            ocmod.group_unix_name(g["id"]): g["label"] for g in groups_state["groups"]
+        }
+    except Exception:  # noqa: BLE001
+        labels = {}
+    sessions: list[dict] = []
+    for entry in data if isinstance(data, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        group_raw = str(entry.get("Groupname", "") or "")
+        try:
+            raw_since = int(entry.get("raw_connected_at") or 0)
+        except (TypeError, ValueError):
+            raw_since = 0
+        sessions.append(
+            {
+                "id": entry.get("ID", ""),
+                "user": entry.get("Username", ""),
+                "group": group_raw,
+                "group_label": labels.get(group_raw, group_raw),
+                "remote_ip": entry.get("Remote IP", ""),
+                "vpn_ip": entry.get("IPv4", ""),
+                "device": entry.get("Device", ""),
+                "raw_connected_at": raw_since,
+            }
+        )
+    return True, True, sessions
+
+
+def vpn_log_collect() -> dict:
+    now = int(time.time())
+    state = _load_vpn_log()
+    try:
+        wg_samples = _wg_peer_samples()
+    except Exception:  # noqa: BLE001
+        wg_samples = []
+    changed = vpnlogmod.record_wireguard_snapshot(state, wg_samples, now=now)
+    try:
+        running, available, sessions = _ocserv_log_samples()
+    except Exception:  # noqa: BLE001
+        running, available, sessions = True, False, []
+    changed = (
+        vpnlogmod.record_openconnect_snapshot(
+            state, sessions, now=now, running=running, available=available
+        )
+        or changed
+    )
+    if changed:
+        _save_vpn_log(state)
+    counts = vpnlogmod.active_counts(state)
+    return {"ok": True, **counts}
+
+
 def wg_show(interface: str = "wg0") -> str:
     name = str(interface or "wg0").strip().lower()
     if not wgmod.IFACE_RE.fullmatch(name):
@@ -893,6 +1056,15 @@ def wg_show(interface: str = "wg0") -> str:
     proc = run(["wg", "show", name, "dump"], timeout=15)
     if proc.returncode != 0:
         raise HelperError(proc.stderr.strip() or "wg show fehlgeschlagen")
+    try:
+        log_state = _load_vpn_log()
+        samples = _wg_samples_from_dump(name, proc.stdout)
+        if vpnlogmod.record_wireguard_snapshot(
+            log_state, samples, only_interface=name
+        ):
+            _save_vpn_log(log_state)
+    except Exception:  # noqa: BLE001 - logging must never break wg show
+        pass
     return proc.stdout
 
 
@@ -1871,6 +2043,18 @@ def ocserv_status() -> dict:
             except ValueError:
                 pass
 
+    try:
+        log_state = _load_vpn_log()
+        changed = vpnlogmod.record_openconnect_snapshot(
+            log_state,
+            sessions,
+            running=(state == "active"),
+            available=not bool(session_error),
+        )
+        if changed:
+            _save_vpn_log(log_state)
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "ok": True,
         "settings": settings,
@@ -2186,7 +2370,57 @@ def _eve_interfaces() -> list[dict]:
         raw_state = read_json(INTERFACES_FILE, {})
     except HelperError:
         raw_state = {}
-    return raw_state.get("interfaces", []) if isinstance(raw_state, dict) else []
+    items: list[dict] = []
+    by_name: dict[str, dict] = {}
+    for raw in raw_state.get("interfaces", []) if isinstance(raw_state, dict) else []:
+        if isinstance(raw, dict) and raw.get("name"):
+            entry = {"name": str(raw["name"]), "addresses": list(raw.get("addresses") or [])}
+            items.append(entry)
+            by_name[entry["name"]] = entry
+
+    def add_address(name: str, address: str) -> None:
+        if not name or not address:
+            return
+        entry = by_name.get(name)
+        if entry is None:
+            entry = {"name": name, "addresses": []}
+            by_name[name] = entry
+            items.append(entry)
+        if address not in entry["addresses"]:
+            entry["addresses"].append(address)
+
+    try:
+        for link in ifaces.inventory():
+            for address in link.get("addresses") or []:
+                add_address(str(link.get("name") or ""), str(address))
+    except Exception:  # noqa: BLE001
+        pass
+    for flag in ("-4", "-6"):
+        try:
+            proc = run(["ip", "-j", flag, "route", "show"], timeout=10)
+        except Exception:  # noqa: BLE001
+            continue
+        if proc.returncode != 0:
+            continue
+        try:
+            routes = json.loads(proc.stdout or "[]")
+        except ValueError:
+            continue
+        for route in routes if isinstance(routes, list) else []:
+            if not isinstance(route, dict):
+                continue
+            dev = str(route.get("dev") or "").strip()
+            dst = str(route.get("dst") or "").strip()
+            if not dev or dev == "lo" or not dst or dst == "default":
+                continue
+            if "/" not in dst:
+                dst += "/32" if flag == "-4" else "/128"
+            try:
+                network = str(ipaddress.ip_network(dst, strict=False))
+            except ValueError:
+                continue
+            add_address(dev, network)
+    return items
 
 
 def suricata_alerts(limit: int = 100) -> list[dict]:
@@ -3919,7 +4153,7 @@ def dashboard_data() -> dict:
                 "tx_errors": _read_int(stats / "tx_errors"),
                 "rx_dropped": _read_int(stats / "rx_dropped"),
                 "tx_dropped": _read_int(stats / "tx_dropped"),
-                "operstate": operstate,
+                "operstate": ifaces.link_state(name, operstate),
                 "speed": _read_int(entry / "speed", -1),
                 "mtu": _read_int(entry / "mtu"),
             }
@@ -4532,12 +4766,14 @@ def status() -> dict:
                 continue
             name = fields[1].split("@")[0]
             addr = fields[3]
-            oper = "unknown"
+            oper_raw = "unknown"
             try:
-                oper = Path(f"/sys/class/net/{name}/operstate").read_text().strip()
+                oper_raw = Path(f"/sys/class/net/{name}/operstate").read_text().strip()
             except OSError:
                 pass
-            interfaces.append({"name": name, "addr": addr, "state": oper})
+            interfaces.append(
+                {"name": name, "addr": addr, "state": ifaces.link_state(name, oper_raw)}
+            )
             seen.add(name)
     except (OSError, HelperError):
         pass
@@ -4546,14 +4782,19 @@ def status() -> dict:
 
     wg_peers = 0
     last_handshake = 0
+    wg_samples: list[dict] = []
+    wg_log_state = _wg_state_for_log()
     try:
         wg_names = [item["name"] for item in config().get("wg_interfaces") or []]
     except Exception:  # noqa: BLE001
+        wg_names = ["wg0"]
+    if not wg_names:
         wg_names = ["wg0"]
     for wg_name in wg_names:
         dump = run(["wg", "show", wg_name, "dump"], timeout=10)
         if dump.returncode != 0:
             continue
+        wg_samples.extend(_wg_samples_from_dump(wg_name, dump.stdout, wg_log_state))
         for line in dump.stdout.splitlines()[1:]:
             fields = line.split("\t")
             if len(fields) >= 5:
@@ -4562,6 +4803,27 @@ def status() -> dict:
                     last_handshake = max(last_handshake, int(fields[4]) if fields[4].isdigit() else 0)
                 except ValueError:
                     pass
+    try:
+        oc_running, oc_available, oc_sessions = _ocserv_log_samples()
+    except Exception:  # noqa: BLE001 - status must stay available
+        oc_running, oc_available, oc_sessions = True, False, []
+    oc_clients = len(oc_sessions) if oc_running and oc_available else (0 if not oc_running else None)
+    try:
+        vpn_state = _load_vpn_log()
+        changed = vpnlogmod.record_wireguard_snapshot(vpn_state, wg_samples)
+        changed = (
+            vpnlogmod.record_openconnect_snapshot(
+                vpn_state,
+                oc_sessions,
+                running=oc_running,
+                available=oc_available,
+            )
+            or changed
+        )
+        if changed:
+            _save_vpn_log(vpn_state)
+    except Exception:  # noqa: BLE001
+        pass
 
     rules_count = 0
     rules_mtime = 0
@@ -4611,6 +4873,7 @@ def status() -> dict:
         "default_route": route,
         "services": {unit: service_state(unit) for unit in sorted(UNITS)},
         "wireguard": {"peers": wg_peers, "last_handshake": last_handshake},
+        "openconnect": {"clients": oc_clients},
         "suricata": {
             "version": version,
             "rules": rules_count,
@@ -5259,6 +5522,14 @@ def _validate_qos_script(text: str) -> None:
 def qos_apply() -> dict:
     try:
         state, names = _load_qos_state()
+        for item in state.get("interfaces") or []:
+            if item.get("enabled", True) and not Path(
+                f"/sys/class/net/{item['interface']}"
+            ).exists():
+                return {
+                    "ok": False,
+                    "error": f"QoS-Interface {item['interface']} ist derzeit nicht vorhanden",
+                }
         text = qos.render_qos_script(state, names)
         _validate_qos_script(text)
     except (HelperError, qos.QosError) as exc:
@@ -5301,13 +5572,35 @@ def qos_apply() -> dict:
                 "scutarius-qos.service enable: "
                 + (enable.stderr.strip() or enable.stdout.strip())
             )
+        since = time.strftime("%Y-%m-%d %H:%M:%S")
         apply = run(["systemctl", "restart", QOS_UNIT_NAME], timeout=150)
         if apply.returncode != 0:
             journal = run(
-                ["journalctl", "-u", QOS_UNIT_NAME, "-n", "30", "--no-pager"],
+                [
+                    "journalctl",
+                    "-u",
+                    QOS_UNIT_NAME,
+                    "--since",
+                    since,
+                    "--no-pager",
+                    "-o",
+                    "cat",
+                ],
                 timeout=15,
             ).stdout
-            raise HelperError("QoS-Anwendung: " + journal.strip()[-1600:])
+            lines = [
+                line.strip()
+                for line in journal.splitlines()
+                if line.strip()
+                and not line.startswith(
+                    ("Starting ", "Started ", "Stopping ", "Stopped ", "Deactivated ", "Finished ")
+                )
+            ]
+            detail = " | ".join(lines[-8:])[-1200:]
+            raise HelperError(
+                "QoS-Anwendung: "
+                + (detail or "scutarius-qos.service startete nicht (Journal leer)")
+            )
         return {"ok": True}
     except Exception as exc:  # noqa: BLE001
         _restore()
@@ -6000,9 +6293,12 @@ def torch_data(
                 "tx_errors": _stat(stats / "tx_errors"),
                 "rx_dropped": _stat(stats / "rx_dropped"),
                 "tx_dropped": _stat(stats / "tx_dropped"),
-                "operstate": (entry / "operstate").read_text(encoding="utf-8").strip()
-                if (entry / "operstate").exists()
-                else "unknown",
+                "operstate": ifaces.link_state(
+                    name,
+                    (entry / "operstate").read_text(encoding="utf-8").strip()
+                    if (entry / "operstate").exists()
+                    else "unknown",
+                ),
             }
     except OSError:
         pass
@@ -6299,17 +6595,11 @@ def dns_filter_fetch(payload: str) -> dict:
                     "Accept": "text/plain,*/*",
                 },
             )
-            with opener.open(req, timeout=15) as resp:
+            with opener.open(req, timeout=60) as resp:
                 status = getattr(resp, "status", 200)
                 if status != 200:
                     raise HelperError(f"HTTP {status}")
-                data = resp.read(dnsfmod.MAX_BLOCKLIST_BYTES + 1)
-            if len(data) > dnsfmod.MAX_BLOCKLIST_BYTES:
-                results[sid] = {
-                    "ok": False,
-                    "error": f"Liste zu gross (max. {dnsfmod.MAX_BLOCKLIST_BYTES // 1000000} MB)",
-                }
-                continue
+                data = resp.read()
             parsed = dnsfmod.parse_blocklist(data.decode("utf-8", "replace"))
             if not parsed["domains"]:
                 results[sid] = {
@@ -6708,7 +6998,7 @@ def monitoring_apply(payload: str = "{}") -> dict:
             raise HelperError(str(exc)) from exc
     except HelperError as exc:
         return {"ok": False, "error": str(exc)}
-    syslog_desired = syslog_text if state["syslog"]["enabled"] else None
+    syslog_desired = syslog_text if monmod.syslog_enabled(state) else None
     snmp_changed = current_snmp != snmp_text
     syslog_changed = current_syslog != syslog_desired
     new_sig = monmod.firewall_signature(state)
@@ -9438,6 +9728,8 @@ def main(argv: list[str]) -> int:
             result = apply_wireguard()
         elif action == "wg-show":
             result = wg_show(args[0] if args else "wg0")
+        elif action == "vpn-log-collect":
+            result = vpn_log_collect()
         elif action == "wg-interface-keys":
             result = wg_interface_keys(args[0] if args else "wg0")
         elif action == "ipsec-status":

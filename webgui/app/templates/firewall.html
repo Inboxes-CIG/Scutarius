@@ -467,113 +467,134 @@
   </form>
 {% endcall %}
 
-{% call ui.dialog('filter-add', 'Filterregel anlegen', open=(open_dialog == 'filter-add'), size='lg', close_href=filter_url) %}
-  <form method="post" action="/firewall/filter/add" class="ds-form-grid" data-dialog-form>
+{% call ui.dialog('filter-add', 'Filterregel anlegen', open=(open_dialog == 'filter-add'), size='lg', close_href=filter_url, subtitle='Regel in thematischen Abschnitten konfigurieren; nur die Pflichtfelder sind im ersten Tab sichtbar.') %}
+  <form method="post" action="/firewall/filter/add" class="stack" data-dialog-form>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="family" value="{{ family }}">
-    <div class="ds-field">
-      <label for="filter-add-chain">Chain</label>
-      <select id="filter-add-chain" name="chain">
-        <option value="input">input</option>
-        <option value="forward">forward</option>
-        <option value="output">output</option>
-        {% for chain in chains %}<option value="{{ chain }}">{{ chain }}</option>{% endfor %}
-      </select>
+    <div class="tabs ds-tabs ds-dialog-tabs" data-rule-tabs data-initial-tab="basic" role="tablist" aria-label="Filterregel-Bereiche">
+      <button type="button" class="tab active" data-rule-tab="basic" role="tab">Basis</button>
+      <button type="button" class="tab" data-rule-tab="source-dest" role="tab">Quelle &amp; Ziel</button>
+      <button type="button" class="tab" data-rule-tab="proto" role="tab">Protokoll &amp; Ports</button>
+      <button type="button" class="tab" data-rule-tab="advanced" role="tab">Erweitert</button>
     </div>
-    <div class="ds-field">
-      <label for="filter-add-action">Aktion</label>
-      <select id="filter-add-action" name="action">
-        <option value="accept">accept</option>
-        <option value="drop">drop</option>
-        <option value="reject">reject</option>
-        <option value="jump">jump</option>
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-target">Jump-Ziel (nur bei jump)</label>
-      <select id="filter-add-target" name="target">
-        <option value="">-</option>
-        {% for chain in chains %}<option value="{{ chain }}">{{ chain }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-proto">Protokoll</label>
-      <select id="filter-add-proto" name="proto">
-        <option value="any">any</option>
-        <option value="tcp">TCP</option>
-        <option value="udp">UDP</option>
-        {% if family == 'ipv4' %}<option value="icmp">ICMP (v4)</option>{% endif %}
-        {% if family == 'ipv6' %}<option value="icmpv6">ICMPv6</option>{% endif %}
-        <option value="ospf">OSPF/OSPFv3 (IP-Protokoll 89)</option>
-        <option value="hip">HIP (IP-Protokoll 139)</option>
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-source">Quelle (CIDR/@bad_ipv6, optional)</label>
-      <input id="filter-add-source" name="source" list="wan-address-options" placeholder="{{ source_placeholder }}">
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-source-list">Quell-Adressliste (optional)</label>
-      <select id="filter-add-source-list" name="source_list">
-        <option value="">- keine -</option>
-        {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-dest">Ziel (CIDR/@bad_ipv6, optional)</label>
-      <input id="filter-add-dest" name="dest" list="wan-address-options" placeholder="{{ dest_placeholder }}">
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-dest-list">Ziel-Adressliste (optional)</label>
-      <select id="filter-add-dest-list" name="dest_list">
-        <option value="">- keine -</option>
-        {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-iif">Eingangsinterface (optional)</label>
-      <select id="filter-add-iif" name="iif">
-        <option value="">any</option>
-        {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-oif">Ausgangsinterface (optional)</label>
-      <select id="filter-add-oif" name="oif">
-        <option value="">any</option>
-        {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-dport">Port/Range (nur TCP/UDP)</label>
-      <input id="filter-add-dport" name="dport" placeholder="443 oder 1000-2000">
-    </div>
-    <div class="ds-field">
-      <label for="filter-add-icmp">ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)</label>
-      <input id="filter-add-icmp" name="icmp_types" placeholder="echo-request, time-exceeded">
-    </div>
-    {% if family == 'ipv6' %}
-        <label>IPv6-Hop-Limit (optional, 0-255)
-          <input name="hoplimit" type="number" min="0" max="255" placeholder="1">
-        </label>
-    {% endif %}
-    <div class="ds-field ds-field--wide">
-      <label for="filter-add-desc">Beschreibung</label>
-      <input id="filter-add-desc" name="desc" maxlength="48">
-    </div>
-    <fieldset class="ds-fieldset ds-field--wide">
-      <legend>Connection-State (optional, Mehrfachauswahl)</legend>
-      <div class="ds-check-row">
-        {% for value, label in ct_choices %}
-          <label class="ds-check"><input type="checkbox" name="ct_state" value="{{ value }}"> {{ label }}</label>
-        {% endfor %}
+    <div class="ds-form-grid" data-rule-panel="basic">
+      <div class="ds-field">
+        <label for="filter-add-chain">Chain</label>
+        <select id="filter-add-chain" name="chain">
+          <option value="input">input</option>
+          <option value="forward">forward</option>
+          <option value="output">output</option>
+          {% for chain in chains %}<option value="{{ chain }}">{{ chain }}</option>{% endfor %}
+        </select>
       </div>
-    </fieldset>
-    <div class="ds-inline ds-field--wide">
-      <label class="ds-check"><input type="checkbox" name="log"> Logging (nft log prefix)</label>
-      <label class="ds-check"><input type="checkbox" name="enabled" checked> aktiv</label>
+      <div class="ds-field">
+        <label for="filter-add-action">Aktion</label>
+        <select id="filter-add-action" name="action">
+          <option value="accept">accept</option>
+          <option value="drop">drop</option>
+          <option value="reject">reject</option>
+          <option value="jump">jump</option>
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-target">Jump-Ziel (nur bei jump)</label>
+        <select id="filter-add-target" name="target">
+          <option value="">-</option>
+          {% for chain in chains %}<option value="{{ chain }}">{{ chain }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field ds-field--wide">
+        <label for="filter-add-desc">Beschreibung</label>
+        <input id="filter-add-desc" name="desc" maxlength="48" placeholder="z. B. Webzugriff LAN erlauben">
+      </div>
+      <div class="ds-inline ds-field--wide">
+        <label class="ds-check"><input type="checkbox" name="enabled" checked> Regel aktiv</label>
+      </div>
     </div>
-    <div class="ds-form-foot ds-field--wide">
+
+    <div class="ds-form-grid" data-rule-panel="source-dest" hidden>
+      <div class="ds-field">
+        <label for="filter-add-source">Quelle (CIDR/@bad_ipv6, optional)</label>
+        <input id="filter-add-source" name="source" list="wan-address-options" placeholder="{{ source_placeholder }}">
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-source-list">Quell-Adressliste (optional)</label>
+        <select id="filter-add-source-list" name="source_list">
+          <option value="">- keine -</option>
+          {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-dest">Ziel (CIDR/@bad_ipv6, optional)</label>
+        <input id="filter-add-dest" name="dest" list="wan-address-options" placeholder="{{ dest_placeholder }}">
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-dest-list">Ziel-Adressliste (optional)</label>
+        <select id="filter-add-dest-list" name="dest_list">
+          <option value="">- keine -</option>
+          {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-iif">Eingangsinterface (optional)</label>
+        <select id="filter-add-iif" name="iif">
+          <option value="">any</option>
+          {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-oif">Ausgangsinterface (optional)</label>
+        <select id="filter-add-oif" name="oif">
+          <option value="">any</option>
+          {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="ds-form-grid" data-rule-panel="proto" hidden>
+      <div class="ds-field">
+        <label for="filter-add-proto">Protokoll</label>
+        <select id="filter-add-proto" name="proto">
+          <option value="any">any</option>
+          <option value="tcp">TCP</option>
+          <option value="udp">UDP</option>
+          {% if family == 'ipv4' %}<option value="icmp">ICMP (v4)</option>{% endif %}
+          {% if family == 'ipv6' %}<option value="icmpv6">ICMPv6</option>{% endif %}
+          <option value="ospf">OSPF/OSPFv3 (IP-Protokoll 89)</option>
+          <option value="hip">HIP (IP-Protokoll 139)</option>
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-dport">Port/Range (nur TCP/UDP)</label>
+        <input id="filter-add-dport" name="dport" placeholder="443 oder 1000-2000">
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-icmp">ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)</label>
+        <input id="filter-add-icmp" name="icmp_types" placeholder="echo-request, time-exceeded">
+      </div>
+    </div>
+
+    <div class="ds-form-grid" data-rule-panel="advanced" hidden>
+      {% if family == 'ipv6' %}
+      <div class="ds-field">
+        <label for="filter-add-hoplimit">IPv6-Hop-Limit (optional, 0–255)</label>
+        <input id="filter-add-hoplimit" name="hoplimit" type="number" min="0" max="255" placeholder="1">
+      </div>
+      {% endif %}
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Connection-State (optional, Mehrfachauswahl)</legend>
+        <div class="ds-check-row">
+          {% for value, label in ct_choices %}
+            <label class="ds-check"><input type="checkbox" name="ct_state" value="{{ value }}"> {{ label }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="ds-inline ds-field--wide">
+        <label class="ds-check"><input type="checkbox" name="log"> Logging (nft log prefix)</label>
+      </div>
+    </div>
+
+    <div class="ds-form-foot">
       <a class="ds-btn" href="{{ filter_url }}" data-dialog-close>Abbrechen</a>
       <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} Regel anlegen</button>
     </div>
@@ -582,118 +603,139 @@
 
 {% if edit_rule %}
 {% set e_cts = edit_rule.get('ct_state') or [] %}
-{% call ui.dialog('edit-rule', 'Filterregel bearbeiten', open=True, size='lg', close_href=filter_url) %}
-  <form method="post" action="/firewall/filter/update" class="ds-form-grid" data-dialog-form>
+{% call ui.dialog('edit-rule', 'Filterregel bearbeiten', open=True, size='lg', close_href=filter_url, subtitle='Bestehende Regel in thematischen Abschnitten anpassen.') %}
+  <form method="post" action="/firewall/filter/update" class="stack" data-dialog-form>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="family" value="{{ family }}">
     <input type="hidden" name="id" value="{{ edit_rule.id }}">
-    <div class="ds-field">
-      <label for="filter-edit-chain">Chain</label>
-      {% if edit_rule.get('default') %}
-        <input id="filter-edit-chain" value="{{ edit_rule.chain }}" readonly>
-        <input type="hidden" name="chain" value="{{ edit_rule.chain }}">
-      {% else %}
-      <select id="filter-edit-chain" name="chain">
-        {% for c in ['input', 'forward', 'output'] + chains %}
-          <option value="{{ c }}" {{ 'selected' if edit_rule.chain == c }}>{{ c }}</option>
-        {% endfor %}
-      </select>
-      {% endif %}
+    <div class="tabs ds-tabs ds-dialog-tabs" data-rule-tabs data-initial-tab="basic" role="tablist" aria-label="Filterregel-Bereiche">
+      <button type="button" class="tab active" data-rule-tab="basic" role="tab">Basis</button>
+      <button type="button" class="tab" data-rule-tab="source-dest" role="tab">Quelle &amp; Ziel</button>
+      <button type="button" class="tab" data-rule-tab="proto" role="tab">Protokoll &amp; Ports</button>
+      <button type="button" class="tab" data-rule-tab="advanced" role="tab">Erweitert</button>
     </div>
-    <div class="ds-field">
-      <label for="filter-edit-action">Aktion</label>
-      <select id="filter-edit-action" name="action">
-        {% for a in ['accept', 'drop', 'reject', 'jump'] %}
-          <option value="{{ a }}" {{ 'selected' if edit_rule.action == a }}>{{ a }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-target">Jump-Ziel (nur bei jump)</label>
-      <select id="filter-edit-target" name="target">
-        <option value="">-</option>
-        {% for chain in chains %}<option value="{{ chain }}" {{ 'selected' if edit_rule.get('target') == chain }}>{{ chain }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-proto">Protokoll</label>
-      <select id="filter-edit-proto" name="proto">
-        {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP')] %}
-          <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
-        {% endfor %}
-        {% if family == 'ipv4' %}<option value="icmp" {{ 'selected' if edit_rule.proto == 'icmp' }}>ICMP (v4)</option>{% endif %}
-        {% if family == 'ipv6' %}<option value="icmpv6" {{ 'selected' if edit_rule.proto == 'icmpv6' }}>ICMPv6</option>{% endif %}
-        {% for p, label in [('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)'), ('hip', 'HIP (IP-Protokoll 139)')] %}
-          <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-source">Quelle (CIDR/@bad_ipv6, optional)</label>
-      <input id="filter-edit-source" name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="{{ source_placeholder }}">
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-source-list">Quell-Adressliste (optional)</label>
-      <select id="filter-edit-source-list" name="source_list">
-        <option value="">- keine -</option>
-        {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('source_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-dest">Ziel (CIDR/@bad_ipv6, optional)</label>
-      <input id="filter-edit-dest" name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="{{ dest_placeholder }}">
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-dest-list">Ziel-Adressliste (optional)</label>
-      <select id="filter-edit-dest-list" name="dest_list">
-        <option value="">- keine -</option>
-        {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('dest_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-iif">Eingangsinterface (optional)</label>
-      <select id="filter-edit-iif" name="iif">
-        <option value="">any</option>
-        {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('iif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-oif">Ausgangsinterface (optional)</label>
-      <select id="filter-edit-oif" name="oif">
-        <option value="">any</option>
-        {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('oif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-dport">Port/Range (nur TCP/UDP)</label>
-      <input id="filter-edit-dport" name="dport" value="{{ edit_rule.get('dport', '') }}" placeholder="443 oder 1000-2000">
-    </div>
-    <div class="ds-field">
-      <label for="filter-edit-icmp">ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)</label>
-      <input id="filter-edit-icmp" name="icmp_types" value="{{ edit_rule.get('icmp_types', '') }}" placeholder="echo-request, time-exceeded">
-    </div>
-    {% if family == 'ipv6' %}
-        <label>IPv6-Hop-Limit (optional, 0-255)
-          <input name="hoplimit" type="number" min="0" max="255" value="{{ '' if edit_rule.get('hoplimit') is none else edit_rule.get('hoplimit') }}" placeholder="1">
-        </label>
-    {% endif %}
-    <div class="ds-field ds-field--wide">
-      <label for="filter-edit-desc">Beschreibung</label>
-      <input id="filter-edit-desc" name="desc" value="{{ edit_rule.get('desc', '') }}" maxlength="48">
-    </div>
-    <fieldset class="ds-fieldset ds-field--wide">
-      <legend>Connection-State (optional, Mehrfachauswahl)</legend>
-      <div class="ds-check-row">
-        {% for value, label in ct_choices %}
-          <label class="ds-check"><input type="checkbox" name="ct_state" value="{{ value }}" {{ 'checked' if value in e_cts }}> {{ label }}</label>
-        {% endfor %}
+    <div class="ds-form-grid" data-rule-panel="basic">
+      <div class="ds-field">
+        <label for="filter-edit-chain">Chain</label>
+        {% if edit_rule.get('default') %}
+          <input id="filter-edit-chain" value="{{ edit_rule.chain }}" readonly>
+          <input type="hidden" name="chain" value="{{ edit_rule.chain }}">
+        {% else %}
+        <select id="filter-edit-chain" name="chain">
+          {% for c in ['input', 'forward', 'output'] + chains %}
+            <option value="{{ c }}" {{ 'selected' if edit_rule.chain == c }}>{{ c }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
       </div>
-    </fieldset>
-    <div class="ds-inline ds-field--wide">
-      <label class="ds-check"><input type="checkbox" name="log" {{ 'checked' if edit_rule.get('log') }}> Logging (nft log prefix)</label>
-      <label class="ds-check"><input type="checkbox" name="enabled" {{ 'checked' if edit_rule.get('enabled', True) }}> aktiv</label>
+      <div class="ds-field">
+        <label for="filter-edit-action">Aktion</label>
+        <select id="filter-edit-action" name="action">
+          {% for a in ['accept', 'drop', 'reject', 'jump'] %}
+            <option value="{{ a }}" {{ 'selected' if edit_rule.action == a }}>{{ a }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-target">Jump-Ziel (nur bei jump)</label>
+        <select id="filter-edit-target" name="target">
+          <option value="">-</option>
+          {% for chain in chains %}<option value="{{ chain }}" {{ 'selected' if edit_rule.get('target') == chain }}>{{ chain }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field ds-field--wide">
+        <label for="filter-edit-desc">Beschreibung</label>
+        <input id="filter-edit-desc" name="desc" value="{{ edit_rule.get('desc', '') }}" maxlength="48">
+      </div>
+      <div class="ds-inline ds-field--wide">
+        <label class="ds-check"><input type="checkbox" name="enabled" {{ 'checked' if edit_rule.get('enabled', True) }}> Regel aktiv</label>
+      </div>
     </div>
-    <div class="ds-form-foot ds-field--wide">
+
+    <div class="ds-form-grid" data-rule-panel="source-dest" hidden>
+      <div class="ds-field">
+        <label for="filter-edit-source">Quelle (CIDR/@bad_ipv6, optional)</label>
+        <input id="filter-edit-source" name="source" list="wan-address-options" value="{{ edit_rule.get('source', '') }}" placeholder="{{ source_placeholder }}">
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-source-list">Quell-Adressliste (optional)</label>
+        <select id="filter-edit-source-list" name="source_list">
+          <option value="">- keine -</option>
+          {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('source_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-dest">Ziel (CIDR/@bad_ipv6, optional)</label>
+        <input id="filter-edit-dest" name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="{{ dest_placeholder }}">
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-dest-list">Ziel-Adressliste (optional)</label>
+        <select id="filter-edit-dest-list" name="dest_list">
+          <option value="">- keine -</option>
+          {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('dest_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-iif">Eingangsinterface (optional)</label>
+        <select id="filter-edit-iif" name="iif">
+          <option value="">any</option>
+          {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('iif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-oif">Ausgangsinterface (optional)</label>
+        <select id="filter-edit-oif" name="oif">
+          <option value="">any</option>
+          {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('oif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="ds-form-grid" data-rule-panel="proto" hidden>
+      <div class="ds-field">
+        <label for="filter-edit-proto">Protokoll</label>
+        <select id="filter-edit-proto" name="proto">
+          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP')] %}
+            <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
+          {% endfor %}
+          {% if family == 'ipv4' %}<option value="icmp" {{ 'selected' if edit_rule.proto == 'icmp' }}>ICMP (v4)</option>{% endif %}
+          {% if family == 'ipv6' %}<option value="icmpv6" {{ 'selected' if edit_rule.proto == 'icmpv6' }}>ICMPv6</option>{% endif %}
+          {% for p, label in [('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)'), ('hip', 'HIP (IP-Protokoll 139)')] %}
+            <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-dport">Port/Range (nur TCP/UDP)</label>
+        <input id="filter-edit-dport" name="dport" value="{{ edit_rule.get('dport', '') }}" placeholder="443 oder 1000-2000">
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-icmp">ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)</label>
+        <input id="filter-edit-icmp" name="icmp_types" value="{{ edit_rule.get('icmp_types', '') }}" placeholder="echo-request, time-exceeded">
+      </div>
+    </div>
+
+    <div class="ds-form-grid" data-rule-panel="advanced" hidden>
+      {% if family == 'ipv6' %}
+      <div class="ds-field">
+        <label for="filter-edit-hoplimit">IPv6-Hop-Limit (optional, 0–255)</label>
+        <input id="filter-edit-hoplimit" name="hoplimit" type="number" min="0" max="255" value="{{ '' if edit_rule.get('hoplimit') is none else edit_rule.get('hoplimit') }}" placeholder="1">
+      </div>
+      {% endif %}
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Connection-State (optional, Mehrfachauswahl)</legend>
+        <div class="ds-check-row">
+          {% for value, label in ct_choices %}
+            <label class="ds-check"><input type="checkbox" name="ct_state" value="{{ value }}" {{ 'checked' if value in e_cts }}> {{ label }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="ds-inline ds-field--wide">
+        <label class="ds-check"><input type="checkbox" name="log" {{ 'checked' if edit_rule.get('log') }}> Logging (nft log prefix)</label>
+      </div>
+    </div>
+
+    <div class="ds-form-foot">
       <a class="ds-btn" href="{{ filter_url }}" data-dialog-close>Abbrechen</a>
       <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} Speichern</button>
     </div>

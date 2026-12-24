@@ -62,9 +62,10 @@
     <summary>Hinweise zu Klassen, Raten und Flower-Filtern</summary>
     <p class="muted small">
       Ohne Klassen wird eine einzelne Standardklasse mit der Egress-Rate erzeugt. Bei Klassen muss genau eine
-      Klasse ohne Quell-/Zielnetz als Standardklasse existieren; die Summe der Klassen-Raten darf die Egress-Rate
-      nicht überschreiten, Ceil liegt zwischen Rate und Egress-Rate. Quell-/Zielnetz (CIDR, optional) erzeugen
-      Flower-Filter; beide müssen zur gleichen IP-Familie gehören.
+      Klasse ohne Match-Kriterien als Standardklasse existieren; die Summe der Klassen-Raten darf die Egress-Rate
+      nicht überschreiten, Ceil liegt zwischen Rate und Egress-Rate. Quell-/Zielnetz (CIDR, optional), Protokoll
+      sowie Quell-/Zielport erzeugen Flower-Filter; Netze müssen zur gleichen IP-Familie gehören, Ports benötigen
+      TCP, UDP oder SCTP. Ohne Netzangabe gilt IPv4 als Protokollfamilie für den Flower-Filter.
     </p>
   </details>
   {% if edit_item.classes %}
@@ -78,6 +79,7 @@
         <th class="right">Ceil</th>
         <th>Match Quellnetz</th>
         <th>Match Zielnetz</th>
+        <th>Proto / Ports</th>
         <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
       </tr>
     </thead>
@@ -90,6 +92,7 @@
         <td class="right">{{ c.ceil_kbps }} kbit/s</td>
         <td><code>{{ c.match_src or '-' }}</code></td>
         <td><code>{{ c.match_dst or '-' }}</code></td>
+        <td class="small">{% if c.match_proto %}<code>{{ c.match_proto }}</code>{% if c.match_sport %} :{{ c.match_sport }}{% endif %}{% if c.match_dport %} &rarr; :{{ c.match_dport }}{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
         <td class="ds-col-actions">
           <div class="ds-row-actions">
             <a class="ds-btn ds-btn--sm" href="/qos?edit={{ edit_item.id|urlencode }}&amp;edit_class={{ c.id|urlencode }}#edit-class">{{ ui.icon('edit', 13) }} Bearbeiten</a>
@@ -264,6 +267,25 @@
       <label for="qca-dst">Match Zielnetz (CIDR, optional)</label>
       <input id="qca-dst" name="match_dst" placeholder="10.0.0.0/8">
     </div>
+    <div class="ds-field">
+      <label for="qca-proto">Match Protokoll (optional)</label>
+      <select id="qca-proto" name="match_proto">
+        <option value="">any</option>
+        <option value="tcp">TCP</option>
+        <option value="udp">UDP</option>
+        <option value="sctp">SCTP</option>
+        <option value="icmp">ICMP</option>
+        <option value="icmpv6">ICMPv6</option>
+      </select>
+    </div>
+    <div class="ds-field">
+      <label for="qca-sport">Quellport (optional, 1–65535)</label>
+      <input id="qca-sport" name="match_sport" type="number" min="1" max="65535" placeholder="z. B. 443">
+    </div>
+    <div class="ds-field">
+      <label for="qca-dport">Zielport (optional, 1–65535)</label>
+      <input id="qca-dport" name="match_dport" type="number" min="1" max="65535" placeholder="z. B. 443">
+    </div>
     <div class="ds-form-foot ds-field--wide">
       <a class="ds-btn" data-dialog-close href="/qos?edit={{ edit_item.id|urlencode }}#edit-qos">Abbrechen</a>
       <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Klasse speichern</button>
@@ -299,6 +321,25 @@
     <div class="ds-field">
       <label for="qce-dst">Match Zielnetz (CIDR, optional)</label>
       <input id="qce-dst" name="match_dst" value="{{ edit_class.match_dst }}" placeholder="10.0.0.0/8">
+    </div>
+    <div class="ds-field">
+      <label for="qce-proto">Match Protokoll (optional)</label>
+      <select id="qce-proto" name="match_proto">
+        <option value="" {% if not edit_class.match_proto %}selected{% endif %}>any</option>
+        <option value="tcp" {% if edit_class.match_proto == 'tcp' %}selected{% endif %}>TCP</option>
+        <option value="udp" {% if edit_class.match_proto == 'udp' %}selected{% endif %}>UDP</option>
+        <option value="sctp" {% if edit_class.match_proto == 'sctp' %}selected{% endif %}>SCTP</option>
+        <option value="icmp" {% if edit_class.match_proto == 'icmp' %}selected{% endif %}>ICMP</option>
+        <option value="icmpv6" {% if edit_class.match_proto == 'icmpv6' %}selected{% endif %}>ICMPv6</option>
+      </select>
+    </div>
+    <div class="ds-field">
+      <label for="qce-sport">Quellport (optional, 1–65535)</label>
+      <input id="qce-sport" name="match_sport" type="number" min="1" max="65535" value="{{ edit_class.match_sport }}" placeholder="z. B. 443">
+    </div>
+    <div class="ds-field">
+      <label for="qce-dport">Zielport (optional, 1–65535)</label>
+      <input id="qce-dport" name="match_dport" type="number" min="1" max="65535" value="{{ edit_class.match_dport }}" placeholder="z. B. 443">
     </div>
     <div class="ds-form-foot ds-field--wide">
       <a class="ds-btn" data-dialog-close href="/qos?edit={{ edit_item.id|urlencode }}#edit-qos">Abbrechen</a>

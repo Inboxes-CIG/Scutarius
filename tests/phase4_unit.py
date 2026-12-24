@@ -308,6 +308,29 @@ qos_error("QoS ceil > egress rejected", lambda d: d["interfaces"][0]["classes"][
 qos_error("QoS ceil < rate rejected", lambda d: d["interfaces"][0]["classes"][1].update({"ceil_kbps": 5000}))
 qos_error("QoS mixed source/dest families rejected", lambda d: d["interfaces"][0]["classes"][1].update({"match_dst": "fd00:100::/64"}))
 qos_error("QoS unique interface enforced", lambda d: d["interfaces"].append({"interface": "wan0", "enabled": True, "egress_kbps": 1000, "ingress_kbps": 0, "classes": []}))
+qos_proto_raw = {
+    "interfaces": [
+        {
+            "id": "q1",
+            "interface": "wan0",
+            "enabled": True,
+            "egress_kbps": 50000,
+            "ingress_kbps": 0,
+            "classes": [
+                {"id": "c1", "name": "default", "rate_kbps": 30000, "ceil_kbps": 50000},
+                {"id": "c2", "name": "web", "rate_kbps": 10000, "ceil_kbps": 40000, "match_src": "192.168.56.0/24", "match_proto": "tcp", "match_dport": "443"},
+            ],
+        }
+    ]
+}
+qos_proto = qos.normalize_qos(qos_proto_raw, IFACES + ["wg0"])
+qos_proto_script = qos.render_qos_script(qos_proto, IFACES + ["wg0"])
+check(
+    "QoS protocol/port flower filter rendered",
+    'tc filter add dev "wan0" parent 1: protocol ip prio 1 flower src_ip 192.168.56.0/24 ip_proto tcp dst_port 443 classid 1:20' in qos_proto_script,
+    qos_proto_script,
+)
+expect_error("QoS ports need tcp/udp/sctp", lambda: qos.normalize_qos({"interfaces": [{**qos_proto_raw["interfaces"][0], "classes": [qos_proto_raw["interfaces"][0]["classes"][0], {**qos_proto_raw["interfaces"][0]["classes"][1], "match_proto": "icmp"}]}]}, IFACES + ["wg0"]), qos.QosError)
 
 print()
 if failures:

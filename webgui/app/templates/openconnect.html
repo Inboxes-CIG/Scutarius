@@ -37,6 +37,7 @@
   <a class="tab {{ 'active' if active_tab == 'groups' }}" href="/openconnect?tab=groups" data-oc-tab="groups">Gruppen</a>
   <a class="tab {{ 'active' if active_tab == 'users' }}" href="/openconnect?tab=users" data-oc-tab="users">Lokale Benutzer</a>
   <a class="tab {{ 'active' if active_tab == 'sessions' }}" href="/openconnect?tab=sessions" data-oc-tab="sessions">Aktive Sitzungen</a>
+  <a class="tab {{ 'active' if active_tab == 'log' }}" href="/openconnect?tab=log" data-oc-tab="log">Verbindungsprotokoll</a>
   <a class="tab {{ 'active' if active_tab == 'ldap' }}" href="/openconnect?tab=ldap" data-oc-tab="ldap">LDAP / AD</a>
   <a class="tab {{ 'active' if active_tab == 'radius' }}" href="/openconnect?tab=radius" data-oc-tab="radius">RADIUS</a>
   <a class="tab {{ 'active' if active_tab == 'totp' }}" href="/openconnect?tab=totp" data-oc-tab="totp">TOTP</a>
@@ -300,6 +301,59 @@
       <span class="ds-empty-icon">{{ ui.icon('diagnose', 28) }}</span>
       <div class="ds-empty-title">Keine aktiven Sitzungen</div>
       <p class="ds-empty-text">Sobald sich ein Benutzer verbindet, erscheint die Sitzung hier.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<div data-oc-panel="log" {% if active_tab != 'log' %}hidden{% endif %}>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Verbindungsprotokoll</h2>
+      <span class="muted small">Anmeldungen, Abmeldungen, Quell-IP, Gruppe und Verbindungsdauer</span>
+    </div>
+    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <summary>Hinweise zur Erfassung des OpenConnect-Protokolls</summary>
+      <p class="muted small">
+        Der Root-Helfer liest alle 15 Sekunden die aktiven Sitzungen über <code>occtl show users</code> und speichert An- und
+        Abmeldungen unter <code>/etc/scutarius/vpn-sessions.json</code>. Die Anmeldezeit entspricht der Sitzungszeit aus
+        <code>occtl</code>; beim Abmelden wird die Verbindungsdauer bis zum Erkennungszeitpunkt berechnet.
+      </p>
+    </details>
+    {% set oc_events = vpn_log.openconnect.events|list|reverse|list %}
+    {% if oc_events %}
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="oc-log-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="oc-log-search" type="search" placeholder="Benutzer, Gruppe, IP..." data-ds-table-search="oc-log"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="oc-log"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="oc-log">
+      <thead><tr><th>Zeitpunkt</th><th>Ereignis</th><th>Benutzer</th><th>Gruppe</th><th>Quell-IP</th><th>VPN-IP</th><th>Gerät</th><th class="right">Dauer</th></tr></thead>
+      <tbody>
+      {% for e in oc_events %}
+        <tr data-ds-row>
+          <td class="nowrap">{{ e.time|ts }}</td>
+          <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Angemeldet', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Abgemeldet', 'minus-circle') }}{% endif %}</td>
+          <td><code>{{ e.user or '-' }}</code></td>
+          <td><span class="ds-badge ds-badge--ok">{{ e.group_label or e.group or '-' }}</span>{% if e.group and e.group != e.group_label %}<br><span class="muted small">{{ e.group }}</span>{% endif %}</td>
+          <td class="small"><code>{{ e.remote_ip or '-' }}</code></td>
+          <td><code>{{ e.vpn_ip or '-' }}</code></td>
+          <td><code>{{ e.device or '-' }}</code></td>
+          <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="8" class="ds-table-empty-row">Keine Protokolleinträge passen zur Suche.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('logs', 28) }}</span>
+      <div class="ds-empty-title">Noch keine Verbindungsereignisse protokolliert.</div>
+      <p class="ds-empty-text">Sobald sich ein Benutzer an- oder abmeldet, erscheint das Ereignis hier.</p>
     </div>
     {% endif %}
   </section>

@@ -16,6 +16,7 @@
 {% set ipsec_state = status.services.strongswan if status and status.services and status.services.strongswan else 'unknown' %}
 {% set oc_state = status.services.ocserv if status and status.services and status.services.ocserv else 'unknown' %}
 {% set wg_peers = status.wireguard.peers if status and status.wireguard and status.wireguard.peers is defined else none %}
+{% set oc_clients = status.openconnect.clients if status and status.openconnect and status.openconnect.clients is defined else none %}
 
 <div data-dashboard-live>
   <section aria-labelledby="dash-ops-title">
@@ -66,11 +67,11 @@
         <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">IDS / IPS öffnen</a></div>
       </section>
 
-      <section class="card ds-card metric">
+      <section class="card ds-card metric" id="dash-vpn-services">
         <div class="metric-head"><h2>{{ ui.icon('openconnect', 15) }} VPN-Dienste</h2></div>
         <div class="ds-stack">
           <div class="ds-inline" style="justify-content:space-between;">
-            <a href="/wireguard">WireGuard</a>
+            <span><a href="/wireguard">WireGuard</a> <span class="muted small">Peers: {{ wg_peers if wg_peers is not none else 'unbekannt' }}</span></span>
             {% if wg_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif wg_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', wg_state, 'x-circle') }}{% endif %}
           </div>
           <div class="ds-inline" style="justify-content:space-between;">
@@ -78,11 +79,10 @@
             {% if ipsec_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ipsec_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ipsec_state, 'x-circle') }}{% endif %}
           </div>
           <div class="ds-inline" style="justify-content:space-between;">
-            <a href="/openconnect">OpenConnect</a>
+            <span><a href="/openconnect">OpenConnect</a> <span class="muted small">Clients: {{ oc_clients if oc_clients is not none else 'unbekannt' }}</span></span>
             {% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}
           </div>
         </div>
-        <p class="metric-foot">WireGuard-Peers: {{ wg_peers if wg_peers is not none else 'unbekannt' }}</p>
       </section>
 
       <section class="card ds-card metric">
@@ -186,17 +186,32 @@
         <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">IDS / IPS öffnen</a></div>
       </section>
 
-      <section class="card ds-card">
-        <div class="card-head"><h2>VPN-Dienste</h2><span class="muted small">Status aus dem Systemdienst-Status</span></div>
-        <dl class="kv">
-          <dt>WireGuard</dt><dd>{% if wg_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif wg_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', wg_state, 'x-circle') }}{% endif %} <span class="muted small">{{ wg_peers if wg_peers is not none else 'unbekannt' }} Peers</span></dd>
-          <dt>IPsec</dt><dd>{% if ipsec_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ipsec_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ipsec_state, 'x-circle') }}{% endif %}</dd>
-          <dt>OpenConnect</dt><dd>{% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}</dd>
-        </dl>
+      <section class="card ds-card" id="dash-vpn-events">
+        <div class="card-head"><h2>Letzte VPN-Verbindungen</h2><span class="muted small">{{ vpn_active.wireguard }} WG aktiv · {{ vpn_active.openconnect }} OC aktiv</span></div>
+        {% if vpn_events %}
+        <div class="ds-table-wrap">
+          <table class="ds-table">
+            <thead><tr><th>Zeit</th><th>Dienst</th><th>Ereignis</th><th>Teilnehmer</th><th>Quelle / VPN-IP</th><th class="right">Dauer</th></tr></thead>
+            <tbody>
+            {% for e in vpn_events %}
+              <tr>
+                <td class="nowrap small">{{ e.time|ts }}</td>
+                <td>{% if e.service == 'wireguard' %}<span class="ds-badge">WireGuard</span>{% else %}<span class="ds-badge">OpenConnect</span>{% endif %}</td>
+                <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Getrennt', 'minus-circle') }}{% endif %}</td>
+                <td class="small">{% if e.service == 'wireguard' %}{{ e.peer or '-' }}{% else %}<code>{{ e.user or '-' }}</code>{% if e.group_label %} <span class="muted">{{ e.group_label }}</span>{% endif %}{% endif %}</td>
+                <td class="small"><code>{{ e.remote_ip or e.vpn_ip or '-' }}</code></td>
+                <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="muted small">Noch keine VPN-Verbindungsereignisse protokolliert.</p>
+        {% endif %}
         <div class="ds-form-foot">
-          <a class="ds-btn ds-btn--sm" href="/wireguard">WireGuard</a>
-          <a class="ds-btn ds-btn--sm" href="/ipsec">IPsec</a>
-          <a class="ds-btn ds-btn--sm" href="/openconnect">OpenConnect</a>
+          <a class="ds-btn ds-btn--sm" href="/wireguard?tab=log">WireGuard-Protokoll</a>
+          <a class="ds-btn ds-btn--sm" href="/openconnect?tab=log">OpenConnect-Protokoll</a>
         </div>
       </section>
     </div>

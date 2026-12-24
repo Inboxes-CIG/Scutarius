@@ -126,7 +126,9 @@ def main() -> int:
         and 'class="ds-th-sort" data-ds-sort="source"' in firewall_html
         and "{% if family == 'ipv4' %}<option value=\"icmp\"" in firewall_html
         and "{% if family == 'ipv6' %}<option value=\"icmpv6\"" in firewall_html
-        and "{% if family == 'ipv6' %}\n        <label>IPv6-Hop-Limit" in firewall_html
+        and 'id="filter-add-hoplimit"' in firewall_html
+        and 'id="filter-edit-hoplimit"' in firewall_html
+        and "IPv6-Hop-Limit (optional, 0–255)" in firewall_html
         and 'name="family"' in firewall_html
         and 'data-fw-panel="nat"' in firewall_html,
         f"forms={firewall_html.count('<form')} "
@@ -269,7 +271,7 @@ def main() -> int:
         and "action=" not in current_block,
         current_block[:800],
     )
-    check("product version is 0.8.26", config.PRODUCT_VERSION == "0.8.26", config.PRODUCT_VERSION)
+    check("product version is 0.8.27", config.PRODUCT_VERSION == "0.8.27", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

@@ -1,7 +1,7 @@
 """DNS filtering (blocklists, allowlist, custom rules) for fw01 (Phase 8).
 
 The GUI owns /etc/scutarius/dns-filter.json. The root helper fetches blocklist
-sources (HTTP/HTTPS only, size/time limited) and renders the dnsmasq drop-in
+sources (HTTP/HTTPS only, time limited; no size/count cap) and renders the dnsmasq drop-in
 /etc/dnsmasq.d/scutarius-filter.conf, validates it with `dnsmasq --test` and
 restarts dnsmasq with rollback.
 """
@@ -22,12 +22,12 @@ MODES = {
     "nxdomain": "NXDOMAIN (lokal ablehnen)",
 }
 MAX_SOURCES = 20
-MAX_SOURCE_DOMAINS = 25000
-MAX_TOTAL_DOMAINS = 50000
+MAX_SOURCE_DOMAINS = None
+MAX_TOTAL_DOMAINS = None
 MAX_CUSTOM = 5000
 MAX_INPUT_DOMAINS = 2000
 MAX_URL_LENGTH = 500
-MAX_BLOCKLIST_BYTES = 2_000_000
+MAX_BLOCKLIST_BYTES = None
 MAX_LINE_LENGTH = 512
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{3,31}$")
@@ -184,12 +184,12 @@ def normalize_source_url(value: object) -> str:
     )
 
 
-def _clean_domains(value: object, what: str, max_items: int) -> list[str]:
+def _clean_domains(value: object, what: str, max_items: int | None) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, list):
         raise DnsFilterError(f"{what} muss eine Liste sein")
-    if len(value) > max_items:
+    if max_items is not None and len(value) > max_items:
         raise DnsFilterError(f"{what}: hoechstens {max_items} Eintraege erlaubt")
     result: set[str] = set()
     for item in value:
@@ -209,10 +209,6 @@ def normalize_source(raw: object) -> dict:
         domains_raw = []
     if not isinstance(domains_raw, list):
         raise DnsFilterError("Quellen-Domains muessen eine Liste sein")
-    if len(domains_raw) > MAX_SOURCE_DOMAINS:
-        raise DnsFilterError(
-            f"Quelle {name}: hoechstens {MAX_SOURCE_DOMAINS} Domains erlaubt"
-        )
     domains = _clean_domains(domains_raw, f"Quelle {name}", MAX_SOURCE_DOMAINS)
     return {
         "id": ident,
@@ -266,7 +262,7 @@ def normalize_state(raw: object) -> dict:
         ids.add(source["id"])
         names.add(key)
         total += len(source["domains"])
-        if total > MAX_TOTAL_DOMAINS:
+        if MAX_TOTAL_DOMAINS is not None and total > MAX_TOTAL_DOMAINS:
             raise DnsFilterError(
                 f"Zu viele Quellen-Domains insgesamt (max. {MAX_TOTAL_DOMAINS})"
             )
@@ -281,8 +277,26 @@ def normalize_state(raw: object) -> dict:
     }
 
 
-def parse_blocklist(text: object, max_domains: int = MAX_SOURCE_DOMAINS) -> dict:
-    """Parse hosts/plain/Adblock-style blocklist text.
+def _dnsmasq_domain_candidates(line: str) -> list[str] | None:
+    """Extract domains from dnsmasq blocklist lines (local=/d/, address=/d/0.0.0.0)."""
+    lower = line.lower()
+    if not (lower.startswith("local=/") or lower.startswith("address=/") or lower.startswith("server=/")):
+        return None
+    payload = line.split("=", 1)[1]
+    parts = [part.strip() for part in payload.split("/") if part.strip()]
+    candidates: list[str] = []
+    for part in parts:
+        if part in ("#", "0.0.0.0", "::", "::1", "127.0.0.1"):
+            continue
+        try:
+            ipaddress.ip_address(part)
+        except ValueError:
+            candidates.append(part)
+    return candidates
+
+
+def parse_blocklist(text: object, max_domains: int | None = None) -> dict:
+    """Parse hosts/plain/Adblock/dnsmasq-style blocklist text.
 
     Returns {"domains": [...], "skipped": int, "truncated": bool, "lines": int}.
     """
@@ -302,20 +316,23 @@ def parse_blocklist(text: object, max_domains: int = MAX_SOURCE_DOMAINS) -> dict
         if len(line) > MAX_LINE_LENGTH:
             skipped += 1
             continue
-        tokens = line.split()
-        if not tokens:
-            continue
-        candidates: list[str]
-        first = tokens[0]
-        if first.startswith("||"):
-            candidates = [first]
+        dnsmasq_candidates = _dnsmasq_domain_candidates(line)
+        if dnsmasq_candidates is not None:
+            candidates = dnsmasq_candidates
         else:
-            try:
-                ipaddress.ip_address(first)
-            except ValueError:
-                candidates = tokens
+            tokens = line.split()
+            if not tokens:
+                continue
+            first = tokens[0]
+            if first.startswith("||"):
+                candidates = [first]
             else:
-                candidates = tokens[1:]
+                try:
+                    ipaddress.ip_address(first)
+                except ValueError:
+                    candidates = tokens
+                else:
+                    candidates = tokens[1:]
         for candidate in candidates:
             if len(candidate) > 253 or candidate.startswith("@@"):
                 skipped += 1
@@ -326,7 +343,7 @@ def parse_blocklist(text: object, max_domains: int = MAX_SOURCE_DOMAINS) -> dict
                 skipped += 1
                 continue
             if domain not in domains:
-                if len(domains) >= max_domains:
+                if max_domains is not None and len(domains) >= max_domains:
                     truncated = True
                     break
                 domains.add(domain)

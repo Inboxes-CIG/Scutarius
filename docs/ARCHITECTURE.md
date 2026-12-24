@@ -1195,6 +1195,50 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Phase 66: Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Syslog
+
+- **VPN-Session-Log** (`vpnlog.py`, `/etc/scutarius/vpn-sessions.json`):
+  `record_wireguard_snapshot()` wertet `wg show <iface> dump` aus (aktiv bei
+  Handshake <= 180 s, Abmeldezeit = letzter Handshake + 180 s);
+  `record_openconnect_snapshot()` nutzt `occtl show users` (Anmeldezeit aus
+  `raw_connected_at`, Abmeldezeit beim nächsten Sample). Root-Helfer-Action
+  `vpn-log-collect`, `scutarius-vpnlog.timer` alle 15 s; Dashboard,
+  WireGuard- und OpenConnect-Seite lesen das Log. Dashboard: eine
+  VPN-Dienste-Karte (+ OpenConnect-Clients aus `status()`), Karte Letzte
+  VPN-Verbindungen.
+- **Link-Status**: `interfaces.link_state()` behandelt `operstate=UNKNOWN`
+  mit `IFF_UP`/Carrier/`LOWER_UP` als `up`; von `interfaces_status()` und
+  Root-Helfer-`status()` genutzt.
+- **Conntrack/Torch**: `roothelper._eve_interfaces()` kombiniert
+  `interfaces.json`, `ifaces.inventory()` und `ip -j route show` (Netze für
+  `vpns0`/`wg0`); `diagnostics.parse_conntrack()` liest `in=`/`out=`.
+- **Tab-Aktionen**: `_ui`-Tabs mit `data-tab-action` im Seitenkopf werden in
+  `ui.js initTabs()` beim Wechsel ein-/ausgeblendet; `initLegacyTabs()`
+  unterstützt mehrere Roots und `scope` (für Dialog-Tabs in Formularen).
+- **Firewall-Dialoge**: `filter-add`/`edit-rule` mit `data-rule-tabs`
+  (Basis, Quelle & Ziel, Protokoll & Ports, Erweitert) und je
+  `data-rule-panel`; `app.js` registriert `data-rule-tabs` mit `scope: form`.
+- **DNS-Filter** (`dnsfilter.py`, Root-Helfer `dns_filter_fetch`): keine
+  Byte-/Domain-Obergrenzen für Quellen; `_dnsmasq_domain_candidates()` für
+  `local=/d/`, `address=/d/…`, `server=/d/…`; `summary()`/`render_filter_conf()`
+  unverändert (nullip/nxdomain).
+- **QoS** (`qos.py`, Root-Helfer): Klassenfelder `match_proto`, `match_sport`,
+  `match_dport` (Flower `ip_proto`, `src_port`, `dst_port`); `qos_apply()`
+  prüft Interface-Existenz und filtert Journal-Fehler.
+- **Syslog-Multi-Target** (`monitoring.py`): `syslog.targets` mit
+  `id`, `name`, `enabled`, `host`, `port`, `proto`, `sources`; Altformat wird
+  in ein all-Ziel migriert. `render_syslog_conf()` erzeugt `imfile`-Inputs
+  (audit/auth/ids/scripts/monitoring/net, `freshStartTail`) und pro Ziel
+  `*.*` oder RainerScript-Bedingungen. Routen
+  `/system/monitoring/syslog/{add,update,delete,toggle}` plus Legacy-Route;
+  UI-Tabelle, Dialog `syslog-add`, Drawer `syslog-edit`.
+- **Seiten/Tabs**: Routing „Statische Kernel-Routen“ zuerst (Default
+  `tab=kernel`); Skripte/Cron mit Tabs Skripte/Jobs/Log; WireGuard-Tabs
+  Interfaces/Peers/Log; OpenConnect-Tab Log; Interfaces-Zonen als Tabelle;
+  IPsec-S2S-Dropdowns mit Profil-Reset und Proposal-Vorlage.
+- **Version**: 0.8.27. **Tests**: `tests/phase66_unit.py` und angepasste
+  Phase-Tests; Browser-/VM-Live-Prüfungen.
+
 ## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
 
 - **Stylesheet** (`static/style.css`, einzige Quelle; frühere
@@ -1237,7 +1281,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.26"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.27"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

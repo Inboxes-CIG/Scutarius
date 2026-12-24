@@ -107,7 +107,8 @@
       { root: "[data-dns-tabs]", tab: "data-dns-tab", panel: "[data-dns-panel]", panelAttr: "data-dns-panel" },
       { root: "[data-dhcp-tabs]", tab: "data-dhcp-tab", panel: "[data-dhcp-panel]", panelAttr: "data-dhcp-panel" },
       { root: "[data-ids-tabs]", tab: "data-ids-tab", panel: "[data-ids-panel]", panelAttr: "data-ids-panel" },
-      { root: "[data-sys-tabs]", tab: "data-sys-tab", panel: "[data-sys-panel]", panelAttr: "data-sys-panel" }
+      { root: "[data-sys-tabs]", tab: "data-sys-tab", panel: "[data-sys-panel]", panelAttr: "data-sys-panel" },
+      { root: "[data-rule-tabs]", tab: "data-rule-tab", panel: "[data-rule-panel]", panelAttr: "data-rule-panel", scope: "form" }
     ]);
   }
 
@@ -262,7 +263,30 @@
       if (mobike) mobike.checked = option.getAttribute("data-mobike") === "1";
     };
     select.addEventListener("change", syncFromProfile);
+    form.querySelectorAll('[data-s2s-field="proposals"], [data-s2s-field="esp_proposals"]').forEach(function (field) {
+      field.addEventListener("change", function () {
+        if (select.value) select.value = "";
+      });
+    });
   });
+
+  // IPsec proposal preset chooser
+  var propPreset = document.querySelector("[data-ipsec-proposal-preset]");
+  if (propPreset) {
+    var propForm = propPreset.closest("form");
+    propPreset.addEventListener("change", function () {
+      var opt = propPreset.options[propPreset.selectedIndex];
+      if (!propForm || !opt || !opt.value) return;
+      var kind = propForm.querySelector('[name="kind"]');
+      var name = propForm.querySelector('[name="name"]');
+      var value = propForm.querySelector('[name="value"]');
+      var desc = propForm.querySelector('[name="description"]');
+      if (kind && opt.getAttribute("data-ipsec-kind")) kind.value = opt.getAttribute("data-ipsec-kind");
+      if (name) name.value = opt.getAttribute("data-ipsec-name") || "";
+      if (value) value.value = opt.getAttribute("data-ipsec-value") || "";
+      if (desc) desc.value = opt.getAttribute("data-ipsec-desc") || "";
+    });
+  }
 
   // Blocklist preset chooser: fills name/url/family/description.
   var blPreset = document.querySelector("[data-blocklist-preset]");

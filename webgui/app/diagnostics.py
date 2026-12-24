@@ -556,6 +556,8 @@ def parse_conntrack(text: object, limit: int = 40) -> list[dict]:
                 "dport": field("dport"),
                 "packets": packets,
                 "bytes": byte_count,
+                "in_iface": field("in").lower(),
+                "out_iface": field("out").lower(),
             }
         )
     flows.sort(key=lambda item: (item["bytes"], item["packets"]), reverse=True)
@@ -595,8 +597,8 @@ def resolve_flow_interfaces(
         if not isinstance(flow, dict):
             continue
         item = dict(flow)
-        src_if = match(str(item.get("src") or ""))
-        dst_if = match(str(item.get("dst") or ""))
+        src_if = match(str(item.get("src") or "")) or str(item.get("in_iface") or "").strip().lower()
+        dst_if = match(str(item.get("dst") or "")) or str(item.get("out_iface") or "").strip().lower()
         item["iface_src"] = src_if
         item["iface_dst"] = dst_if
         if src_if and dst_if and src_if != dst_if:

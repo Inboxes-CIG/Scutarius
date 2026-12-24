@@ -65,6 +65,19 @@ the corresponding VPN port rules are absent.
   countdown and confirm/immediate rollback actions. Logs pause follow mode on
   manual scrolling and offer “Show new entries”.
 
+- **VPN logs & services**: WireGuard has **Interfaces**, **Peers** and
+  **Connection log** tabs; OpenConnect has a **Connection log** tab. A 15 s
+  timer records logins/logouts with source IP, group/peer and duration. The
+  dashboard shows one consolidated VPN services card (WireGuard peers /
+  OpenConnect clients) plus recent VPN connections; TUN/WireGuard/VXLAN
+  interfaces (`vpns0`, `wg0`) are shown as `up`.
+- **Interfaces/Firewall/Routing/DNS/QoS/Syslog**: zones table, tab-synced
+  header actions, firewall rule tabs (Basic/Source & destination/Protocol &
+  ports/Advanced), static kernel routes first, DNS filter without size/domain
+  limits (incl. dnsmasq lists), QoS with protocol/port filters, remote syslog
+  with multiple targets and per-target source selection, and Scripts & Cron
+  with three tabs.
+
 ## DHCP, DNS and current leases
 
 - **DHCP** is a dedicated menu (`/dhcp`) with the tabs **DHCPv4 server**,
@@ -227,8 +240,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.26**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.26` ...).
+- **Version**: currently **0.8.27**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.27` ...).
 
 ## Update an existing installation
 

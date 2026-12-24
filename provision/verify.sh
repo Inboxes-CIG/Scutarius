@@ -985,7 +985,7 @@ fi
 section "Ueberwachung (Phase 9)"
 MON_STATE=/etc/scutarius/monitoring.json
 if [[ -f $MON_STATE ]] && jq -e '.version == 1 and (.snmp | type == "object") and (.syslog | type == "object") and (.webhook | type == "object")' "$MON_STATE" >/dev/null 2>&1; then
-    pass "Monitoring-State gueltig (SNMP=$(jq -r '.snmp.enabled' "$MON_STATE"), Syslog=$(jq -r '.syslog.enabled' "$MON_STATE"), Webhook=$(jq -r '.webhook.enabled' "$MON_STATE"))"
+    pass "Monitoring-State gueltig (SNMP=$(jq -r '.snmp.enabled' "$MON_STATE"), Syslog-Ziele=$(jq -r '(.syslog.targets // []) | length' "$MON_STATE"), Webhook=$(jq -r '.webhook.enabled' "$MON_STATE"))"
 else
     fail "Monitoring-State monitoring.json fehlt/ungueltig"
 fi
@@ -1002,7 +1002,7 @@ snmp_path = Path(monitoring.SNMP_CONF_FILE)
 syslog_path = Path(monitoring.SYSLOG_CONF_FILE)
 if not snmp_path.exists() or snmp_path.read_text(encoding="utf-8") != monitoring.render_snmpd_conf(state):
     sys.exit(1)
-if state["syslog"]["enabled"]:
+if monitoring.syslog_enabled(state):
     if not syslog_path.exists() or syslog_path.read_text(encoding="utf-8") != monitoring.render_syslog_conf(state):
         sys.exit(1)
 elif syslog_path.exists():
@@ -1245,6 +1245,16 @@ if systemctl is-active --quiet scutarius-netwatch.timer; then
     pass "Netwatch-Timer laeuft"
 else
     fail "Netwatch-Timer nicht aktiv"
+fi
+if [[ -f /etc/systemd/system/scutarius-vpnlog.service && -f /etc/systemd/system/scutarius-vpnlog.timer ]]; then
+    pass "VPN-Session-Log-Systemd-Units installiert"
+else
+    fail "VPN-Session-Log-Systemd-Units fehlen"
+fi
+if systemctl is-active --quiet scutarius-vpnlog.timer; then
+    pass "VPN-Session-Log-Timer laeuft"
+else
+    fail "VPN-Session-Log-Timer nicht aktiv"
 fi
 if /usr/local/sbin/scutarius-root torch-data 2>/dev/null | jq -e '.ok == true and (.interfaces | type == "object") and (.flows | type == "array")' >/dev/null 2>&1; then
     pass "Torch-Daten (Interfaces/Conntrack) ueber Root-Helfer abrufbar"

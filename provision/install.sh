@@ -1272,7 +1272,12 @@ install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.servi
     /etc/systemd/system/scutarius-netwatch.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.timer" \
     /etc/systemd/system/scutarius-netwatch.timer
+install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-vpnlog.service" \
+    /etc/systemd/system/scutarius-vpnlog.service
+install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-vpnlog.timer" \
+    /etc/systemd/system/scutarius-vpnlog.timer
 systemctl daemon-reload
+systemctl enable --now scutarius-vpnlog.timer >/dev/null 2>&1 || true
 if ! /usr/local/sbin/scutarius-root scripts-apply | tee /tmp/scripts-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/scripts-apply.json
     die "$(t "Skripte/Cron konnten nicht angewendet werden" "Scripts/cron could not be applied")"

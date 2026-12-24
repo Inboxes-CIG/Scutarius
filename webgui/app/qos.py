@@ -20,6 +20,7 @@ IF_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,14}$")
 CLASS_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:/-]{0,31}$")
 MAX_RATE = 100000000
 MAX_CLASSES = 32
+MATCH_PROTOS = ("", "tcp", "udp", "sctp", "icmp", "icmpv6")
 
 
 class QosError(ValueError):
@@ -86,6 +87,20 @@ def _network(value: object, what: str) -> str:
     except ValueError as exc:
         raise QosError(f"Ungueltiges {what}: {value!r}") from exc
     return str(net)
+
+
+def _port(value: object, what: str) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return 0
+    if isinstance(value, bool):
+        raise QosError(f"{what} ist ungueltig")
+    text = str(value).strip()
+    if not re.fullmatch(r"\d+", text):
+        raise QosError(f"{what} ist ungueltig: {value!r}")
+    number = int(text)
+    if not 1 <= number <= 65535:
+        raise QosError(f"{what} muss zwischen 1 und 65535 liegen")
+    return number
 
 
 def _class_name(value: object, index: int) -> str:
@@ -174,7 +189,21 @@ def normalize_qos(data: object, interface_names: list[str] | None = None) -> dic
                     raise QosError(
                         f"QoS {name}: Klasse {cname}: Quell- und Zielnetz muessen dieselbe IP-Familie haben"
                     )
-            if not match_src and not match_dst:
+            match_proto = str(entry.get("match_proto") or "").strip().lower()
+            if match_proto not in MATCH_PROTOS:
+                raise QosError(
+                    f"QoS {name}: Klasse {cname}: Protokoll muss leer, tcp, udp, sctp, icmp oder icmpv6 sein"
+                )
+            match_sport = _port(entry.get("match_sport"), f"Klasse {cname} Quellport")
+            match_dport = _port(entry.get("match_dport"), f"Klasse {cname} Zielport")
+            if (match_sport or match_dport) and match_proto not in ("tcp", "udp", "sctp"):
+                raise QosError(
+                    f"QoS {name}: Klasse {cname}: Ports benoetigen Protokoll tcp, udp oder sctp"
+                )
+            has_match = bool(
+                match_src or match_dst or match_proto or match_sport or match_dport
+            )
+            if not has_match:
                 default_count += 1
             classes.append(
                 {
@@ -185,6 +214,9 @@ def normalize_qos(data: object, interface_names: list[str] | None = None) -> dic
                     "ceil_kbps": ceil,
                     "match_src": match_src,
                     "match_dst": match_dst,
+                    "match_proto": match_proto,
+                    "match_sport": str(match_sport or ""),
+                    "match_dport": str(match_dport or ""),
                 }
             )
         if classes:
@@ -194,7 +226,7 @@ def normalize_qos(data: object, interface_names: list[str] | None = None) -> dic
                 )
             if default_count != 1:
                 raise QosError(
-                    f"QoS {name}: bei Klassen muss genau eine Klasse ohne Quell-/Zielnetz als Standardklasse existieren"
+                    f"QoS {name}: bei Klassen muss genau eine Klasse ohne Match-Kriterien (Netz/Protokoll/Port) als Standardklasse existieren"
                 )
         result.append(
             {
@@ -275,7 +307,15 @@ def render_qos_script(state: dict, all_interfaces: list[str] | None = None) -> s
                 for idx, cls in enumerate(classes):
                     minor = 10 + idx * 10
                     plan.append((minor, cls))
-                    if not cls.get("match_src") and not cls.get("match_dst"):
+                    if not any(
+                        (
+                            cls.get("match_src"),
+                            cls.get("match_dst"),
+                            cls.get("match_proto"),
+                            cls.get("match_sport"),
+                            cls.get("match_dport"),
+                        )
+                    ):
                         default_minor = minor
             else:
                 plan = [
@@ -317,9 +357,16 @@ def render_qos_script(state: dict, all_interfaces: list[str] | None = None) -> s
             for minor, cls in plan:
                 match_src = cls.get("match_src") or ""
                 match_dst = cls.get("match_dst") or ""
-                if not match_src and not match_dst:
+                match_proto = cls.get("match_proto") or ""
+                match_sport = str(cls.get("match_sport") or "")
+                match_dport = str(cls.get("match_dport") or "")
+                if not any((match_src, match_dst, match_proto, match_sport, match_dport)):
                     continue
-                version = ipaddress.ip_network(match_src or match_dst).version
+                version = (
+                    ipaddress.ip_network(match_src or match_dst).version
+                    if (match_src or match_dst)
+                    else 4
+                )
                 protocol = "ipv6" if version == 6 else "ip"
                 parts = [
                     f'tc filter add dev "{name}" parent 1: protocol {protocol}',
@@ -329,6 +376,12 @@ def render_qos_script(state: dict, all_interfaces: list[str] | None = None) -> s
                     parts.append(f"src_ip {match_src}")
                 if match_dst:
                     parts.append(f"dst_ip {match_dst}")
+                if match_proto:
+                    parts.append(f"ip_proto {match_proto}")
+                if match_sport:
+                    parts.append(f"src_port {match_sport}")
+                if match_dport:
+                    parts.append(f"dst_port {match_dport}")
                 parts.append(f"classid 1:{minor}")
                 lines.append(
                     " ".join(parts) + f' || fail "Flower-Filter fuer {name} Klasse {minor} fehlgeschlagen"'

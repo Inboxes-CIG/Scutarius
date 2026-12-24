@@ -2311,6 +2311,56 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
+
+- **Dashboard**: Eine konsolidierte Karte **VPN-Dienste** zeigt WireGuard-Peers
+  und OpenConnect-Clients getrennt; die doppelte VPN-Karte entfernt. Neue Karte
+  **Letzte VPN-Verbindungen** speist sich aus `/etc/scutarius/vpn-sessions.json`.
+  `interfaces.link_state()` und der Root-Helfer normalisieren TUN/TAP-,
+  WireGuard- und VXLAN-Links mit `IFF_UP`/Carrier auf `up` (u. a. `vpns0`,
+  `wg0`, `vxlan100`).
+- **Interfaces**: Bearbeiten-Texte bereinigt und um klare Verweise auf
+  **DHCP → DHCPv4-Server / IPv6-Server** sowie **DNS → DNS-Server** ergänzt;
+  Zonen als Tabelle mit Inline-Formularen; `data-tab-action` in `ui.js`
+  aktualisiert tababhängige Kopf-Aktionen beim Link-Tab-Wechsel ohne Reload
+  (inkl. Routing, System, IPsec, Skripte, WireGuard).
+- **Firewall**: Dialoge `filter-add`/`edit-rule` mit vier thematischen Tabs
+  (Basis, Quelle & Ziel, Protokoll & Ports, Erweitert); Felder/IDs/CSRF
+  unverändert.
+- **Routing**: Tab **Statische Kernel-Routen** zuerst und Standard-Tab für
+  `/routing` (Default `tab=kernel`).
+- **DNS-Filter**: `MAX_BLOCKLIST_BYTES`, `MAX_SOURCE_DOMAINS` und
+  `MAX_TOTAL_DOMAINS` entfernt; Abruf ohne Größenlimit (Timeout 60 s);
+  Parser erkennt dnsmasq-Listen (`local=/domain/`, `address=/domain/0.0.0.0`).
+  HaGeZi Multi PRO (`dnsmasq/pro.txt`, 240.122 Domains, 6,75 MB) wurde auf der
+  VM ohne Kürzung geladen, gerendert und mit `dnsmasq --test` validiert.
+- **QoS**: `qos_apply()` prüft vorhandene Interfaces vorab und filtert bei
+  Systemd-Fehlern die Journal-Ausgabe auf die eigentliche `scutarius-qos:`-
+  Meldung; Klassen unterstützen `match_proto`, `match_sport`, `match_dport`
+  als Flower-Filter (`ip_proto`, `src_port`, `dst_port`).
+- **VPN-Protokolle**: Neues Modul `vpnlog.py` und Root-Helfer-Action
+  `vpn-log-collect`; `scutarius-vpnlog.timer` samplet alle 15 s. WireGuard
+  (Handshake-Fenster 180 s) und OpenConnect (`occtl show users`) schreiben
+  An-/Abmeldungen, Quell-IP, VPN-IP, Gruppe/Peer und Dauer. WireGuard hat Tabs
+  Interfaces/Peers/Verbindungsprotokoll, OpenConnect den Tab
+  Verbindungsprotokoll.
+- **IPsec**: S2S-Formular mit Proposal-Dropdowns (Presets + eigene Proposals),
+  manuelle Änderung setzt Profil zurück; Proposal-Dialog mit Standard-Vorlage.
+  **Diagnose/Torch**: `_eve_interfaces()` ergänzt Live-Adressen und
+  Routen-Netze (z. B. `vpns0`), `parse_conntrack()` liest `in=`/`out=`.
+- **System/Überwachung**: `syslog.targets` mit mehreren Zielen (max. 10) und
+  Quellenauswahl pro Ziel (`all`, `audit`, `auth`, `firewall`, `ids`,
+  `scripts`); UI-Tabelle, Dialog `syslog-add`, Drawer `syslog-edit`,
+  Toggle/Löschen; rsyslog-Drop-in mit `imfile` (Tail via
+  `freshStartTail="on"`), `rsyslogd -N1` und Rollback; Altformat wird beim
+  Normalisieren migriert.
+- **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
+  tababhängiger Kopf-Aktionen und Job-Redirects.
+- **Version**: 0.8.27. **Tests**: `tests/phase66_unit.py`, aktualisierte
+  Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
+  Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
+  `verify.sh`.
+
 ## Phase 65 - Konsolidiertes Designsystem und vollständig migrierte WebGUI
 
 - **Ein Stylesheet** (`webgui/app/static/style.css`): `design-system.css` wurde
@@ -2365,7 +2415,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.26. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.27. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

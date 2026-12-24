@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.26** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.27** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1273,6 +1273,33 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
 
+## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog (umgesetzt)
+
+- **Dashboard**: doppelte VPN-Dienste-Karte konsolidiert, WireGuard-Peers und
+  OpenConnect-Clients getrennt, „Letzte VPN-Verbindungen“; Interface-Status
+  erkennt `vpns0`/`wg0`/`vxlan100` als `up`.
+- **Interfaces**: bereinigte Bearbeiten-Hilfe (Verweise auf DHCP- und
+  DNS-Tabs), Zonen-Tabelle, tab-synchrone Kopf-Aktionen ohne Reload.
+- **Firewall**: Filterregel-Dialoge mit Tabs Basis / Quelle & Ziel /
+  Protokoll & Ports / Erweitert.
+- **Routing**: Statische Kernel-Routen als erster und Standard-Tab.
+- **DNS-Filter**: Größen-/Domainlimits aufgehoben, dnsmasq-Listen unterstützt,
+  HaGeZi Multi PRO (~240k Domains) auf der VM erfolgreich verarbeitet.
+- **QoS**: klare Apply-Fehler und Flower-Filter für Protokoll/Quell-/Zielport.
+- **VPN**: WireGuard-Tabs Interfaces/Peers/Verbindungsprotokoll; OpenConnect
+  Verbindungsprotokoll; 15-s-Timer + `vpn-sessions.json` mit An-/Abmeldungen,
+  IPs, Gruppen und Dauer.
+- **IPsec**: Proposal-Dropdowns (Presets/eigene), Profil-Reset und
+  Proposal-Vorlagen.
+- **Diagnose**: Conntrack zeigt `vpns*` (Live-Adressen/Routen und
+  `in=`/`out=`).
+- **System**: Remote-Syslog mit mehreren Zielen und Quellenauswahl je Ziel
+  (Alles/Audit/Auth/Firewall/IDS/Skripte-Monitoring), rsyslog-Drop-in mit
+  `imfile`, UI-Tabelle + Dialog/Drawer.
+- **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll.
+- **Version**: 0.8.27. **Tests**: `tests/phase66_unit.py`, aktualisierte
+  Phase-Tests, Browser-/VM-Live und `verify.sh`.
+
 ## Phase 65 - Konsolidiertes Designsystem und vollständig migrierte WebGUI (umgesetzt)
 
 - **Ein Stylesheet** (`webgui/app/static/style.css`, `design-system.css`
@@ -1297,7 +1324,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Drawern verschachtelt), Toasts, Pending-/Rollback-Banner mit Countdown.
 - **Offene Punkte**: keine aus der Designsystem-Migration; alle Seiten sind
   migriert.
-- **Version**: 0.8.26. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.27. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py`; lokal 59 Tests bestanden (5 optionale
   Abhängigkeiten übersprungen), VM 64 Tests bestanden; Browser-Checks (Headless
   Chrome, 66 Routen/Tabs, Desktop/Mobil, Light/Dark, DE/EN) ohne Überlauf oder
