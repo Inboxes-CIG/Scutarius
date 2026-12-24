@@ -3472,9 +3472,11 @@ TEXT_EN: dict[str, str] = {
   "§0§ Trennen": "{0} Disconnect",
   "§0§ gesperrt": "{0} locked",
   "§0§ §1§§2§ §3§": "{0} {1}{2} {3}",
+  "Schließen": "Close",
 }
 
 RUNTIME_EN: dict[str, str] = {
+  "TOTP-QR-Code": "TOTP QR code",
   "Anmeldefehler": "Failed login",
   "Angemeldet": "Signed in",
   "Abgemeldet": "Signed out",

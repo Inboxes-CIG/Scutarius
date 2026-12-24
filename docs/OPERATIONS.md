@@ -2311,6 +2311,24 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 68 - TOTP-QR-Code im Dialog
+
+- **TOTP-Tabelle**: Die Aktionsspalte enthält statt `<details>` (QR/URI) einen
+  Button **QR-Code** mit `data-dialog-open="totp-qr-{{ loop.index }}"` und
+  `aria-haspopup="dialog"`.
+- **Dialoge**: `openconnect.html` rendert je TOTP-Eintrag nach der Tabelle ein
+  `ui.dialog('totp-qr-' ~ loop.index, 'TOTP-QR-Code'|tr, size='sm')` mit
+  QR-Bild (`.qr`), Benutzername/Beschreibung, otpauth-URI
+  (`.totp-qr-uri`, `word-break: break-all`) und **Schließen**-Button
+  (`data-dialog-close`). Die Dialoge liegen außerhalb der Tabelle; Öffnen und
+  Schließen nutzt die bestehende Dialoglogik in `ui.js` (inkl. X, Escape,
+  Klick außerhalb, Fokus-Rückgabe).
+- **CSS**: `.totp-qr-view`, `.totp-qr-user`, `.totp-qr-uri`; QR 240×240 px mit
+  `max-width: 100%`; `.totp-enroll` entfernt.
+- **i18n**: `Schließen → Close` in `TEXT_EN`, `TOTP-QR-Code → TOTP QR code`
+  in `RUNTIME_EN`.
+- **Version**: 0.8.29. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
 - **Brute-Force-Schutz (OpenConnect)**: Einstellungen unter **OpenConnect →
@@ -2339,7 +2357,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`mobile-topbar`) mit Menü-Button; `ui.js initMobileNav()` schaltet
   `body.nav-open`, zeigt die Sidebar als Drawer (`transform`, `visibility`)
   und den Scrim. Schließen per X, Scrim, Escape, Link oder Resize >900 px.
-- **Version**: 0.8.28. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.29. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
@@ -2387,7 +2405,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Normalisieren migriert.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
   tababhängiger Kopf-Aktionen und Job-Redirects.
-- **Version**: 0.8.28. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.29. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
   Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
   `verify.sh`.
@@ -2446,7 +2464,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.28. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.29. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.29 - 2026-12-24
+
+### TOTP-QR-Code im Dialog (Phase 68)
+
+- **TOTP-Tabelle kompakt**: Statt eines aufgeklappten QR-/URI-Bereichs in der
+  Aktionsspalte öffnet der Button **QR-Code** je Eintrag einen nativen Dialog
+  (`ui.dialog`, `totp-qr-N`).
+- **QR-Dialog**: Großer QR-Code (240 px, skaliert auf schmalen Bildschirmen),
+  Benutzername, optionale Beschreibung, otpauth-URI mit Zeilenumbruch sowie
+  **Schließen**-Button; Schließen per Button, X, Escape oder Klick außerhalb.
+  Dialoge werden außerhalb der Tabelle gerendert; die Tabellenstruktur bleibt
+  unverändert.
+- **Uebersetzungen**: Dialogtitel `TOTP QR code`, Button `Close`; alle
+  Template-Schlüssel abgedeckt.
+- **Version**: 0.8.29. **Tests**: `tests/phase68_unit.py`, bestehende
+  Phase-Tests, Browser-/VM-Pruefung.
+
 ## 0.8.28 - 2026-12-24
 
 ### OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Aufklappmenü (Phase 67)

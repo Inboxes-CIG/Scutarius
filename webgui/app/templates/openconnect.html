@@ -1035,14 +1035,7 @@
           <td>{% if e.created_at %}{{ e.created_at|ts }}{% else %}-{% endif %}</td>
           <td class="right nowrap">
             <a class="ds-btn ds-btn--sm" href="/openconnect?tab=totp&amp;edit_totp={{ e.username|urlencode }}#edit-totp">Bearbeiten</a>
-            <details style="display:inline-block; text-align:left; margin-right: 6px;">
-              <summary class="ds-btn ds-btn--sm">QR / URI</summary>
-              <div class="totp-enroll" style="margin-top: 8px;">
-                {% if e.qr %}<img class="qr" src="{{ e.qr }}" alt="TOTP QR-Code {{ e.username }}">{% else %}<p class="muted small">QR-Bibliothek nicht installiert.</p>{% endif %}
-                <p class="muted small">otpauth-URI (in Authenticator-App importieren):</p>
-                <code class="small" style="word-break: break-all;">{{ e.uri }}</code>
-              </div>
-            </details>
+            <button type="button" class="ds-btn ds-btn--sm" data-dialog-open="totp-qr-{{ loop.index }}" aria-haspopup="dialog">QR-Code</button>
             <form method="post" action="/openconnect/totp/regenerate" class="inline" data-confirm="Neues TOTP-Secret für {{ e.username }} erzeugen? Das bisherige Secret wird ungültig.">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="username" value="{{ e.username }}">
@@ -1059,6 +1052,24 @@
       </tbody>
     </table>
     </div>
+    {% for e in totp_entries %}
+    {% call ui.dialog('totp-qr-' ~ loop.index, 'TOTP-QR-Code'|tr, size='sm') %}
+      <div class="totp-qr-view">
+        <p class="totp-qr-user"><strong>{{ e.username }}</strong></p>
+        {% if e.desc %}<p class="muted small">{{ e.desc }}</p>{% endif %}
+        {% if e.qr %}
+        <img class="qr" src="{{ e.qr }}" alt="TOTP QR-Code {{ e.username }}">
+        {% else %}
+        <p class="muted small">QR-Bibliothek nicht installiert.</p>
+        {% endif %}
+        <p class="muted small">otpauth-URI (in Authenticator-App importieren):</p>
+        <code class="totp-qr-uri">{{ e.uri }}</code>
+      </div>
+      <div class="ds-form-foot">
+        <button type="button" class="ds-btn" data-dialog-close>Schließen</button>
+      </div>
+    {% endcall %}
+    {% endfor %}
     {% else %}
       <p class="muted">Noch keine TOTP-Secrets hinterlegt.</p>
     {% endif %}
