@@ -52,6 +52,7 @@ import migrations
 import monitoring as monmod
 import multiwan as mwmod
 import openconnect as ocmod
+import openconnect_hashes as ochash
 import pbr as pbrmod
 import pki as pkimod
 import qos as qosmod
@@ -4536,8 +4537,45 @@ async def openconnect_user_set(request: Request):
         return back(error_target, err="CSRF-Token ungueltig")
     username = str(form.get("username", "")).strip()
     group_id = str(form.get("group", "default")).strip() or "default"
+    mode = str(form.get("credential_mode", "password") or "password").strip().lower()
+    if mode not in ("password", "hash"):
+        return back(error_target, err="Unbekannte Passwortquelle")
     password = str(form.get("password", ""))
     confirm = str(form.get("password_confirm", ""))
+    if mode == "hash":
+        if password or confirm:
+            return back(error_target, err="Bitte entweder Passwort oder Hash angeben")
+        try:
+            record = ochash.normalize_hash_record(
+                str(form.get("hash_type", "pbkdf2") or "pbkdf2").strip(),
+                str(form.get("hash_value", "")),
+                str(form.get("binding_username", "")).strip() or username,
+                username=username,
+            )
+        except ochash.HashError as exc:
+            return back(error_target, err=str(exc))
+        try:
+            await run_in_threadpool(
+                json_call,
+                "ocserv-user-set-hash",
+                username,
+                group_id,
+                record["type"],
+                record.get("binding_username", ""),
+                timeout=30,
+                input_text=record["hash"],
+            )
+        except HelperError as exc:
+            return back(error_target, err=f"Benutzer konnte nicht gespeichert werden: {exc}")
+        _audit_action(
+            request,
+            "openconnect.user.add",
+            f"username={username} group={group_id} credential=hash:{record['type']}",
+        )
+        return back(
+            "/openconnect?tab=users",
+            ok=f"Benutzer {username} gespeichert (Gruppe {group_id}, Hash: {record['type']})",
+        )
     if password != confirm:
         return back(error_target, err="Passwoerter stimmen nicht ueberein")
     if password and len(password) < 8:
@@ -4553,6 +4591,11 @@ async def openconnect_user_set(request: Request):
         )
     except HelperError as exc:
         return back(error_target, err=f"Benutzer konnte nicht gespeichert werden: {exc}")
+    _audit_action(
+        request,
+        "openconnect.user.add",
+        f"username={username} group={group_id} credential=password",
+    )
     if password:
         msg = f"Benutzer {username} gespeichert (Passwort und Gruppe gesetzt)"
     else:
@@ -4571,12 +4614,29 @@ async def openconnect_user_update(request: Request):
     error_url = f"/openconnect?tab=users&edit_user={urllib.parse.quote(username)}#edit-user"
     if not username:
         return back("/openconnect?tab=users", err="Benutzername fehlt")
+    mode = str(form.get("credential_mode", "password") or "password").strip().lower()
+    if mode not in ("password", "hash"):
+        return back(error_url, err="Unbekannte Passwortquelle")
     password = str(form.get("password", ""))
     confirm = str(form.get("password_confirm", ""))
-    if password != confirm:
-        return back(error_url, err="Passwoerter stimmen nicht ueberein")
-    if password and len(password) < 8:
-        return back(error_url, err="Passwort muss mindestens 8 Zeichen haben")
+    record: dict | None = None
+    if mode == "hash":
+        if password or confirm:
+            return back(error_url, err="Bitte entweder Passwort oder Hash angeben")
+        try:
+            record = ochash.normalize_hash_record(
+                str(form.get("hash_type", "pbkdf2") or "pbkdf2").strip(),
+                str(form.get("hash_value", "")),
+                str(form.get("binding_username", "")).strip() or username,
+                username=username,
+            )
+        except ochash.HashError as exc:
+            return back(error_url, err=str(exc))
+    else:
+        if password != confirm:
+            return back(error_url, err="Passwoerter stimmen nicht ueberein")
+        if password and len(password) < 8:
+            return back(error_url, err="Passwort muss mindestens 8 Zeichen haben")
     rename_target = ""
     if new_username and new_username != username:
         try:
@@ -4605,14 +4665,26 @@ async def openconnect_user_update(request: Request):
         renamed = bool(rename_result.get("ok", True))
     target_username = rename_target or username
     try:
-        await run_in_threadpool(
-            json_call,
-            "ocserv-user-set",
-            target_username,
-            group_id,
-            timeout=30,
-            input_text=password,
-        )
+        if mode == "hash":
+            await run_in_threadpool(
+                json_call,
+                "ocserv-user-set-hash",
+                target_username,
+                group_id,
+                record["type"],
+                record.get("binding_username", ""),
+                timeout=30,
+                input_text=record["hash"],
+            )
+        else:
+            await run_in_threadpool(
+                json_call,
+                "ocserv-user-set",
+                target_username,
+                group_id,
+                timeout=30,
+                input_text=password,
+            )
     except HelperError as exc:
         rollback_error = ""
         if renamed:
@@ -4627,6 +4699,21 @@ async def openconnect_user_update(request: Request):
             except HelperError as rollback_exc:
                 rollback_error = f" (Rueckbenennung fehlgeschlagen: {rollback_exc})"
         return back(error_url, err=f"Benutzer konnte nicht gespeichert werden: {exc}{rollback_error}")
+    if mode == "hash":
+        _audit_action(
+            request,
+            "openconnect.user.update",
+            f"username={username}{' renamed_to=' + rename_target if renamed else ''} "
+            f"group={group_id} password=hash:{record['type']}",
+        )
+        if renamed:
+            msg = (
+                f"Benutzer {username} in {target_username} umbenannt und gespeichert "
+                f"(Gruppe {group_id}, Hash: {record['type']})"
+            )
+        else:
+            msg = f"Benutzer {username} gespeichert (Gruppe {group_id}, Hash: {record['type']})"
+        return back("/openconnect?tab=users", ok=msg)
     _audit_action(
         request,
         "openconnect.user.update",

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.31 - 2026-12-28
+
+### Passwort-Hashes fuer lokale OpenConnect-Benutzer importieren (Phase 70)
+
+- **Benutzer anlegen/bearbeiten**: Neue Passwortquelle **Hash hinterlegen**
+  neben **Passwort setzen**. Hash-Typ waehlbar: `pbkdf2`, `nt-encrypted`,
+  `encrypted`; bei `encrypted` optionaler Benutzername fuer die Hash-Bindung.
+  Hashes werden nie zurueck angezeigt, nicht in Status/API/Audit/Logs
+  ausgegeben und beim Speichern nur ueber stdin an den Root-Helfer uebergeben.
+- **Verifikation**: Gemeinsames Modul `openconnect_hashes.py` validiert und
+  prueft alle drei Formate (PBKDF2-HMAC-SHA512, NT-Hash Base64/Hex mit
+  MD4-Fallback, 16-stelliger HASH64-Hash mit Benutzernamensbindung). Der
+  PAM-Helfer prueft einen hinterlegten Hash vor dem `ocpasswd`-Platzhalter;
+  Fehlversuche/Lockout, TOTP und Gruppenlogik bleiben unveraendert.
+- **Speicherung/Sync**: `/etc/scutarius/openconnect-user-hashes.json`
+  (0600 root:root, in Backup/Restore als sensibel eingestuft); Anlegen mit
+  Hash verwendet ein zufaelliges Platzhalterpasswort in `ocpasswd`,
+  Passwortwechsel entfernt den Hash, Umbenennen verschiebt den Eintrag und
+  erhaelt bei `encrypted` die urspruengliche Bindung, Loeschen entfernt ihn.
+  Benutzertabelle zeigt **Hash (typ)**; Bearbeiten zeigt den aktuellen Modus.
+- **UI**: Passwort-/Hash-Felder werden per JavaScript passend umgeschaltet;
+  zweisprachige Texte und Fehlermeldungen ergaenzt.
+- **Version**: 0.8.31. **Tests**: `tests/phase70_unit.py`, bestehende
+  Phase-Tests, VM-/Browser-Pruefung mit echter Anmeldung.
+
 ## 0.8.30 - 2026-12-24
 
 ### Ubuntu-Systemupdates unter System -> Update (Phase 69)

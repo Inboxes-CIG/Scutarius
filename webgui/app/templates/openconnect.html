@@ -175,7 +175,7 @@
       <tbody>
       {% for u in status.users %}
         <tr data-ds-row data-filter-group="{{ u.group }}">
-          <td data-col="user"><code>{{ u.username }}</code></td>
+          <td data-col="user"><code>{{ u.username }}</code>{% if u.hash_type %} <span class="ds-badge ds-badge--info">Hash ({{ u.hash_type }})</span>{% endif %}</td>
           <td data-col="group"><span class="ds-badge ds-badge--ok">{{ u.group_label }}</span> <span class="muted small"><code>{{ u.group }}</code></span></td>
           <td class="ds-col-actions">
             <div class="ds-row-actions">
@@ -204,11 +204,11 @@
   </section>
 
   {% call ui.dialog('user-add', 'Lokalen Benutzer anlegen', open=(open_dialog == 'user-add'), size='md', close_href='/openconnect?tab=users') %}
-    <form method="post" action="/openconnect/users" class="ds-form-grid">
+    <form method="post" action="/openconnect/users" class="ds-form-grid" data-user-credential-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="ds-field">
         <label for="user-add-name">Benutzername</label>
-        <input id="user-add-name" name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. max.mustermann" required autocomplete="off">
+        <input id="user-add-name" name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{1,31}" placeholder="z. B. max.mustermann" required autocomplete="off">
       </div>
       <div class="ds-field">
         <label for="user-add-group">VPN-Gruppe</label>
@@ -216,15 +216,38 @@
           {% for g in groups %}<option value="{{ g.id }}">{{ g.label }} ({{ g.id }}) – {{ g.network }}</option>{% endfor %}
         </select>
       </div>
-      <div class="ds-field">
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Passwortquelle</legend>
+        <div class="ds-check-row">
+          <label class="ds-check"><input type="radio" name="credential_mode" value="password" checked> Passwort setzen</label>
+          <label class="ds-check"><input type="radio" name="credential_mode" value="hash"> Hash hinterlegen</label>
+        </div>
+      </fieldset>
+      <div class="ds-field" data-cred-panel="password">
         <label for="user-add-password">Passwort (mindestens 8 Zeichen)</label>
         <input id="user-add-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password">
       </div>
-      <div class="ds-field">
+      <div class="ds-field" data-cred-panel="password">
         <label for="user-add-password2">Passwort wiederholen</label>
         <input id="user-add-password2" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password">
       </div>
-      <p class="muted small ds-field--wide">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert. Die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
+      <div class="ds-field" data-cred-panel="hash" hidden>
+        <label for="user-add-hash-type">Hash-Typ</label>
+        <select id="user-add-hash-type" name="hash_type">
+          <option value="pbkdf2">pbkdf2</option>
+          <option value="nt-encrypted">nt-encrypted</option>
+          <option value="encrypted">encrypted</option>
+        </select>
+      </div>
+      <div class="ds-field" data-cred-panel="hash" hidden>
+        <label for="user-add-hash">Hash</label>
+        <input id="user-add-hash" name="hash_value" type="password" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Hash einfügen">
+      </div>
+      <div class="ds-field ds-field--wide" data-cred-panel="hash" data-hash-binding hidden>
+        <label for="user-add-hash-binding">Benutzername für Hash-Bindung (optional, nur bei encrypted)</label>
+        <input id="user-add-hash-binding" name="binding_username" maxlength="64" autocomplete="off" spellcheck="false" placeholder="leer = Login-Benutzername">
+      </div>
+      <p class="muted small ds-field--wide">Benutzer werden in <code>{{ status.passwd_file if status else '/etc/ocserv/ocpasswd' }}</code> gespeichert; Hashes werden getrennt und nur zur Anmeldeprüfung hinterlegt. Die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
       <div class="ds-form-foot ds-field--wide">
         <a class="ds-btn" data-dialog-close href="/openconnect?tab=users">Abbrechen</a>
         <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} Benutzer speichern</button>
@@ -234,7 +257,7 @@
 
   {% if edit_user %}
   {% call ui.dialog('edit-user', 'Benutzer ' ~ edit_user.username ~ ' bearbeiten', open=True, size='md', close_href='/openconnect?tab=users') %}
-    <form method="post" action="/openconnect/users/update" class="ds-form-grid">
+    <form method="post" action="/openconnect/users/update" class="ds-form-grid" data-user-credential-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="ds-field">
         <label for="user-edit-name">Benutzername</label>
@@ -242,7 +265,7 @@
       </div>
       <div class="ds-field">
         <label for="user-edit-newname">Neuer Benutzername (optional; leer = unver&auml;ndert)</label>
-        <input id="user-edit-newname" name="new_username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" placeholder="z. B. neuer-login" autocomplete="off">
+        <input id="user-edit-newname" name="new_username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{1,31}" placeholder="z. B. neuer-login" autocomplete="off">
       </div>
       <div class="ds-field">
         <label for="user-edit-group">VPN-Gruppe</label>
@@ -252,15 +275,43 @@
           {% endfor %}
         </select>
       </div>
-      <div class="ds-field">
-        <label for="user-edit-password">Neues Passwort (optional; leer = Passwort behalten; mindestens 8 Zeichen)</label>
+      <p class="muted small ds-field--wide">
+        Aktuell:
+        {% if edit_user.hash_type %}<span class="ds-badge ds-badge--info">Hash ({{ edit_user.hash_type }})</span>{% if edit_user.hash_type == 'encrypted' and edit_user.hash_binding_username %} · Bindung: <code>{{ edit_user.hash_binding_username }}</code>{% endif %}
+        {% else %}<span class="ds-badge">Passwort</span>{% endif %}
+      </p>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Passwortquelle</legend>
+        <div class="ds-check-row">
+          <label class="ds-check"><input type="radio" name="credential_mode" value="password" checked> Passwort setzen</label>
+          <label class="ds-check"><input type="radio" name="credential_mode" value="hash"> Hash hinterlegen</label>
+        </div>
+      </fieldset>
+      <div class="ds-field" data-cred-panel="password">
+        <label for="user-edit-password">Neues Passwort (optional; leer = Anmeldung behalten; mindestens 8 Zeichen)</label>
         <input id="user-edit-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
       </div>
-      <div class="ds-field">
+      <div class="ds-field" data-cred-panel="password">
         <label for="user-edit-password2">Neues Passwort wiederholen</label>
         <input id="user-edit-password2" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="leer = unverändert">
       </div>
-      <p class="muted small ds-field--wide">Der Benutzername ist der Schlüssel in <code>ocpasswd</code> und kann &uuml;ber das Feld <strong>Neuer Benutzername</strong> umbenannt werden (inkl. TOTP-Eintrag). Gruppe und optionales Passwort werden gespeichert; die Gruppe bestimmt IPv4-/IPv6-Pools, Split Tunnel, DNS und Filter.</p>
+      <div class="ds-field" data-cred-panel="hash" hidden>
+        <label for="user-edit-hash-type">Hash-Typ</label>
+        <select id="user-edit-hash-type" name="hash_type">
+          <option value="pbkdf2" {% if edit_user.hash_type == 'pbkdf2' %}selected{% endif %}>pbkdf2</option>
+          <option value="nt-encrypted" {% if edit_user.hash_type == 'nt-encrypted' %}selected{% endif %}>nt-encrypted</option>
+          <option value="encrypted" {% if edit_user.hash_type == 'encrypted' %}selected{% endif %}>encrypted</option>
+        </select>
+      </div>
+      <div class="ds-field" data-cred-panel="hash" hidden>
+        <label for="user-edit-hash">Neuer Hash (optional; leer = Hash behalten)</label>
+        <input id="user-edit-hash" name="hash_value" type="password" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Hash einfügen">
+      </div>
+      <div class="ds-field ds-field--wide" data-cred-panel="hash" data-hash-binding hidden>
+        <label for="user-edit-hash-binding">Benutzername für Hash-Bindung (optional, nur bei encrypted)</label>
+        <input id="user-edit-hash-binding" name="binding_username" maxlength="64" autocomplete="off" spellcheck="false" placeholder="leer = Login-Benutzername" value="{{ edit_user.hash_binding_username if edit_user.hash_type == 'encrypted' else '' }}">
+      </div>
+      <p class="muted small ds-field--wide">Der Benutzername ist der Schlüssel in <code>ocpasswd</code> und kann &uuml;ber das Feld <strong>Neuer Benutzername</strong> umbenannt werden (inkl. Hash- und TOTP-Eintrag). Leeres Passwort und leerer Hash lassen die Anmeldung unver&auml;ndert; ein neues Passwort entfernt einen Hash, ein neuer Hash ersetzt das Passwort.</p>
       <div class="ds-form-foot ds-field--wide">
         <a class="ds-btn" data-dialog-close href="/openconnect?tab=users">Abbrechen</a>
         <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 15) }} Benutzer speichern</button>
@@ -581,7 +632,7 @@
       <input type="hidden" name="id" value="{{ edit_group.id }}">
       {% else %}
       <label>Gruppen-ID (unveränderlich, 2-22 Zeichen: Kleinbuchstaben, Ziffern, _ -)
-        <input name="id" pattern="[a-z][a-z0-9_-]{1,21}" placeholder="z. B. admins" required>
+        <input name="id" pattern="[a-z][a-z0-9_\-]{1,21}" placeholder="z. B. admins" required>
       </label>
       {% endif %}
       <label>Anzeigename
@@ -789,7 +840,7 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="original_username" value="{{ edit_ldap_user.username }}">
         <label>LDAP-/AD-Benutzername (Login-Name, z. B. sAMAccountName oder UPN)
-          <input name="username" value="{{ edit_ldap_user.username }}" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" required autocomplete="off">
+          <input name="username" value="{{ edit_ldap_user.username }}" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{0,63}" required autocomplete="off">
         </label>
         <label>VPN-Gruppe
           <select name="group" required>
@@ -835,7 +886,7 @@
     <form method="post" action="/openconnect/ldap/users/add" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>LDAP-/AD-Benutzername (Login-Name, z. B. sAMAccountName oder UPN)
-        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. jdoe oder jdoe@example.local" required autocomplete="off">
+        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{0,63}" placeholder="z. B. jdoe oder jdoe@example.local" required autocomplete="off">
       </label>
       <label>VPN-Gruppe
         <select name="group" required>
@@ -921,7 +972,7 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="original_username" value="{{ edit_radius_user.username }}">
         <label>RADIUS-Benutzername (Login-Name)
-          <input name="username" value="{{ edit_radius_user.username }}" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" required autocomplete="off">
+          <input name="username" value="{{ edit_radius_user.username }}" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{0,63}" required autocomplete="off">
         </label>
         <label>VPN-Gruppe
           <select name="group" required>
@@ -967,7 +1018,7 @@
     <form method="post" action="/openconnect/radius/users/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>RADIUS-Benutzername (Login-Name)
-        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. jdoe oder jdoe@example.local" required autocomplete="off">
+        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{0,63}" placeholder="z. B. jdoe oder jdoe@example.local" required autocomplete="off">
       </label>
       <label>VPN-Gruppe
         <select name="group" required>
@@ -1005,7 +1056,7 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="original_username" value="{{ edit_totp.username }}">
         <label>Benutzername (lokal, LDAP/AD oder RADIUS)
-          <input name="username" value="{{ edit_totp.username }}" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" required autocomplete="off">
+          <input name="username" value="{{ edit_totp.username }}" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{0,63}" required autocomplete="off">
         </label>
         <label>Beschreibung (optional)
           <input name="desc" value="{{ edit_totp.desc }}" maxlength="64" placeholder="z. B. Mobilger&auml;t">
@@ -1078,7 +1129,7 @@
     <form method="post" action="/openconnect/totp/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Benutzername (lokal, LDAP/AD oder RADIUS)
-        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}" placeholder="z. B. max.mustermann" required autocomplete="off">
+        <input name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{0,63}" placeholder="z. B. max.mustermann" required autocomplete="off">
       </label>
       <label>Secret (Base32, optional; leer = automatisch erzeugen)
         <input name="secret" maxlength="128" placeholder="leer lassen für 160-Bit-Zufallswert" autocomplete="off">

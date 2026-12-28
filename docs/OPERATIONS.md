@@ -2311,6 +2311,42 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 70 - Passwort-Hashes fuer lokale OpenConnect-Benutzer
+
+- **UI**: Dialoge Benutzer hinzufuegen/bearbeiten enthalten `Passwortquelle`
+  (Passwort setzen / Hash hinterlegen), `Hash-Typ` (`pbkdf2`,
+  `nt-encrypted`, `encrypted`), Hash-Feld und optionales Feld
+  `Benutzername fuer Hash-Bindung` (nur `encrypted`). `app.js` schaltet
+  Felder per `data-user-credential-form`/`data-cred-panel` um und deaktiviert
+  ausgeblendete Eingaben. Benutzertabelle zeigt `Hash (typ)`; die
+  Bearbeiten-Ansicht zeigt den aktuellen Modus ohne Hashwert.
+- **Modul `openconnect_hashes.py`**: `normalize_hash_record()` validiert
+  Formate (PBKDF2: `$sha512$iter$salt$dk16`, Iterationen 1..1.000.000, Salt
+  8..64 Byte, 16-Byte-Pruefwert; `nt-encrypted`: Base64 16 Byte oder 32 Hex;
+  `encrypted`: 16 Zeichen HASH64 mit Bindungsbenutzername),
+  `normalize_hash_state()`/`load_hash_state()`/`save_hash_state()`,
+  `set_user_hash()`, `remove_user_hash()`, `rename_user_hash()`,
+  `verify_password()` inkl. `md4_digest()` (OpenSSL-MD4 mit reiner
+  Python-Implementierung als Fallback).
+- **Speicherung**: `/etc/scutarius/openconnect-user-hashes.json` (0600
+  root:root; `STATE_FILES` + `SENSITIVE_STATE_FILES` in `configbackup.py`).
+  Hashwerte werden nur per stdin an `ocserv-user-set-hash` uebergeben, nie
+  als Argument, in Antworten, Audit oder Logs.
+- **Root-Helfer**: `ocserv_user_set_hash()` erzeugt ein zufaelliges
+  Platzhalterpasswort in `ocpasswd` und speichert den Hash-Eintrag
+  transaktional; `ocserv_user_set()` entfernt bei neuem Passwort den
+  Hash-Eintrag; `ocserv_user_rename()` verschiebt ihn (Bindungsbenutzername
+  bleibt erhalten); `ocserv_user_delete()` entfernt ihn;
+  `_ocserv_users_public()` liefert nur `hash_type`/`hash_binding_username`.
+- **PAM-Helfer**: laedt `openconnect_hashes.py` aus `/opt/scutarius/app`
+  (Fallback Repo-Pfad fuer Tests), liest die Hash-Datei und prueft einen
+  vorhandenen Eintrag vor `verify_crypt`; Fehler laufen ueber
+  `fail("bad_credentials")` (Lockout/Protokoll unveraendert).
+- **Web-Routen**: `POST /openconnect/users` und `/openconnect/users/update`
+  validieren `credential_mode`/`hash_type`/`hash_value`/`binding_username`,
+  rufen `ocserv-user-set-hash` auf und schreiben Audit ohne Hashwert.
+- **Version**: 0.8.31. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
+
 ## Phase 69 - Ubuntu-Systemupdates unter System -> Update
 
 - **Status** (`osupdate.py`, Root-Helfer-Action `os-update-status`): liest
@@ -2346,7 +2382,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   .os-update-packages`), Log, Neustart-Hinweis mit Link zur Steuerung und
   Auto-Refresh (`[data-update-running], [data-os-update-running]` in
   `app.js`).
-- **Version**: 0.8.30. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.31. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 68 - TOTP-QR-Code im Dialog
 
@@ -2364,7 +2400,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `max-width: 100%`; `.totp-enroll` entfernt.
 - **i18n**: `Schließen → Close` in `TEXT_EN`, `TOTP-QR-Code → TOTP QR code`
   in `RUNTIME_EN`.
-- **Version**: 0.8.30. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+- **Version**: 0.8.31. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
 
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -2394,7 +2430,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`mobile-topbar`) mit Menü-Button; `ui.js initMobileNav()` schaltet
   `body.nav-open`, zeigt die Sidebar als Drawer (`transform`, `visibility`)
   und den Scrim. Schließen per X, Scrim, Escape, Link oder Resize >900 px.
-- **Version**: 0.8.30. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.31. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
@@ -2442,7 +2478,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Normalisieren migriert.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
   tababhängiger Kopf-Aktionen und Job-Redirects.
-- **Version**: 0.8.30. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.31. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
   Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
   `verify.sh`.
@@ -2501,7 +2537,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.30. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.31. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

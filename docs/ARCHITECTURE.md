@@ -1195,6 +1195,21 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Phase 70: Passwort-Hashes fuer lokale OpenConnect-Benutzer
+
+- **Hash-Modul** (`openconnect_hashes.py`): gemeinsame Validierung,
+  Normalisierung, Speicherung und Verifikation der Typen `pbkdf2`,
+  `nt-encrypted` und `encrypted`; keine externen Abhaengigkeiten.
+- **Datenfluss**: WebGUI validiert mit `ochash.normalize_hash_record()` und
+  sendet den Hash per stdin an den Root-Helfer (`ocserv-user-set-hash`);
+  Root-Helfer schreibt `ocpasswd`-Platzhalter + Hash-Datei atomar mit
+  Snapshot/Rollback. PAM-Helfer liest die Hash-Datei und prueft den Eintrag
+  vor `verify_crypt`.
+- **Lebenszyklus**: Passwort setzen entfernt Hash, Umbenennen verschiebt
+  Hash-Eintrag, Loeschen entfernt ihn; `encrypted` behaelt den urspruenglichen
+  Bindungsbenutzernamen. Backups enthalten die Datei nur als sensiblen State.
+- **Version**: 0.8.31. **Tests**: `tests/phase70_unit.py`.
+
 ## Phase 69: Ubuntu-Systemupdates unter System -> Update
 
 - **Modul** (`osupdate.py`): Konstanten `CHECK_FILE`, `STATUS_FILE`,
@@ -1214,7 +1229,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   in `main.py`; `system_page()` liefert `os_update_info`/`os_update_error`;
   Template `system.html` Update-Panel mit vier Karten; `app.js` Auto-Refresh
   fuer beide Update-Jobs.
-- **Version**: 0.8.30. **Tests**: `tests/phase69_unit.py`.
+- **Version**: 0.8.31. **Tests**: `tests/phase69_unit.py`.
 
 ## Phase 68: TOTP-QR-Code im Dialog
 
@@ -1229,7 +1244,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **CSS**: `.totp-qr-view`, `.totp-qr-user`, `.totp-qr-uri`; QR 240 px mit
   responsivem `max-width`; alte `.totp-enroll`-Regel entfernt.
 - **i18n**: Laufzeit-/Template-Kataloge ergänzt; keine fehlenden Schlüssel.
-- **Version**: 0.8.30. **Tests**: `tests/phase68_unit.py`.
+- **Version**: 0.8.31. **Tests**: `tests/phase68_unit.py`.
 
 ## Phase 67: OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -1260,7 +1275,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Mobiles Menue** (`base.html`, `style.css`, `ui.js`): `mobile-topbar`,
   `data-nav-toggle`, `#app-sidebar`, Scrim und `initMobileNav()`; unter 900 px
   Sidebar als Drawer, Desktop unverändert.
-- **Version**: 0.8.30. **Tests**: `tests/phase67_unit.py`.
+- **Version**: 0.8.31. **Tests**: `tests/phase67_unit.py`.
 
 ## Phase 66: Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Syslog
 
@@ -1303,7 +1318,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `tab=kernel`); Skripte/Cron mit Tabs Skripte/Jobs/Log; WireGuard-Tabs
   Interfaces/Peers/Log; OpenConnect-Tab Log; Interfaces-Zonen als Tabelle;
   IPsec-S2S-Dropdowns mit Profil-Reset und Proposal-Vorlage.
-- **Version**: 0.8.30. **Tests**: `tests/phase66_unit.py` und angepasste
+- **Version**: 0.8.31. **Tests**: `tests/phase66_unit.py` und angepasste
   Phase-Tests; Browser-/VM-Live-Prüfungen.
 
 ## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
@@ -1348,7 +1363,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.30"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.31"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

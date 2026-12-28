@@ -836,6 +836,33 @@
   }
 })();
 
+// OpenConnect local users: toggle password vs imported hash fields.
+(function () {
+  document.querySelectorAll("form[data-user-credential-form]").forEach(function (form) {
+    var radios = form.querySelectorAll('input[name="credential_mode"]');
+    var hashType = form.querySelector('select[name="hash_type"]');
+    function sync() {
+      var checked = form.querySelector('input[name="credential_mode"]:checked');
+      var mode = checked ? checked.value : "password";
+      form.querySelectorAll("[data-cred-panel]").forEach(function (panel) {
+        var panelMode = panel.getAttribute("data-cred-panel");
+        var show = panelMode === mode;
+        if (panel.hasAttribute("data-hash-binding")) {
+          show = show && !!hashType && hashType.value === "encrypted";
+        }
+        panel.hidden = !show;
+        panel.querySelectorAll("input, select, textarea").forEach(function (field) {
+          if (field.name === "credential_mode") return;
+          field.disabled = !show;
+        });
+      });
+    }
+    radios.forEach(function (radio) { radio.addEventListener("change", sync); });
+    if (hashType) hashType.addEventListener("change", sync);
+    sync();
+  });
+})();
+
 // ---------------------------------------------------------------------------
 // Logs: loading indicator, filter forms, service logs fetch + follow mode
 // ---------------------------------------------------------------------------

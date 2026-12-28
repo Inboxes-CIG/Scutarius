@@ -53,6 +53,7 @@ SYSTEM_PASSWD = Path("/etc/passwd")
 USERNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}")
 DYNAMIC_UID_START = 60000
 AUTH_STATE_FILE = Path("/etc/scutarius/vpn-auth-state.json")
+HASH_STATE_FILE = Path("/etc/scutarius/openconnect-user-hashes.json")
 AUTH_LOCK_FILE = Path("/run/scutarius-vpn-auth.lock")
 AUTH_MAX_EVENTS = 500
 AUTH_DEFAULT_POLICY = {"enabled": True, "attempts": 5, "seconds": 900}
@@ -66,6 +67,51 @@ def log(level: int, message: str) -> None:
         syslog.syslog(level, message)
     except Exception:  # pragma: no cover
         pass
+
+
+def _load_hash_module():
+    candidates = [Path("/opt/scutarius/app")]
+    try:
+        repo_candidate = Path(__file__).resolve().parents[2] / "webgui" / "app"
+        if repo_candidate not in candidates:
+            candidates.append(repo_candidate)
+    except (IndexError, OSError):
+        pass
+    for candidate in candidates:
+        if (candidate / "openconnect_hashes.py").is_file():
+            if str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+            break
+    try:
+        import openconnect_hashes as module
+        return module
+    except Exception:  # noqa: BLE001 - normal password logins still work
+        return None
+
+
+_HASH_MODULE = _load_hash_module()
+
+
+def load_user_hashes() -> dict:
+    if _HASH_MODULE is None:
+        return {}
+    try:
+        raw = json.loads(HASH_STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    try:
+        return _HASH_MODULE.normalize_hash_state(raw)["users"]
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def verify_user_hash(password: str, entry: object) -> bool:
+    if _HASH_MODULE is None:
+        return False
+    try:
+        return bool(_HASH_MODULE.verify_password(password, entry))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def normalize_client_ip(value: object) -> str:
@@ -1088,7 +1134,12 @@ def authenticate() -> int:
     local = find_local_user(str(cfg.get("local_passwd_file") or "/etc/ocserv/ocpasswd"), username)
     if local is not None:
         group_field, stored_hash = local
-        if not verify_crypt(auth_password, stored_hash):
+        custom_hash = load_user_hashes().get(username)
+        if custom_hash is not None:
+            if not verify_user_hash(auth_password, custom_hash):
+                log(syslog.LOG_NOTICE, f"lokaler Login fehlgeschlagen fuer '{username}'")
+                return fail("bad_credentials")
+        elif not verify_crypt(auth_password, stored_hash):
             log(syslog.LOG_NOTICE, f"lokaler Login fehlgeschlagen fuer '{username}'")
             return fail("bad_credentials")
         unix_group = local_group_for(cfg, group_field)

@@ -78,27 +78,33 @@ the corresponding VPN port rules are absent.
   with multiple targets and per-target source selection, and Scripts & Cron
   with three tabs.
 
-- **OpenConnect protection & log (0.8.30)**: **OpenConnect → Server** lets
+- **OpenConnect protection & log (0.8.31)**: **OpenConnect → Server** lets
   you configure brute-force protection (default: enabled, 5 failed attempts,
   15 minute IP lock per source IP); the PAM helper keeps state in
   `/etc/scutarius/vpn-auth-state.json`. Failed logins appear in the
   **Connection log** with the attempted username, source IP, reason and lock
   time; active IP locks can be lifted there. Each row in **Active sessions**
   has a **Disconnect** button.
-- **Mobile menu (0.8.30)**: Below 900 px a menu button in the top bar opens
+- **Mobile menu (0.8.31)**: Below 900 px a menu button in the top bar opens
   the navigation as a drawer (close via X, scrim, Escape or after selection);
   menu items are no longer expanded at the top.
 
-- **TOTP QR code (0.8.30)**: In the **TOTP** table the **QR code** button
+- **TOTP QR code (0.8.31)**: In the **TOTP** table the **QR code** button
   opens a dialog per entry with a large QR code, username, description and
   otpauth URI; the table stays compact.
 
-- **Ubuntu system updates (0.8.30)**: Under **System → Update** the WebGUI
+- **Ubuntu system updates (0.8.31)**: Under **System → Update** the WebGUI
   shows available Ubuntu and security updates, `unattended-upgrades` state and
   a reboot hint. **Check for Ubuntu updates** runs `apt-get update` and
   `apt list --upgradable`; **Install Ubuntu updates** runs
   `apt-get dist-upgrade` non-interactively in the background (log/status, auto
   refresh, mutual exclusion with Scutarius updates).
+
+- **Password hashes (0.8.31)**: When creating/editing local OpenConnect
+  users, an existing hash can be stored instead of a password (`pbkdf2`,
+  `nt-encrypted`, `encrypted`; optionally with a binding username for
+  `encrypted`). Hashes are kept separately as root-only data and never shown;
+  setting a password, renaming and deleting keep the entry in sync.
 
 ## DHCP, DNS and current leases
 
@@ -262,8 +268,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.30**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.30` ...).
+- **Version**: currently **0.8.31**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.31` ...).
 
 ## Update an existing installation
 

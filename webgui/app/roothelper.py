@@ -60,6 +60,7 @@ import geoip as geomod  # noqa: E402  (local module next to this file)
 import interfaces as ifaces  # noqa: E402  (local module next to this file)
 import leases as leasemod  # noqa: E402  (local module next to this file)
 import openconnect as ocmod  # noqa: E402  (local module next to this file)
+import openconnect_hashes as ochash  # noqa: E402
 import qos  # noqa: E402
 import routing  # noqa: E402
 import rules  # noqa: E402  (local module next to this file)
@@ -262,6 +263,7 @@ GROUPS_FILE = STATE / "openconnect-groups.json"
 LDAP_FILE = STATE / "openconnect-ldap.json"
 RADIUS_FILE = STATE / "openconnect-radius.json"
 TOTP_FILE = STATE / "openconnect-totp.json"
+OPENCONNECT_HASH_FILE = STATE / ochash.HASH_FILE_NAME
 NTP_FILE = STATE / systemconf.NTP_FILE
 ROUTING_FILE = STATE / "routing.json"
 QOS_FILE = STATE / "qos.json"
@@ -1379,12 +1381,43 @@ def _write_ocserv_passwd_entries(entries: list[dict]) -> None:
     _chown_ocserv(OCSERV_PASSWD, 0o640)
 
 
+def _load_ocserv_hash_state() -> dict:
+    try:
+        raw = read_json(OPENCONNECT_HASH_FILE, None)
+    except HelperError:
+        raw = None
+    return ochash.normalize_hash_state(raw)
+
+
+def _save_ocserv_hash_state(state: dict) -> None:
+    data = ochash.normalize_hash_state(state)
+    write_file(
+        OPENCONNECT_HASH_FILE,
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        0o600,
+    )
+    try:
+        shutil.chown(OPENCONNECT_HASH_FILE, "root", "root")
+    except (OSError, LookupError):
+        pass
+
+
+def _remove_ocserv_hash(username: str) -> bool:
+    state = _load_ocserv_hash_state()
+    if username not in state["users"]:
+        return False
+    state["users"].pop(username, None)
+    _save_ocserv_hash_state(state)
+    return True
+
+
 def _ocserv_users_public(groups_state: dict) -> list[dict]:
     mapping: dict[str, dict] = {}
     for group in groups_state["groups"]:
         unix = ocmod.group_unix_name(group["id"])
         mapping[unix] = {"id": group["id"], "label": group["label"]}
     default_unix = ocmod.group_unix_name("default")
+    hash_users = _load_ocserv_hash_state()["users"]
     users: list[dict] = []
     for entry in _ocserv_passwd_entries():
         field = (entry["group_field"] or "").strip()
@@ -1393,12 +1426,17 @@ def _ocserv_users_public(groups_state: dict) -> list[dict]:
         else:
             unix = field.split(",")[0].strip()
         info = mapping.get(unix)
+        hash_entry = hash_users.get(entry["username"])
         users.append(
             {
                 "username": entry["username"],
                 "group": info["id"] if info else "",
                 "group_label": info["label"] if info else "?",
                 "unix_group": unix if info else "",
+                "hash_type": hash_entry.get("type", "") if hash_entry else "",
+                "hash_binding_username": (
+                    hash_entry.get("binding_username", "") if hash_entry else ""
+                ),
             }
         )
     return users
@@ -2279,6 +2317,7 @@ def ocserv_user_set(username: str, password: str, group_id: str = "default") -> 
             secret = ocmod.validate_password(password)
         except ocmod.OpenConnectError as exc:
             return {"ok": False, "error": str(exc)}
+        snap = _snapshot_paths([OCSERV_PASSWD, OPENCONNECT_HASH_FILE])
         proc = run(
             ["ocpasswd", "-c", str(OCSERV_PASSWD), "-g", unix_group, name],
             timeout=20,
@@ -2289,13 +2328,83 @@ def ocserv_user_set(username: str, password: str, group_id: str = "default") -> 
                 "ok": False,
                 "error": "ocpasswd fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()),
             }
-        _chown_ocserv(OCSERV_PASSWD, 0o640)
+        try:
+            _chown_ocserv(OCSERV_PASSWD, 0o640)
+            _remove_ocserv_hash(name)
+        except OSError as exc:
+            _restore_paths(snap)
+            _chown_ocserv(OCSERV_PASSWD, 0o640)
+            return {"ok": False, "error": f"Passwort konnte nicht gespeichert werden: {exc}"}
 
     try:
         _sync_extrausers_now()
     except HelperError:
         pass
     return {"ok": True, "user": name, "users": _ocserv_users_public(groups_state)}
+
+
+def ocserv_user_set_hash(
+    username: str,
+    hash_value: str,
+    hash_type: str,
+    group_id: str = "default",
+    binding_username: str = "",
+) -> dict:
+    try:
+        name = ocmod.normalize_username(username)
+        gid = ocmod.normalize_group_id(group_id)
+    except ocmod.OpenConnectError as exc:
+        return {"ok": False, "error": str(exc)}
+    settings = _load_ocserv_state()
+    groups_state = _load_groups_state(settings)
+    group_ids = {g["id"] for g in groups_state["groups"]}
+    if gid not in group_ids:
+        return {"ok": False, "error": f"Gruppe {gid} existiert nicht"}
+    if name in _system_usernames():
+        return {"ok": False, "error": f"Benutzername {name} ist ein Systembenutzer und nicht erlaubt"}
+    try:
+        record = ochash.normalize_hash_record(
+            hash_type,
+            hash_value,
+            binding_username or name,
+            username=name,
+        )
+    except ochash.HashError as exc:
+        return {"ok": False, "error": str(exc)}
+    _ensure_ocserv_passwd()
+    unix_group = ocmod.group_unix_name(gid)
+    placeholder = secrets.token_urlsafe(32)
+    snap = _snapshot_paths([OCSERV_PASSWD, OPENCONNECT_HASH_FILE])
+    try:
+        proc = run(
+            ["ocpasswd", "-c", str(OCSERV_PASSWD), "-g", unix_group, name],
+            timeout=20,
+            input_text=f"{placeholder}\n{placeholder}\n",
+        )
+        if proc.returncode != 0:
+            raise HelperError(
+                "ocpasswd fehlgeschlagen: "
+                + (proc.stderr.strip() or proc.stdout.strip())
+            )
+        _chown_ocserv(OCSERV_PASSWD, 0o640)
+        state = _load_ocserv_hash_state()
+        state["users"][name] = record
+        _save_ocserv_hash_state(state)
+        _sync_extrausers_now()
+    except (OSError, HelperError, ocmod.OpenConnectError) as exc:
+        _restore_paths(snap)
+        _chown_ocserv(OCSERV_PASSWD, 0o640)
+        try:
+            _sync_extrausers_now()
+        except HelperError:
+            pass
+        return {"ok": False, "error": f"Hash konnte nicht gespeichert werden: {exc}"}
+    return {
+        "ok": True,
+        "user": name,
+        "hash_type": record["type"],
+        "users": _ocserv_users_public(groups_state),
+    }
 
 
 def ocserv_user_rename(username: str, new_username: str) -> dict:
@@ -2352,7 +2461,13 @@ def ocserv_user_rename(username: str, new_username: str) -> dict:
                 totp_new = ocmod.normalize_totp_state({"entries": renamed_entries})
             except ocmod.OpenConnectError as exc:
                 return {"ok": False, "error": f"TOTP-Eintrag: {exc}"}
-    snap = _snapshot_paths([OCSERV_PASSWD, TOTP_FILE])
+    hash_state = _load_ocserv_hash_state()
+    hash_changed = old in hash_state["users"]
+    if hash_changed and new in hash_state["users"]:
+        return {"ok": False, "error": f"Hash-Eintrag fuer {new} existiert bereits"}
+    if hash_changed:
+        hash_state = ochash.rename_user_hash(hash_state, old, new)
+    snap = _snapshot_paths([OCSERV_PASSWD, TOTP_FILE, OPENCONNECT_HASH_FILE])
     try:
         updated_entries = []
         for entry in entries:
@@ -2368,6 +2483,8 @@ def ocserv_user_rename(username: str, new_username: str) -> dict:
                 0o600,
             )
             _chown_scutarius(TOTP_FILE)
+        if hash_changed:
+            _save_ocserv_hash_state(hash_state)
         _sync_extrausers_now()
     except (OSError, HelperError, ocmod.OpenConnectError) as exc:
         _restore_paths(snap)
@@ -2408,13 +2525,20 @@ def ocserv_user_delete(username: str) -> dict:
     entries = _ocserv_passwd_entries()
     if not any(entry["username"] == name for entry in entries):
         return {"ok": False, "error": f"Benutzer {name} nicht gefunden"}
+    snap = _snapshot_paths([OCSERV_PASSWD, OPENCONNECT_HASH_FILE])
     proc = run(["ocpasswd", "-c", str(OCSERV_PASSWD), "-d", name], timeout=20)
     if proc.returncode != 0:
         return {
             "ok": False,
             "error": "ocpasswd fehlgeschlagen: " + (proc.stderr.strip() or proc.stdout.strip()),
         }
-    _chown_ocserv(OCSERV_PASSWD, 0o640)
+    try:
+        _chown_ocserv(OCSERV_PASSWD, 0o640)
+        _remove_ocserv_hash(name)
+    except OSError as exc:
+        _restore_paths(snap)
+        _chown_ocserv(OCSERV_PASSWD, 0o640)
+        return {"ok": False, "error": f"Loeschen fehlgeschlagen: {exc}"}
     try:
         _sync_extrausers_now()
     except HelperError:
@@ -10226,6 +10350,17 @@ def main(argv: list[str]) -> int:
             if password.endswith("\n"):
                 password = password[:-1]
             result = ocserv_user_set(username, password, group_id)
+        elif action == "ocserv-user-set-hash":
+            username = args[0] if args else ""
+            group_id = args[1] if len(args) > 1 else "default"
+            hash_type = args[2] if len(args) > 2 else ""
+            binding_username = args[3] if len(args) > 3 else ""
+            hash_value = sys.stdin.read() if not sys.stdin.isatty() else ""
+            if hash_value.endswith("\n"):
+                hash_value = hash_value[:-1]
+            result = ocserv_user_set_hash(
+                username, hash_value, hash_type, group_id, binding_username
+            )
         elif action == "ocserv-user-rename":
             result = ocserv_user_rename(
                 args[0] if args else "", args[1] if len(args) > 1 else ""
