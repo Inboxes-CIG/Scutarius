@@ -283,7 +283,7 @@ check(
     and dnsf.MAX_TOTAL_DOMAINS is None
     and dnsf.MAX_BLOCKLIST_BYTES is None
     and "Liste zu gross" not in root_py
-    and "data = resp.read()" in root_py
+    and "for raw_line in resp" in root_py
     and "ohne Größen- oder Domainlimit" in templates["dnsfilter_panel.html"]
     and "local=/domain/" in templates["dnsfilter_panel.html"],
 )
@@ -323,7 +323,9 @@ check(
     and "Benutzerdefiniert:" in s2s
     and 'data-ipsec-proposal-preset' in proposal_form
     and 'if (select.value) select.value = "";' in app_js
-    and "propForm.querySelector('[name=\"value\"]')" in app_js,
+    and "data-ipsec-proposal-builder" in app_js
+    and "data-ipsec-builder-add" in app_js
+    and "[data-ipsec-proposal-preset]" in app_js,
 )
 
 # ----------------------------------------------------------- syslog targets
@@ -367,7 +369,7 @@ check(
     ),
 )
 
-check("product version is 0.8.31", config.PRODUCT_VERSION == "0.8.31", config.PRODUCT_VERSION)
+check("product version is 0.8.32", config.PRODUCT_VERSION == "0.8.32", config.PRODUCT_VERSION)
 
 print()
 if failures:

@@ -64,7 +64,7 @@
             {% if ldap.enabled %}{{ ui.status('ok', 'LDAP/AD aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'LDAP/AD aus', 'minus-circle') }}{% endif %}
             {% if radius.enabled %}{{ ui.status('ok', 'RADIUS aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'RADIUS aus', 'minus-circle') }}{% endif %}
           </div>
-          <span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Pflicht pro Gruppe (Tab TOTP)</span>
+          <span class="muted small">TOTP: {{ totp_entries|length }} Eintrag/Einträge; Secret = 2FA automatisch (Tab TOTP)</span>
         </dd>
         <dt>Port</dt><dd><code>{{ settings.port }}/tcp</code> + <code>{{ settings.port }}/udp</code></dd>
         <dt>Bind-IP</dt><dd>{% if settings.bind_ip %}<code>{{ settings.bind_ip }}</code>{% else %}<span>alle WAN-Adressen</span>{% endif %}</dd>
@@ -175,7 +175,7 @@
       <tbody>
       {% for u in status.users %}
         <tr data-ds-row data-filter-group="{{ u.group }}">
-          <td data-col="user"><code>{{ u.username }}</code>{% if u.hash_type %} <span class="ds-badge ds-badge--info">Hash ({{ u.hash_type }})</span>{% endif %}</td>
+          <td data-col="user"><code>{{ u.username }}</code>{% if u.hash_type %} <span class="ds-badge ds-badge--info">Hash ({{ u.hash_type }})</span>{% endif %}{% if u.username|lower in totp_user_keys %} <span class="ds-badge ds-badge--warn">2FA</span>{% endif %}</td>
           <td data-col="group"><span class="ds-badge ds-badge--ok">{{ u.group_label }}</span> <span class="muted small"><code>{{ u.group }}</code></span></td>
           <td class="ds-col-actions">
             <div class="ds-row-actions">
@@ -669,7 +669,7 @@
       <label>RADIUS Filter-Id/Class-Werte für diese Gruppe (eine pro Zeile; optional)
         <textarea name="radius_groups" rows="2" placeholder="z. B. vpn-admins">{{ edit_group.radius_groups|join('\n') if edit_group else '' }}</textarea>
       </label>
-      <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für diese Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
+      <label class="check"><input type="checkbox" name="totp_required" {% if edit_group and edit_group.totp_required %}checked{% endif %}> TOTP als zweiter Faktor für alle Mitglieder dieser Gruppe erzwingen (Passwort + 6-stelliger Code)</label>
       <details class="ds-help ds-field--wide">
         <summary>Hinweise zu Pools, Zuordnungen und TOTP</summary>
         <p class="muted small">Der IPv4-Pool muss eindeutig sein und darf sich nicht mit LAN/DMZ/VLAN/VXLAN, WireGuard oder IPsec überschneiden. Ein IPv6-Pool muss ein ULA-Netz (/48–/112, üblich /64) innerhalb des globalen IPv6-Netzes sein und darf sich nicht mit Gruppen oder internen IPv6-Netzen überschneiden. LDAP-Gruppen und RADIUS-Filter-Id/Class-Werte werden in der Reihenfolge der Gruppenliste geprüft; explizite Benutzerzuordnungen (Tabs LDAP / AD bzw. RADIUS und TOTP) haben Vorrang. TOTP benötigt pro Benutzer ein Secret im Tab TOTP.</p>
@@ -1040,11 +1040,11 @@
       <a class="ds-btn ds-btn--sm" href="/openconnect?tab=totp&amp;dialog=totp-add#totp-add" data-dialog-open="totp-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
     </div>
     <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
-      <summary>Hinweise zu TOTP (RFC 6238, Gruppenpflicht, Secret-Speicherung)</summary>
+      <summary>Hinweise zu TOTP (RFC 6238, automatische 2FA bei Secret, Gruppenpflicht)</summary>
       <p class="muted small">
-        TOTP (RFC 6238, SHA1, 6 Ziffern, 30 Sekunden) wird pro Gruppe über <strong>TOTP erforderlich</strong> im Tab
-        <strong>Gruppen</strong> aktiviert. Für jeden betroffenen Benutzer muss hier ein Secret hinterlegt sein; fehlt es,
-        wird der Login abgelehnt. Der Client sendet das Passwort mit angehängtem 6-stelligem Code
+        TOTP (RFC 6238, SHA1, 6 Ziffern, 30 Sekunden) ist für einen Benutzer automatisch Pflicht, sobald hier ein
+        Secret hinterlegt ist – auch in Gruppen ohne Gruppenpflicht. Zusätzlich erzwingt <strong>TOTP erforderlich</strong> im Tab
+        <strong>Gruppen</strong> 2FA für alle Mitglieder; fehlt dann ein Secret, wird der Login abgelehnt. Der Client sendet das Passwort mit angehängtem 6-stelligem Code
         (<code>Passwort + Code</code>, ohne Leerzeichen). Zeitfenster: ±1 Schritt (30 s). Secrets liegen in
         <code>/etc/scutarius/openconnect-totp.json</code> (scutarius 0600) und werden für den PAM-Helfer nach
         <code>/etc/ocserv/auth.json</code> (root 0600) gerendert. TOTP-Secrets werden hier nur für angemeldete Administratoren/Operatoren angezeigt.
@@ -1125,7 +1125,7 @@
       <p class="muted">Noch keine TOTP-Secrets hinterlegt.</p>
     {% endif %}
   </section>
-  {% call ui.dialog('totp-add', 'TOTP-Eintrag hinzufügen', open=(open_dialog == 'totp-add'), size='md', close_href='/openconnect?tab=totp', subtitle='TOTP-Secret für einen Benutzer hinterlegen oder automatisch erzeugen.') %}
+  {% call ui.dialog('totp-add', 'TOTP-Eintrag hinzufügen', open=(open_dialog == 'totp-add'), size='md', close_href='/openconnect?tab=totp', subtitle='TOTP-Secret für einen Benutzer hinterlegen oder automatisch erzeugen – ein Secret aktiviert 2FA automatisch.') %}
     <form method="post" action="/openconnect/totp/add" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Benutzername (lokal, LDAP/AD oder RADIUS)

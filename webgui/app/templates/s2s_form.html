@@ -109,10 +109,12 @@
 </label>
 <label>Start-Aktion
   <select name="start_action" data-s2s-field="start_action">
-    {% for a in ('trap','none','start') %}<option value="{{ a }}" {% if (c and c.start_action == a) or (not c and a == 'trap') %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    <option value="trap" {% if not c or c.start_action == 'trap' %}selected{% endif %}>Auto</option>
+    <option value="start" {% if c and c.start_action == 'start' %}selected{% endif %}>Always-On</option>
+    <option value="none" {% if c and c.start_action == 'none' %}selected{% endif %}>Receiver</option>
   </select>
 </label>
-<label class="check"><input type="checkbox" name="mobike" data-s2s-field="mobike" {% if not c or c.mobike %}checked{% endif %}> MOBIKE (nur IKEv2)</label>
+<label class="check"><input type="checkbox" name="mobike" data-s2s-field="mobike" {% if not c or c.mobike %}checked{% endif %}> MOBIKE/Mobility (nur IKEv2)</label>
 <label class="check"><input type="checkbox" name="enabled" {% if not c or c.enabled %}checked{% endif %}> Verbindung aktiv</label>
 <div class="ds-form-foot span2">
   <a class="ds-btn" data-dialog-close href="/ipsec">Abbrechen</a>

@@ -45,10 +45,13 @@
 <div class="ds-field">
   <label for="ipsec-prof-start-action">Start-Aktion</label>
   <select id="ipsec-prof-start-action" name="start_action">
-    {% for a in ('trap','none','start') %}<option value="{{ a }}" {% if (p and p.start_action == a) or (not p and a == 'trap') %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    <option value="trap" {% if not p or p.start_action == 'trap' %}selected{% endif %}>Auto</option>
+    <option value="start" {% if p and p.start_action == 'start' %}selected{% endif %}>Always-On</option>
+    <option value="none" {% if p and p.start_action == 'none' %}selected{% endif %}>Receiver</option>
   </select>
+  <span class="ds-field-hint">Auto = bei Traffic starten · Always-On = sofort starten · Receiver = nur eingehend</span>
 </div>
-<label class="ds-check ds-field--wide"><input type="checkbox" name="mobike" {% if not p or p.mobike %}checked{% endif %}> MOBIKE (nur IKEv2)</label>
+<label class="ds-check ds-field--wide"><input type="checkbox" name="mobike" {% if not p or p.mobike %}checked{% endif %}> MOBIKE/Mobility (nur IKEv2)</label>
 <div class="ds-form-foot ds-field--wide">
   <a class="ds-btn" data-dialog-close href="/ipsec?tab=profiles">Abbrechen</a>
   <button class="ds-btn ds-btn--primary" type="submit">{{ 'Profil speichern' if p else 'Profil anlegen' }}</button>

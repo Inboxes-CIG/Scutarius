@@ -2311,6 +2311,36 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 71 - IPsec-Baukasten, TOTP-Auto-Pflicht und sehr grosse DNS-Listen
+
+- **IPsec UI**: `ipsec.html` zeigt getrennte Karten/Listen **IKE-Proposals**
+  und **ESP-Proposals** (`kind=ike|esp` beim Hinzufuegen).
+  `ipsec_proposal_form.html` nutzt einen Baukasten
+  (`builder_encryptions`, `builder_aead`, `builder_integrities`,
+  `builder_prfs`, `builder_dh_groups` aus `ipsecprofiles.py`) mit geordneter
+  Kombinationsliste; `app.js` parst/baut Kombinationen, verhindert Duplikate,
+  unterstuetzt Pfeile/Drag/Entfernen/Bearbeiten und befuellt Vorlagen.
+  `value` bleibt kommagetrennt. Start-Aktionen werden als **Auto**
+  (`trap`), **Always-On** (`start`), **Receiver** (`none`) angezeigt;
+  **MOBIKE/Mobility** in Profil-/S2S-Formular und Tabellen.
+- **TOTP**: `scutarius-vpn-auth` setzt `user_totp_required` bei vorhandenem
+  Secret und prueft `totp_required = Gruppe OR group_select-Regel OR
+  user_totp_required`. UI zeigt 2FA-Badge in der Benutzerliste und erklaert
+  die automatische Pflicht.
+- **DNS-Filter**: `dnsfilter.py` erweitert Quellen um `domains_file` und
+  `domain_count` (Inline bis `INLINE_DOMAIN_LIMIT = 250000`), streamt
+  Dateien in `iter_filter_lines()`/`render_filter_conf()`. Root-Helfer
+  `dns_filter_fetch` laedt zeilenweise, schreibt grosse Quellen nach
+  `/etc/scutarius/dnsfilter-sources/<id>-<token>.txt` (0600) und liefert nur
+  Metadaten; `dns_filter_apply` rendert/validiert grosse Quellen dateibasiert
+  mit laengeren Timeouts (600 s Test/Restart, 180 s Wait), Backup per
+  Copy, gestreamtem Vergleich und Aufraeumen unbenutzter Dateien. Main-Route
+  Timeout 1800 s, Merge von `domains_file`/`domain_count`, Template zeigt
+  `s.domain_count`.
+- **Version**: 0.8.32. **Tests**: `tests/phase71_unit.py`; VM-Test mit
+  svendns-Liste (10.827.719 Domains, 280 MB): Fetch 205 s, Render 4-7 s,
+  `dnsmasq --test` OK (Peak ca. 0.68 GB nxdomain / 1.6 GB nullip).
+
 ## Phase 70 - Passwort-Hashes fuer lokale OpenConnect-Benutzer
 
 - **UI**: Dialoge Benutzer hinzufuegen/bearbeiten enthalten `Passwortquelle`
@@ -2345,7 +2375,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Web-Routen**: `POST /openconnect/users` und `/openconnect/users/update`
   validieren `credential_mode`/`hash_type`/`hash_value`/`binding_username`,
   rufen `ocserv-user-set-hash` auf und schreiben Audit ohne Hashwert.
-- **Version**: 0.8.31. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.32. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 69 - Ubuntu-Systemupdates unter System -> Update
 
@@ -2382,7 +2412,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   .os-update-packages`), Log, Neustart-Hinweis mit Link zur Steuerung und
   Auto-Refresh (`[data-update-running], [data-os-update-running]` in
   `app.js`).
-- **Version**: 0.8.31. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.32. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 68 - TOTP-QR-Code im Dialog
 
@@ -2400,7 +2430,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `max-width: 100%`; `.totp-enroll` entfernt.
 - **i18n**: `Schließen → Close` in `TEXT_EN`, `TOTP-QR-Code → TOTP QR code`
   in `RUNTIME_EN`.
-- **Version**: 0.8.31. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+- **Version**: 0.8.32. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
 
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -2430,7 +2460,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`mobile-topbar`) mit Menü-Button; `ui.js initMobileNav()` schaltet
   `body.nav-open`, zeigt die Sidebar als Drawer (`transform`, `visibility`)
   und den Scrim. Schließen per X, Scrim, Escape, Link oder Resize >900 px.
-- **Version**: 0.8.31. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.32. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
@@ -2478,7 +2508,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Normalisieren migriert.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
   tababhängiger Kopf-Aktionen und Job-Redirects.
-- **Version**: 0.8.31. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.32. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
   Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
   `verify.sh`.
@@ -2537,7 +2567,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.31. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.32. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

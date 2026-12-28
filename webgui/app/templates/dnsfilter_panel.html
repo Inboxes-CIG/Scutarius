@@ -175,9 +175,10 @@
   <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
     <summary>Hinweise zu Format, Grenzen und Aktualisierung der Quellen</summary>
     <p class="muted small">
-      Quellen werden per HTTP/HTTPS ohne Größen- oder Domainlimit geladen (Timeout 60 s). Unterstützt werden Hosts-Dateien wie
+      Quellen werden per HTTP/HTTPS ohne Größen- oder Domainlimit geladen. Unterstützt werden Hosts-Dateien wie
       <code>0.0.0.0 domain</code>, einfache Domainlisten, Adblock-Zeilen <code>||domain^</code> sowie dnsmasq-Listen
-      (<code>local=/domain/</code>, <code>address=/domain/0.0.0.0</code>), z. B. große HaGeZi-Listen. Nur aktive Quellen werden beim
+      (<code>local=/domain/</code>, <code>address=/domain/0.0.0.0</code>), z. B. große HaGeZi-Listen. Sehr große Listen
+      werden dateibasiert gespeichert und gestreamt; der Abruf kann einige Minuten dauern. Nur aktive Quellen werden beim
       Aktualisieren geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains bleiben erhalten. Verarbeitung erfolgt über
       den Root-Helfer (<code>dns-filter-fetch</code>).
     </p>
@@ -209,7 +210,7 @@
         <td><strong>{{ s.name }}</strong>{% if s.description %}<br><span class="muted small">{{ s.description }}</span>{% endif %}<br><code class="small">{{ s.id }}</code></td>
         <td class="small"><code style="word-break: break-all;">{{ s.url }}</code></td>
         <td>{% if s.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
-        <td class="right">{{ s.domains|length }}</td>
+        <td class="right">{{ s.domain_count }}</td>
         <td class="small">{% if s.updated_at %}{{ s.updated_at|ts }}{% else %}-{% endif %}</td>
         <td class="small">{% if s.error %}{{ ui.status('warn', 'Fehler', 'alert-triangle') }} {{ s.error }}{% else %}-{% endif %}</td>
         <td class="ds-col-actions">

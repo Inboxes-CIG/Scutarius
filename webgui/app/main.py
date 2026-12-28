@@ -4072,6 +4072,10 @@ def ipsec(request: Request):
         profiles_view.append(
             {
                 **profile,
+                "start_action_label": ipsecprofmod.START_ACTION_LABELS.get(
+                    profile.get("start_action", "trap"),
+                    profile.get("start_action", "trap"),
+                ),
                 "ike_name": ike.get("name", "?"),
                 "ike_value": ike.get("value", ""),
                 "esp_name": esp.get("name", "?"),
@@ -4089,6 +4093,9 @@ def ipsec(request: Request):
     open_dialog = request.query_params.get("dialog", "").strip()
     if open_dialog not in ("s2s-add", "proposal-add", "profile-add"):
         open_dialog = ""
+    proposal_kind = request.query_params.get("kind", "").strip().lower()
+    if proposal_kind not in ("ike", "esp"):
+        proposal_kind = "ike"
     if open_dialog == "s2s-add" or edit_conn:
         active_tab = "s2s"
     if open_dialog in ("proposal-add", "profile-add") or edit_proposal or edit_profile:
@@ -4118,6 +4125,12 @@ def ipsec(request: Request):
         edit_proposal=edit_proposal,
         edit_profile=edit_profile,
         open_dialog=open_dialog,
+        proposal_kind=proposal_kind,
+        builder_encryptions=ipsecprofmod.BUILDER_ENCRYPTIONS,
+        builder_aead=ipsecprofmod.BUILDER_AEAD_ENCRYPTIONS,
+        builder_integrities=ipsecprofmod.BUILDER_INTEGRITIES,
+        builder_prfs=ipsecprofmod.BUILDER_PRFS,
+        builder_dh_groups=ipsecprofmod.BUILDER_DH_GROUPS,
         default_local_id=appconfig.effective_fqdn(),
     )
 
@@ -4396,6 +4409,7 @@ def openconnect_page(request: Request):
             entry["username"], entry["secret"], issuer=totp_issuer
         )
         totp_entries.append({**entry, "uri": uri, "qr": wg_qr_data_uri(uri)})
+    totp_user_keys = {str(entry["username"]).casefold() for entry in totp_entries}
     page_name = "openconnect"
     vpn_log = vpn_log_load()
     auth_state = status.get("auth") if isinstance(status, dict) else {}
@@ -4430,6 +4444,7 @@ def openconnect_page(request: Request):
         ldap=ldap_state,
         radius=radius_state,
         totp_entries=totp_entries,
+        totp_user_keys=totp_user_keys,
         active_tab=active_tab,
         edit_group=edit_group,
         open_dialog=open_dialog,
@@ -8937,7 +8952,7 @@ async def _dnsfilter_commit(
         return None, back(error_url, err=str(exc))
     store.save(dnsfmod.STATE_FILE, normalized)
     try:
-        await run_in_threadpool(json_call, "dns-filter-apply", timeout=60)
+        await run_in_threadpool(json_call, "dns-filter-apply", timeout=1800)
     except HelperError as exc:
         store.save(dnsfmod.STATE_FILE, before)
         return None, back(error_url, err=f"DNS-Filter: {exc}")
@@ -9047,6 +9062,8 @@ async def dnsfilter_source_add(request: Request):
         "updated_at": 0,
         "error": "",
         "domains": [],
+        "domains_file": "",
+        "domain_count": 0,
     }
     candidate = copy.deepcopy(before)
     candidate["sources"].append(source)
@@ -9129,7 +9146,7 @@ async def dnsfilter_update(request: Request):
         fetch_result = await run_in_threadpool(
             json_call,
             "dns-filter-fetch",
-            timeout=180,
+            timeout=1800,
             input_text=payload,
         )
     except HelperError as exc:
@@ -9151,11 +9168,15 @@ async def dnsfilter_update(request: Request):
             domains = result.get("domains")
             if not isinstance(domains, list):
                 domains = []
-            source["domains"] = domains
+            domains_file = str(result.get("domains_file") or "")
+            domain_count = int(result.get("domain_count") or len(domains))
+            source["domains"] = domains if not domains_file else []
+            source["domains_file"] = domains_file
+            source["domain_count"] = domain_count
             source["updated_at"] = now
             source["error"] = ""
             ok_count += 1
-            loaded_domains += len(domains)
+            loaded_domains += domain_count
         else:
             message = str((result or {}).get("error") or "Abruf fehlgeschlagen")[:180]
             source["error"] = message

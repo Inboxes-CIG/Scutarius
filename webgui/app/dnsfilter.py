@@ -12,10 +12,13 @@ import ipaddress
 import re
 import urllib.parse
 import uuid
+from pathlib import Path
 
 STATE_FILE = "dns-filter.json"
 FILTER_CONF_FILE = "/etc/dnsmasq.d/scutarius-filter.conf"
+SOURCE_DIR = Path("/etc/scutarius/dnsfilter-sources")
 BACKUP_PREFIX = "dnsfilter-"
+INLINE_DOMAIN_LIMIT = 250_000
 
 MODES = {
     "nullip": "Null-IP (0.0.0.0 / ::)",
@@ -197,6 +200,15 @@ def _clean_domains(value: object, what: str, max_items: int | None) -> list[str]
     return sorted(result)
 
 
+def _source_file_name(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not re.fullmatch(r"[a-z0-9_-]{4,32}\.txt", text):
+        raise DnsFilterError("Ungueltiger Quellen-Dateiname")
+    return text
+
+
 def normalize_source(raw: object) -> dict:
     if not isinstance(raw, dict):
         raise DnsFilterError("Quelle ist korrupt")
@@ -204,12 +216,20 @@ def normalize_source(raw: object) -> dict:
     name = _text(raw.get("name"), "Quellen-Name", 64, required=True)
     description = _text(raw.get("description"), "Beschreibung", 160)
     url = normalize_source_url(raw.get("url"))
-    domains_raw = raw.get("domains")
-    if domains_raw is None:
-        domains_raw = []
-    if not isinstance(domains_raw, list):
-        raise DnsFilterError("Quellen-Domains muessen eine Liste sein")
-    domains = _clean_domains(domains_raw, f"Quelle {name}", MAX_SOURCE_DOMAINS)
+    domains_file = _source_file_name(raw.get("domains_file"))
+    if domains_file:
+        domains: list[str] = []
+        domain_count = _int(
+            raw.get("domain_count"), "Quellen-Domainanzahl", 0, 0, 2_000_000_000
+        )
+    else:
+        domains_raw = raw.get("domains")
+        if domains_raw is None:
+            domains_raw = []
+        if not isinstance(domains_raw, list):
+            raise DnsFilterError("Quellen-Domains muessen eine Liste sein")
+        domains = _clean_domains(domains_raw, f"Quelle {name}", MAX_SOURCE_DOMAINS)
+        domain_count = len(domains)
     return {
         "id": ident,
         "name": name,
@@ -219,6 +239,8 @@ def normalize_source(raw: object) -> dict:
         "updated_at": _int(raw.get("updated_at"), "Aktualisierungszeit", 0, 0, 4294967295),
         "error": _text(raw.get("error"), "Quellen-Fehler", 200),
         "domains": domains,
+        "domains_file": domains_file,
+        "domain_count": domain_count,
     }
 
 
@@ -261,7 +283,7 @@ def normalize_state(raw: object) -> dict:
             raise DnsFilterError(f"Doppelter Quellen-Name {source['name']!r}")
         ids.add(source["id"])
         names.add(key)
-        total += len(source["domains"])
+        total += int(source.get("domain_count") or 0)
         if MAX_TOTAL_DOMAINS is not None and total > MAX_TOTAL_DOMAINS:
             raise DnsFilterError(
                 f"Zu viele Quellen-Domains insgesamt (max. {MAX_TOTAL_DOMAINS})"
@@ -295,6 +317,49 @@ def _dnsmasq_domain_candidates(line: str) -> list[str] | None:
     return candidates
 
 
+def parse_blocklist_line(raw: object) -> tuple[list[str], int]:
+    """Parse one blocklist line and return (normalized_domains, skipped_count)."""
+    line = str(raw or "").strip()
+    if not line or line[0] in ("#", "!"):
+        return [], 0
+    if "#" in line:
+        line = line.split("#", 1)[0].strip()
+    if not line:
+        return [], 0
+    if len(line) > MAX_LINE_LENGTH:
+        return [], 1
+    dnsmasq_candidates = _dnsmasq_domain_candidates(line)
+    if dnsmasq_candidates is not None:
+        candidates = dnsmasq_candidates
+    else:
+        tokens = line.split()
+        if not tokens:
+            return [], 0
+        first = tokens[0]
+        if first.startswith("||"):
+            candidates = [first]
+        else:
+            try:
+                ipaddress.ip_address(first)
+            except ValueError:
+                candidates = tokens
+            else:
+                candidates = tokens[1:]
+    domains: list[str] = []
+    skipped = 0
+    for candidate in candidates:
+        if len(candidate) > 253 or candidate.startswith("@@"):
+            skipped += 1
+            continue
+        try:
+            domain = normalize_domain(candidate)
+        except DnsFilterError:
+            skipped += 1
+            continue
+        domains.append(domain)
+    return domains, skipped
+
+
 def parse_blocklist(text: object, max_domains: int | None = None) -> dict:
     """Parse hosts/plain/Adblock/dnsmasq-style blocklist text.
 
@@ -306,42 +371,9 @@ def parse_blocklist(text: object, max_domains: int | None = None) -> dict:
     lines = 0
     for raw in str(text or "").splitlines():
         lines += 1
-        line = raw.strip()
-        if not line or line[0] in ("#", "!"):
-            continue
-        if "#" in line:
-            line = line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if len(line) > MAX_LINE_LENGTH:
-            skipped += 1
-            continue
-        dnsmasq_candidates = _dnsmasq_domain_candidates(line)
-        if dnsmasq_candidates is not None:
-            candidates = dnsmasq_candidates
-        else:
-            tokens = line.split()
-            if not tokens:
-                continue
-            first = tokens[0]
-            if first.startswith("||"):
-                candidates = [first]
-            else:
-                try:
-                    ipaddress.ip_address(first)
-                except ValueError:
-                    candidates = tokens
-                else:
-                    candidates = tokens[1:]
-        for candidate in candidates:
-            if len(candidate) > 253 or candidate.startswith("@@"):
-                skipped += 1
-                continue
-            try:
-                domain = normalize_domain(candidate)
-            except DnsFilterError:
-                skipped += 1
-                continue
+        found, line_skipped = parse_blocklist_line(raw)
+        skipped += line_skipped
+        for domain in found:
             if domain not in domains:
                 if max_domains is not None and len(domains) >= max_domains:
                     truncated = True
@@ -357,6 +389,16 @@ def parse_blocklist(text: object, max_domains: int | None = None) -> dict:
     }
 
 
+def _covered_by_allow(domain: str, allows: set[str]) -> bool:
+    if not allows:
+        return False
+    parts = domain.split(".")
+    for index in range(len(parts) - 1):
+        if ".".join(parts[index:]) in allows:
+            return True
+    return False
+
+
 def effective_rules(state: dict) -> tuple[list[str], list[str]]:
     """Return (blocked_domains_sorted, allow_domains_sorted).
 
@@ -367,57 +409,92 @@ def effective_rules(state: dict) -> tuple[list[str], list[str]]:
     """
     blocked: set[str] = set(state.get("custom_block") or [])
     for source in state.get("sources") or []:
-        if source.get("enabled", True):
+        if source.get("enabled", True) and not source.get("domains_file"):
             blocked.update(source.get("domains") or [])
     allows = set(state.get("custom_allow") or [])
-
-    def covered(domain: str) -> bool:
-        parts = domain.split(".")
-        for index in range(len(parts) - 1):
-            if ".".join(parts[index:]) in allows:
-                return True
-        return False
-
-    effective = sorted(domain for domain in blocked if not covered(domain))
+    effective = sorted(domain for domain in blocked if not _covered_by_allow(domain, allows))
     return effective, sorted(allows)
 
 
-def render_filter_conf(state: dict) -> str:
-    lines = [
-        "# ============================================================================",
-        "# fw01 DNS-Filter - GENERATED by scutarius (dnsfilter.py)",
-        "# Manual edits are overwritten by DNS-Filter/Interfaces apply.",
-        "# ============================================================================",
+def _enabled_file_sources(state: dict) -> list[dict]:
+    return [
+        source
+        for source in (state.get("sources") or [])
+        if source.get("enabled", True) and source.get("domains_file")
     ]
+
+
+def iter_filter_lines(state: dict, source_dir: Path | str | None = None):
+    """Yield generated dnsmasq drop-in lines, streaming file-backed sources."""
+    yield "# ============================================================================"
+    yield "# fw01 DNS-Filter - GENERATED by scutarius (dnsfilter.py)"
+    yield "# Manual edits are overwritten by DNS-Filter/Interfaces apply."
+    yield "# ============================================================================"
     if not state.get("enabled"):
-        lines.append("# DNS-Filter deaktiviert (keine Sperrregeln)")
-        return "\n".join(lines) + "\n"
+        yield "# DNS-Filter deaktiviert (keine Sperrregeln)"
+        return
     blocked, allows = effective_rules(state)
+    file_sources = _enabled_file_sources(state)
+    file_total = sum(int(source.get("domain_count") or 0) for source in file_sources)
     mode = state.get("mode", "nullip")
-    lines.append(
-        f"# Modus: {mode} - {len(blocked)} Sperrdomains, {len(allows)} Allowlist-Eintraege"
+    yield (
+        f"# Modus: {mode} - {len(blocked) + file_total} Sperrdomains, "
+        f"{len(allows)} Allowlist-Eintraege"
     )
     if allows:
-        lines.append("# Allowlist (Ausnahmen, umgehen die Blockliste)")
+        yield "# Allowlist (Ausnahmen, umgehen die Blockliste)"
         for domain in allows:
-            lines.append(f"server=/{domain}/#")
+            yield f"server=/{domain}/#"
+    emitted = False
     if blocked:
-        lines.append("# Blockliste")
+        emitted = True
+        yield "# Blockliste"
         if mode == "nxdomain":
             for domain in blocked:
-                lines.append(f"local=/{domain}/")
+                yield f"local=/{domain}/"
         else:
             for domain in blocked:
-                lines.append(f"address=/{domain}/0.0.0.0")
-                lines.append(f"address=/{domain}/::")
-    if not blocked and not allows:
-        lines.append("# Keine aktiven Filterregeln")
-    return "\n".join(lines) + "\n"
+                yield f"address=/{domain}/0.0.0.0"
+                yield f"address=/{domain}/::"
+    if file_sources:
+        base_dir = Path(source_dir) if source_dir is not None else SOURCE_DIR
+        allows_set = set(allows)
+        if not emitted:
+            yield "# Blockliste"
+        for source in file_sources:
+            path = base_dir / str(source.get("domains_file") or "")
+            if not path.is_file():
+                raise DnsFilterError(f"Quelldatei {source.get('domains_file')} fehlt")
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    for raw in handle:
+                        domain = raw.strip()
+                        if not domain or _covered_by_allow(domain, allows_set):
+                            continue
+                        emitted = True
+                        if mode == "nxdomain":
+                            yield f"local=/{domain}/"
+                        else:
+                            yield f"address=/{domain}/0.0.0.0"
+                            yield f"address=/{domain}/::"
+            except OSError as exc:
+                raise DnsFilterError(f"Quelldatei {source.get('domains_file')} nicht lesbar: {exc}") from exc
+    if not emitted and not allows:
+        yield "# Keine aktiven Filterregeln"
+
+
+def render_filter_conf(state: dict, source_dir: Path | str | None = None) -> str:
+    return "\n".join(iter_filter_lines(state, source_dir=source_dir)) + "\n"
 
 
 def summary(state: dict) -> dict:
     blocked, allows = effective_rules(state)
     sources = state.get("sources") or []
+    file_total = sum(
+        int(source.get("domain_count") or 0)
+        for source in sources
+        if source.get("enabled", True) and source.get("domains_file")
+    )
     return {
         "enabled": bool(state.get("enabled")),
         "mode": state.get("mode", "nullip"),
@@ -425,8 +502,8 @@ def summary(state: dict) -> dict:
         "custom_allow": len(state.get("custom_allow") or []),
         "sources": len(sources),
         "sources_enabled": sum(1 for source in sources if source.get("enabled", True)),
-        "source_domains": sum(len(source.get("domains") or []) for source in sources),
-        "effective_blocked": len(blocked),
+        "source_domains": sum(int(source.get("domain_count") or 0) for source in sources),
+        "effective_blocked": len(blocked) + file_total,
         "allow_entries": len(allows),
         "error_sources": sum(1 for source in sources if source.get("error")),
     }

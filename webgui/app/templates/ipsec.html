@@ -166,40 +166,27 @@
 <div data-ipsec-panel="profiles" {% if active_tab != 'profiles' %}hidden{% endif %}>
   {% for e in profiles_errors %}{{ ui.feedback('err', 'IPsec-Profile-State: ' ~ e, False) }}{% endfor %}
 
-  <section class="card ds-card">
+  <section class="card ds-card" style="margin-bottom: var(--ds-space-3);">
     <div class="ds-section-head">
-      <h2>Proposals</h2>
+      <div><h2>IKE-Proposals</h2></div>
       <div class="ds-inline">
-        <span class="muted small">Wiederverwendbare IKE-/ESP-Proposal-Strings (strongSwan-Syntax)</span>
-        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+        <span class="muted small">IKE-SA / Phase 1</span>
+        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add&amp;kind=ike#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
       </div>
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
-      <summary>Hinweise zu Proposals</summary>
-      <p class="muted small">Proposals werden als Alternativen kommagetrennt angegeben; die Reihenfolge bestimmt die Priorität. Sie werden in Profilen referenziert und von Site-to-Site-Verbindungen über das gewählte Profil verwendet.</p>
-    </details>
-    {% if proposals_view %}
+    {% if ike_proposals %}
     <div class="ds-filter-bar">
       <div class="ds-field ds-field--search">
-        <label for="ipsec-prop-search">Suche</label>
-        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="ipsec-prop-search" type="search" placeholder="Name, Wert, Beschreibung..." data-ds-table-search="ipsec-proposals"></div>
+        <label for="ipsec-ike-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="ipsec-ike-search" type="search" placeholder="Name, Proposal, Beschreibung..." data-ds-table-search="ipsec-ike-proposals"></div>
       </div>
-      <div class="ds-field">
-        <label for="ipsec-prop-filter-kind">Typ</label>
-        <select id="ipsec-prop-filter-kind" data-ds-table-filter="ipsec-proposals" data-ds-filter-field="kind">
-          <option value="">Alle</option>
-          <option value="ike">IKE</option>
-          <option value="esp">ESP</option>
-        </select>
-      </div>
-      <span class="ds-filter-meta" data-ds-table-count="ipsec-proposals"></span>
+      <span class="ds-filter-meta" data-ds-table-count="ipsec-ike-proposals"></span>
     </div>
     <div class="ds-table-wrap">
-    <table class="ds-table" data-ds-table="ipsec-proposals">
+    <table class="ds-table" data-ds-table="ipsec-ike-proposals">
       <thead>
         <tr>
           <th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th>
-          <th>Typ</th>
           <th>Proposal</th>
           <th>Beschreibung</th>
           <th>Verwendet</th>
@@ -207,11 +194,10 @@
         </tr>
       </thead>
       <tbody>
-      {% for p in proposals_view %}
-        <tr data-ds-row data-filter-kind="{{ p.kind }}" data-sort-name="{{ p.name }}">
+      {% for p in ike_proposals %}
+        <tr data-ds-row data-sort-name="{{ p.name }}">
           <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code></td>
-          <td><span class="ds-badge {{ 'ds-badge--ok' if p.kind == 'ike' else 'ds-badge--warn' }}">{{ 'IKE' if p.kind == 'ike' else 'ESP' }}</span></td>
-          <td class="small"><code>{{ p.value }}</code></td>
+          <td class="small">{% for combo in p.value.split(',') %}<code>{{ combo }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
           <td class="small">{{ p.description or '-' }}</td>
           <td>{% if p.used_by %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>{{ p.used_by }} Profil(e)</span></span>{% else %}<span class="muted small">-</span>{% endif %}</td>
           <td class="ds-col-actions">
@@ -226,14 +212,72 @@
           </td>
         </tr>
       {% endfor %}
-        <tr data-ds-table-nomatch hidden><td colspan="6" class="ds-table-empty-row">Keine Proposals passen zu Filter oder Suche.</td></tr>
+        <tr data-ds-table-nomatch hidden><td colspan="5" class="ds-table-empty-row">Keine Proposals passen zur Suche.</td></tr>
       </tbody>
     </table>
     </div>
     {% else %}
       <div class="ds-empty">
         <span class="ds-empty-icon">{{ ui.icon('list', 22) }}</span>
-        <span class="ds-empty-title">Noch keine Proposals angelegt.</span>
+        <span class="ds-empty-title">Noch keine IKE-Proposals angelegt.</span>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card ds-card" style="margin-bottom: var(--ds-space-3);">
+    <div class="ds-section-head">
+      <div><h2>ESP-Proposals</h2></div>
+      <div class="ds-inline">
+        <span class="muted small">ESP / CHILD-SA / Phase 2</span>
+        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add&amp;kind=esp#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+      </div>
+    </div>
+    {% if esp_proposals %}
+    <div class="ds-filter-bar">
+      <div class="ds-field ds-field--search">
+        <label for="ipsec-esp-search">Suche</label>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="ipsec-esp-search" type="search" placeholder="Name, Proposal, Beschreibung..." data-ds-table-search="ipsec-esp-proposals"></div>
+      </div>
+      <span class="ds-filter-meta" data-ds-table-count="ipsec-esp-proposals"></span>
+    </div>
+    <div class="ds-table-wrap">
+    <table class="ds-table" data-ds-table="ipsec-esp-proposals">
+      <thead>
+        <tr>
+          <th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th>
+          <th>Proposal</th>
+          <th>Beschreibung</th>
+          <th>Verwendet</th>
+          <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for p in esp_proposals %}
+        <tr data-ds-row data-sort-name="{{ p.name }}">
+          <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code></td>
+          <td class="small">{% for combo in p.value.split(',') %}<code>{{ combo }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+          <td class="small">{{ p.description or '-' }}</td>
+          <td>{% if p.used_by %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>{{ p.used_by }} Profil(e)</span></span>{% else %}<span class="muted small">-</span>{% endif %}</td>
+          <td class="ds-col-actions">
+            <div class="ds-row-actions">
+              <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;edit_proposal={{ p.id|urlencode }}#edit-proposal">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+              <form method="post" action="/ipsec/proposals/delete" class="inline" data-confirm="Proposal {{ p.name }} wirklich löschen?" data-confirm-tone="danger">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="id" value="{{ p.id }}">
+                <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+        <tr data-ds-table-nomatch hidden><td colspan="5" class="ds-table-empty-row">Keine Proposals passen zur Suche.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <div class="ds-empty">
+        <span class="ds-empty-icon">{{ ui.icon('list', 22) }}</span>
+        <span class="ds-empty-title">Noch keine ESP-Proposals angelegt.</span>
       </div>
     {% endif %}
   </section>
@@ -250,7 +294,7 @@
     </div>
     <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
       <summary>Hinweise zu Profilen</summary>
-      <p class="muted small">Ein Profil bündelt ein IKE- und ein ESP-Proposal sowie IKE-Version, DPD, Start-Aktion und MOBIKE. Im Tab <a href="/ipsec?tab=s2s">Site-to-Site</a> wird es pro Verbindung ausgewählt; Änderungen an Profilen oder referenzierten Proposals werden auf bestehende Verbindungen übertragen und neu geladen.</p>
+      <p class="muted small">Ein Profil bündelt ein IKE- und ein ESP-Proposal sowie IKE-Version, DPD, Start-Aktion und MOBIKE/Mobility. Im Tab <a href="/ipsec?tab=s2s">Site-to-Site</a> wird es pro Verbindung ausgewählt; Änderungen an Profilen oder referenzierten Proposals werden auf bestehende Verbindungen übertragen und neu geladen.</p>
     </details>
     {% if profiles_view %}
     <div class="ds-filter-bar">
@@ -266,7 +310,7 @@
         <tr>
           <th><button type="button" class="ds-th-sort" data-ds-sort="name">Name {{ ui.icon('chevron-down', 12) }}</button></th>
           <th>IKE / ESP</th>
-          <th>DPD / Start / MOBIKE</th>
+          <th>DPD / Start / MOBIKE/Mobility</th>
           <th>Verwendet</th>
           <th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th>
         </tr>
@@ -276,7 +320,7 @@
         <tr data-ds-row data-sort-name="{{ p.name }}">
           <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code>{% if p.description %}<br><span class="muted small">{{ p.description }}</span>{% endif %}</td>
           <td class="small">IKEv{{ p.version }}<br><code>{{ p.ike_name }}</code>: <code>{{ p.ike_value }}</code><br><code>{{ p.esp_name }}</code>: <code>{{ p.esp_value }}</code></td>
-          <td class="small">DPD {{ p.dpd_delay }} · {{ p.dpd_action }}<br>Start {{ p.start_action }} · MOBIKE {{ 'an' if p.mobike else 'aus' }}</td>
+          <td class="small">DPD {{ p.dpd_delay }} · {{ p.dpd_action }}<br>Start {{ p.start_action_label }} · MOBIKE/Mobility {{ 'an' if p.mobike else 'aus' }}</td>
           <td>{% if p.used_by %}<span class="ds-status ds-status--ok">{{ ui.icon('check-circle', 13) }}<span>{{ p.used_by }} Verbindung(en)</span></span>{% else %}<span class="muted small">-</span>{% endif %}</td>
           <td class="ds-col-actions">
             <div class="ds-row-actions">
@@ -323,7 +367,7 @@
 {% endcall %}
 
 {% call ui.dialog('proposal-add', 'Proposal hinzufügen', open=(open_dialog == 'proposal-add'), size='md', close_href='/ipsec?tab=profiles', subtitle='Wiederverwendbares IKE- oder ESP-Proposal anlegen.') %}
-  <form method="post" action="/ipsec/proposals/add" class="ds-form-grid">
+  <form method="post" action="/ipsec/proposals/add" class="ds-form-grid" data-ipsec-proposal-builder>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% set p = none %}
     {% include "ipsec_proposal_form.html" %}
@@ -332,7 +376,7 @@
 
 {% if edit_proposal %}
 {% call ui.dialog('edit-proposal', 'Proposal bearbeiten: ' ~ edit_proposal.name, open=True, size='md', close_href='/ipsec?tab=profiles', subtitle='Verwendende Profile und Verbindungen werden aktualisiert.') %}
-  <form method="post" action="/ipsec/proposals/update" class="ds-form-grid">
+  <form method="post" action="/ipsec/proposals/update" class="ds-form-grid" data-ipsec-proposal-builder>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="id" value="{{ edit_proposal.id }}">
     {% set p = edit_proposal %}
@@ -342,7 +386,7 @@
 {% endif %}
 
 {% if ike_proposals and esp_proposals %}
-{% call ui.drawer('profile-add', 'Profil hinzufügen', open=(open_dialog == 'profile-add'), wide=True, close_href='/ipsec?tab=profiles', subtitle='IKE- und ESP-Proposal mit DPD, Start-Aktion und MOBIKE kombinieren.') %}
+{% call ui.drawer('profile-add', 'Profil hinzufügen', open=(open_dialog == 'profile-add'), wide=True, close_href='/ipsec?tab=profiles', subtitle='IKE- und ESP-Proposal mit DPD, Start-Aktion und MOBIKE/Mobility kombinieren.') %}
   <form method="post" action="/ipsec/profiles/add" class="ds-form-grid">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% set p = none %}

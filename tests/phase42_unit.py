@@ -147,8 +147,8 @@ else:
     check("autoneg helper runtime check skipped (bash not available)", True)
 
 check(
-    "product version is 0.8.31 (patch bump after 0.8.3)",
-    config.PRODUCT_VERSION == "0.8.31",
+    "product version is 0.8.32 (patch bump after 0.8.3)",
+    config.PRODUCT_VERSION == "0.8.32",
     config.PRODUCT_VERSION,
 )
 

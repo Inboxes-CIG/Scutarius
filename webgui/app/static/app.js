@@ -270,23 +270,252 @@
     });
   });
 
-  // IPsec proposal preset chooser
-  var propPreset = document.querySelector("[data-ipsec-proposal-preset]");
-  if (propPreset) {
-    var propForm = propPreset.closest("form");
-    propPreset.addEventListener("change", function () {
-      var opt = propPreset.options[propPreset.selectedIndex];
-      if (!propForm || !opt || !opt.value) return;
-      var kind = propForm.querySelector('[name="kind"]');
-      var name = propForm.querySelector('[name="name"]');
-      var value = propForm.querySelector('[name="value"]');
-      var desc = propForm.querySelector('[name="description"]');
-      if (kind && opt.getAttribute("data-ipsec-kind")) kind.value = opt.getAttribute("data-ipsec-kind");
-      if (name) name.value = opt.getAttribute("data-ipsec-name") || "";
-      if (value) value.value = opt.getAttribute("data-ipsec-value") || "";
-      if (desc) desc.value = opt.getAttribute("data-ipsec-desc") || "";
+  // IPsec proposal builder: ordered strongSwan combinations from dropdown fields.
+  document.querySelectorAll("form[data-ipsec-proposal-builder]").forEach(function (form) {
+    var lang = (document.documentElement.lang || "de").toLowerCase();
+    var ui = window.ScutariusUI || {};
+    var icon = ui.icon || function () { return ""; };
+    function tr(de, en) { return lang.indexOf("en") === 0 ? en : de; }
+    var kindSel = form.querySelector("[data-ipsec-builder-kind]");
+    var list = form.querySelector("[data-ipsec-combo-list]");
+    var hidden = form.querySelector("[data-ipsec-builder-value]");
+    var empty = form.querySelector("[data-ipsec-builder-empty]");
+    var enc = form.querySelector('[data-builder-field="encryption"]');
+    var integrity = form.querySelector('[data-builder-field="integrity"]');
+    var integrityWrap = form.querySelector("[data-builder-integrity]");
+    var prf = form.querySelector('[data-builder-field="prf"]');
+    var prfWrap = form.querySelector('[data-builder-kind-field="ike"]');
+    var dh = form.querySelector('[data-builder-field="dh"]');
+    var preview = form.querySelector("[data-ipsec-builder-preview]");
+    var addBtn = form.querySelector("[data-ipsec-builder-add]");
+    var msg = form.querySelector("[data-ipsec-builder-msg]");
+    if (!list || !hidden || !enc || !integrity || !dh) return;
+    var encOptions = Array.from(enc.options).map(function (opt) { return opt.value; });
+    var integrityOptions = Array.from(integrity.options).map(function (opt) { return opt.value; });
+    var prfOptions = prf ? Array.from(prf.options).map(function (opt) { return opt.value; }).filter(Boolean) : [];
+    var dhOptions = Array.from(dh.options).map(function (opt) { return opt.value; }).filter(Boolean);
+    var dhNone = dh.querySelector("[data-dh-none]");
+    var dragged = null;
+
+    function currentKind() { return kindSel ? kindSel.value : "ike"; }
+    function encryptionIsAead(value) {
+      var opt = Array.from(enc.options).find(function (item) { return item.value === value; });
+      return !!(opt && opt.getAttribute("data-aead") === "1");
+    }
+    function setMessage(text) { if (msg) msg.textContent = text || ""; }
+    function currentCombo() {
+      var encValue = enc.value || "";
+      if (!encValue) return "";
+      var parts = [encValue];
+      var aead = encryptionIsAead(encValue);
+      if (!aead && integrity.value) parts.push(integrity.value);
+      if (currentKind() === "ike" && prf && prf.value) parts.push(prf.value);
+      if (dh.value) parts.push(dh.value);
+      return parts.join("-");
+    }
+    function updatePreview() {
+      if (preview) preview.textContent = currentCombo() || "-";
+    }
+    function syncAead() {
+      var aead = encryptionIsAead(enc.value);
+      if (integrityWrap) integrityWrap.hidden = aead;
+      integrity.disabled = aead;
+      updatePreview();
+    }
+    function syncKind() {
+      var kind = currentKind();
+      if (prfWrap) prfWrap.hidden = kind !== "ike";
+      if (prf) prf.disabled = kind !== "ike";
+      if (dhNone) dhNone.disabled = kind === "ike";
+      if (kind === "ike" && !dh.value) dh.value = "ecp384";
+      syncAead();
+    }
+    function rowValues() {
+      return Array.from(list.querySelectorAll(".ipsec-combo-row")).map(function (row) {
+        return row.getAttribute("data-combo") || "";
+      }).filter(Boolean);
+    }
+    function syncHidden() {
+      var values = rowValues();
+      hidden.value = values.join(",");
+      if (empty) empty.hidden = values.length > 0;
+    }
+    function parseCombo(combo, kind) {
+      var parts = String(combo || "").split("-").filter(Boolean);
+      if (!parts.length) return null;
+      var encValue = parts.shift();
+      if (encOptions.indexOf(encValue) < 0) return null;
+      var parsed = { kind: kind, encryption: encValue, integrity: "", prf: "", dh: "" };
+      var aead = encryptionIsAead(encValue);
+      if (!aead && parts.length && integrityOptions.indexOf(parts[0]) >= 0) {
+        parsed.integrity = parts.shift();
+      }
+      if (kind === "ike" && parts.length && prfOptions.indexOf(parts[0]) >= 0) {
+        parsed.prf = parts.shift();
+      }
+      if (parts.length && dhOptions.indexOf(parts[0]) >= 0) {
+        parsed.dh = parts.shift();
+      }
+      if (parts.length) return null;
+      if (!aead && !parsed.integrity) return null;
+      if (kind === "ike" && !parsed.dh) return null;
+      return parsed;
+    }
+    function loadCombo(combo) {
+      var parsed = parseCombo(combo, currentKind()) || parseCombo(combo, currentKind() === "ike" ? "esp" : "ike");
+      if (!parsed) return false;
+      if (kindSel && parsed.kind !== kindSel.value) kindSel.value = parsed.kind;
+      enc.value = parsed.encryption;
+      if (parsed.integrity) integrity.value = parsed.integrity;
+      if (prf) prf.value = parsed.prf || "";
+      if (dh) dh.value = parsed.dh || "";
+      syncKind();
+      return true;
+    }
+    function bindRow(row) {
+      var editBtn = row.querySelector("[data-combo-edit]");
+      var upBtn = row.querySelector("[data-combo-up]");
+      var downBtn = row.querySelector("[data-combo-down]");
+      var removeBtn = row.querySelector("[data-combo-remove]");
+      if (editBtn) {
+        editBtn.addEventListener("click", function () {
+          var combo = row.getAttribute("data-combo") || "";
+          if (!loadCombo(combo)) {
+            setMessage(tr("Diese Kombination kann nicht im Baukasten bearbeitet werden.", "This combination cannot be edited in the builder."));
+            return;
+          }
+          row.remove();
+          setMessage(tr("Kombination in den Baukasten geladen.", "Combination loaded into the builder."));
+          syncHidden();
+        });
+      }
+      if (upBtn) {
+        upBtn.addEventListener("click", function () {
+          var prev = row.previousElementSibling;
+          if (prev && prev.classList.contains("ipsec-combo-row")) {
+            list.insertBefore(row, prev);
+            syncHidden();
+          }
+        });
+      }
+      if (downBtn) {
+        downBtn.addEventListener("click", function () {
+          var next = row.nextElementSibling;
+          if (next && next.classList.contains("ipsec-combo-row")) {
+            list.insertBefore(next, row);
+            syncHidden();
+          }
+        });
+      }
+      if (removeBtn) {
+        removeBtn.addEventListener("click", function () {
+          row.remove();
+          syncHidden();
+        });
+      }
+      row.addEventListener("dragstart", function (event) {
+        dragged = row;
+        row.classList.add("is-dragging");
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", row.getAttribute("data-combo") || "");
+        }
+      });
+      row.addEventListener("dragend", function () {
+        row.classList.remove("is-dragging");
+        dragged = null;
+        syncHidden();
+      });
+    }
+    function addRow(combo) {
+      var row = document.createElement("li");
+      row.className = "ipsec-combo-row";
+      row.setAttribute("draggable", "true");
+      row.setAttribute("data-combo", combo);
+      row.innerHTML =
+        '<span class="ipsec-combo-handle" aria-hidden="true">' + icon("grip", 14) + '</span>' +
+        '<code class="ipsec-combo-text"></code>' +
+        '<div class="ipsec-combo-actions">' +
+        '<button type="button" class="ds-icon-btn ds-icon-btn--sm" data-combo-edit aria-label="' + tr("Kombination bearbeiten", "Edit combination") + '">' + icon("edit", 13) + '</button>' +
+        '<button type="button" class="ds-icon-btn ds-icon-btn--sm" data-combo-up aria-label="' + tr("Nach oben", "Move up") + '">' + icon("arrow-up", 13) + '</button>' +
+        '<button type="button" class="ds-icon-btn ds-icon-btn--sm" data-combo-down aria-label="' + tr("Nach unten", "Move down") + '">' + icon("arrow-down", 13) + '</button>' +
+        '<button type="button" class="ds-icon-btn ds-icon-btn--sm ds-icon-btn--danger" data-combo-remove aria-label="' + tr("Kombination entfernen", "Remove combination") + '">' + icon("trash", 13) + '</button>' +
+        '</div>';
+      row.querySelector(".ipsec-combo-text").textContent = combo;
+      bindRow(row);
+      list.appendChild(row);
+      return row;
+    }
+    function addCurrent() {
+      setMessage("");
+      var combo = currentCombo();
+      var kind = currentKind();
+      if (!enc.value) { setMessage(tr("Bitte eine Verschlüsselung wählen.", "Please choose an encryption.")); return; }
+      if (!encryptionIsAead(enc.value) && !integrity.value) {
+        setMessage(tr("Bitte eine Integrität wählen.", "Please choose an integrity algorithm."));
+        return;
+      }
+      if (kind === "ike" && !dh.value) {
+        setMessage(tr("Für IKE ist eine DH-Gruppe erforderlich.", "A DH group is required for IKE."));
+        return;
+      }
+      if (rowValues().indexOf(combo) >= 0) {
+        setMessage(tr("Diese Kombination ist bereits vorhanden.", "This combination already exists."));
+        return;
+      }
+      addRow(combo);
+      hidden.value = rowValues().join(",");
+      if (empty) empty.hidden = true;
+    }
+
+    if (kindSel) kindSel.addEventListener("change", function () { setMessage(""); syncKind(); });
+    enc.addEventListener("change", syncAead);
+    [integrity, prf, dh].forEach(function (field) {
+      if (field) field.addEventListener("change", updatePreview);
     });
-  }
+    if (addBtn) addBtn.addEventListener("click", addCurrent);
+    list.addEventListener("dragover", function (event) {
+      if (!dragged) return;
+      event.preventDefault();
+      var row = event.target && event.target.closest ? event.target.closest(".ipsec-combo-row") : null;
+      if (!row || row === dragged || !list.contains(row)) return;
+      var rect = row.getBoundingClientRect();
+      var before = event.clientY < rect.top + rect.height / 2;
+      if (before) list.insertBefore(dragged, row);
+      else list.insertBefore(dragged, row.nextSibling);
+    });
+    list.addEventListener("drop", function (event) {
+      if (dragged) event.preventDefault();
+    });
+    Array.from(list.querySelectorAll(".ipsec-combo-row")).forEach(bindRow);
+    form.addEventListener("submit", syncHidden);
+
+    // Standard template chooser fills kind/name/description and the ordered list.
+    var preset = form.querySelector("[data-ipsec-proposal-preset]");
+    if (preset) {
+      preset.addEventListener("change", function () {
+        var opt = preset.options[preset.selectedIndex];
+        if (!opt || !opt.value) return;
+        var kind = opt.getAttribute("data-ipsec-kind");
+        var name = form.querySelector('[name="name"]');
+        var desc = form.querySelector('[name="description"]');
+        if (kind && kindSel) kindSel.value = kind;
+        if (name) name.value = opt.getAttribute("data-ipsec-name") || "";
+        if (desc) desc.value = opt.getAttribute("data-ipsec-desc") || "";
+        var value = opt.getAttribute("data-ipsec-value") || "";
+        Array.from(list.querySelectorAll(".ipsec-combo-row")).forEach(function (row) { row.remove(); });
+        value.split(",").forEach(function (combo) {
+          var trimmed = combo.trim();
+          if (trimmed) addRow(trimmed);
+        });
+        syncKind();
+        syncHidden();
+        setMessage("");
+      });
+    }
+    syncKind();
+    syncHidden();
+  });
 
   // Blocklist preset chooser: fills name/url/family/description.
   var blPreset = document.querySelector("[data-blocklist-preset]");

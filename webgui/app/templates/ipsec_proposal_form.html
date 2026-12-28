@@ -1,7 +1,9 @@
 {% set editing = p is not none %}
+{% set initial_kind = p.kind if p else (proposal_kind|default('ike')) %}
+{% set uid = ('edit-' ~ p.id) if p else 'add' %}
 {% if not editing %}
 <div class="ds-field ds-field--wide">
-  <label for="ipsec-prop-preset">Standard-Vorlage (optional, füllt die Felder darunter)</label>
+  <label for="ipsec-prop-preset">Standard-Vorlage (optional, füllt Name und Kombinationen)</label>
   <select id="ipsec-prop-preset" data-ipsec-proposal-preset>
     <option value="">– eigene Eingabe –</option>
     <option value="IKEv2 Modern (AES-GCM)" data-ipsec-kind="ike" data-ipsec-name="IKEv2 Modern (AES-GCM)" data-ipsec-value="aes256gcm16-prfsha384-ecp384,aes256gcm16-prfsha256-ecp256,aes256gcm16-prfsha256-modp2048" data-ipsec-desc="IKEv2 mit AES-256-GCM, ECP384/ECP256 und MODP2048-Fallback">IKEv2 Modern (AES-GCM)</option>
@@ -14,10 +16,10 @@
 </div>
 {% endif %}
 <div class="ds-field">
-  <label for="ipsec-prop-kind">Typ</label>
-  <select id="ipsec-prop-kind" name="kind" required>
-    <option value="ike" {% if not p or p.kind == 'ike' %}selected{% endif %}>IKE</option>
-    <option value="esp" {% if p and p.kind == 'esp' %}selected{% endif %}>ESP</option>
+  <label for="ipsec-{{ uid }}-kind">Typ</label>
+  <select id="ipsec-{{ uid }}-kind" name="kind" required data-ipsec-builder-kind>
+    <option value="ike" {% if initial_kind == 'ike' %}selected{% endif %}>IKE</option>
+    <option value="esp" {% if initial_kind == 'esp' %}selected{% endif %}>ESP</option>
   </select>
 </div>
 <div class="ds-field">
@@ -25,8 +27,61 @@
   <input id="ipsec-prop-name" name="name" value="{{ p.name if p else '' }}" maxlength="48" required placeholder="z. B. IKEv2 Modern">
 </div>
 <div class="ds-field ds-field--wide">
-  <label for="ipsec-prop-value">Proposal (strongSwan-Syntax, Alternativen kommagetrennt)</label>
-  <input id="ipsec-prop-value" name="value" value="{{ p.value if p else '' }}" maxlength="200" required placeholder="{{ 'aes256gcm16-prfsha384-ecp384,aes256-sha256-prfsha256-modp2048' if not p or p.kind == 'ike' else 'aes256gcm16-ecp384,aes256-sha256-modp2048' }}">
+  <span class="ds-label">Kombinationen (Reihenfolge = Priorität)</span>
+  <p class="muted small" data-ipsec-builder-empty {% if p and p.value %}hidden{% endif %}>Noch keine Kombination hinzugefügt.</p>
+  <ol class="ipsec-combo-list" data-ipsec-combo-list>
+    {% if p and p.value %}
+      {% for combo in p.value.split(',') %}
+      <li class="ipsec-combo-row" draggable="true" data-combo="{{ combo }}">
+        <span class="ipsec-combo-handle" aria-hidden="true">{{ ui.icon('grip', 14) }}</span>
+        <code class="ipsec-combo-text">{{ combo }}</code>
+        <div class="ipsec-combo-actions">
+          <button type="button" class="ds-icon-btn ds-icon-btn--sm" data-combo-edit aria-label="Kombination bearbeiten">{{ ui.icon('edit', 13) }}</button>
+          <button type="button" class="ds-icon-btn ds-icon-btn--sm" data-combo-up aria-label="Nach oben">{{ ui.icon('arrow-up', 13) }}</button>
+          <button type="button" class="ds-icon-btn ds-icon-btn--sm" data-combo-down aria-label="Nach unten">{{ ui.icon('arrow-down', 13) }}</button>
+          <button type="button" class="ds-icon-btn ds-icon-btn--sm ds-icon-btn--danger" data-combo-remove aria-label="Kombination entfernen">{{ ui.icon('trash', 13) }}</button>
+        </div>
+      </li>
+      {% endfor %}
+    {% endif %}
+  </ol>
+  <input id="ipsec-prop-value" type="hidden" name="value" value="{{ p.value if p else '' }}" data-ipsec-builder-value>
+</div>
+<div class="ds-field ds-field--wide">
+  <span class="ds-label">Kombination hinzufügen</span>
+  <div class="ipsec-builder-grid" data-ipsec-builder-fields>
+    <div class="ds-field">
+      <label for="ipsec-{{ uid }}-encryption">Verschlüsselung</label>
+      <select id="ipsec-{{ uid }}-encryption" data-builder-field="encryption">
+        {% for enc in builder_encryptions %}<option value="{{ enc }}" data-aead="{{ '1' if enc in builder_aead else '0' }}">{{ enc }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="ds-field" data-builder-integrity>
+      <label for="ipsec-{{ uid }}-integrity">Integrität</label>
+      <select id="ipsec-{{ uid }}-integrity" data-builder-field="integrity">
+        {% for integrity in builder_integrities %}<option value="{{ integrity }}" {% if integrity == 'sha256' %}selected{% endif %}>{{ integrity }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="ds-field" data-builder-kind-field="ike">
+      <label for="ipsec-{{ uid }}-prf">PRF (IKE)</label>
+      <select id="ipsec-{{ uid }}-prf" data-builder-field="prf">
+        <option value="">Kein PRF (IKEv1)</option>
+        {% for prf in builder_prfs %}<option value="{{ prf }}" {% if prf == 'prfsha256' %}selected{% endif %}>{{ prf }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="ds-field">
+      <label for="ipsec-{{ uid }}-dh">DH-Gruppe</label>
+      <select id="ipsec-{{ uid }}-dh" data-builder-field="dh">
+        <option value="" data-dh-none>Kein PFS</option>
+        {% for dh in builder_dh_groups %}<option value="{{ dh }}" {% if dh == 'ecp384' %}selected{% endif %}>{{ dh }}</option>{% endfor %}
+      </select>
+    </div>
+  </div>
+  <div class="ds-inline" style="margin-top: 8px;">
+    <code class="ipsec-builder-preview" data-ipsec-builder-preview>-</code>
+    <button type="button" class="ds-btn ds-btn--sm" data-ipsec-builder-add>{{ ui.icon('plus', 13) }} Kombination hinzufügen</button>
+    <span class="muted small" data-ipsec-builder-msg></span>
+  </div>
 </div>
 <div class="ds-field ds-field--wide">
   <label for="ipsec-prop-desc">Beschreibung (optional)</label>

@@ -217,11 +217,11 @@ def main() -> int:
             for key in i18n.extract_template_keys(template.read_text(encoding="utf-8"))
         )
         and i18n_catalog.TEXT_EN.get(
-            "TOTP: §0§ Eintrag/Einträge; Pflicht pro Gruppe (Tab TOTP)"
+            "TOTP: §0§ Eintrag/Einträge; Secret = 2FA automatisch (Tab TOTP)"
         )
-        == "TOTP: {0} entry/entries; required per group (TOTP tab)",
+        == "TOTP: {0} entry/entries; secret = automatic 2FA (TOTP tab)",
     )
-    check("product version is 0.8.31", config.PRODUCT_VERSION == "0.8.31", config.PRODUCT_VERSION)
+    check("product version is 0.8.32", config.PRODUCT_VERSION == "0.8.32", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

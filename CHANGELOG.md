@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.8.32 - 2026-12-28
+
+### IPsec-Baukasten, TOTP-Auto-Pflicht und sehr grosse DNS-Listen (Phase 71)
+
+- **IPsec Proposals**: Getrennte Listen **IKE-Proposals** und **ESP-Proposals**
+  mit eigenem Hinzufuegen-Button. Proposal-Dialog mit Baukasten
+  (Verschluesselung, Integritaet, PRF, DH-Gruppe bzw. kein PFS) und geordneter
+  Kombinationsliste (Prioritaet, Duplikatschutz, Verschieben per Pfeilen/Drag,
+  Entfernen, Bearbeiten); bestehende Komma-Listen und Vorlagen bleiben
+  kompatibel, `value` bleibt das gespeicherte Format.
+- **Start-Aktion / MOBIKE**: Anzeige **Auto** (`trap`), **Always-On**
+  (`start`), **Receiver** (`none`) sowie **MOBIKE/Mobility** in Profil- und
+  Site-to-Site-Formularen sowie Tabellen; interne Werte unveraendert.
+- **OpenConnect TOTP**: Sobald fuer einen Benutzer ein TOTP-Secret hinterlegt
+  ist, ist 2FA fuer ihn automatisch Pflicht (auch in Gruppen ohne
+  Gruppenpflicht); Gruppenpflicht bleibt fuer alle Mitglieder erhalten.
+  Benutzerliste zeigt 2FA-Badge, Hinweise/Texte angepasst.
+- **DNS-Filter sehr grosse Listen**: Quellen werden gestreamt verarbeitet;
+  bis 250.000 Domains inline im State, darueber dateibasiert unter
+  `/etc/scutarius/dnsfilter-sources/` (kein Riesen-JSON/pipe-Transfer mehr).
+  Abruf-Timeout 1800 s, gestreamtes Rendern, `domains_file`/`domain_count`,
+  Aufraeumen nicht referenzierter Dateien, laengere `dnsmasq --test`/Restart-
+  Timeouts. Getestet mit einer 10,8-Mio.-Domain-Liste (280 MB): Abruf ca.
+  205 s, `dnsmasq --test` OK.
+- **Version**: 0.8.32. **Tests**: `tests/phase71_unit.py`, bestehende
+  Phase-Tests, VM-Live-Test mit sehr grosser Quelle.
+
 ## 0.8.31 - 2026-12-28
 
 ### Passwort-Hashes fuer lokale OpenConnect-Benutzer importieren (Phase 70)

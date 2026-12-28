@@ -1102,14 +1102,17 @@ def authenticate() -> int:
         for info in groups.values()
         if isinstance(info, dict)
     )
+    user_totp_required = isinstance(secret, str) and bool(secret)
 
     def finish_login(unix_group: str, source: str) -> int:
         info = groups.get(unix_group)
         if not isinstance(info, dict):
             log(syslog.LOG_WARNING, f"{source}-Login: unbekannte Gruppe '{unix_group}'")
             return fail("no_group")
-        totp_required = bool(info.get("totp_required")) or (
-            group_select_enabled and any_totp_required
+        totp_required = (
+            bool(info.get("totp_required"))
+            or (group_select_enabled and any_totp_required)
+            or user_totp_required
         )
         if totp_required and not totp_verified:
             log(

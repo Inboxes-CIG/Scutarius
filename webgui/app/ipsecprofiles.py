@@ -24,6 +24,28 @@ MAX_PROFILES = 50
 PROPOSAL_KINDS = ("ike", "esp")
 DPD_ACTIONS = ("clear", "restart", "trap")
 START_ACTIONS = ("none", "trap", "start")
+START_ACTION_LABELS = {"trap": "Auto", "start": "Always-On", "none": "Receiver"}
+BUILDER_ENCRYPTIONS = (
+    "aes256gcm16",
+    "aes128gcm16",
+    "aes256",
+    "aes192",
+    "aes128",
+    "chacha20poly1305",
+)
+BUILDER_AEAD_ENCRYPTIONS = ("aes256gcm16", "aes128gcm16", "chacha20poly1305")
+BUILDER_INTEGRITIES = ("sha256", "sha384", "sha512", "sha1")
+BUILDER_PRFS = ("prfsha256", "prfsha384", "prfsha512", "prfsha1")
+BUILDER_DH_GROUPS = (
+    "ecp384",
+    "ecp256",
+    "ecp521",
+    "curve25519",
+    "modp2048",
+    "modp3072",
+    "modp4096",
+    "modp1024",
+)
 ID_RE = re.compile(r"^[a-f0-9]{12}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{1,47}$")
 PROPOSAL_RE = re.compile(r"^[A-Za-z0-9_.,:+-]{1,200}$")

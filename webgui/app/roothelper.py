@@ -102,6 +102,7 @@ NETWATCH_TIMER = "scutarius-netwatch.timer"
 SCRIPT_PREFIX = "scutarius-script-"
 DNS_FILTER_FILE = STATE / "dns-filter.json"
 DNS_FILTER_CONF = Path(dnsfmod.FILTER_CONF_FILE)
+DNS_FILTER_SOURCE_DIR = STATE / "dnsfilter-sources"
 BLOCKLISTS_FILE = STATE / "blocklists.json"
 GEOIP_FILE = STATE / "geoip.json"
 MONITORING_FILE = STATE / "monitoring.json"
@@ -7063,9 +7064,159 @@ def dns_filter_status() -> dict:
     }
 
 
+def _dnsmasq_test_file(path: Path, timeout: int = 600) -> None:
+    proc = run(["dnsmasq", "--test", "-C", str(path)], timeout=timeout)
+    if proc.returncode != 0:
+        raise HelperError(
+            "dnsmasq --test: " + (proc.stderr.strip() or proc.stdout.strip())[-1200:]
+        )
+
+
+def _files_equal_bytes(a: Path, b: Path) -> bool:
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                ca = fa.read(1024 * 1024)
+                cb = fb.read(1024 * 1024)
+                if ca != cb:
+                    return False
+                if not ca:
+                    return True
+    except OSError:
+        return False
+
+
+def _prune_dns_filter_source_files(state: dict) -> None:
+    referenced = {
+        str(source.get("domains_file") or "")
+        for source in state.get("sources") or []
+        if source.get("domains_file")
+    }
+    if not DNS_FILTER_SOURCE_DIR.is_dir():
+        return
+    for entry in DNS_FILTER_SOURCE_DIR.iterdir():
+        if not entry.is_file() or entry.name.startswith("."):
+            continue
+        if entry.name not in referenced:
+            entry.unlink(missing_ok=True)
+
+
 def dns_filter_apply() -> dict:
     try:
         state = _load_dns_filter_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    file_backed = any(
+        source.get("domains_file")
+        for source in state.get("sources") or []
+        if source.get("enabled", True)
+    )
+    summary = dnsfmod.summary(state)
+    if file_backed:
+        render_file = Path("/run/scutarius-dnsfilter-render.conf")
+        try:
+            with open(render_file, "w", encoding="utf-8", buffering=1024 * 1024) as handle:
+                for line in dnsfmod.iter_filter_lines(state, DNS_FILTER_SOURCE_DIR):
+                    handle.write(line)
+                    handle.write("\n")
+            os.chmod(render_file, 0o600)
+            _dnsmasq_test_file(render_file, timeout=600)
+        except (OSError, dnsfmod.DnsFilterError, HelperError) as exc:
+            render_file.unlink(missing_ok=True)
+            return {"ok": False, "error": str(exc)}
+        if DNS_FILTER_CONF.exists() and _files_equal_bytes(DNS_FILTER_CONF, render_file):
+            render_file.unlink(missing_ok=True)
+            _prune_dns_filter_source_files(state)
+            return {
+                "ok": True,
+                "changed": False,
+                "dnsmasq_restarted": False,
+                "enabled": state["enabled"],
+                "mode": state["mode"],
+                **summary,
+            }
+        backup_dir = BACKUP_ROOT / (
+            f"{dnsfmod.BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+        )
+        backup_conf = backup_dir / "scutarius-filter.conf"
+        had_current = DNS_FILTER_CONF.exists()
+        try:
+            backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if had_current:
+                shutil.copyfile(DNS_FILTER_CONF, backup_conf)
+        except OSError as exc:
+            render_file.unlink(missing_ok=True)
+            return {"ok": False, "error": f"DNS-Filter-Backup fehlgeschlagen: {exc}"}
+
+        def _dnsmasq_wanted() -> bool:
+            if service_state("dnsmasq") == "active":
+                return True
+            proc = run(["systemctl", "is-enabled", "dnsmasq"], timeout=10)
+            return proc.returncode == 0 and proc.stdout.strip() in (
+                "enabled",
+                "enabled-runtime",
+            )
+
+        wanted_before = _dnsmasq_wanted()
+
+        def rollback_large() -> None:
+            try:
+                if had_current and backup_conf.exists():
+                    tmp_back = DNS_FILTER_CONF.with_name(".scutarius-filter-rollback.conf")
+                    shutil.copyfile(backup_conf, tmp_back)
+                    os.chmod(tmp_back, 0o644)
+                    os.replace(tmp_back, DNS_FILTER_CONF)
+                elif not had_current:
+                    DNS_FILTER_CONF.unlink(missing_ok=True)
+            except OSError as exc:
+                _log_net(f"DNS-FILTER rollback restore failed: {exc}")
+            if wanted_before:
+                try:
+                    run(["systemctl", "reset-failed", "dnsmasq"], timeout=15)
+                    run(["systemctl", "restart", "dnsmasq"], timeout=600)
+                    _wait_unit("dnsmasq", 120)
+                except Exception as exc:  # noqa: BLE001
+                    _log_net(f"DNS-FILTER rollback restart failed: {exc}")
+
+        try:
+            tmp_target = DNS_FILTER_CONF.with_name(".scutarius-filter.conf.tmp")
+            shutil.copyfile(render_file, tmp_target)
+            os.chmod(tmp_target, 0o644)
+            try:
+                shutil.chown(tmp_target, "root", "root")
+            except (OSError, LookupError):
+                pass
+            os.replace(tmp_target, DNS_FILTER_CONF)
+            restarted = False
+            if wanted_before:
+                run(["systemctl", "reset-failed", "dnsmasq"], timeout=15)
+                proc = run(["systemctl", "restart", "dnsmasq"], timeout=600)
+                if proc.returncode != 0:
+                    raise HelperError(
+                        "dnsmasq-Restart fehlgeschlagen: "
+                        + (proc.stderr.strip() or proc.stdout.strip())[:400]
+                    )
+                if not _wait_unit("dnsmasq", 180):
+                    raise HelperError("dnsmasq ist nach Neustart nicht aktiv")
+                restarted = True
+            render_file.unlink(missing_ok=True)
+            _prune_dns_filter_source_files(state)
+            return {
+                "ok": True,
+                "changed": True,
+                "dnsmasq_restarted": restarted,
+                "enabled": state["enabled"],
+                "mode": state["mode"],
+                **summary,
+            }
+        except Exception as exc:  # noqa: BLE001
+            rollback_large()
+            render_file.unlink(missing_ok=True)
+            return {"ok": False, "error": f"DNS-Filter konnte nicht angewendet werden: {exc}"}
+
+    try:
         rendered = dnsfmod.render_filter_conf(state)
         _dnsmasq_test(rendered)
     except (HelperError, dnsfmod.DnsFilterError) as exc:
@@ -7076,8 +7227,8 @@ def dns_filter_apply() -> dict:
             current = DNS_FILTER_CONF.read_text(encoding="utf-8")
         except OSError as exc:
             return {"ok": False, "error": f"{DNS_FILTER_CONF} nicht lesbar: {exc}"}
-    summary = dnsfmod.summary(state)
     if current == rendered:
+        _prune_dns_filter_source_files(state)
         return {
             "ok": True,
             "changed": False,
@@ -7138,6 +7289,7 @@ def dns_filter_apply() -> dict:
             if not _wait_unit("dnsmasq", 20):
                 raise HelperError("dnsmasq ist nach Neustart nicht aktiv")
             restarted = True
+        _prune_dns_filter_source_files(state)
         return {
             "ok": True,
             "changed": True,
@@ -7163,6 +7315,112 @@ class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, target)
 
 
+def _dns_filter_source_dir() -> Path:
+    DNS_FILTER_SOURCE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(DNS_FILTER_SOURCE_DIR, 0o700)
+        shutil.chown(DNS_FILTER_SOURCE_DIR, "root", "root")
+    except (OSError, LookupError):
+        pass
+    return DNS_FILTER_SOURCE_DIR
+
+
+def _dns_filter_fetch_one(opener, sid: str, url: str) -> dict:
+    source_dir = _dns_filter_source_dir()
+    token = secrets.token_hex(4)
+    temp_path = source_dir / f".fetch-{sid[:16]}-{token}.tmp"
+    final_name = f"{sid[:16]}-{token}.txt"
+    final_path = source_dir / final_name
+    seen: set[str] = set()
+    large_mode = False
+    handle = None
+    written_count = 0
+    skipped = 0
+    lines = 0
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "scutarius-dnsfilter/1.0",
+                "Accept": "text/plain,*/*",
+            },
+        )
+        with opener.open(req, timeout=180) as resp:
+            status = getattr(resp, "status", 200)
+            if status != 200:
+                raise HelperError(f"HTTP {status}")
+            for raw_line in resp:
+                lines += 1
+                try:
+                    line_text = raw_line.decode("utf-8", "replace") if isinstance(raw_line, bytes) else str(raw_line)
+                except Exception:
+                    continue
+                found, line_skipped = dnsfmod.parse_blocklist_line(line_text)
+                skipped += line_skipped
+                for domain in found:
+                    if not large_mode:
+                        if domain in seen:
+                            continue
+                        seen.add(domain)
+                        if len(seen) > dnsfmod.INLINE_DOMAIN_LIMIT:
+                            large_mode = True
+                            handle = open(temp_path, "w", encoding="utf-8", buffering=1024 * 1024)
+                            for item in sorted(seen):
+                                handle.write(item)
+                                handle.write("\n")
+                            written_count = len(seen)
+                            seen.clear()
+                        continue
+                    handle.write(domain)
+                    handle.write("\n")
+                    written_count += 1
+        if handle is not None:
+            handle.close()
+            handle = None
+        if large_mode:
+            if written_count <= 0:
+                raise HelperError("Keine gueltigen Domains in der Liste gefunden")
+            os.chmod(temp_path, 0o600)
+            os.replace(temp_path, final_path)
+            try:
+                shutil.chown(final_path, "root", "root")
+            except (OSError, LookupError):
+                pass
+            return {
+                "ok": True,
+                "domains_file": final_name,
+                "domain_count": written_count,
+                "count": written_count,
+                "skipped": skipped,
+                "truncated": False,
+                "lines": lines,
+            }
+        if not seen:
+            return {"ok": False, "error": "Keine gueltigen Domains in der Liste gefunden"}
+        domains = sorted(seen)
+        return {
+            "ok": True,
+            "domains": domains,
+            "count": len(domains),
+            "skipped": skipped,
+            "truncated": False,
+            "lines": lines,
+        }
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "error": f"HTTP {exc.code}: {exc.reason}"[:200]}
+    except urllib.error.URLError as exc:
+        return {"ok": False, "error": f"Abruf fehlgeschlagen: {exc.reason}"[:200]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:200]}
+    finally:
+        if handle is not None:
+            try:
+                handle.close()
+            except Exception:
+                pass
+        temp_path.unlink(missing_ok=True)
+
+
 def dns_filter_fetch(payload: str) -> dict:
     try:
         params = _parse_json_payload(payload)
@@ -7184,70 +7442,8 @@ def dns_filter_fetch(payload: str) -> dict:
         except dnsfmod.DnsFilterError as exc:
             results[sid] = {"ok": False, "error": str(exc)[:200]}
             continue
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": "scutarius-dnsfilter/1.0",
-                    "Accept": "text/plain,*/*",
-                },
-            )
-            with opener.open(req, timeout=60) as resp:
-                status = getattr(resp, "status", 200)
-                if status != 200:
-                    raise HelperError(f"HTTP {status}")
-                data = resp.read()
-            parsed = dnsfmod.parse_blocklist(data.decode("utf-8", "replace"))
-            if not parsed["domains"]:
-                results[sid] = {
-                    "ok": False,
-                    "error": "Keine gueltigen Domains in der Liste gefunden",
-                }
-                continue
-            results[sid] = {
-                "ok": True,
-                "domains": parsed["domains"],
-                "count": len(parsed["domains"]),
-                "skipped": parsed["skipped"],
-                "truncated": parsed["truncated"],
-                "lines": parsed["lines"],
-            }
-        except urllib.error.HTTPError as exc:
-            results[sid] = {"ok": False, "error": f"HTTP {exc.code}: {exc.reason}"[:200]}
-        except urllib.error.URLError as exc:
-            results[sid] = {"ok": False, "error": f"Abruf fehlgeschlagen: {exc.reason}"[:200]}
-        except Exception as exc:  # noqa: BLE001 - one broken source must not abort others
-            results[sid] = {"ok": False, "error": str(exc)[:200]}
+        results[sid] = _dns_filter_fetch_one(opener, sid, url)
     return {"ok": True, "results": results}
-
-
-# --------------------------------------------------------------------------
-# Phase 40: IP blocklists (fetched feeds -> nftables drop sets)
-# --------------------------------------------------------------------------
-def _fetch_blocklist_text(url: str) -> tuple[str | None, str]:
-    try:
-        url = blmod.normalize_url(url)
-    except blmod.BlocklistError as exc:
-        return None, str(exc)[:200]
-    opener = urllib.request.build_opener(_LimitedRedirectHandler())
-    try:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "scutarius-blocklist/1.0",
-                "Accept": "text/plain,*/*",
-            },
-        )
-        with opener.open(req, timeout=15) as response:
-            data = response.read(blmod.MAX_BLOCKLIST_BYTES + 1)
-    except urllib.error.HTTPError as exc:
-        return None, f"HTTP {exc.code}: {exc.reason}"[:200]
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        return None, f"Abruf fehlgeschlagen: {reason}"[:200]
-    if len(data) > blmod.MAX_BLOCKLIST_BYTES:
-        return None, f"Antwort zu gross (max. {blmod.MAX_BLOCKLIST_BYTES} Bytes)"
-    return data.decode("utf-8", "replace"), ""
 
 
 def blocklist_update() -> dict:
