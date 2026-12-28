@@ -13,13 +13,14 @@ und Betriebsanleitungen in Deutsch und Englisch.
 - [WireGuard](WireGuard-DE)
 - [IPsec (Site-to-Site)](IPsec-DE)
 - [OpenConnect](OpenConnect-DE)
+- **OpenVPN** (User-VPN + Site-to-Site): siehe [Betrieb](Betrieb-DE)
 - [Routing: Prefix-Listen, BGP-/OSPF-Filter](Routing-DE)
 - [Backup und Wiederherstellung](Backup-und-Restore-DE)
 - [Betrieb und Fehlerbehebung](Betrieb-DE)
 
 ### Wichtig auf einen Blick
 
-- **Version 0.8.32** (künftig nur Patch-Stelle erhöhen); Installer
+- **Version 0.8.33** (künftig nur Patch-Stelle erhöhen); Installer
   standardmäßig englisch (`--de` = Deutsch), WebGUI umschaltbar **DE/EN**.
 - **Keine Standardpasswörter, keine Standard-VPN-Benutzer.**
 - **WireGuard und IPsec sind nach einer Neuinstallation deaktiviert** und
@@ -54,13 +55,14 @@ configuration, and operation guides in German and English.
 - [WireGuard](WireGuard-EN)
 - [IPsec (site-to-site)](IPsec-EN)
 - [OpenConnect](OpenConnect-EN)
+- **OpenVPN** (user VPN + site-to-site): see [Operations](Operations-EN)
 - [Routing: prefix lists, BGP/OSPF filters](Routing-EN)
 - [Backup and Restore](Backup-and-Restore-EN)
 - [Operations and Troubleshooting](Operations-EN)
 
 ### Key points
 
-- **Version 0.8.32** (patch increments only from now on); installer English
+- **Version 0.8.33** (patch increments only from now on); installer English
   by default (`--de` = German), web GUI switchable **DE/EN**.
 - **No default passwords, no default VPN users.**
 - **WireGuard and IPsec are disabled after a fresh installation** and are
@@ -76,4 +78,4 @@ configuration, and operation guides in German and English.
 - [Repository](https://github.com/Inboxes-CIG/Scutarius)
 - [German README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.md)
 - [English README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.en.md)
-- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.32**
+- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.33**

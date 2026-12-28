@@ -2311,6 +2311,75 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 72 - OpenVPN, Hintergrund-DNS-Update und IPsec-UI-Fixes
+
+- **OpenVPN User-VPN**:
+  - Dienst `scutarius-openvpn-user.service` (`/etc/openvpn/scutarius/user-vpn.conf`,
+    Interface `ovpns0`, Standard `10.40.0.0/24` und `fd40::/64`).
+  - Anmeldung ohne Client-Zertifikate (`verify-client-cert none`,
+    `username-as-common-name`); `scutarius-openvpn-auth` wird per
+    `auth-user-pass-verify ... via-file` aufgerufen (Passwortzeile aus der
+    0600-Temp-Datei, TOTP-Code an das Passwort angehaengt, Lockout pro Quell-IP,
+    Events in `/etc/scutarius/openvpn-auth-state.json`).
+  - Benutzer in `/etc/scutarius/openvpn-users.json` (PBKDF2-Hash, TOTP-Secret,
+    statische IPv4/IPv6-Adressen, Aktiv-Status); CCD-Dateien unter
+    `/etc/openvpn/scutarius/ccd-user/`.
+  - `.ovpn`-Download unter `/openvpn/user-vpn/config` (CA + tls-crypt, keine
+    Zugangsdaten, keine Client-Zertifikate).
+  - Management-Socket `/run/scutarius-openvpn-user.sock` nur fuer root
+    (`management-client-user root`, `management-client-group root`); die
+    WebGUI nutzt den Root-Helfer (`openvpn-status`, `openvpn-disconnect`).
+- **OpenVPN Site-to-Site**:
+  - Server `scutarius-openvpn-s2s-server.service` (Port 1195, `ovpns1`,
+    `/etc/openvpn/scutarius/s2s-server.conf`, `ccd-exclusive`,
+    `client-config-dir /etc/openvpn/scutarius/ccd`).
+  - Peers in `/etc/scutarius/openvpn-s2s.json`: automatische Zertifikate unter
+    `/etc/openvpn/scutarius/peers/<id>.crt|key` (CN = Peer-ID), CCD mit
+    `iroute`/`iroute-ipv6` bzw. `disable`; Peer-`.ovpn` unter
+    `/openvpn/s2s/peer/config?id=<id>` mit CA, Zertifikat, Key und tls-crypt.
+  - Ausgehende Clients: CA/Zertifikat/Key/tls-crypt im State,
+    `/etc/openvpn/scutarius/clients/<id>.conf`,
+    `scutarius-openvpn-client@<id>.service`, Interface
+    `ovpnc<id[:10]>` (max. 15 Zeichen), Dual-Stack-Routen.
+  - PKI unter `/etc/openvpn/scutarius/` (`ca.crt/key`, `server*.crt/key`,
+    `dh.pem`, `tls-crypt.key`), Verzeichnisse 0700, Keys 0600.
+- **Firewall/Dashboard/Backup/Installer**:
+  - `rules.render_firewall(..., openvpn=...)` erzeugt die Regeln statisch:
+    WAN-Freigabe der Ports, Forwarding `ovpns0`/`ovpns1`/`ovpnc*`, SSH auf
+    `ovpns0`, NAT fuer Full-Tunnel (IPv4 in Quelle, IPv6 `openvpn ipv6 nat`).
+    Kein dynamisches `nft insert` mehr; `openvpn-apply` ruft `apply_firewall`.
+  - Dashboard-Karte **VPN-Dienste** mit OpenVPN-Status/Sitzungen,
+    Journal-Units `scutarius-openvpn-user`/`scutarius-openvpn-s2s-server`,
+    Backup/Restore fuer `openvpn*.json` sowie PKI-/Konfigurationsdateien,
+    Installer-Paket `openvpn`, Units und Auth-Helfer inkl. Abschluss- und
+    `verify.sh`-Pruefungen.
+- **DNS-Filter: Hintergrund-Update**:
+  - `POST /dnsfilter/update` ruft `dns-filter-update-start` und kehrt sofort
+    zurueck; der Root-Helfer startet `scutarius-root dns-filter-update-run
+    <job-id>` abgekoppelt (`start_new_session`, Log
+    `/run/scutarius-dnsfilter-update.log`).
+  - Job-Status `/run/scutarius-dnsfilter-update.json` (Lock
+    `/run/scutarius-dnsfilter-update.lock`): Zustand, Phase, Quelle, Bytes,
+    Domains, Retry-Zeitpunkt, Ergebnisse. `GET /dnsfilter/update/status` liefert
+    den Status; die Seite pollt waehrend `starting/running` alle 2 s und laedt
+    nach Abschluss neu. Ein alter `running`-Status ohne gehaltenen Lock wird als
+    abgebrochen markiert.
+  - Automatische Wiederholung bei HTTP 429/502/503/504 (max. 3 Versuche,
+    `Retry-After` oder 60 s/120 s) mit sichtbarer Wartezeit. Nach dem Abruf
+    werden die Ergebnisse in den aktuellen State gemerged, angewendet und bei
+    Fehler zurueckgerollt; nicht referenzierte Quelldateien werden aufgeraeumt.
+  - Live geprueft mit 429-Retry (5 s) und 260.000-Domain-Quelle (>250.000 =>
+    dateibasiert); der POST antwortete in ca. 1,3 s, der Job lief ohne
+    WebGUI-Sitzung weiter und meldete danach `2 ok, 0 Fehler`.
+- **IPsec-UI-Fixes**: `ui.js` SVG-Set enthaelt jetzt `grip`, `edit`,
+  `arrow-up`, `arrow-down`, `trash` (die JS-Liste zeigte zuvor den
+  Info-Fallback). `data-proposal-kind` an den IKE-/ESP-Hinzufuegen-Links setzt
+  im Dialog den Proposal-Typ und setzt Formular/Liste zurueck.
+- **Version**: 0.8.33. **Tests**: `tests/phase72_unit.py`, bestehende
+  Phase-Tests, VM-Live-Tests (User-VPN mit TOTP/statischen IPs, IPv4+IPv6;
+  S2S-Peer und ausgehender Client; DNS-Hintergrund-Job mit 429-Retry und
+  260.000 Domains; Browser-Pruefung IPsec/OpenVPN/DNS-Job-Status).
+
 ## Phase 71 - IPsec-Baukasten, TOTP-Auto-Pflicht und sehr grosse DNS-Listen
 
 - **IPsec UI**: `ipsec.html` zeigt getrennte Karten/Listen **IKE-Proposals**
@@ -2337,7 +2406,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Copy, gestreamtem Vergleich und Aufraeumen unbenutzter Dateien. Main-Route
   Timeout 1800 s, Merge von `domains_file`/`domain_count`, Template zeigt
   `s.domain_count`.
-- **Version**: 0.8.32. **Tests**: `tests/phase71_unit.py`; VM-Test mit
+- **Version**: 0.8.33. **Tests**: `tests/phase71_unit.py`; VM-Test mit
   svendns-Liste (10.827.719 Domains, 280 MB): Fetch 205 s, Render 4-7 s,
   `dnsmasq --test` OK (Peak ca. 0.68 GB nxdomain / 1.6 GB nullip).
 
@@ -2375,7 +2444,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Web-Routen**: `POST /openconnect/users` und `/openconnect/users/update`
   validieren `credential_mode`/`hash_type`/`hash_value`/`binding_username`,
   rufen `ocserv-user-set-hash` auf und schreiben Audit ohne Hashwert.
-- **Version**: 0.8.32. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.33. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 69 - Ubuntu-Systemupdates unter System -> Update
 
@@ -2412,7 +2481,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   .os-update-packages`), Log, Neustart-Hinweis mit Link zur Steuerung und
   Auto-Refresh (`[data-update-running], [data-os-update-running]` in
   `app.js`).
-- **Version**: 0.8.32. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.33. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 68 - TOTP-QR-Code im Dialog
 
@@ -2430,7 +2499,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `max-width: 100%`; `.totp-enroll` entfernt.
 - **i18n**: `Schließen → Close` in `TEXT_EN`, `TOTP-QR-Code → TOTP QR code`
   in `RUNTIME_EN`.
-- **Version**: 0.8.32. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+- **Version**: 0.8.33. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
 
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -2460,7 +2529,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`mobile-topbar`) mit Menü-Button; `ui.js initMobileNav()` schaltet
   `body.nav-open`, zeigt die Sidebar als Drawer (`transform`, `visibility`)
   und den Scrim. Schließen per X, Scrim, Escape, Link oder Resize >900 px.
-- **Version**: 0.8.32. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.33. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
@@ -2508,7 +2577,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Normalisieren migriert.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
   tababhängiger Kopf-Aktionen und Job-Redirects.
-- **Version**: 0.8.32. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.33. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
   Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
   `verify.sh`.
@@ -2567,7 +2636,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.32. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.33. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

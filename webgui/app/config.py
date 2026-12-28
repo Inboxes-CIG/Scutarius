@@ -11,7 +11,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 PRODUCT_NAME = "Scutarius"
 PRODUCT_VENDOR = "Inboxes"
-PRODUCT_VERSION = "0.8.32"
+PRODUCT_VERSION = "0.8.33"
 
 STATE_DIR = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
 ROOT_HELPER = "/usr/local/sbin/scutarius-root"
@@ -22,6 +22,8 @@ SERVICES = {
     "strongswan": "IPsec (strongSwan)",
     "wg-quick@wg0": "WireGuard",
     "ocserv": "OpenConnect VPN",
+    "scutarius-openvpn-user": "OpenVPN User-VPN",
+    "scutarius-openvpn-s2s-server": "OpenVPN Site-to-Site",
     "dnsmasq": "DHCP/DNS (dnsmasq)",
     "scutarius": "WebGUI",
     "ssh": "SSH",

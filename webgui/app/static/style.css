@@ -668,6 +668,10 @@ details[open] summary { color: var(--ds-text); }
 .ipsec-combo-text { flex: 1 1 auto; word-break: break-all; font-size: 11.5px; }
 .ipsec-combo-actions { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .ipsec-builder-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ds-space-3); }
+.ds-job-box { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--ds-border-subtle); border-radius: var(--ds-radius-md); background: var(--ds-surface-2); }
+.ds-job-box[data-job-state="starting"], .ds-job-box[data-job-state="running"] { border-color: var(--ds-info-border); background: var(--ds-info-soft); }
+.ds-job-box[data-job-state="ok"] { border-color: var(--ds-success-border); background: var(--ds-success-soft); }
+.ds-job-box[data-job-state="error"] { border-color: var(--ds-danger-border); background: var(--ds-danger-soft); }
 .ipsec-builder-preview { padding: 5px 8px; background: var(--ds-surface-2); border: 1px solid var(--ds-border-subtle); border-radius: var(--ds-radius-md); font-size: 11.5px; word-break: break-all; }
 @media (max-width: 700px) {
   .ipsec-builder-grid { grid-template-columns: 1fr; }

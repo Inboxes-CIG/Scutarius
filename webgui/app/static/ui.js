@@ -15,7 +15,12 @@
     warning: '<path d="M10.3 3.7 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.3 1.8c-.9.7-1.8 1.2-1.8 2.7"/><path d="M12 17h.01"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-    minus: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'
+    minus: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+    grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+    edit: '<path d="M4 20h4l10-10-4-4L4 16v4Z"/><path d="m13 7 4 4"/>',
+    'arrow-up': '<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>',
+    'arrow-down': '<path d="M12 5v14"/><path d="m6 13 6 6 6-6"/>',
+    trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="m6 7 1 13h10l1-13"/><path d="M10 11v5M14 11v5"/>'
   };
 
   function svgIcon(name, size) {

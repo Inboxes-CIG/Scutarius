@@ -43,6 +43,8 @@ JOURNAL_UNITS = (
     "frr",
     "strongswan",
     "ocserv",
+    "scutarius-openvpn-user",
+    "scutarius-openvpn-s2s-server",
     "dnsmasq",
     "nftables",
     "keepalived",

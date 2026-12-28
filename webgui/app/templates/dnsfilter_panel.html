@@ -161,26 +161,55 @@
   </section>
 </div>
 
+{% set dns_job = dns_status.get('update_job') if dns_status and dns_status.ok else none %}
+{% set dns_job_running = dns_job and dns_job.state in ('starting', 'running') %}
 <section class="card ds-card">
   <div class="ds-section-head">
     <h2>Blocklist-Quellen</h2>
     <div class="ds-inline">
-      <form method="post" action="/dnsfilter/update" class="inline" data-confirm="Alle aktiven Blocklist-Quellen jetzt herunterladen und anwenden?">
+      <form method="post" action="/dnsfilter/update" class="inline" data-confirm="Quellen-Update im Hintergrund starten? Der Download und das Anwenden laufen auch ohne geöffnete WebGUI weiter.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="ds-btn ds-btn--sm" type="submit" {% if not dns_state.sources %}disabled{% endif %}>{{ ui.icon('refresh', 13) }} Quellen aktualisieren</button>
+        <button class="ds-btn ds-btn--sm" type="submit" {% if not dns_state.sources or dns_job_running %}disabled{% endif %}>{{ ui.icon('refresh', 13) }} {{ 'Update läuft...' if dns_job_running else 'Quellen aktualisieren' }}</button>
       </form>
       <a class="ds-btn ds-btn--sm" href="/dns?tab=filter&amp;dialog=dnsfilter-source-add#dnsfilter-source-add" data-dialog-open="dnsfilter-source-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
     </div>
   </div>
+  {% if dns_job %}
+  <div class="ds-job-box" data-dnsfilter-job data-job-state="{{ dns_job.state }}" data-job-updated="{{ dns_job.updated_at }}">
+    <div class="ds-inline">
+      {% if dns_job.state in ('starting', 'running') %}
+        {{ ui.status('info', 'Update läuft im Hintergrund', 'refresh') }}
+      {% elif dns_job.state == 'ok' %}
+        {{ ui.status('ok', 'Update abgeschlossen', 'check-circle') }}
+      {% else %}
+        {{ ui.status('danger', 'Update fehlgeschlagen', 'alert-circle') }}
+      {% endif %}
+      <span data-dnsfilter-job-message>{{ dns_job.message|tr }}</span>
+    </div>
+    {% if dns_job_running %}
+    <div class="muted small" data-dnsfilter-job-progress>
+      Quellen: {{ dns_job.sources_done }}/{{ dns_job.sources_total }} · geladen: {{ dns_job.domains_loaded }} Domains
+      {% if dns_job.current_source_name %}· aktuell: <strong>{{ dns_job.current_source_name }}</strong>{% endif %}
+      {% if dns_job.phase == 'apply' %}· Filter wird angewendet...{% endif %}
+      {% if dns_job.current_bytes %}· {{ '%.1f'|format(dns_job.current_bytes / 1048576) }} MB{% if dns_job.current_total_bytes %} / {{ '%.1f'|format(dns_job.current_total_bytes / 1048576) }} MB{% endif %}{% endif %}
+      {% if dns_job.phase == 'wait' and dns_job.retry_at %}· Rate-Limit: neuer Versuch in {{ dns_job.retry_in }} s{% endif %}
+    </div>
+    {% endif %}
+    <div class="muted small">Gestartet: {{ dns_job.started_at|ts }}{% if dns_job.finished_at %} · beendet: {{ dns_job.finished_at|ts }}{% endif %}</div>
+  </div>
+  {% endif %}
   <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
-    <summary>Hinweise zu Format, Grenzen und Aktualisierung der Quellen</summary>
+    <summary>Hinweise zu Format, Grenzen und Hintergrund-Aktualisierung der Quellen</summary>
     <p class="muted small">
       Quellen werden per HTTP/HTTPS ohne Größen- oder Domainlimit geladen. Unterstützt werden Hosts-Dateien wie
       <code>0.0.0.0 domain</code>, einfache Domainlisten, Adblock-Zeilen <code>||domain^</code> sowie dnsmasq-Listen
       (<code>local=/domain/</code>, <code>address=/domain/0.0.0.0</code>), z. B. große HaGeZi-Listen. Sehr große Listen
-      werden dateibasiert gespeichert und gestreamt; der Abruf kann einige Minuten dauern. Nur aktive Quellen werden beim
-      Aktualisieren geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains bleiben erhalten. Verarbeitung erfolgt über
-      den Root-Helfer (<code>dns-filter-fetch</code>).
+      werden dateibasiert gespeichert und gestreamt. „Quellen aktualisieren“ startet einen Hintergrund-Job über den
+      Root-Helfer; der Download, das Zusammenführen und das Anwenden laufen auch weiter, wenn das Webinterface geschlossen
+      oder die Sitzung beendet wird. Der Status (inkl. Fortschritt und Fehlern) wird beim Zurückkehren angezeigt und auf
+      dieser Seite automatisch aktualisiert. Bei HTTP 429/502/503/504 versucht der Job es automatisch erneut (Retry-After
+      bzw. 60 s/120 s). Nur aktive Quellen werden geladen; Fehler stehen pro Quelle in der Tabelle, bisherige Domains
+      bleiben erhalten.
     </p>
   </details>
   {% if dns_state.sources %}

@@ -1,0 +1,15 @@
+[Unit]
+Description=scutarius OpenVPN User-VPN server
+Documentation=file:/opt/scutarius/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/openvpn --config /etc/openvpn/scutarius/user-vpn.conf --cd /etc/openvpn/scutarius
+Restart=on-failure
+RestartSec=5
+LimitNPROC=100
+
+[Install]
+WantedBy=multi-user.target

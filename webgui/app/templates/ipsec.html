@@ -21,7 +21,7 @@
 {% if ike_proposals and esp_proposals %}
 <a class="ds-btn ds-btn--primary" data-tab-action="profiles" {{ 'hidden' if active_tab != 'profiles' }} href="/ipsec?tab=profiles&amp;dialog=profile-add#profile-add" data-drawer-open="profile-add">{{ ui.icon('plus', 14) }} Profil hinzufügen</a>
 {% else %}
-<a class="ds-btn ds-btn--primary" data-tab-action="profiles" {{ 'hidden' if active_tab != 'profiles' }} href="/ipsec?tab=profiles&amp;dialog=proposal-add#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Proposal hinzufügen</a>
+<a class="ds-btn ds-btn--primary" data-tab-action="profiles" {{ 'hidden' if active_tab != 'profiles' }} href="/ipsec?tab=profiles&amp;dialog=proposal-add#proposal-add" data-dialog-open="proposal-add" data-proposal-kind="ike">{{ ui.icon('plus', 14) }} Proposal hinzufügen</a>
 {% endif %}
 {% endblock %}
 {% block content %}
@@ -171,7 +171,7 @@
       <div><h2>IKE-Proposals</h2></div>
       <div class="ds-inline">
         <span class="muted small">IKE-SA / Phase 1</span>
-        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add&amp;kind=ike#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add&amp;kind=ike#proposal-add" data-dialog-open="proposal-add" data-proposal-kind="ike">{{ ui.icon('plus', 14) }} Hinzufügen</a>
       </div>
     </div>
     {% if ike_proposals %}
@@ -229,7 +229,7 @@
       <div><h2>ESP-Proposals</h2></div>
       <div class="ds-inline">
         <span class="muted small">ESP / CHILD-SA / Phase 2</span>
-        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add&amp;kind=esp#proposal-add" data-dialog-open="proposal-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
+        <a class="ds-btn ds-btn--sm" href="/ipsec?tab=profiles&amp;dialog=proposal-add&amp;kind=esp#proposal-add" data-dialog-open="proposal-add" data-proposal-kind="esp">{{ ui.icon('plus', 14) }} Hinzufügen</a>
       </div>
     </div>
     {% if esp_proposals %}

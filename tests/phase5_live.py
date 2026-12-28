@@ -534,9 +534,14 @@ def main() -> int:
             group_form_fields(default_initial),
             label="TOTP-Pflicht default wieder deaktivieren",
         )
-        check("PAM: lokaler Login nach TOTP-Deaktivierung wieder erlaubt", pam_login("p5vpn", local_pw) == 0)
+        check(
+            "PAM: Gruppenpflicht aus, vorhandenes Secret erzwingt weiterhin 2FA",
+            pam_login("p5vpn", local_pw) != 0
+            and pam_login("p5vpn", local_pw + totp_code(secret_vpn)) == 0,
+        )
         gui.action("/openconnect/totp/delete", {"username": "p5vpn"}, label="TOTP p5vpn entfernen")
         check("TOTP-State leer nach Entfernen", state("openconnect-totp") == initial_totp)
+        check("PAM: lokaler Login nach Entfernen des Secrets wieder erlaubt", pam_login("p5vpn", local_pw) == 0)
 
         # --------------------------------------------------------------- RADIUS
         secret = FakeRadiusServer.SECRET.decode()

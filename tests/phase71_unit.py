@@ -165,11 +165,14 @@ check(
     and "if file_backed:" in root_py
     and "_dnsmasq_test_file(render_file, timeout=600)" in root_py
     and "timeout=1800" in main_py
-    and 'source["domains_file"] = domains_file' in main_py
+    and 'source["domains_file"] = domains_file' in root_py
+    and "def dns_filter_update_start(" in root_py
+    and "def dns_filter_update_run(" in root_py
+    and "dns-filter-update-start" in main_py
     and "s.domain_count" in (APP / "templates" / "dnsfilter_panel.html").read_text(encoding="utf-8"),
 )
 
-check("product version is 0.8.32", config.PRODUCT_VERSION == "0.8.32", config.PRODUCT_VERSION)
+check("product version is 0.8.33", config.PRODUCT_VERSION == "0.8.33", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

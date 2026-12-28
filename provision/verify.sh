@@ -467,6 +467,69 @@ else
     pass "RADIUS deaktiviert (lokale/LDAP Auth via PAM)"
 fi
 
+section "OpenVPN (Phase 72)"
+OVPN_STATE=/etc/scutarius/openvpn.json
+if [[ -f $OVPN_STATE ]] && jq -e '.version == 1 and (.user_vpn | type == "object") and (.s2s | type == "object")' "$OVPN_STATE" >/dev/null 2>&1; then
+    pass "OpenVPN-State gueltig"
+else
+    fail "OpenVPN-State openvpn.json fehlt/ungueltig"
+fi
+if command -v openvpn >/dev/null 2>&1; then
+    pass "OpenVPN installiert ($(openvpn --version 2>/dev/null | head -1 | cut -d' ' -f1-2))"
+else
+    fail "OpenVPN nicht installiert"
+fi
+if [[ -x /usr/local/sbin/scutarius-openvpn-auth ]] \
+    && /usr/bin/python3 -c 'compile(open("/usr/local/sbin/scutarius-openvpn-auth", encoding="utf-8").read(), "scutarius-openvpn-auth", "exec")' >/dev/null 2>&1; then
+    pass "OpenVPN-Auth-Helfer syntaktisch gueltig"
+else
+    fail "OpenVPN-Auth-Helfer fehlt/ungueltig"
+fi
+if /usr/local/sbin/scutarius-root openvpn-status 2>/dev/null | jq -e '.ok == true and (.settings | type == "object")' >/dev/null 2>&1; then
+    pass "OpenVPN-Status abrufbar ($(/usr/local/sbin/scutarius-root openvpn-status 2>/dev/null | jq -r '(.users // []) | length') Benutzer, $(/usr/local/sbin/scutarius-root openvpn-status 2>/dev/null | jq -r '(.sessions // []) | length') Sitzungen)"
+else
+    fail "OpenVPN-Status nicht abrufbar"
+fi
+if [[ "$(jq -r '.user_vpn.enabled // false' "$OVPN_STATE" 2>/dev/null)" = "true" ]]; then
+    state=$(systemctl is-active scutarius-openvpn-user.service 2>/dev/null || true)
+    [[ $state = active ]] && pass "OpenVPN User-VPN aktiv" || fail "scutarius-openvpn-user.service: $state"
+    OVPN_PORT=$(jq -r '.user_vpn.port // 1194' "$OVPN_STATE")
+    OVPN_PROTO=$(jq -r '.user_vpn.proto // "udp"' "$OVPN_STATE")
+    if grep -q "${OVPN_PROTO} dport ${OVPN_PORT} accept.*openvpn user" <<<"$RULESET"; then
+        pass "OpenVPN User-Port ${OVPN_PORT}/${OVPN_PROTO} im WAN freigegeben"
+    else
+        fail "OpenVPN User-Firewallregel fuer ${OVPN_PROTO} ${OVPN_PORT} fehlt"
+    fi
+    if grep -q 'iifname "ovpns0".*openvpn user' <<<"$RULESET"; then
+        pass "OpenVPN User-VPN Forward-Regeln vorhanden"
+    else
+        fail "OpenVPN User-VPN Forward-Regeln fehlen"
+    fi
+    if [[ -s /etc/openvpn/scutarius/user-vpn.conf && -s /etc/openvpn/scutarius/ca.crt && -s /etc/openvpn/scutarius/tls-crypt.key && -s /etc/openvpn/scutarius/dh.pem ]]; then
+        pass "OpenVPN-PKI und User-Konfiguration vorhanden"
+    else
+        fail "OpenVPN-PKI/User-Konfiguration unvollstaendig"
+    fi
+else
+    pass "OpenVPN User-VPN deaktiviert (Zustand)"
+    if systemctl is-active --quiet scutarius-openvpn-user.service; then
+        fail "scutarius-openvpn-user.service laeuft trotz deaktiviertem Zustand"
+    else
+        pass "OpenVPN User-VPN gestoppt"
+    fi
+fi
+if [[ "$(jq -r '.s2s.enabled // false' "$OVPN_STATE" 2>/dev/null)" = "true" ]]; then
+    state=$(systemctl is-active scutarius-openvpn-s2s-server.service 2>/dev/null || true)
+    [[ $state = active ]] && pass "OpenVPN Site-to-Site-Server aktiv" || fail "scutarius-openvpn-s2s-server.service: $state"
+    if [[ -s /etc/openvpn/scutarius/s2s-server.conf && -s /etc/openvpn/scutarius/server-s2s.crt ]]; then
+        pass "OpenVPN Site-to-Site-Konfiguration vorhanden"
+    else
+        fail "OpenVPN Site-to-Site-Konfiguration fehlt"
+    fi
+else
+    pass "OpenVPN Site-to-Site-Server deaktiviert (Zustand)"
+fi
+
 section "Netzwerk / Interfaces"
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     pass "Netzwerk wurde von scutarius uebernommen"

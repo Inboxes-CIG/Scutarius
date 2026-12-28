@@ -296,7 +296,7 @@ apt-get install -y -qq --no-install-recommends \
     libcharon-extra-plugins python3-systemd \
     wireguard-tools python3-venv python3-pip python3-dev build-essential \
     ocserv dnsmasq busybox libnss-extrausers libpam-modules python3-ldap3 \
-    jq curl rsync fail2ban iptables unattended-upgrades chrony openssl \
+    openvpn jq curl rsync fail2ban iptables unattended-upgrades chrony openssl \
     ca-certificates logrotate keepalived ethtool frr \
     bind9-dnsutils nmap conntrack tcpdump mtr-tiny iputils-ping \
     snmpd snmp radvd kea-dhcp6-server ndppd isc-dhcp-client certbot >/dev/null
@@ -886,7 +886,7 @@ chmod 0600 /etc/scutarius/tls/key.pem
 ok "$(t "Self-signed TLS-Zertifikat vorhanden" "Self-signed TLS certificate present")"
 
 # --- root helper + sudoers --------------------------------------------------
-for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth; do
+for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth scutarius-openvpn-auth; do
     install -m 0755 -o root -g root "$SRC/provision/helper/$script" "/usr/local/sbin/$script"
 done
 cat >/etc/sudoers.d/80-scutarius <<'EOF'
@@ -1157,6 +1157,24 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+step "$(t "OpenVPN einrichten" "Configure OpenVPN")"
+install -d -m 0700 -o root -g root /etc/openvpn/scutarius
+for unit in scutarius-openvpn-user.service scutarius-openvpn-s2s-server.service 'scutarius-openvpn-client@.service' scutarius-openvpn-firewall.service; do
+    install -m 0644 -o root -g root "$SRC/provision/systemd/$unit" "/etc/systemd/system/$unit"
+done
+systemctl daemon-reload
+systemctl enable scutarius-openvpn-firewall.service >/dev/null 2>&1 || true
+if ! /usr/local/sbin/scutarius-root openvpn-apply | tee /tmp/openvpn-apply.json | jq -e '.ok == true' >/dev/null; then
+    cat /tmp/openvpn-apply.json
+    warn "$(t "OpenVPN konnte nicht vollstaendig angewendet werden" "OpenVPN could not be fully applied")"
+fi
+if systemctl is-active --quiet scutarius-openvpn-user.service; then
+    ok "$(t "OpenVPN User-VPN aktiv (Port $(jq -r '.user_vpn.port // 1194' /etc/scutarius/openvpn.json)/$(jq -r '.user_vpn.proto // "udp"' /etc/scutarius/openvpn.json))" "OpenVPN User-VPN active (port $(jq -r '.user_vpn.port // 1194' /etc/scutarius/openvpn.json), $(jq -r '.user_vpn.proto // "udp"' /etc/scutarius/openvpn.json))")"
+else
+    ok "$(t "OpenVPN installiert (in der GUI deaktiviert)" "OpenVPN installed (disabled in the GUI)")"
+fi
+
+# ---------------------------------------------------------------------------
 step "$(t "NTP (chrony) initialisieren" "Initialize NTP (chrony)")"
 if ! /usr/local/sbin/scutarius-root ntp-apply | tee /tmp/ntp-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ntp-apply.json
@@ -1404,6 +1422,26 @@ if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
     check "$(t "OpenConnect Port ${OC_PORT_SHOW}/udp" "OpenConnect port ${OC_PORT_SHOW}/udp")" bash -c "nft list ruleset | grep -q 'udp dport ${OC_PORT_SHOW} accept'"
 fi
 check "$(t "OpenConnect Gruppen/PAM" "OpenConnect groups/PAM")" bash -c "test -x /usr/local/sbin/scutarius-vpn-auth && grep -q 'scutarius-vpn-auth' /etc/pam.d/ocserv && test -s /etc/ocserv/config-per-group/vpn-default && grep -qE '^passwd:.*extrausers' /etc/nsswitch.conf"
+OVPN_STATE=/etc/scutarius/openvpn.json
+OVPN_UV_ENABLED=$(jq -r '.user_vpn.enabled // false' "$OVPN_STATE" 2>/dev/null || echo false)
+OVPN_UV_PORT=$(jq -r '.user_vpn.port // 1194' "$OVPN_STATE" 2>/dev/null || echo 1194)
+OVPN_UV_PROTO=$(jq -r '.user_vpn.proto // "udp"' "$OVPN_STATE" 2>/dev/null || echo udp)
+OVPN_S2S_ENABLED=$(jq -r '.s2s.enabled // false' "$OVPN_STATE" 2>/dev/null || echo false)
+OVPN_S2S_PORT=$(jq -r '.s2s.port // 1195' "$OVPN_STATE" 2>/dev/null || echo 1195)
+OVPN_S2S_PROTO=$(jq -r '.s2s.proto // "udp"' "$OVPN_STATE" 2>/dev/null || echo udp)
+check "$(t "OpenVPN installiert" "OpenVPN installed")" command -v openvpn
+check "$(t "OpenVPN Auth-Helfer" "OpenVPN auth helper")" test -x /usr/local/sbin/scutarius-openvpn-auth
+check "$(t "OpenVPN-State" "OpenVPN state")" jq -e '.version == 1 and (.user_vpn | type == "object") and (.s2s | type == "object")' "$OVPN_STATE"
+check "$(t "OpenVPN-Status" "OpenVPN status")" bash -c "/usr/local/sbin/scutarius-root openvpn-status | jq -e '.ok == true and (.settings | type == \"object\")' >/dev/null"
+check "$(t "OpenVPN-PKI/Konfiguration" "OpenVPN PKI/configuration")" bash -c "test -s /etc/openvpn/scutarius/user-vpn.conf && test -s /etc/openvpn/scutarius/ca.crt && test -s /etc/openvpn/scutarius/tls-crypt.key && test -s /etc/openvpn/scutarius/dh.pem"
+if [[ "$OVPN_UV_ENABLED" = "true" ]]; then
+    check "$(t "OpenVPN User-VPN aktiv" "OpenVPN User-VPN active")" systemctl is-active --quiet scutarius-openvpn-user.service
+    check "$(t "OpenVPN User-Port ${OVPN_UV_PORT}/${OVPN_UV_PROTO}" "OpenVPN user port ${OVPN_UV_PORT}/${OVPN_UV_PROTO}")" bash -c "nft list ruleset | grep -q '${OVPN_UV_PROTO} dport ${OVPN_UV_PORT} accept'"
+fi
+if [[ "$OVPN_S2S_ENABLED" = "true" ]]; then
+    check "$(t "OpenVPN Site-to-Site aktiv" "OpenVPN Site-to-Site active")" systemctl is-active --quiet scutarius-openvpn-s2s-server.service
+    check "$(t "OpenVPN S2S-Port ${OVPN_S2S_PORT}/${OVPN_S2S_PROTO}" "OpenVPN S2S port ${OVPN_S2S_PORT}/${OVPN_S2S_PROTO}")" bash -c "nft list ruleset | grep -q '${OVPN_S2S_PROTO} dport ${OVPN_S2S_PORT} accept'"
+fi
 check "$(t "NTP/chrony aktiv" "NTP/chrony active")"        systemctl is-active --quiet chrony
 check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 24' /etc/scutarius/schema.json"
 check "$(t "DNS-Filter-State" "DNS filter state")"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json

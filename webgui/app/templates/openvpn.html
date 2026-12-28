@@ -1,0 +1,424 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}OpenVPN{% endblock %}
+
+{% block page_header %}
+{% set st = openvpn_status or {} %}
+{% set settings = st.settings or {} %}
+{% set uv = settings.user_vpn or {} %}
+{% set ss = settings.s2s or {} %}
+{% set uv_state = st.service.state if st.service and st.service.state else 'unknown' %}
+{% set s2s_state = st.s2s_service.state if st.s2s_service and st.s2s_service.state else 'unknown' %}
+<header class="ds-page-head">
+  <div class="ds-page-head-main">
+    <nav class="ds-breadcrumb" aria-label="Brotkrümelnavigation">
+      <span>Netzwerk</span><span aria-hidden="true">/</span><span>VPN</span><span aria-hidden="true">/</span><a href="/openvpn">OpenVPN</a>
+    </nav>
+    <div class="ds-title-row">
+      <h1 class="ds-page-title">OpenVPN</h1>
+      {% if uv_state == 'active' %}{{ ui.status('ok', 'User-VPN aktiv', 'check-circle') }}
+      {% elif uv_state == 'unknown' %}{{ ui.status('unknown', 'User-VPN unbekannt', 'help-circle') }}
+      {% else %}{{ ui.status('down', 'User-VPN ' ~ uv_state, 'x-circle') }}{% endif %}
+      {% if ss.enabled %}
+        {% if s2s_state == 'active' %}{{ ui.status('ok', 'Site-to-Site aktiv', 'check-circle') }}
+        {% else %}{{ ui.status('down', 'Site-to-Site ' ~ s2s_state, 'x-circle') }}{% endif %}
+      {% else %}
+        {{ ui.status('disabled', 'Site-to-Site aus', 'minus-circle') }}
+      {% endif %}
+    </div>
+    <p class="ds-page-desc">OpenVPN User-VPN (IPv4 + IPv6, ohne Client-Zertifikate, Benutzername + Passwort + optionales TOTP) und Site-to-Site (Server und ausgehende Clients mit Zertifikaten).</p>
+    <div class="ds-page-meta">
+      <span class="ds-badge">{{ ui.icon('network', 12) }} <span>User-Port:</span> <code>{{ uv.port }}/{{ uv.proto }}</code></span>
+      <span class="ds-badge">{{ ui.icon('openconnect', 12) }} <span>Benutzer:</span> {{ users|length }}</span>
+      <span class="ds-badge">{{ ui.icon('diagnose', 12) }} <span>Sitzungen:</span> {{ sessions|length }}</span>
+      <span class="ds-badge">{{ ui.icon('list', 12) }} <span>S2S-Peers:</span> {{ (s2s.peers or [])|length }}</span>
+    </div>
+  </div>
+  <div class="ds-page-actions">{% include "_top_actions.html" %}</div>
+</header>
+{% endblock %}
+
+{% block content %}
+{% set st = openvpn_status or {} %}
+{% set settings = st.settings or {} %}
+{% set uv = settings.user_vpn or {} %}
+{% set ss = settings.s2s or {} %}
+{% if openvpn_error %}<div class="flash err">OpenVPN-Status nicht verfügbar: {{ openvpn_error }}</div>{% endif %}
+<nav class="tabs ds-tabs" data-ovpn-tabs data-initial-tab="{{ active_tab }}" aria-label="OpenVPN-Bereiche">
+  <a class="tab {{ 'active' if active_tab == 'user' }}" href="/openvpn?tab=user" data-ovpn-tab="user">User-VPN</a>
+  <a class="tab {{ 'active' if active_tab == 'users' }}" href="/openvpn?tab=users" data-ovpn-tab="users">Benutzer</a>
+  <a class="tab {{ 'active' if active_tab == 's2s' }}" href="/openvpn?tab=s2s" data-ovpn-tab="s2s">Site-to-Site</a>
+  <a class="tab {{ 'active' if active_tab == 'log' }}" href="/openvpn?tab=log" data-ovpn-tab="log">Verbindungsprotokoll</a>
+</nav>
+
+<div data-ovpn-panel="user" {% if active_tab != 'user' %}hidden{% endif %}>
+  <div class="grid two">
+    <section class="card ds-card">
+      <div class="ds-section-head">
+        <div><h2>User-VPN-Status</h2></div>
+        <a class="ds-btn ds-btn--sm ds-btn--primary" href="/openvpn/user-vpn/config">{{ ui.icon('external', 13) }} .ovpn herunterladen</a>
+      </div>
+      <dl class="kv">
+        <dt>Dienst</dt>
+        <dd>
+          {% set svc_state = st.service.state if st.service and st.service.state else 'unknown' %}
+          {{ ui.status('ok' if svc_state == 'active' else ('unknown' if svc_state == 'unknown' else 'down'), svc_state, 'check-circle' if svc_state == 'active' else ('help-circle' if svc_state == 'unknown' else 'x-circle')) }}
+          <span class="muted small">{{ st.service.version if st.service and st.service.version else '' }}</span>
+        </dd>
+        <dt>Port</dt><dd><code>{{ uv.port }}/{{ uv.proto }}</code></dd>
+        <dt>IPv4-Netz</dt><dd><code>{{ uv.network or '-' }}</code></dd>
+        <dt>IPv6-Netz</dt><dd><code>{{ uv.ipv6_network or '-' }}</code></dd>
+        <dt>DNS</dt><dd>{% for d in uv.dns or [] %}<code>{{ d }}</code>{% if not loop.last %} · {% endif %}{% else %}-{% endfor %}</dd>
+        <dt>Routing</dt><dd>{{ 'Full-Tunnel (IPv4 + IPv6)' if uv.full_tunnel else 'Split-Tunnel' }}{% if uv.routes %} · <span class="muted small">{{ uv.routes|join(', ') }}</span>{% endif %}</dd>
+        <dt>Max. Clients</dt><dd>{{ uv.max_clients }}</dd>
+        <dt>Aktive Sitzungen</dt><dd>{{ sessions|length }}</dd>
+      </dl>
+      <details class="ds-help">
+        <summary>Hinweise zur .ovpn-Konfiguration und Anmeldung</summary>
+        <p class="muted small">
+          Die heruntergeladene <code>.ovpn</code>-Datei enthält Serveradresse, CA-Zertifikat und TLS-Schlüssel, aber keine
+          Zugangsdaten oder Client-Zertifikate. Als Benutzername dient der OpenVPN-Benutzer; als Passwort wird das Passwort
+          eingegeben. Ist für den Benutzer TOTP aktiv, wird der 6-stellige Code direkt an das Passwort angehängt
+          (<code>Passwort + Code</code>, ohne Leerzeichen). Der Server prüft die Anmeldung über
+          <code>/usr/local/sbin/scutarius-openvpn-auth</code>; Fehlversuche und IP-Sperren: siehe Tab
+          <a href="/openvpn?tab=log">Verbindungsprotokoll</a>.
+        </p>
+      </details>
+    </section>
+
+    <section class="card ds-card">
+      <div class="ds-section-head"><div><h2>User-VPN-Einstellungen</h2></div></div>
+      <form method="post" action="/openvpn/settings" class="ds-form-grid" data-confirm="User-VPN-Einstellungen speichern und anwenden? Der Dienst wird bei Änderungen neu gestartet.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="section" value="user">
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="uv_enabled" {% if uv.enabled %}checked{% endif %}> User-VPN aktiv</label>
+        <div class="ds-field"><label for="uv-port">Port</label><input id="uv-port" name="uv_port" type="number" min="1" max="65535" value="{{ uv.port }}" required></div>
+        <div class="ds-field"><label for="uv-proto">Protokoll</label><select id="uv-proto" name="uv_proto"><option value="udp" {% if uv.proto == 'udp' %}selected{% endif %}>UDP</option><option value="tcp" {% if uv.proto == 'tcp' %}selected{% endif %}>TCP</option></select></div>
+        <div class="ds-field"><label for="uv-network">IPv4-Netz (RFC1918)</label><input id="uv-network" name="uv_network" value="{{ uv.network }}" placeholder="10.40.0.0/24"></div>
+        <div class="ds-field"><label for="uv-ipv6">IPv6-Netz (/64, ULA; leer = aus)</label><input id="uv-ipv6" name="uv_ipv6_network" value="{{ uv.ipv6_network }}" placeholder="fd40::/64"></div>
+        <div class="ds-field"><label for="uv-host">Öffentlicher Host/Name für Clients</label><input id="uv-host" name="uv_public_host" value="{{ uv.public_host }}" placeholder="leer = FQDN/LAN-IP"></div>
+        <div class="ds-field"><label for="uv-max">Max. Clients</label><input id="uv-max" name="uv_max_clients" type="number" min="1" max="1024" value="{{ uv.max_clients }}" required></div>
+        <div class="ds-field ds-field--wide"><label for="uv-dns">DNS-Server (kommagetrennt, max. 4)</label><input id="uv-dns" name="uv_dns" value="{{ (uv.dns or [])|join(', ') }}" placeholder="1.1.1.1, 9.9.9.9"></div>
+        <div class="ds-field ds-field--wide"><label for="uv-routes">Split-Tunnel-Routen (CIDR, kommagetrennt, optional)</label><input id="uv-routes" name="uv_routes" value="{{ (uv.routes or [])|join(', ') }}" placeholder="192.168.56.0/24, fd30::/48"></div>
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="uv_full_tunnel" {% if uv.full_tunnel %}checked{% endif %}> Full-Tunnel (redirect-gateway, IPv4 + IPv6)</label>
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="uv_lockout_enabled" {% if uv.lockout_enabled %}checked{% endif %}> IP-Sperre nach Fehlversuchen aktivieren</label>
+        <div class="ds-field"><label for="uv-attempts">Fehlversuche</label><input id="uv-attempts" name="uv_lockout_attempts" type="number" min="1" max="20" value="{{ uv.lockout_attempts }}" required></div>
+        <div class="ds-field"><label for="uv-minutes">Sperrdauer (Minuten)</label><input id="uv-minutes" name="uv_lockout_minutes" type="number" min="1" max="1440" value="{{ uv.lockout_minutes }}" required></div>
+        <div class="ds-form-foot ds-field--wide"><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Speichern &amp; anwenden</button></div>
+      </form>
+    </section>
+  </div>
+</div>
+
+<div data-ovpn-panel="users" {% if active_tab != 'users' %}hidden{% endif %}>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <div><h2>OpenVPN-Benutzer</h2></div>
+      <a class="ds-btn ds-btn--primary ds-btn--sm" href="/openvpn?tab=users&amp;dialog=user-add#user-add" data-dialog-open="user-add">{{ ui.icon('plus', 14) }} Benutzer hinzufügen</a>
+    </div>
+    <p class="muted small">Eigene OpenVPN-Benutzerverwaltung (unabhängig von OpenConnect). Benutzer mit TOTP-Secret müssen beim Verbinden Passwort + 6-stelligen Code als Passwort senden.</p>
+    {% if users %}
+    <div class="ds-table-wrap">
+      <table class="ds-table" data-ds-table="openvpn-users">
+        <thead><tr><th>Benutzer</th><th>Status</th><th>2FA</th><th>Statische IPs</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+        <tbody>
+        {% for u in users %}
+          <tr data-ds-row>
+            <td><code>{{ u.username }}</code>{% if u.desc %}<br><span class="muted small">{{ u.desc }}</span>{% endif %}</td>
+            <td>{% if u.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</td>
+            <td>{% if u.totp_enabled %}<span class="ds-badge ds-badge--warn">TOTP aktiv</span>{% else %}<span class="muted small">-</span>{% endif %}</td>
+            <td class="small">{% if u.static_ip4 %}<code>{{ u.static_ip4 }}</code>{% endif %}{% if u.static_ip6 %}<br><code>{{ u.static_ip6 }}</code>{% endif %}{% if not u.static_ip4 and not u.static_ip6 %}<span class="muted">-</span>{% endif %}</td>
+            <td class="ds-col-actions">
+              <div class="ds-row-actions">
+                <a class="ds-btn ds-btn--sm" href="/openvpn?tab=users&amp;edit_user={{ u.username|urlencode }}#edit-user">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+                {% if u.totp_enabled %}<a class="ds-btn ds-btn--sm" href="/openvpn?tab=users&amp;totp_user={{ u.username|urlencode }}#ovpn-totp">{{ ui.icon('shield', 13) }} QR/2FA</a>{% endif %}
+                <form method="post" action="/openvpn/users/delete" class="inline" data-confirm="OpenVPN-Benutzer „{{ u.username }}“ löschen? Aktive Sitzungen werden getrennt." data-confirm-tone="danger">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="username" value="{{ u.username }}">
+                  <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="ds-empty"><span class="ds-empty-icon">{{ ui.icon('openconnect', 28) }}</span><div class="ds-empty-title">Noch keine OpenVPN-Benutzer angelegt.</div></div>
+    {% endif %}
+  </section>
+</div>
+
+<div data-ovpn-panel="s2s" {% if active_tab != 's2s' %}hidden{% endif %}>
+  <div class="grid two">
+    <section class="card ds-card">
+      <div class="ds-section-head"><div><h2>Site-to-Site-Server</h2></div></div>
+      <dl class="kv">
+        <dt>Dienst</dt>
+        <dd>
+          {% set s2s_svc = st.s2s_service.state if st.s2s_service and st.s2s_service.state else 'unknown' %}
+          {{ ui.status('ok' if s2s_svc == 'active' else ('unknown' if s2s_svc == 'unknown' else 'down'), s2s_svc, 'check-circle' if s2s_svc == 'active' else ('help-circle' if s2s_svc == 'unknown' else 'x-circle')) }}
+        </dd>
+        <dt>Port</dt><dd><code>{{ ss.port }}/{{ ss.proto }}</code></dd>
+        <dt>IPv4-Netz</dt><dd><code>{{ ss.network or '-' }}</code></dd>
+        <dt>IPv6-Netz</dt><dd><code>{{ ss.ipv6_network or '-' }}</code></dd>
+        <dt>Lokale Netze</dt><dd>{% for n in ss.local_networks or [] %}<code>{{ n }}</code>{% if not loop.last %} · {% endif %}{% else %}-{% endfor %}</dd>
+        <dt>Peers / Clients</dt><dd>{{ (s2s.peers or [])|length }} Peers · {{ (s2s.clients or [])|length }} ausgehende Clients</dd>
+      </dl>
+      <p class="muted small">Peers verbinden sich mit eigenem Zertifikat an den Site-to-Site-Server; die Peer-<code>.ovpn</code>-Datei enthält CA, Peer-Zertifikat, Key und tls-crypt-Schlüssel. Ausgehende Clients verbinden sich mit eigener CA-, Zertifikats- und Key-Angabe zu einem remote Site-to-Site-Server.</p>
+    </section>
+    <section class="card ds-card">
+      <div class="ds-section-head"><div><h2>Site-to-Site-Einstellungen</h2></div></div>
+      <form method="post" action="/openvpn/settings" class="ds-form-grid" data-confirm="Site-to-Site-Einstellungen speichern und anwenden? Dienste werden bei Änderungen neu gestartet.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="section" value="s2s">
+        <label class="ds-check ds-field--wide"><input type="checkbox" name="s2s_enabled" {% if ss.enabled %}checked{% endif %}> Site-to-Site-Server aktiv</label>
+        <div class="ds-field"><label for="s2s-port">Port</label><input id="s2s-port" name="s2s_port" type="number" min="1" max="65535" value="{{ ss.port }}" required></div>
+        <div class="ds-field"><label for="s2s-proto">Protokoll</label><select id="s2s-proto" name="s2s_proto"><option value="udp" {% if ss.proto == 'udp' %}selected{% endif %}>UDP</option><option value="tcp" {% if ss.proto == 'tcp' %}selected{% endif %}>TCP</option></select></div>
+        <div class="ds-field"><label for="s2s-network">IPv4-Netz (RFC1918)</label><input id="s2s-network" name="s2s_network" value="{{ ss.network }}" placeholder="10.50.0.0/24"></div>
+        <div class="ds-field"><label for="s2s-ipv6">IPv6-Netz (/64, ULA; leer = aus)</label><input id="s2s-ipv6" name="s2s_ipv6_network" value="{{ ss.ipv6_network }}" placeholder="fd50::/64"></div>
+        <div class="ds-field ds-field--wide"><label for="s2s-host">Öffentlicher Host/Name für Peers</label><input id="s2s-host" name="s2s_public_host" value="{{ ss.public_host }}" placeholder="leer = FQDN/LAN-IP"></div>
+        <div class="ds-field ds-field--wide"><label for="s2s-local">Lokale Netze (CIDR, kommagetrennt, an Peers gepusht)</label><input id="s2s-local" name="s2s_local_networks" value="{{ (ss.local_networks or [])|join(', ') }}" placeholder="192.168.56.0/24, fd30::/64"></div>
+        <div class="ds-form-foot ds-field--wide"><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Speichern &amp; anwenden</button></div>
+      </form>
+    </section>
+  </div>
+
+  <section class="card ds-card" style="margin-top: var(--ds-space-3);">
+    <div class="ds-section-head">
+      <div><h2>Site-to-Site-Peers (Server)</h2></div>
+      <a class="ds-btn ds-btn--sm" href="/openvpn?tab=s2s&amp;dialog=peer-add#peer-add" data-dialog-open="peer-add">{{ ui.icon('plus', 14) }} Peer hinzufügen</a>
+    </div>
+    {% if s2s.peers %}
+    <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-peers">
+      <thead><tr><th>Name</th><th>Remote-Netze</th><th>Status</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+      <tbody>
+      {% for p in s2s.peers %}
+        <tr data-ds-row>
+          <td><strong>{{ p.name }}</strong><br><code class="small">{{ p.id }}</code></td>
+          <td class="small">{% for n in p.remote_networks %}<code>{{ n }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">-</span>{% endfor %}</td>
+          <td>{% if p.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</td>
+          <td class="ds-col-actions"><div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/openvpn/s2s/peer/config?id={{ p.id|urlencode }}">{{ ui.icon('external', 13) }} .ovpn</a>
+            <a class="ds-btn ds-btn--sm" href="/openvpn?tab=s2s&amp;edit_peer={{ p.id|urlencode }}#edit-peer">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/openvpn/s2s/peer/delete" class="inline" data-confirm="Peer {{ p.name }} wirklich löschen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+            </form>
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<div class="ds-empty"><div class="ds-empty-title">Noch keine Site-to-Site-Peers.</div></div>{% endif %}
+  </section>
+
+  <section class="card ds-card" style="margin-top: var(--ds-space-3);">
+    <div class="ds-section-head">
+      <div><h2>Site-to-Site-Clients (ausgehend)</h2></div>
+      <a class="ds-btn ds-btn--sm" href="/openvpn?tab=s2s&amp;dialog=client-add#client-add" data-dialog-open="client-add">{{ ui.icon('plus', 14) }} Client hinzufügen</a>
+    </div>
+    {% if s2s.clients %}
+    <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-clients">
+      <thead><tr><th>Name</th><th>Remote</th><th>Remote-Netze</th><th>Status</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+      <tbody>
+      {% for c in s2s.clients %}
+        <tr data-ds-row>
+          <td><strong>{{ c.name }}</strong><br><code class="small">{{ c.id }}</code></td>
+          <td class="small"><code>{{ c.remote_host }}:{{ c.remote_port }}/{{ c.proto }}</code></td>
+          <td class="small">{% for n in c.remote_networks %}<code>{{ n }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">-</span>{% endfor %}</td>
+          <td>{% if c.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</td>
+          <td class="ds-col-actions"><div class="ds-row-actions">
+            <a class="ds-btn ds-btn--sm" href="/openvpn?tab=s2s&amp;edit_client={{ c.id|urlencode }}#edit-client">{{ ui.icon('edit', 13) }} Bearbeiten</a>
+            <form method="post" action="/openvpn/s2s/client/delete" class="inline" data-confirm="Client {{ c.name }} wirklich löschen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ c.id }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('trash', 13) }} Löschen</button>
+            </form>
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<div class="ds-empty"><div class="ds-empty-title">Noch keine Site-to-Site-Clients.</div></div>{% endif %}
+  </section>
+</div>
+
+<div data-ovpn-panel="log" {% if active_tab != 'log' %}hidden{% endif %}>
+  <section class="card ds-card" style="margin-bottom: var(--ds-space-3);">
+    <h2>Aktive OpenVPN-Sitzungen</h2>
+    {% if sessions %}
+    <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-sessions">
+      <thead><tr><th>Benutzer</th><th>Quelle</th><th>VPN-IP</th><th>Seit</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+      <tbody>
+      {% for s in sessions %}
+        <tr data-ds-row>
+          <td><code>{{ s.username }}</code></td>
+          <td><code class="small">{{ s.remote_ip }}</code></td>
+          <td><code>{{ s.vpn_ip }}</code>{% if s.vpn_ip6 %}<br><code class="small">{{ s.vpn_ip6 }}</code>{% endif %}</td>
+          <td class="small">{% if s.connected_since %}{{ s.connected_since|int|ts }}{% else %}-{% endif %}</td>
+          <td class="ds-col-actions">
+            <form method="post" action="/openvpn/sessions/disconnect" class="inline" data-confirm="OpenVPN-Sitzung von {{ s.username }} trennen?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ s.username }}">
+              <button class="ds-btn ds-btn--sm ds-btn--danger" type="submit">{{ ui.icon('x-circle', 13) }} Trennen</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p class="muted">Keine aktiven OpenVPN-Sitzungen.</p>{% endif %}
+    {% if s2s_sessions %}
+    <h3 class="subhead">Aktive Site-to-Site-Sitzungen</h3>
+    <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-s2s-sessions">
+      <thead><tr><th>Peer</th><th>Quelle</th><th>VPN-IP</th><th>Seit</th></tr></thead>
+      <tbody>
+      {% for s in s2s_sessions %}
+        <tr data-ds-row><td><code>{{ s.username }}</code></td><td><code class="small">{{ s.remote_ip }}</code></td><td><code>{{ s.vpn_ip }}</code>{% if s.vpn_ip6 %}<br><code class="small">{{ s.vpn_ip6 }}</code>{% endif %}</td><td class="small">{% if s.connected_since %}{{ s.connected_since|int|ts }}{% else %}-{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+  </section>
+  <section class="card ds-card">
+    <h2>Fehlversuche und IP-Sperren</h2>
+    {% if auth.lockouts %}
+    <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-lockouts">
+      <thead><tr><th>Quell-IP</th><th>Benutzer</th><th>Fehlversuche</th><th>Gesperrt bis</th><th>Restzeit</th></tr></thead>
+      <tbody>
+      {% for l in auth.lockouts %}
+        <tr data-ds-row><td><code>{{ l.ip }}</code></td><td><code>{{ l.user }}</code></td><td>{{ l.attempts }}</td><td class="small">{{ l.until|ts }}</td><td class="small">{{ l.remaining_s|elapsed }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+    {% if auth.events %}
+    <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-auth-events">
+      <thead><tr><th>Zeitpunkt</th><th>Ereignis</th><th>Benutzer</th><th>Quell-IP</th><th>Grund</th></tr></thead>
+      <tbody>
+      {% for e in auth.events|reverse %}
+        <tr data-ds-row>
+          <td class="nowrap">{{ e.time|ts }}</td>
+          <td>{% if e.type == 'auth_fail' %}{{ ui.status('danger', 'Anmeldefehler', 'x-circle') }}{% elif e.type == 'auth_blocked' %}{{ ui.status('warn', 'IP gesperrt', 'lock') }}{% else %}{{ ui.status('info', e.type, 'info') }}{% endif %}</td>
+          <td><code>{{ e.user or '-' }}</code></td><td><code class="small">{{ e.ip or '-' }}</code></td><td class="small">{{ e.reason or '-' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p class="muted">Keine Fehlversuche protokolliert.</p>{% endif %}
+  </section>
+</div>
+
+{% if not edit_user %}
+{% call ui.dialog('user-add', 'OpenVPN-Benutzer hinzufügen', open=(open_dialog == 'user-add'), size='md', close_href='/openvpn?tab=users', subtitle='Lokaler OpenVPN-Benutzer mit Passwort und optionalem TOTP (2FA).') %}
+  <form method="post" action="/openvpn/users/save" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="ds-field"><label for="ovpn-add-user">Benutzername</label><input id="ovpn-add-user" name="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.@\-]{1,63}" required autocomplete="off"></div>
+    <div class="ds-field"><label for="ovpn-add-desc">Beschreibung (optional)</label><input id="ovpn-add-desc" name="desc" maxlength="120"></div>
+    <div class="ds-field"><label for="ovpn-add-pass">Passwort (min. 8 Zeichen)</label><input id="ovpn-add-pass" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"></div>
+    <div class="ds-field"><label for="ovpn-add-pass2">Passwort wiederholen</label><input id="ovpn-add-pass2" name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password"></div>
+    <div class="ds-field"><label for="ovpn-add-ip4">Statische IPv4 (optional)</label><input id="ovpn-add-ip4" name="static_ip4" placeholder="z. B. 10.40.0.20"></div>
+    <div class="ds-field"><label for="ovpn-add-ip6">Statische IPv6 (optional)</label><input id="ovpn-add-ip6" name="static_ip6" placeholder="z. B. fd40::20"></div>
+    <div class="ds-field"><label for="ovpn-add-totp">2FA/TOTP</label><select id="ovpn-add-totp" name="totp_mode"><option value="keep">aus (nur Passwort)</option><option value="enable">aktivieren (Secret erzeugen)</option></select></div>
+    <label class="ds-check"><input type="checkbox" name="enabled" checked> Benutzer aktiv</label>
+    <div class="ds-form-foot ds-field--wide"><a class="ds-btn" data-dialog-close href="/openvpn?tab=users">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Benutzer speichern</button></div>
+  </form>
+{% endcall %}
+{% endif %}
+
+{% if edit_user %}
+{% call ui.dialog('edit-user', ('OpenVPN-Benutzer ' ~ edit_user.username ~ ' bearbeiten')|tr, open=True, size='md', close_href='/openvpn?tab=users', subtitle='Passwort leer lassen = unverändert; TOTP kann aktiviert, ersetzt oder deaktiviert werden.') %}
+  <form method="post" action="/openvpn/users/save" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="ds-field"><label for="ovpn-edit-user">Benutzername</label><input id="ovpn-edit-user" name="username" value="{{ edit_user.username }}" readonly></div>
+    <div class="ds-field"><label for="ovpn-edit-desc">Beschreibung (optional)</label><input id="ovpn-edit-desc" name="desc" value="{{ edit_user.desc }}" maxlength="120"></div>
+    <div class="ds-field"><label for="ovpn-edit-pass">Neues Passwort (leer = unverändert)</label><input id="ovpn-edit-pass" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password"></div>
+    <div class="ds-field"><label for="ovpn-edit-pass2">Passwort wiederholen</label><input id="ovpn-edit-pass2" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password"></div>
+    <div class="ds-field"><label for="ovpn-edit-ip4">Statische IPv4 (optional)</label><input id="ovpn-edit-ip4" name="static_ip4" value="{{ edit_user.static_ip4 }}" placeholder="z. B. 10.40.0.20"></div>
+    <div class="ds-field"><label for="ovpn-edit-ip6">Statische IPv6 (optional)</label><input id="ovpn-edit-ip6" name="static_ip6" value="{{ edit_user.static_ip6 }}" placeholder="z. B. fd40::20"></div>
+    <div class="ds-field"><label for="ovpn-edit-totp">2FA/TOTP</label><select id="ovpn-edit-totp" name="totp_mode">
+      <option value="keep">{{ 'aktiviert lassen' if edit_user.totp_enabled else 'aus lassen' }}</option>
+      <option value="enable">{{ 'neu erzeugen' if edit_user.totp_enabled else 'aktivieren (Secret erzeugen)' }}</option>
+      {% if edit_user.totp_enabled %}<option value="regenerate">Secret neu erzeugen</option>{% endif %}
+      <option value="disable">deaktivieren</option>
+    </select></div>
+    <label class="ds-check"><input type="checkbox" name="enabled" {% if edit_user.enabled %}checked{% endif %}> Benutzer aktiv</label>
+    <div class="ds-form-foot ds-field--wide"><a class="ds-btn" data-dialog-close href="/openvpn?tab=users">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Benutzer speichern</button></div>
+  </form>
+{% endcall %}
+{% endif %}
+
+{% if totp_view %}
+{% call ui.dialog('ovpn-totp', 'TOTP-QR-Code'|tr, open=True, size='sm', close_href='/openvpn?tab=users', subtitle='In der Authenticator-App hinterlegen; beim OpenVPN-Login Passwort + 6-stelligen Code eingeben.') %}
+  <div class="totp-qr-view">
+    <p class="totp-qr-user"><strong>{{ totp_view.username }}</strong></p>
+    {% if totp_view.qr %}<img class="qr" src="{{ totp_view.qr }}" alt="TOTP QR-Code {{ totp_view.username }}">{% else %}<p class="muted small">QR-Bibliothek nicht installiert.</p>{% endif %}
+    <p class="muted small">Secret (Base32):</p>
+    <code class="totp-qr-uri">{{ totp_view.secret }}</code>
+    <p class="muted small">otpauth-URI:</p>
+    <code class="totp-qr-uri">{{ totp_view.uri }}</code>
+  </div>
+  <div class="ds-form-foot"><button type="button" class="ds-btn" data-dialog-close>Schließen</button></div>
+{% endcall %}
+{% endif %}
+
+{% if not edit_peer %}
+{% call ui.dialog('peer-add', 'OpenVPN-Site-to-Site-Peer hinzufügen', open=(open_dialog == 'peer-add'), size='md', close_href='/openvpn?tab=s2s', subtitle='Peer-Zertifikat wird automatisch erzeugt; die .ovpn-Datei steht danach in der Tabelle bereit.') %}
+  <form method="post" action="/openvpn/s2s/peer/save" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="ds-field"><label for="ovpn-peer-name">Name</label><input id="ovpn-peer-name" name="name" maxlength="48" required></div>
+    <label class="ds-check"><input type="checkbox" name="enabled" checked> Peer aktiv</label>
+    <div class="ds-field ds-field--wide"><label for="ovpn-peer-nets">Remote-Netze (CIDR, kommagetrennt)</label><input id="ovpn-peer-nets" name="remote_networks" placeholder="192.168.88.0/24, fd88::/64"></div>
+    <div class="ds-form-foot ds-field--wide"><a class="ds-btn" data-dialog-close href="/openvpn?tab=s2s">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Peer speichern</button></div>
+  </form>
+{% endcall %}
+{% endif %}
+{% if edit_peer %}
+{% call ui.dialog('edit-peer', ('OpenVPN-Peer ' ~ edit_peer.name ~ ' bearbeiten')|tr, open=True, size='md', close_href='/openvpn?tab=s2s', subtitle='Remote-Netze werden als iroute/route in den Site-to-Site-Server übernommen.') %}
+  <form method="post" action="/openvpn/s2s/peer/save" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ edit_peer.id }}">
+    <div class="ds-field"><label for="ovpn-edit-peer-name">Name</label><input id="ovpn-edit-peer-name" name="name" value="{{ edit_peer.name }}" maxlength="48" required></div>
+    <label class="ds-check"><input type="checkbox" name="enabled" {% if edit_peer.enabled %}checked{% endif %}> Peer aktiv</label>
+    <div class="ds-field ds-field--wide"><label for="ovpn-edit-peer-nets">Remote-Netze (CIDR, kommagetrennt)</label><input id="ovpn-edit-peer-nets" name="remote_networks" value="{{ (edit_peer.remote_networks or [])|join(', ') }}"></div>
+    <div class="ds-form-foot ds-field--wide"><a class="ds-btn" data-dialog-close href="/openvpn?tab=s2s">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Peer speichern</button></div>
+  </form>
+{% endcall %}
+{% endif %}
+
+{% if not edit_client %}
+{% call ui.dialog('client-add', 'OpenVPN-Site-to-Site-Client hinzufügen', open=(open_dialog == 'client-add'), size='md', close_href='/openvpn?tab=s2s', subtitle='Ausgehende Verbindung zu einem entfernten Site-to-Site-Server (Zertifikat, Key, CA).') %}
+  <form method="post" action="/openvpn/s2s/client/save" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="ds-field"><label for="ovpn-client-name">Name</label><input id="ovpn-client-name" name="name" maxlength="48" required></div>
+    <label class="ds-check"><input type="checkbox" name="enabled" checked> Client aktiv</label>
+    <div class="ds-field"><label for="ovpn-client-host">Remote-Host</label><input id="ovpn-client-host" name="remote_host" required></div>
+    <div class="ds-field"><label for="ovpn-client-port">Remote-Port</label><input id="ovpn-client-port" name="remote_port" type="number" min="1" max="65535" value="1194" required></div>
+    <div class="ds-field"><label for="ovpn-client-proto">Protokoll</label><select id="ovpn-client-proto" name="proto"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-client-nets">Remote-Netze (CIDR, kommagetrennt)</label><input id="ovpn-client-nets" name="remote_networks" placeholder="192.168.88.0/24, fd88::/64"></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-client-ca">CA-Zertifikat (PEM)</label><textarea id="ovpn-client-ca" name="ca_cert" rows="3" required></textarea></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-client-cert">Client-Zertifikat (PEM)</label><textarea id="ovpn-client-cert" name="client_cert" rows="3" required></textarea></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-client-key">Client-Key (PEM)</label><textarea id="ovpn-client-key" name="client_key" rows="3" required></textarea></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-client-tls">tls-crypt-Key (optional)</label><textarea id="ovpn-client-tls" name="tls_crypt" rows="2"></textarea></div>
+    <div class="ds-form-foot ds-field--wide"><a class="ds-btn" data-dialog-close href="/openvpn?tab=s2s">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Client speichern</button></div>
+  </form>
+{% endcall %}
+{% endif %}
+{% if edit_client %}
+{% call ui.dialog('edit-client', ('OpenVPN-Client ' ~ edit_client.name ~ ' bearbeiten')|tr, open=True, size='md', close_href='/openvpn?tab=s2s', subtitle='Änderungen an Zertifikaten oder Remote-Daten werden beim Speichern angewendet.') %}
+  <form method="post" action="/openvpn/s2s/client/save" class="ds-form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ edit_client.id }}">
+    <div class="ds-field"><label for="ovpn-edit-client-name">Name</label><input id="ovpn-edit-client-name" name="name" value="{{ edit_client.name }}" maxlength="48" required></div>
+    <label class="ds-check"><input type="checkbox" name="enabled" {% if edit_client.enabled %}checked{% endif %}> Client aktiv</label>
+    <div class="ds-field"><label for="ovpn-edit-client-host">Remote-Host</label><input id="ovpn-edit-client-host" name="remote_host" value="{{ edit_client.remote_host }}" required></div>
+    <div class="ds-field"><label for="ovpn-edit-client-port">Remote-Port</label><input id="ovpn-edit-client-port" name="remote_port" type="number" min="1" max="65535" value="{{ edit_client.remote_port }}" required></div>
+    <div class="ds-field"><label for="ovpn-edit-client-proto">Protokoll</label><select id="ovpn-edit-client-proto" name="proto"><option value="udp" {% if edit_client.proto == 'udp' %}selected{% endif %}>UDP</option><option value="tcp" {% if edit_client.proto == 'tcp' %}selected{% endif %}>TCP</option></select></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-edit-client-nets">Remote-Netze (CIDR, kommagetrennt)</label><input id="ovpn-edit-client-nets" name="remote_networks" value="{{ (edit_client.remote_networks or [])|join(', ') }}"></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-edit-client-ca">CA-Zertifikat (PEM)</label><textarea id="ovpn-edit-client-ca" name="ca_cert" rows="3" required>{{ edit_client.ca_cert }}</textarea></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-edit-client-cert">Client-Zertifikat (PEM)</label><textarea id="ovpn-edit-client-cert" name="client_cert" rows="3" required>{{ edit_client.client_cert }}</textarea></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-edit-client-key">Client-Key (PEM)</label><textarea id="ovpn-edit-client-key" name="client_key" rows="3" required>{{ edit_client.client_key }}</textarea></div>
+    <div class="ds-field ds-field--wide"><label for="ovpn-edit-client-tls">tls-crypt-Key (optional)</label><textarea id="ovpn-edit-client-tls" name="tls_crypt" rows="2">{{ edit_client.tls_crypt }}</textarea></div>
+    <div class="ds-form-foot ds-field--wide"><a class="ds-btn" data-dialog-close href="/openvpn?tab=s2s">Abbrechen</a><button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Client speichern</button></div>
+  </form>
+{% endcall %}
+{% endif %}
+{% endblock %}

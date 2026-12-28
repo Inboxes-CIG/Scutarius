@@ -1,0 +1,13 @@
+[Unit]
+Description=scutarius OpenVPN firewall rules
+Documentation=file:/opt/scutarius/README.md
+After=nftables.service
+Wants=nftables.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/scutarius-root openvpn-firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -53,6 +53,7 @@ import monitoring as monmod
 import multiwan as mwmod
 import openconnect as ocmod
 import openconnect_hashes as ochash
+import openvpn as ovpnmod
 import pbr as pbrmod
 import pki as pkimod
 import qos as qosmod
@@ -9135,67 +9136,47 @@ async def dnsfilter_update(request: Request):
     form = await request.form()
     if not check_csrf(request.state.session, form):
         return back("/dns?tab=filter", err="CSRF-Token ungueltig")
-    before, _ = _dnsfilter_load()
-    targets = [source for source in before["sources"] if source.get("enabled", True)]
-    if not targets:
-        return back("/dns?tab=filter", err="Keine aktiven Quellen zum Aktualisieren")
-    payload = json.dumps(
-        {"sources": [{"id": s["id"], "url": s["url"]} for s in targets]}
-    )
     try:
-        fetch_result = await run_in_threadpool(
-            json_call,
-            "dns-filter-fetch",
-            timeout=1800,
-            input_text=payload,
+        start_result = await run_in_threadpool(
+            json_call, "dns-filter-update-start", timeout=30
         )
     except HelperError as exc:
-        _audit_action(request, "dnsfilter.update", f"error={str(exc)[:160]}")
-        return back("/dns?tab=filter", err=f"Quellenabruf fehlgeschlagen: {exc}")
-    results = fetch_result.get("results")
-    if not isinstance(results, dict):
-        results = {}
-    candidate = copy.deepcopy(before)
-    now = int(time.time())
-    ok_count = 0
-    fail_count = 0
-    loaded_domains = 0
-    for source in candidate["sources"]:
-        if not source.get("enabled", True):
-            continue
-        result = results.get(source["id"])
-        if isinstance(result, dict) and result.get("ok"):
-            domains = result.get("domains")
-            if not isinstance(domains, list):
-                domains = []
-            domains_file = str(result.get("domains_file") or "")
-            domain_count = int(result.get("domain_count") or len(domains))
-            source["domains"] = domains if not domains_file else []
-            source["domains_file"] = domains_file
-            source["domain_count"] = domain_count
-            source["updated_at"] = now
-            source["error"] = ""
-            ok_count += 1
-            loaded_domains += domain_count
-        else:
-            message = str((result or {}).get("error") or "Abruf fehlgeschlagen")[:180]
-            source["error"] = message
-            fail_count += 1
-    normalized, error = await _dnsfilter_commit(before, candidate)
-    if error:
-        return error
+        _audit_action(request, "dnsfilter.update.start", f"error={str(exc)[:160]}")
+        return back(
+            "/dns?tab=filter",
+            err=f"Quellen-Update konnte nicht gestartet werden: {exc}",
+        )
+    job = start_result.get("job") if isinstance(start_result, dict) else None
+    if not isinstance(job, dict):
+        job = {}
+    job_id = str(job.get("id") or "")
+    if not start_result.get("started", False):
+        _audit_action(request, "dnsfilter.update.start", f"already_running job={job_id}")
+        return back(
+            "/dns?tab=filter",
+            ok="Quellen-Update läuft bereits im Hintergrund",
+        )
     _audit_action(
         request,
-        "dnsfilter.update",
-        f"ok={ok_count} failed={fail_count} domains={loaded_domains}",
+        "dnsfilter.update.start",
+        f"job={job_id} sources={int(job.get('sources_total') or 0)}",
     )
-    summary_text = (
-        f"Quellen aktualisiert: {ok_count} ok, {fail_count} Fehler, "
-        f"{loaded_domains} Domains geladen"
+    return back(
+        "/dns?tab=filter",
+        ok="Quellen-Update im Hintergrund gestartet – Status wird automatisch aktualisiert",
     )
-    if fail_count and not ok_count:
-        return back("/dns?tab=filter", err=summary_text + " (Details in der Quellen-Tabelle)")
-    return back("/dns?tab=filter", ok=summary_text)
+
+
+@app.get("/dnsfilter/update/status")
+async def dnsfilter_update_status(request: Request):
+    try:
+        result = await run_in_threadpool(
+            json_call, "dns-filter-update-status", timeout=20
+        )
+    except HelperError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
+    job = result.get("job") if isinstance(result, dict) else None
+    return JSONResponse({"ok": True, "job": job, "now": int(time.time())})
 
 
 # --------------------------------------------------------------------------
@@ -10464,6 +10445,325 @@ async def ipsec_profile_delete(request: Request):
         "ipsec.profile.delete",
         f"id={ident} name={existing['name'][:50]}",
     )
+
+
+# --------------------------------------------------------------------------
+# OpenVPN User-VPN and Site-to-Site
+# --------------------------------------------------------------------------
+def _openvpn_status() -> tuple[dict, str]:
+    try:
+        status = json_call("openvpn-status", timeout=30)
+        return status, ""
+    except HelperError as exc:
+        return {
+            "settings": ovpnmod.default_settings(),
+            "users": [],
+            "s2s": ovpnmod.default_s2s_state(),
+            "sessions": [],
+            "s2s_sessions": [],
+            "auth": {"events": [], "lockouts": []},
+            "service": {"state": "unknown", "version": ""},
+            "s2s_service": {"state": "unknown"},
+        }, str(exc)
+
+
+@app.get("/openvpn", response_class=HTMLResponse)
+def openvpn_page(request: Request):
+    active_tab = request.query_params.get("tab", "user")
+    if active_tab not in ("user", "users", "s2s", "log"):
+        active_tab = "user"
+    edit_user = request.query_params.get("edit_user", "").strip()
+    edit_peer = request.query_params.get("edit_peer", "").strip()
+    edit_client = request.query_params.get("edit_client", "").strip()
+    open_dialog = request.query_params.get("dialog", "").strip()
+    if open_dialog not in ("user-add", "peer-add", "client-add"):
+        open_dialog = ""
+    status, status_error = _openvpn_status()
+    users = status.get("users") or []
+    s2s = status.get("s2s") or ovpnmod.default_s2s_state()
+    edit_user_obj = next((u for u in users if u.get("username") == edit_user), None)
+    edit_peer_obj = next((p for p in s2s.get("peers") or [] if p.get("id") == edit_peer), None)
+    edit_client_obj = next((c for c in s2s.get("clients") or [] if c.get("id") == edit_client), None)
+    if edit_user_obj:
+        active_tab = "users"
+    if edit_peer_obj or edit_client_obj:
+        active_tab = "s2s"
+    if open_dialog == "user-add":
+        active_tab = "users"
+    elif open_dialog in ("peer-add", "client-add"):
+        active_tab = "s2s"
+    totp_view = None
+    totp_user = request.query_params.get("totp_user", "").strip()
+    if totp_user:
+        try:
+            info = json_call("openvpn-user-totp", totp_user, timeout=20)
+        except HelperError:
+            info = {}
+        secret = str(info.get("secret") or "")
+        if secret:
+            try:
+                uri = ocmod.build_otpauth_uri(totp_user, secret, issuer=ocmod.default_totp_issuer(load_config()))
+            except Exception:  # noqa: BLE001
+                uri = ""
+            totp_view = {"username": totp_user, "secret": secret, "uri": uri, "qr": wg_qr_data_uri(uri) if uri else ""}
+            active_tab = "users"
+    return page(
+        request,
+        "openvpn.html",
+        "OpenVPN",
+        "openvpn",
+        active_tab=active_tab,
+        openvpn_status=status,
+        openvpn_error=status_error,
+        users=users,
+        s2s=s2s,
+        sessions=status.get("sessions") or [],
+        s2s_sessions=status.get("s2s_sessions") or [],
+        auth=status.get("auth") or {"events": [], "lockouts": []},
+        edit_user=edit_user_obj,
+        edit_peer=edit_peer_obj,
+        edit_client=edit_client_obj,
+        open_dialog=open_dialog,
+        totp_view=totp_view,
+    )
+
+
+@app.post("/openvpn/settings")
+async def openvpn_settings(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=user", err="CSRF-Token ungueltig")
+    section = str(form.get("section") or "").strip().lower()
+    if section not in ("", "user", "s2s"):
+        return back("/openvpn?tab=user", err="Ungueltiger Einstellungsbereich")
+    target_tab = "s2s" if section == "s2s" else "user"
+    target_url = f"/openvpn?tab={target_tab}"
+    before = store.load(ovpnmod.SETTINGS_FILE, ovpnmod.default_settings())
+    try:
+        current = ovpnmod.normalize_settings(copy.deepcopy(before))
+    except ovpnmod.OpenVpnError as exc:
+        return back(target_url, err=f"OpenVPN: {exc}")
+    candidate = copy.deepcopy(current)
+    if section in ("", "user"):
+        candidate["user_vpn"].update(
+            {
+                "enabled": form.get("uv_enabled") == "on",
+                "port": form.get("uv_port", "1194"),
+                "proto": form.get("uv_proto", "udp"),
+                "network": form.get("uv_network", ""),
+                "ipv6_network": form.get("uv_ipv6_network", ""),
+                "public_host": form.get("uv_public_host", ""),
+                "dns": str(form.get("uv_dns", "")),
+                "full_tunnel": form.get("uv_full_tunnel") == "on",
+                "routes": str(form.get("uv_routes", "")),
+                "max_clients": form.get("uv_max_clients", "64"),
+                "lockout_enabled": form.get("uv_lockout_enabled") == "on",
+                "lockout_attempts": form.get("uv_lockout_attempts", "5"),
+                "lockout_minutes": form.get("uv_lockout_minutes", "15"),
+            }
+        )
+    if section in ("", "s2s"):
+        candidate["s2s"].update(
+            {
+                "enabled": form.get("s2s_enabled") == "on",
+                "port": form.get("s2s_port", "1195"),
+                "proto": form.get("s2s_proto", "udp"),
+                "network": form.get("s2s_network", ""),
+                "ipv6_network": form.get("s2s_ipv6_network", ""),
+                "public_host": form.get("s2s_public_host", ""),
+                "local_networks": str(form.get("s2s_local_networks", "")),
+            }
+        )
+    try:
+        normalized = ovpnmod.normalize_settings(candidate)
+    except ovpnmod.OpenVpnError as exc:
+        return back(target_url, err=str(exc))
+    store.save(ovpnmod.SETTINGS_FILE, normalized)
+    try:
+        await run_in_threadpool(json_call, "openvpn-apply", timeout=180)
+    except HelperError as exc:
+        store.save(ovpnmod.SETTINGS_FILE, before)
+        try:
+            await run_in_threadpool(json_call, "openvpn-apply", timeout=180)
+        except HelperError:
+            pass
+        return back(target_url, err=f"OpenVPN: {exc}")
+    _audit_action(
+        request,
+        "openvpn.settings",
+        f"section={section or 'all'} user_vpn={int(normalized['user_vpn']['enabled'])} "
+        f"s2s={int(normalized['s2s']['enabled'])}",
+    )
+    return back(target_url, ok="OpenVPN-Einstellungen gespeichert und angewendet")
+
+
+@app.get("/openvpn/user-vpn/config")
+async def openvpn_user_config_download(request: Request):
+    try:
+        result = await run_in_threadpool(json_call, "openvpn-user-config", timeout=30, input_text="{}")
+    except HelperError as exc:
+        return back("/openvpn?tab=user", err=f"Konfiguration: {exc}")
+    _audit_action(request, "openvpn.config.download", "kind=user-vpn")
+    return Response(
+        content=result.get("config", ""),
+        media_type="application/x-openvpn-profile",
+        headers={"Content-Disposition": f'attachment; filename="{result.get("filename") or "scutarius-user.ovpn"}"'},
+    )
+
+
+@app.post("/openvpn/users/save")
+async def openvpn_user_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=users", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    confirm = str(form.get("password_confirm", ""))
+    if password != confirm:
+        return back("/openvpn?tab=users", err="Passwoerter stimmen nicht ueberein")
+    payload = {
+        "username": username,
+        "password": password,
+        "desc": str(form.get("desc", "")),
+        "static_ip4": str(form.get("static_ip4", "")),
+        "static_ip6": str(form.get("static_ip6", "")),
+        "enabled": form.get("enabled") == "on",
+        "totp_mode": str(form.get("totp_mode", "keep")),
+    }
+    try:
+        result = await run_in_threadpool(json_call, "openvpn-user-set", timeout=30, input_text=json.dumps(payload))
+    except HelperError as exc:
+        return back("/openvpn?tab=users", err=f"Benutzer: {exc}")
+    user_info = result.get("user") if isinstance(result, dict) else {}
+    totp_enabled = bool((user_info or {}).get("totp_enabled"))
+    _audit_action(
+        request,
+        "openvpn.user.save",
+        f"username={username[:64]} totp={totp_enabled} totp_mode={payload.get('totp_mode')}",
+    )
+    target = "/openvpn?tab=users"
+    if totp_enabled and payload.get("totp_mode") in ("enable", "regenerate"):
+        target = (
+            "/openvpn?tab=users&totp_user="
+            + urllib.parse.quote(username, safe="")
+        )
+    return back(target, ok=f"OpenVPN-Benutzer {username} gespeichert")
+
+
+@app.post("/openvpn/users/delete")
+async def openvpn_user_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=users", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "openvpn-user-delete", username, timeout=30)
+    except HelperError as exc:
+        return back("/openvpn?tab=users", err=f"Benutzer: {exc}")
+    _audit_action(request, "openvpn.user.delete", f"username={username[:64]}")
+    return back("/openvpn?tab=users", ok=f"OpenVPN-Benutzer {username} geloescht")
+
+
+@app.post("/openvpn/s2s/peer/save")
+async def openvpn_peer_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=s2s", err="CSRF-Token ungueltig")
+    payload = {
+        "id": str(form.get("id", "")).strip(),
+        "name": str(form.get("name", "")),
+        "enabled": form.get("enabled") == "on",
+        "remote_networks": str(form.get("remote_networks", "")),
+    }
+    try:
+        await run_in_threadpool(json_call, "openvpn-peer-set", timeout=180, input_text=json.dumps(payload))
+    except HelperError as exc:
+        return back("/openvpn?tab=s2s", err=f"Peer: {exc}")
+    _audit_action(request, "openvpn.peer.save", f"name={payload['name'][:48]}")
+    return back("/openvpn?tab=s2s", ok=f"OpenVPN-Peer {payload['name']} gespeichert")
+
+
+@app.post("/openvpn/s2s/peer/delete")
+async def openvpn_peer_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=s2s", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "openvpn-peer-delete", ident, timeout=180)
+    except HelperError as exc:
+        return back("/openvpn?tab=s2s", err=f"Peer: {exc}")
+    _audit_action(request, "openvpn.peer.delete", f"id={ident}")
+    return back("/openvpn?tab=s2s", ok="OpenVPN-Peer geloescht")
+
+
+@app.get("/openvpn/s2s/peer/config")
+async def openvpn_peer_config_download(request: Request):
+    ident = request.query_params.get("id", "").strip()
+    try:
+        result = await run_in_threadpool(json_call, "openvpn-peer-config", ident, timeout=30)
+    except HelperError as exc:
+        return back("/openvpn?tab=s2s", err=f"Konfiguration: {exc}")
+    _audit_action(request, "openvpn.config.download", f"kind=s2s peer={ident}")
+    return Response(
+        content=result.get("config", ""),
+        media_type="application/x-openvpn-profile",
+        headers={"Content-Disposition": f'attachment; filename="{result.get("filename") or "scutarius-s2s.ovpn"}"'},
+    )
+
+
+@app.post("/openvpn/s2s/client/save")
+async def openvpn_client_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=s2s", err="CSRF-Token ungueltig")
+    payload = {
+        "id": str(form.get("id", "")).strip(),
+        "name": str(form.get("name", "")),
+        "enabled": form.get("enabled") == "on",
+        "remote_host": str(form.get("remote_host", "")),
+        "remote_port": form.get("remote_port", "1194"),
+        "proto": str(form.get("proto", "udp")),
+        "ca_cert": str(form.get("ca_cert", "")),
+        "client_cert": str(form.get("client_cert", "")),
+        "client_key": str(form.get("client_key", "")),
+        "tls_crypt": str(form.get("tls_crypt", "")),
+        "remote_networks": str(form.get("remote_networks", "")),
+    }
+    try:
+        await run_in_threadpool(json_call, "openvpn-client-set", timeout=180, input_text=json.dumps(payload))
+    except HelperError as exc:
+        return back("/openvpn?tab=s2s", err=f"Client: {exc}")
+    _audit_action(request, "openvpn.client.save", f"name={payload['name'][:48]}")
+    return back("/openvpn?tab=s2s", ok=f"OpenVPN-Client {payload['name']} gespeichert")
+
+
+@app.post("/openvpn/s2s/client/delete")
+async def openvpn_client_delete(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=s2s", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "openvpn-client-delete", ident, timeout=180)
+    except HelperError as exc:
+        return back("/openvpn?tab=s2s", err=f"Client: {exc}")
+    _audit_action(request, "openvpn.client.delete", f"id={ident}")
+    return back("/openvpn?tab=s2s", ok="OpenVPN-Client geloescht")
+
+
+@app.post("/openvpn/sessions/disconnect")
+async def openvpn_session_disconnect(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/openvpn?tab=log", err="CSRF-Token ungueltig")
+    username = str(form.get("username", "")).strip()
+    try:
+        await run_in_threadpool(json_call, "openvpn-disconnect", username, timeout=20)
+    except HelperError as exc:
+        return back("/openvpn?tab=log", err=f"Trennen: {exc}")
+    _audit_action(request, "openvpn.session.disconnect", f"user={username[:64]}")
+    return back("/openvpn?tab=log", ok=f"OpenVPN-Sitzung {username} getrennt")
 
 
 # --------------------------------------------------------------------------

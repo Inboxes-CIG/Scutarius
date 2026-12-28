@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import copy
 import fcntl
+import grp
 import hmac
 import io
 import ipaddress
@@ -60,6 +61,7 @@ import geoip as geomod  # noqa: E402  (local module next to this file)
 import interfaces as ifaces  # noqa: E402  (local module next to this file)
 import leases as leasemod  # noqa: E402  (local module next to this file)
 import openconnect as ocmod  # noqa: E402  (local module next to this file)
+import openvpn as ovpnmod  # noqa: E402
 import openconnect_hashes as ochash  # noqa: E402
 import qos  # noqa: E402
 import routing  # noqa: E402
@@ -103,6 +105,15 @@ SCRIPT_PREFIX = "scutarius-script-"
 DNS_FILTER_FILE = STATE / "dns-filter.json"
 DNS_FILTER_CONF = Path(dnsfmod.FILTER_CONF_FILE)
 DNS_FILTER_SOURCE_DIR = STATE / "dnsfilter-sources"
+DNS_FILTER_JOB_FILE = Path("/run/scutarius-dnsfilter-update.json")
+DNS_FILTER_JOB_LOCK = Path("/run/scutarius-dnsfilter-update.lock")
+DNS_FILTER_JOB_LOG = Path("/run/scutarius-dnsfilter-update.log")
+OPENVPN_FILE = STATE / ovpnmod.SETTINGS_FILE
+OPENVPN_USERS_FILE = STATE / ovpnmod.USERS_FILE
+OPENVPN_S2S_FILE = STATE / ovpnmod.S2S_FILE
+OPENVPN_AUTH_STATE_FILE = STATE / ovpnmod.AUTH_STATE_FILE
+OPENVPN_DIR = ovpnmod.DIR
+OPENVPN_DAEMON = Path('/usr/sbin/openvpn')
 BLOCKLISTS_FILE = STATE / "blocklists.json"
 GEOIP_FILE = STATE / "geoip.json"
 MONITORING_FILE = STATE / "monitoring.json"
@@ -367,6 +378,8 @@ UNITS = {
     "strongswan",
     "wg-quick@wg0",
     "ocserv",
+    "scutarius-openvpn-user",
+    "scutarius-openvpn-s2s-server",
     "scutarius",
     "ssh",
     "fail2ban",
@@ -637,6 +650,8 @@ def apply_firewall(
         blocklists_state = _load_blocklists_state()
         geoip_state = _load_geoip_state()
         ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
+        openvpn_settings = _load_openvpn_settings()
+        openvpn_s2s = _load_openvpn_s2s()
         if monitoring_state is None:
             monitoring_state = _load_monitoring_state()
         mode = suricata_mode
@@ -661,6 +676,7 @@ def apply_firewall(
             suricata_ips=(mode == "ips"),
             monitoring=monitoring_state,
             ipsec_policy_nets=ipsec_policy_nets,
+            openvpn={"settings": openvpn_settings, "s2s": openvpn_s2s},
         )
     except (rules.RuleError, HelperError) as exc:
         return {"ok": False, "error": str(exc)}
@@ -3645,6 +3661,11 @@ def _render_firewall_for(
         ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
     except HelperError:
         ipsec_policy_nets = []
+    try:
+        openvpn_settings = _load_openvpn_settings()
+        openvpn_s2s = _load_openvpn_s2s()
+    except HelperError:
+        openvpn_settings, openvpn_s2s = None, None
     return rules.render_firewall(
         cfg,
         [],
@@ -3662,6 +3683,11 @@ def _render_firewall_for(
         suricata_ips=(mode == "ips"),
         monitoring=monitoring_state,
         ipsec_policy_nets=ipsec_policy_nets,
+        openvpn=(
+            {"settings": openvpn_settings, "s2s": openvpn_s2s}
+            if openvpn_settings is not None and openvpn_s2s is not None
+            else None
+        ),
     )
 
 
@@ -5059,6 +5085,10 @@ def status() -> dict:
         oc_running, oc_available, oc_sessions = True, False, []
     oc_clients = len(oc_sessions) if oc_running and oc_available else (0 if not oc_running else None)
     try:
+        ovpn_clients = len(_openvpn_sessions(ovpnmod.USER_SOCKET))
+    except Exception:  # noqa: BLE001 - status must stay available
+        ovpn_clients = 0
+    try:
         vpn_state = _load_vpn_log()
         changed = vpnlogmod.record_wireguard_snapshot(vpn_state, wg_samples)
         changed = (
@@ -5124,6 +5154,7 @@ def status() -> dict:
         "services": {unit: service_state(unit) for unit in sorted(UNITS)},
         "wireguard": {"peers": wg_peers, "last_handshake": last_handshake},
         "openconnect": {"clients": oc_clients},
+        "openvpn": {"clients": ovpn_clients},
         "suricata": {
             "version": version,
             "rules": rules_count,
@@ -5876,6 +5907,871 @@ def os_update_run(token: str) -> dict:
         "exit_code": exit_code,
         "reboot_required": reboot_required,
     }
+
+
+
+# --------------------------------------------------------------------------
+# OpenVPN User-VPN and Site-to-Site
+# --------------------------------------------------------------------------
+def _state_owner() -> tuple[int, int]:
+    """Owner for state files shared with the scutarius web process."""
+    try:
+        pw = pwd.getpwnam("scutarius")
+    except KeyError:
+        return os.getuid(), os.getgid()
+    try:
+        gid = grp.getgrnam("scutarius").gr_gid
+    except KeyError:
+        gid = pw.pw_gid
+    return pw.pw_uid, gid
+
+
+def _write_state_text(path: Path, text: str, mode: int = 0o600) -> None:
+    """Atomic state write preserving the existing owner (fallback scutarius)."""
+    try:
+        st = path.stat()
+        uid, gid = st.st_uid, st.st_gid
+    except OSError:
+        uid, gid = _state_owner()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=".tmp-scutarius-", suffix=".json"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, mode)
+        try:
+            os.chown(tmp_name, uid, gid)
+        except OSError:
+            pass
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def _write_state_json(path: Path, data: object, mode: int = 0o600) -> None:
+    payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    _write_state_text(path, payload, mode)
+
+
+def _load_openvpn_settings() -> dict:
+    raw = read_json(OPENVPN_FILE, None)
+    if raw is None:
+        settings = ovpnmod.normalize_settings({})
+        _write_state_json(OPENVPN_FILE, settings)
+        return settings
+    try:
+        return ovpnmod.normalize_settings(raw)
+    except ovpnmod.OpenVpnError as exc:
+        raise HelperError(f"openvpn.json ungueltig: {exc}") from exc
+
+
+def _save_openvpn_settings(settings: dict) -> None:
+    normalized = ovpnmod.normalize_settings(settings)
+    _write_state_json(OPENVPN_FILE, normalized)
+
+
+def _load_openvpn_users() -> dict:
+    raw = read_json(OPENVPN_USERS_FILE, None)
+    return ovpnmod.normalize_users_state(raw)
+
+
+def _save_openvpn_users(state: dict) -> None:
+    _write_state_json(OPENVPN_USERS_FILE, ovpnmod.normalize_users_state(state))
+
+
+def _load_openvpn_s2s() -> dict:
+    raw = read_json(OPENVPN_S2S_FILE, None)
+    try:
+        return ovpnmod.normalize_s2s_state(raw)
+    except ovpnmod.OpenVpnError as exc:
+        raise HelperError(f"openvpn-s2s.json ungueltig: {exc}") from exc
+
+
+def _save_openvpn_s2s(state: dict) -> None:
+    normalized = ovpnmod.normalize_s2s_state(state)
+    _write_state_json(OPENVPN_S2S_FILE, normalized)
+
+
+def _write_root_file(path: Path, text: str, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_file(path, text, mode)
+    try:
+        shutil.chown(path, "root", "root")
+    except (OSError, LookupError):
+        pass
+
+
+def _write_root_file_if_changed(path: Path, text: str, mode: int = 0o600) -> bool:
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8") == text:
+            return False
+    except OSError:
+        pass
+    _write_root_file(path, text, mode)
+    return True
+
+
+def _sync_root_dir(directory: Path, files: dict[str, str]) -> None:
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(directory, 0o700)
+        shutil.chown(directory, "root", "root")
+    except (OSError, LookupError):
+        pass
+    for entry in directory.iterdir():
+        if not entry.is_file():
+            continue
+        if entry.name.startswith("."):
+            entry.unlink(missing_ok=True)
+            continue
+        if entry.name not in files:
+            entry.unlink(missing_ok=True)
+    for name, text in files.items():
+        _write_root_file_if_changed(directory / name, text, 0o600)
+
+
+def _ensure_openvpn_dirs() -> None:
+    for directory in (
+        OPENVPN_DIR,
+        ovpnmod.CCD_DIR,
+        ovpnmod.CCD_USER_DIR,
+        ovpnmod.PEERS_DIR,
+        ovpnmod.CLIENTS_DIR,
+    ):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(directory, 0o700)
+            shutil.chown(directory, "root", "root")
+        except (OSError, LookupError):
+            pass
+
+
+def _openssl_run(args: list[str], timeout: int = 60) -> None:
+    proc = run(["openssl", *args], timeout=timeout)
+    if proc.returncode != 0:
+        raise HelperError("openssl: " + (proc.stderr.strip() or proc.stdout.strip())[:500])
+
+
+def _ensure_openvpn_pki() -> dict:
+    _ensure_openvpn_dirs()
+    ca_key = ovpnmod.CA_KEY
+    ca_crt = ovpnmod.CA_CERT
+    if not (ca_key.is_file() and ca_crt.is_file()):
+        _openssl_run(
+            [
+                "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-days", "3650", "-nodes",
+                "-keyout", str(ca_key), "-out", str(ca_crt),
+                "-subj", "/CN=Scutarius OpenVPN CA",
+            ]
+        )
+
+    def ensure_server(name: str, cn: str) -> None:
+        key = OPENVPN_DIR / f"{name}.key"
+        crt = OPENVPN_DIR / f"{name}.crt"
+        if key.is_file() and crt.is_file():
+            return
+        csr = OPENVPN_DIR / f"{name}.csr"
+        _openssl_run(
+            [
+                "req", "-new", "-newkey", "rsa:3072", "-nodes", "-sha256",
+                "-keyout", str(key), "-out", str(csr), "-subj", f"/CN={cn}",
+            ]
+        )
+        ext = OPENVPN_DIR / f"{name}.ext"
+        ext.write_text(
+            "basicConstraints=CA:FALSE\n"
+            "keyUsage=digitalSignature,keyEncipherment\n"
+            "extendedKeyUsage=serverAuth\n",
+            encoding="utf-8",
+        )
+        _openssl_run(
+            [
+                "x509", "-req", "-in", str(csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
+                "-CAcreateserial", "-out", str(crt), "-days", "1825", "-sha256", "-extfile", str(ext),
+            ]
+        )
+        csr.unlink(missing_ok=True)
+        ext.unlink(missing_ok=True)
+
+    ensure_server("server", "fw01")
+    ensure_server("server-s2s", "scutarius-s2s")
+    dh = ovpnmod.DH_PEM
+    if not dh.is_file() or dh.stat().st_size < 100:
+        _openssl_run(["dhparam", "-out", str(dh), "2048"], timeout=180)
+    tls_key = ovpnmod.TLS_CRYPT
+    if not tls_key.is_file() or tls_key.stat().st_size < 100:
+        proc = run([str(OPENVPN_DAEMON), "--genkey", "secret", str(tls_key)], timeout=30)
+        if proc.returncode != 0 or not tls_key.is_file():
+            proc = run([str(OPENVPN_DAEMON), "--genkey", "--secret", str(tls_key)], timeout=30)
+        if proc.returncode != 0 or not tls_key.is_file():
+            raise HelperError(
+                "openvpn --genkey secret fehlgeschlagen: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+    for path in (ca_key, ovpnmod.SERVER_KEY, ovpnmod.S2S_SERVER_KEY, dh, tls_key):
+        if path.is_file():
+            try:
+                os.chmod(path, 0o600)
+                shutil.chown(path, "root", "root")
+            except (OSError, LookupError):
+                pass
+    for path in (ca_crt, ovpnmod.SERVER_CERT, ovpnmod.S2S_SERVER_CERT):
+        if path.is_file():
+            try:
+                os.chmod(path, 0o644)
+                shutil.chown(path, "root", "root")
+            except (OSError, LookupError):
+                pass
+    return {
+        "ca_crt": ca_crt.read_text(encoding="utf-8"),
+        "tls_crypt": tls_key.read_text(encoding="utf-8") if tls_key.is_file() else "",
+    }
+
+
+def _ensure_openvpn_peer_cert(peer_id: str) -> tuple[Path, Path]:
+    if not re.fullmatch(r"[a-f0-9]{12}", str(peer_id or "")):
+        raise HelperError("Ungueltige Peer-ID")
+    _ensure_openvpn_pki()
+    key = ovpnmod.PEERS_DIR / f"{peer_id}.key"
+    crt = ovpnmod.PEERS_DIR / f"{peer_id}.crt"
+    if key.is_file() and crt.is_file():
+        return crt, key
+    csr = ovpnmod.PEERS_DIR / f"{peer_id}.csr"
+    _openssl_run(
+        [
+            "req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256",
+            "-keyout", str(key), "-out", str(csr), "-subj", f"/CN={peer_id}",
+        ]
+    )
+    ext = ovpnmod.PEERS_DIR / f"{peer_id}.ext"
+    ext.write_text(
+        "basicConstraints=CA:FALSE\n"
+        "keyUsage=digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=clientAuth\n",
+        encoding="utf-8",
+    )
+    _openssl_run(
+        [
+            "x509", "-req", "-in", str(csr), "-CA", str(ovpnmod.CA_CERT),
+            "-CAkey", str(ovpnmod.CA_KEY), "-CAcreateserial", "-out", str(crt),
+            "-days", "1825", "-sha256", "-extfile", str(ext),
+        ]
+    )
+    csr.unlink(missing_ok=True)
+    ext.unlink(missing_ok=True)
+    try:
+        os.chmod(key, 0o600)
+        os.chmod(crt, 0o644)
+        shutil.chown(key, "root", "root")
+        shutil.chown(crt, "root", "root")
+    except (OSError, LookupError):
+        pass
+    return crt, key
+
+
+def _openvpn_public_host(settings: dict, section: str) -> str:
+    value = str((settings.get(section) or {}).get("public_host") or "").strip()
+    if value:
+        return value
+    raw_cfg = read_json(CONFIG_FILE, {})
+    cfg = config()
+    host = str(
+        raw_cfg.get("fqdn")
+        or raw_cfg.get("hostname")
+        or cfg.get("lan_ip")
+        or "127.0.0.1"
+    ).strip()
+    host = re.sub(r"[^A-Za-z0-9._:-]", "", host)
+    return host or "127.0.0.1"
+
+
+def _openvpn_disconnect_quiet(username: str) -> None:
+    if not username:
+        return
+    try:
+        if ovpnmod.USER_SOCKET.exists():
+            _openvpn_mgmt(ovpnmod.USER_SOCKET, f"kill {username}", timeout=3.0, expect_end=False)
+    except Exception:  # noqa: BLE001 - best effort
+        pass
+
+
+def _openvpn_wait_active(unit: str, seconds: float = 8.0) -> bool:
+    steps = max(1, int(seconds * 2))
+    for _ in range(steps):
+        if service_state(unit) == "active":
+            return True
+        time.sleep(0.5)
+    return service_state(unit) == "active"
+
+
+def _openvpn_service_sync(unit: str, enabled: bool, changed: bool) -> str:
+    if not enabled:
+        run(["systemctl", "disable", "--now", unit], timeout=40)
+        run(["systemctl", "reset-failed", unit], timeout=15)
+        return ""
+    proc = run(["systemctl", "enable", unit], timeout=30)
+    if proc.returncode != 0:
+        return (
+            f"{unit} nicht aktivierbar: "
+            + (proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}")[:250]
+        )
+    active = service_state(unit) == "active"
+    if changed or not active:
+        proc = run(["systemctl", "restart" if active else "start", unit], timeout=90)
+        if proc.returncode != 0:
+            return (
+                f"{unit} Start fehlgeschlagen: "
+                + (proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}")[:250]
+            )
+        if not _openvpn_wait_active(unit, 8.0):
+            journal = run(
+                ["journalctl", "-u", unit, "-n", "8", "--no-pager"], timeout=15
+            )
+            tail = (journal.stdout or journal.stderr or "").strip()[-400:]
+            return f"{unit} startet nicht ({service_state(unit)}): {tail}"
+    return ""
+
+
+def openvpn_apply() -> dict:
+    if not OPENVPN_DAEMON.is_file() and not shutil.which("openvpn"):
+        return {"ok": False, "error": "openvpn ist nicht installiert"}
+    try:
+        settings = _load_openvpn_settings()
+        users = _load_openvpn_users()
+        s2s = _load_openvpn_s2s()
+        for name, user in users["users"].items():
+            try:
+                ovpnmod.validate_user_network(user, settings, users["users"])
+            except ovpnmod.OpenVpnError as exc:
+                return {"ok": False, "error": f"Benutzer {name}: {exc}"}
+        _save_openvpn_settings(settings)
+        pki = _ensure_openvpn_pki()
+    except (HelperError, OSError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    errors: list[str] = []
+    try:
+        _write_root_file(ovpnmod.CA_CERT, pki["ca_crt"], 0o644)
+        # user-vpn
+        user_conf_text = ovpnmod.render_user_server_config(settings, users["users"])
+        user_changed = _write_root_file_if_changed(ovpnmod.USER_CONF, user_conf_text, 0o600)
+        _sync_root_dir(
+            ovpnmod.CCD_USER_DIR,
+            ovpnmod.render_user_ccd(settings, users["users"]),
+        )
+        # s2s server
+        s2s_conf_text, s2s_ccd_files = ovpnmod.render_s2s_server_config(settings, s2s)
+        s2s_changed = _write_root_file_if_changed(ovpnmod.S2S_SERVER_CONF, s2s_conf_text, 0o600)
+        _sync_root_dir(ovpnmod.CCD_DIR, s2s_ccd_files)
+        for peer in s2s.get("peers") or []:
+            _ensure_openvpn_peer_cert(peer["id"])
+        # s2s clients
+        client_files: dict[str, str] = {
+            client["id"]: ovpnmod.render_s2s_client_config(client)
+            for client in s2s.get("clients") or []
+        }
+        old_client_ids: set[str] = set()
+        if ovpnmod.CLIENTS_DIR.is_dir():
+            for entry in ovpnmod.CLIENTS_DIR.iterdir():
+                if entry.is_file() and entry.name.endswith(".conf"):
+                    old_client_ids.add(entry.name[:-5])
+        client_changed: dict[str, bool] = {}
+        for ident, text in client_files.items():
+            client_changed[ident] = _write_root_file_if_changed(
+                ovpnmod.CLIENTS_DIR / f"{ident}.conf", text, 0o600
+            )
+        for entry in list(ovpnmod.CLIENTS_DIR.iterdir()) if ovpnmod.CLIENTS_DIR.is_dir() else []:
+            if entry.is_file() and entry.name.endswith(".conf") and entry.name[:-5] not in client_files:
+                entry.unlink(missing_ok=True)
+    except (HelperError, OSError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+    run(["systemctl", "daemon-reload"], timeout=30)
+    uv = settings["user_vpn"]
+    s2s_cfg = settings["s2s"]
+    for unit, enabled, changed in (
+        ("scutarius-openvpn-user.service", bool(uv.get("enabled")), user_changed),
+        ("scutarius-openvpn-s2s-server.service", bool(s2s_cfg.get("enabled")), s2s_changed),
+    ):
+        err = _openvpn_service_sync(unit, enabled, changed)
+        if err:
+            errors.append(err)
+    active_client_ids: set[str] = set()
+    for client in s2s.get("clients") or []:
+        unit = f"scutarius-openvpn-client@{client['id']}.service"
+        enabled = bool(client.get("enabled", True))
+        err = _openvpn_service_sync(unit, enabled, client_changed.get(client["id"], True))
+        if err:
+            errors.append(err)
+        if enabled:
+            active_client_ids.add(client["id"])
+    stale_client_ids = old_client_ids - {c["id"] for c in s2s.get("clients") or []}
+    # Also stop units whose client was deleted earlier but config already gone.
+    proc = run(
+        ["systemctl", "list-units", "--all", "--plain", "--no-legend", "scutarius-openvpn-client@*.service"],
+        timeout=20,
+    )
+    for line in proc.stdout.splitlines():
+        name = line.split()[0] if line.split() else ""
+        if not name.startswith("scutarius-openvpn-client@"):
+            continue
+        cid = name.split("@", 1)[1].split(".", 1)[0]
+        if cid not in active_client_ids:
+            stale_client_ids.add(cid)
+    for cid in sorted(stale_client_ids):
+        unit = f"scutarius-openvpn-client@{cid}.service"
+        run(["systemctl", "disable", "--now", unit], timeout=40)
+        run(["systemctl", "reset-failed", unit], timeout=15)
+
+    fw_result = apply_firewall()
+    if isinstance(fw_result, dict) and fw_result.get("ok") is False:
+        errors.append("Firewall: " + str(fw_result.get("error") or "unbekannter Fehler"))
+    if errors:
+        return {"ok": False, "error": "; ".join(errors)}
+    return {
+        "ok": True,
+        "settings": settings,
+        "users": len(users["users"]),
+        "peers": len(s2s.get("peers") or []),
+        "clients": len(s2s.get("clients") or []),
+    }
+
+
+def openvpn_firewall_apply() -> dict:
+    return apply_firewall()
+
+
+def _openvpn_mgmt(
+    socket_path: Path,
+    command: str,
+    timeout: float = 5.0,
+    expect_end: bool = True,
+) -> str:
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        sock.connect(str(socket_path))
+    except OSError as exc:
+        raise HelperError(f"OpenVPN-Management nicht erreichbar: {exc}") from exc
+    try:
+        try:
+            sock.settimeout(0.3)
+            sock.recv(4096)
+        except OSError:
+            pass
+        sock.settimeout(timeout)
+        sock.sendall((command + "\n").encode("utf-8"))
+        chunks: list[bytes] = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            remaining = max(0.1, deadline - time.time())
+            sock.settimeout(remaining)
+            try:
+                data = sock.recv(65536)
+            except socket.timeout:
+                break
+            if not data:
+                break
+            chunks.append(data)
+            joined = b"".join(chunks).decode("utf-8", "replace")
+            if expect_end:
+                stripped = joined.rstrip()
+                if stripped.endswith("END") or "\nEND\n" in joined or "\nEND" in joined:
+                    break
+            else:
+                if "SUCCESS:" in joined or "ERROR:" in joined:
+                    break
+        try:
+            sock.sendall(b"quit\n")
+        except OSError:
+            pass
+        return b"".join(chunks).decode("utf-8", "replace")
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _openvpn_sessions(socket_path: Path) -> list[dict]:
+    if not socket_path.exists():
+        return []
+    try:
+        text = _openvpn_mgmt(socket_path, "status 3", timeout=4.0, expect_end=True)
+    except HelperError:
+        return []
+    headers: list[str] = []
+    rows: list[dict] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # OpenVPN 2.6+ uses tabs in management status 3; older builds/real-time
+        # notifications used commas. Support both.
+        delim = "\t" if "\t" in line else ","
+        parts = line.split(delim)
+        if parts[0] == "HEADER":
+            if len(parts) >= 2 and parts[1] == "CLIENT_LIST":
+                headers = parts[1:]
+            else:
+                headers = []
+            continue
+        if parts[0] == "CLIENT_LIST" and headers:
+            record = dict(zip(headers, parts))
+            addr = str(record.get("Real Address") or "").strip()
+            addr = re.sub(r"^(?:udp|tcp)[46](?:-server|-client)?:", "", addr)
+            if addr.startswith("["):
+                remote_ip = addr[1:].split("]", 1)[0]
+            elif ":" in addr:
+                remote_ip = addr.rsplit(":", 1)[0]
+            else:
+                remote_ip = addr
+            rows.append(
+                {
+                    "id": record.get("Client ID", ""),
+                    "username": record.get("Common Name") or record.get("Username") or "",
+                    "remote_ip": remote_ip,
+                    "vpn_ip": record.get("Virtual Address", ""),
+                    "vpn_ip6": record.get("Virtual IPv6 Address", ""),
+                    "connected_since": record.get("Connected Since (time_t)", ""),
+                    "bytes_rx": record.get("Bytes Received", "0"),
+                    "bytes_tx": record.get("Bytes Sent", "0"),
+                }
+            )
+    return rows
+
+def _openvpn_auth_view() -> dict:
+    try:
+        raw = read_json(OPENVPN_AUTH_STATE_FILE, {})
+    except HelperError:
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    now = int(time.time())
+    lockouts = []
+    for ip, entry in (raw.get("locked") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            until = int(entry.get("until") or 0)
+        except (TypeError, ValueError):
+            continue
+        if until > now:
+            lockouts.append(
+                {
+                    "ip": ip,
+                    "user": entry.get("user", ""),
+                    "attempts": entry.get("attempts", 0),
+                    "until": until,
+                    "remaining_s": until - now,
+                }
+            )
+    events = [e for e in (raw.get("events") or []) if isinstance(e, dict)][-200:]
+    return {"events": events, "lockouts": lockouts}
+
+
+def openvpn_status() -> dict:
+    try:
+        settings = _load_openvpn_settings()
+        users = _load_openvpn_users()
+        s2s = _load_openvpn_s2s()
+    except (HelperError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+    version = ""
+    proc = run([str(OPENVPN_DAEMON), "--version"], timeout=10)
+    if proc.returncode == 0 and (proc.stdout or proc.stderr):
+        version = (proc.stdout or proc.stderr).splitlines()[0][:120]
+    sessions = _openvpn_sessions(ovpnmod.USER_SOCKET)
+    s2s_sessions = _openvpn_sessions(ovpnmod.S2S_SOCKET)
+    return {
+        "ok": True,
+        "settings": settings,
+        "users": [
+            ovpnmod.public_user(u)
+            for u in sorted(users["users"].values(), key=lambda x: x["username"].casefold())
+        ],
+        "s2s": s2s,
+        "sessions": sessions,
+        "s2s_sessions": s2s_sessions,
+        "auth": _openvpn_auth_view(),
+        "service": {
+            "state": service_state("scutarius-openvpn-user.service"),
+            "version": version,
+        },
+        "s2s_service": {
+            "state": service_state("scutarius-openvpn-s2s-server.service"),
+        },
+    }
+
+
+def _sync_openvpn_user_ccd(settings: dict, users: dict) -> None:
+    _sync_root_dir(
+        ovpnmod.CCD_USER_DIR,
+        ovpnmod.render_user_ccd(settings, users["users"]),
+    )
+
+
+def openvpn_user_set(payload: str) -> dict:
+    try:
+        data = _parse_json_payload(payload)
+        settings = _load_openvpn_settings()
+        state = _load_openvpn_users()
+        username = ovpnmod.normalize_username(data.get("username"))
+        existing = state["users"].get(username)
+        password = str(data.get("password") or "")
+        if existing is None and not password:
+            return {"ok": False, "error": "Passwort fehlt"}
+        if password:
+            if len(password) < 8:
+                return {"ok": False, "error": "Passwort muss mindestens 8 Zeichen haben"}
+            if len(password) > 128:
+                return {"ok": False, "error": "Passwort ist zu lang (max. 128 Zeichen)"}
+        record = dict(existing or {"username": username, "created_at": int(time.time())})
+        if password:
+            try:
+                record["password_hash"] = ochash.hash_password(password)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+        totp_mode = str(data.get("totp_mode") or "keep").strip().lower()
+        if totp_mode not in ("keep", "enable", "disable", "regenerate"):
+            return {"ok": False, "error": "Ungueltiger TOTP-Modus"}
+        if totp_mode in ("enable", "regenerate"):
+            record["totp_secret"] = ocmod.generate_totp_secret()
+        elif totp_mode == "disable":
+            record["totp_secret"] = ""
+        record["enabled"] = ovpnmod._bool(data.get("enabled"), True)
+        record["static_ip4"] = str(data.get("static_ip4") or "")
+        record["static_ip6"] = str(data.get("static_ip6") or "")
+        record["desc"] = str(data.get("desc") or "")
+        try:
+            clean = ovpnmod.normalize_user(record)
+            others = {k: v for k, v in state["users"].items() if k != username}
+            ovpnmod.validate_user_network(clean, settings, others)
+        except ovpnmod.OpenVpnError as exc:
+            return {"ok": False, "error": str(exc)}
+        was_enabled = bool(existing.get("enabled", True)) if existing else True
+        state["users"][username] = clean
+        _save_openvpn_users(state)
+        try:
+            _sync_openvpn_user_ccd(settings, state)
+        except OSError as exc:
+            return {"ok": False, "error": f"CCD-Datei: {exc}"}
+        if existing is not None and (password or (was_enabled and not clean["enabled"])):
+            _openvpn_disconnect_quiet(username)
+        return {
+            "ok": True,
+            "user": ovpnmod.public_user(clean),
+            "users": [
+                ovpnmod.public_user(u)
+                for u in sorted(state["users"].values(), key=lambda x: x["username"].casefold())
+            ],
+        }
+    except (HelperError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def openvpn_user_delete(username: str) -> dict:
+    try:
+        name = ovpnmod.normalize_username(username)
+    except ovpnmod.OpenVpnError as exc:
+        return {"ok": False, "error": str(exc)}
+    state = _load_openvpn_users()
+    if name not in state["users"]:
+        return {"ok": False, "error": f"Benutzer {name} nicht gefunden"}
+    state["users"].pop(name, None)
+    _save_openvpn_users(state)
+    try:
+        settings = _load_openvpn_settings()
+        _sync_openvpn_user_ccd(settings, state)
+    except (HelperError, OSError):
+        pass
+    _openvpn_disconnect_quiet(name)
+    return {
+        "ok": True,
+        "users": [
+            ovpnmod.public_user(u)
+            for u in sorted(state["users"].values(), key=lambda x: x["username"].casefold())
+        ],
+    }
+
+
+def openvpn_user_config(payload: str) -> dict:
+    try:
+        params = _parse_json_payload(payload) if payload else {}
+        settings = _load_openvpn_settings()
+        pki = _ensure_openvpn_pki()
+        host = _openvpn_public_host(settings, "user_vpn")
+        if params.get("host"):
+            host = ovpnmod._host(params.get("host"), "Host")
+        text = ovpnmod.render_user_client_config(settings, host, pki["ca_crt"], pki["tls_crypt"])
+        return {"ok": True, "filename": "scutarius-user.ovpn", "config": text}
+    except (HelperError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def openvpn_s2s_peer_set(payload: str) -> dict:
+    try:
+        data = _parse_json_payload(payload)
+        state = _load_openvpn_s2s()
+        ident = str(data.get("id") or "").strip().lower() or ovpnmod.new_id()
+        if not re.fullmatch(r"[a-f0-9]{12}", ident):
+            return {"ok": False, "error": "Ungueltige Peer-ID"}
+        existing = next((p for p in state["peers"] if p["id"] == ident), None)
+        record = {
+            "id": ident,
+            "name": str(data.get("name") or ""),
+            "enabled": ovpnmod._bool(data.get("enabled"), True),
+            "remote_networks": data.get("remote_networks") or [],
+        }
+        if existing:
+            state["peers"] = [record if p["id"] == ident else p for p in state["peers"]]
+        else:
+            state["peers"].append(record)
+        clean = ovpnmod.normalize_s2s_state(state)
+        _save_openvpn_s2s(clean)
+    except (HelperError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+    applied = openvpn_apply()
+    if not applied.get("ok"):
+        return {"ok": False, "error": applied.get("error", "OpenVPN-Apply fehlgeschlagen")}
+    return {"ok": True, "id": ident, "s2s": clean}
+
+
+def openvpn_s2s_peer_delete(peer_id: str) -> dict:
+    state = _load_openvpn_s2s()
+    ident = str(peer_id or "").strip().lower()
+    if not any(p["id"] == ident for p in state["peers"]):
+        return {"ok": False, "error": "Peer nicht gefunden"}
+    state["peers"] = [p for p in state["peers"] if p["id"] != ident]
+    _save_openvpn_s2s(state)
+    if re.fullmatch(r"[a-f0-9]{12}", ident):
+        for suffix in (".crt", ".key", ".csr", ".ext"):
+            try:
+                (ovpnmod.PEERS_DIR / f"{ident}{suffix}").unlink(missing_ok=True)
+            except OSError:
+                pass
+    applied = openvpn_apply()
+    if not applied.get("ok"):
+        return {"ok": False, "error": applied.get("error", "Apply fehlgeschlagen")}
+    return {"ok": True}
+
+
+def openvpn_s2s_client_set(payload: str) -> dict:
+    try:
+        data = _parse_json_payload(payload)
+        state = _load_openvpn_s2s()
+        ident = str(data.get("id") or "").strip().lower() or ovpnmod.new_id()
+        if not re.fullmatch(r"[a-f0-9]{12}", ident):
+            return {"ok": False, "error": "Ungueltige Client-ID"}
+        existing = next((c for c in state["clients"] if c["id"] == ident), None)
+        record = {
+            "id": ident,
+            "name": str(data.get("name") or ""),
+            "enabled": ovpnmod._bool(data.get("enabled"), True),
+            "remote_host": str(data.get("remote_host") or ""),
+            "remote_port": data.get("remote_port") or 1194,
+            "proto": str(data.get("proto") or "udp"),
+            "ca_cert": str(data.get("ca_cert") or ""),
+            "client_cert": str(data.get("client_cert") or ""),
+            "client_key": str(data.get("client_key") or ""),
+            "tls_crypt": str(data.get("tls_crypt") or ""),
+            "remote_networks": data.get("remote_networks") or [],
+        }
+        if existing:
+            state["clients"] = [record if c["id"] == ident else c for c in state["clients"]]
+        else:
+            state["clients"].append(record)
+        clean = ovpnmod.normalize_s2s_state(state)
+        _save_openvpn_s2s(clean)
+    except (HelperError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+    applied = openvpn_apply()
+    if not applied.get("ok"):
+        return {"ok": False, "error": applied.get("error", "Apply fehlgeschlagen")}
+    return {"ok": True, "id": ident, "s2s": clean}
+
+
+def openvpn_s2s_client_delete(client_id: str) -> dict:
+    state = _load_openvpn_s2s()
+    ident = str(client_id or "").strip().lower()
+    if not any(c["id"] == ident for c in state["clients"]):
+        return {"ok": False, "error": "Client nicht gefunden"}
+    state["clients"] = [c for c in state["clients"] if c["id"] != ident]
+    _save_openvpn_s2s(state)
+    applied = openvpn_apply()
+    if not applied.get("ok"):
+        return {"ok": False, "error": applied.get("error", "Apply fehlgeschlagen")}
+    return {"ok": True}
+
+
+def openvpn_peer_config(peer_id: str) -> dict:
+    try:
+        settings = _load_openvpn_settings()
+        s2s = _load_openvpn_s2s()
+        peer = next((p for p in s2s["peers"] if p["id"] == str(peer_id)), None)
+        if peer is None:
+            return {"ok": False, "error": "Peer nicht gefunden"}
+        pki = _ensure_openvpn_pki()
+        crt, key = _ensure_openvpn_peer_cert(peer["id"])
+        host = _openvpn_public_host(settings, "s2s")
+        text = ovpnmod.render_peer_client_config(
+            settings,
+            peer,
+            host,
+            pki["ca_crt"],
+            pki["tls_crypt"],
+            crt.read_text(encoding="utf-8"),
+            key.read_text(encoding="utf-8"),
+        )
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", peer["name"]).strip("_") or peer["id"]
+        return {
+            "ok": True,
+            "filename": f"scutarius-s2s-{safe_name}.ovpn",
+            "config": text,
+        }
+    except (HelperError, OSError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def openvpn_disconnect(username: str) -> dict:
+    name = str(username or "").strip()
+    if not name:
+        return {"ok": False, "error": "Benutzername fehlt"}
+    try:
+        text = _openvpn_mgmt(
+            ovpnmod.USER_SOCKET, f"kill {name}", timeout=4.0, expect_end=False
+        )
+        if "ERROR:" in text:
+            return {"ok": False, "error": text.strip()[-200:]}
+        return {"ok": True, "output": text[:200]}
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def openvpn_user_totp(username: str) -> dict:
+    try:
+        name = ovpnmod.normalize_username(username)
+        state = _load_openvpn_users()
+        user = state["users"].get(name)
+        if user is None:
+            return {"ok": False, "error": "Benutzer nicht gefunden"}
+        return {
+            "ok": True,
+            "username": name,
+            "secret": user.get("totp_secret", ""),
+            "enabled": bool(user.get("totp_secret")),
+        }
+    except (HelperError, ovpnmod.OpenVpnError) as exc:
+        return {"ok": False, "error": str(exc)}
+
 
 
 def service(unit: str, action: str) -> dict:
@@ -7049,6 +7945,194 @@ def _load_dns_filter_state() -> dict:
         raise HelperError(f"dns-filter.json ungueltig: {exc}") from exc
 
 
+def _dns_filter_job_locked() -> bool:
+    try:
+        fd = os.open(str(DNS_FILTER_JOB_LOCK), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _dns_filter_job_write(job: dict) -> None:
+    now = int(time.time())
+    job["version"] = 1
+    job["updated_at"] = now
+    path = DNS_FILTER_JOB_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=".dnsfilter-job-", suffix=".json"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(job, handle, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def _dns_filter_job_new(sources: list[dict]) -> dict:
+    now = int(time.time())
+    return {
+        "version": 1,
+        "id": secrets.token_hex(4),
+        "state": "starting",
+        "phase": "start",
+        "started_at": now,
+        "updated_at": now,
+        "finished_at": 0,
+        "message": "Update wird gestartet...",
+        "sources_total": len(sources),
+        "sources_done": 0,
+        "sources_ok": 0,
+        "sources_failed": 0,
+        "domains_loaded": 0,
+        "current_source_id": "",
+        "current_source_name": "",
+        "current_url": "",
+        "current_bytes": 0,
+        "current_total_bytes": 0,
+        "current_lines": 0,
+        "current_domains": 0,
+        "retry_at": 0,
+        "retry_attempt": 0,
+        "results": [],
+    }
+
+
+def _dns_filter_job_read(fix_stale: bool = True) -> dict | None:
+    try:
+        raw = read_json(DNS_FILTER_JOB_FILE, None)
+    except HelperError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    job = dict(raw)
+    now = int(time.time())
+    job["version"] = 1
+    job["id"] = str(job.get("id") or "")
+    job["state"] = str(job.get("state") or "error")
+    job["phase"] = str(job.get("phase") or "done")
+    job["message"] = str(job.get("message") or "")[:400]
+    for key in (
+        "started_at",
+        "updated_at",
+        "finished_at",
+        "sources_total",
+        "sources_done",
+        "sources_ok",
+        "sources_failed",
+        "domains_loaded",
+        "current_bytes",
+        "current_total_bytes",
+        "current_lines",
+        "current_domains",
+        "retry_at",
+        "retry_attempt",
+    ):
+        try:
+            job[key] = int(job.get(key) or 0)
+        except (TypeError, ValueError):
+            job[key] = 0
+    for key in (
+        "current_source_id",
+        "current_source_name",
+        "current_url",
+    ):
+        job[key] = str(job.get(key) or "")[:300]
+    if not isinstance(job.get("results"), list):
+        job["results"] = []
+    job["retry_in"] = max(0, job["retry_at"] - now) if job["retry_at"] else 0
+    if fix_stale and job["state"] in ("starting", "running"):
+        last_activity = max(job["started_at"], job["updated_at"])
+        if now - last_activity > 15 and not _dns_filter_job_locked():
+            job.update(
+                state="error",
+                phase="done",
+                finished_at=now,
+                message="Update abgebrochen (Hintergrundprozess nicht mehr aktiv)",
+                retry_at=0,
+                retry_in=0,
+            )
+            try:
+                _dns_filter_job_write(job)
+            except OSError:
+                pass
+    return job
+
+
+def dns_filter_update_status() -> dict:
+    return {"ok": True, "job": _dns_filter_job_read()}
+
+
+def dns_filter_update_start() -> dict:
+    try:
+        state = _load_dns_filter_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    targets = [source for source in state.get("sources") or [] if source.get("enabled", True)]
+    if not targets:
+        return {"ok": False, "error": "Keine aktiven Quellen zum Aktualisieren"}
+    current = _dns_filter_job_read()
+    if current and current.get("state") in ("starting", "running"):
+        return {"ok": True, "started": False, "job": current}
+    job = _dns_filter_job_new(targets)
+    _dns_filter_job_write(job)
+    try:
+        with open(DNS_FILTER_JOB_LOG, "ab") as log_handle:
+            try:
+                os.chmod(DNS_FILTER_JOB_LOG, 0o600)
+            except OSError:
+                pass
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    os.path.abspath(__file__),
+                    "dns-filter-update-run",
+                    job["id"],
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=log_handle,
+                start_new_session=True,
+                close_fds=True,
+                cwd="/",
+            )
+    except OSError as exc:
+        job.update(
+            state="error",
+            phase="done",
+            finished_at=int(time.time()),
+            message=f"Start fehlgeschlagen: {exc}"[:300],
+        )
+        try:
+            _dns_filter_job_write(job)
+        except OSError:
+            pass
+        return {"ok": False, "error": f"Update konnte nicht gestartet werden: {exc}"}
+    return {"ok": True, "started": True, "job": job}
+
+
 def dns_filter_status() -> dict:
     try:
         state = _load_dns_filter_state()
@@ -7061,6 +8145,7 @@ def dns_filter_status() -> dict:
         "dnsmasq": service_state("dnsmasq"),
         "config_file": str(DNS_FILTER_CONF),
         "config_exists": DNS_FILTER_CONF.exists(),
+        "update_job": _dns_filter_job_read(),
     }
 
 
@@ -7325,7 +8410,21 @@ def _dns_filter_source_dir() -> Path:
     return DNS_FILTER_SOURCE_DIR
 
 
-def _dns_filter_fetch_one(opener, sid: str, url: str) -> dict:
+def _dns_filter_retry_delay(exc: urllib.error.HTTPError, attempt: int) -> int:
+    raw = ""
+    try:
+        if exc.headers is not None:
+            raw = str(exc.headers.get("Retry-After") or "").strip()
+    except Exception:  # noqa: BLE001
+        raw = ""
+    if raw.isdigit():
+        value = int(raw)
+        if value > 0:
+            return min(max(value, 5), 900)
+    return min(60 * (2 ** (attempt - 1)), 300)
+
+
+def _dns_filter_fetch_one(opener, sid: str, url: str, progress=None) -> dict:
     source_dir = _dns_filter_source_dir()
     token = secrets.token_hex(4)
     temp_path = source_dir / f".fetch-{sid[:16]}-{token}.tmp"
@@ -7337,86 +8436,183 @@ def _dns_filter_fetch_one(opener, sid: str, url: str) -> dict:
     written_count = 0
     skipped = 0
     lines = 0
+    max_attempts = 3
+
+    def report(payload: dict) -> None:
+        if not progress:
+            return
+        try:
+            progress(payload)
+        except Exception:  # noqa: BLE001 - progress must never break the fetch
+            pass
+
     try:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "scutarius-dnsfilter/1.0",
-                "Accept": "text/plain,*/*",
-            },
-        )
-        with opener.open(req, timeout=180) as resp:
-            status = getattr(resp, "status", 200)
-            if status != 200:
-                raise HelperError(f"HTTP {status}")
-            for raw_line in resp:
-                lines += 1
+        for attempt in range(1, max_attempts + 1):
+            if handle is not None:
                 try:
-                    line_text = raw_line.decode("utf-8", "replace") if isinstance(raw_line, bytes) else str(raw_line)
-                except Exception:
-                    continue
-                found, line_skipped = dnsfmod.parse_blocklist_line(line_text)
-                skipped += line_skipped
-                for domain in found:
-                    if not large_mode:
-                        if domain in seen:
-                            continue
-                        seen.add(domain)
-                        if len(seen) > dnsfmod.INLINE_DOMAIN_LIMIT:
-                            large_mode = True
-                            handle = open(temp_path, "w", encoding="utf-8", buffering=1024 * 1024)
-                            for item in sorted(seen):
-                                handle.write(item)
-                                handle.write("\n")
-                            written_count = len(seen)
-                            seen.clear()
-                        continue
-                    handle.write(domain)
-                    handle.write("\n")
-                    written_count += 1
-        if handle is not None:
-            handle.close()
-            handle = None
-        if large_mode:
-            if written_count <= 0:
-                raise HelperError("Keine gueltigen Domains in der Liste gefunden")
-            os.chmod(temp_path, 0o600)
-            os.replace(temp_path, final_path)
+                    handle.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                handle = None
+            temp_path.unlink(missing_ok=True)
+            seen = set()
+            large_mode = False
+            written_count = 0
+            skipped = 0
+            lines = 0
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "scutarius-dnsfilter/1.0",
+                    "Accept": "text/plain,*/*",
+                },
+            )
             try:
-                shutil.chown(final_path, "root", "root")
-            except (OSError, LookupError):
-                pass
-            return {
-                "ok": True,
-                "domains_file": final_name,
-                "domain_count": written_count,
-                "count": written_count,
-                "skipped": skipped,
-                "truncated": False,
-                "lines": lines,
-            }
-        if not seen:
-            return {"ok": False, "error": "Keine gueltigen Domains in der Liste gefunden"}
-        domains = sorted(seen)
-        return {
-            "ok": True,
-            "domains": domains,
-            "count": len(domains),
-            "skipped": skipped,
-            "truncated": False,
-            "lines": lines,
-        }
-    except urllib.error.HTTPError as exc:
-        return {"ok": False, "error": f"HTTP {exc.code}: {exc.reason}"[:200]}
-    except urllib.error.URLError as exc:
-        return {"ok": False, "error": f"Abruf fehlgeschlagen: {exc.reason}"[:200]}
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)[:200]}
+                with opener.open(req, timeout=180) as resp:
+                    status = getattr(resp, "status", 200)
+                    if status != 200:
+                        raise HelperError(f"HTTP {status}")
+                    total_bytes = 0
+                    try:
+                        total_bytes = int(resp.headers.get("Content-Length") or 0)
+                    except (TypeError, ValueError, AttributeError):
+                        total_bytes = 0
+                    bytes_read = 0
+                    last_report = time.time()
+                    report(
+                        {
+                            "phase": "fetch",
+                            "attempt": attempt,
+                            "bytes": 0,
+                            "total_bytes": total_bytes,
+                            "lines": 0,
+                            "domains": 0,
+                        }
+                    )
+                    for raw_line in resp:
+                        if isinstance(raw_line, (bytes, bytearray)):
+                            bytes_read += len(raw_line)
+                            line_text = raw_line.decode("utf-8", "replace")
+                        else:
+                            text_line = str(raw_line)
+                            bytes_read += len(text_line.encode("utf-8"))
+                            line_text = text_line
+                        lines += 1
+                        try:
+                            found, line_skipped = dnsfmod.parse_blocklist_line(line_text)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        skipped += line_skipped
+                        for domain in found:
+                            if not large_mode:
+                                if domain in seen:
+                                    continue
+                                seen.add(domain)
+                                if len(seen) > dnsfmod.INLINE_DOMAIN_LIMIT:
+                                    large_mode = True
+                                    handle = open(
+                                        temp_path,
+                                        "w",
+                                        encoding="utf-8",
+                                        buffering=1024 * 1024,
+                                    )
+                                    for item in sorted(seen):
+                                        handle.write(item)
+                                        handle.write("\n")
+                                    written_count = len(seen)
+                                    seen.clear()
+                                continue
+                            handle.write(domain)
+                            handle.write("\n")
+                            written_count += 1
+                        nowf = time.time()
+                        if nowf - last_report >= 0.5:
+                            count = written_count if large_mode else len(seen)
+                            report(
+                                {
+                                    "phase": "fetch",
+                                    "attempt": attempt,
+                                    "bytes": bytes_read,
+                                    "total_bytes": total_bytes,
+                                    "lines": lines,
+                                    "domains": count,
+                                }
+                            )
+                            last_report = nowf
+                    if handle is not None:
+                        handle.close()
+                        handle = None
+                    count = written_count if large_mode else len(seen)
+                    report(
+                        {
+                            "phase": "fetch",
+                            "attempt": attempt,
+                            "bytes": bytes_read,
+                            "total_bytes": total_bytes,
+                            "lines": lines,
+                            "domains": count,
+                        }
+                    )
+                    if large_mode:
+                        if written_count <= 0:
+                            return {"ok": False, "error": "Keine gueltigen Domains in der Liste gefunden"}
+                        os.chmod(temp_path, 0o600)
+                        os.replace(temp_path, final_path)
+                        try:
+                            shutil.chown(final_path, "root", "root")
+                        except (OSError, LookupError):
+                            pass
+                        return {
+                            "ok": True,
+                            "domains_file": final_name,
+                            "domain_count": written_count,
+                            "count": written_count,
+                            "skipped": skipped,
+                            "truncated": False,
+                            "lines": lines,
+                        }
+                    if not seen:
+                        return {"ok": False, "error": "Keine gueltigen Domains in der Liste gefunden"}
+                    domains = sorted(seen)
+                    return {
+                        "ok": True,
+                        "domains": domains,
+                        "count": len(domains),
+                        "skipped": skipped,
+                        "truncated": False,
+                        "lines": lines,
+                    }
+            except urllib.error.HTTPError as exc:
+                if exc.code in (429, 502, 503, 504) and attempt < max_attempts:
+                    delay = _dns_filter_retry_delay(exc, attempt)
+                    report(
+                        {
+                            "phase": "wait",
+                            "attempt": attempt,
+                            "retry_attempt": attempt,
+                            "retry_at": int(time.time() + delay),
+                            "wait_seconds": delay,
+                            "error": f"HTTP {exc.code}: {exc.reason}"[:120],
+                        }
+                    )
+                    time.sleep(delay)
+                    continue
+                return {
+                    "ok": False,
+                    "error": f"HTTP {exc.code}: {exc.reason}"[:200],
+                }
+            except urllib.error.URLError as exc:
+                return {"ok": False, "error": f"Abruf fehlgeschlagen: {exc.reason}"[:200]}
+            except HelperError as exc:
+                return {"ok": False, "error": str(exc)[:200]}
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)[:200]}
+        return {"ok": False, "error": "Abruf fehlgeschlagen"}
     finally:
         if handle is not None:
             try:
                 handle.close()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
         temp_path.unlink(missing_ok=True)
 
@@ -7445,6 +8641,238 @@ def dns_filter_fetch(payload: str) -> dict:
         results[sid] = _dns_filter_fetch_one(opener, sid, url)
     return {"ok": True, "results": results}
 
+
+def dns_filter_update_run(job_id: str = "") -> dict:
+    """Background worker: fetch enabled sources, merge into state and apply."""
+    DNS_FILTER_JOB_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock_fd = os.open(str(DNS_FILTER_JOB_LOCK), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as exc:
+        return {"ok": False, "error": f"Lock nicht moeglich: {exc}"}
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return {"ok": False, "error": "Update laeuft bereits"}
+        job = _dns_filter_job_read(fix_stale=False)
+        if job is None or (job_id and job.get("id") != job_id):
+            job = _dns_filter_job_new([])
+            if job_id:
+                job["id"] = job_id
+        job.update(
+            state="running",
+            phase="fetch",
+            finished_at=0,
+            message="Quellen werden geladen...",
+            retry_at=0,
+            retry_attempt=0,
+            results=[],
+        )
+        last_write = [0.0]
+
+        def touch(force: bool = False) -> None:
+            nowf = time.time()
+            if force or nowf - last_write[0] >= 0.5:
+                try:
+                    _dns_filter_job_write(job)
+                except OSError:
+                    pass
+                last_write[0] = nowf
+
+        try:
+            state = _load_dns_filter_state()
+            targets = [
+                source
+                for source in state.get("sources") or []
+                if source.get("enabled", True)
+            ]
+            if not targets:
+                raise HelperError("Keine aktiven Quellen zum Aktualisieren")
+            job["sources_total"] = len(targets)
+            job["sources_done"] = 0
+            job["sources_ok"] = 0
+            job["sources_failed"] = 0
+            job["domains_loaded"] = 0
+            touch(True)
+            opener = urllib.request.build_opener(_LimitedRedirectHandler())
+            results: dict[str, dict] = {}
+            for index, source in enumerate(targets):
+                sid = str(source.get("id") or "")
+                job.update(
+                    phase="fetch",
+                    current_source_id=sid,
+                    current_source_name=str(source.get("name") or "")[:200],
+                    current_url=str(source.get("url") or "")[:300],
+                    current_bytes=0,
+                    current_total_bytes=0,
+                    current_lines=0,
+                    current_domains=0,
+                    retry_at=0,
+                    retry_attempt=0,
+                    message=f"Lade Quelle {index + 1}/{len(targets)}: {source.get('name') or sid}",
+                )
+                touch(True)
+
+                def progress(info: dict) -> None:
+                    if info.get("phase") == "wait":
+                        job.update(
+                            phase="wait",
+                            retry_at=int(info.get("retry_at") or 0),
+                            retry_attempt=int(info.get("retry_attempt") or 0),
+                            message=(
+                                f"{info.get('error') or 'HTTP-Fehler'} - "
+                                f"neuer Versuch in {int(info.get('wait_seconds') or 0)} s"
+                            ),
+                        )
+                    else:
+                        job.update(
+                            phase="fetch",
+                            retry_at=0,
+                            retry_attempt=0,
+                            current_bytes=int(info.get("bytes") or 0),
+                            current_total_bytes=int(info.get("total_bytes") or 0),
+                            current_lines=int(info.get("lines") or 0),
+                            current_domains=int(info.get("domains") or 0),
+                        )
+                    touch()
+
+                try:
+                    url = dnsfmod.normalize_source_url(source.get("url"))
+                except dnsfmod.DnsFilterError as exc:
+                    result = {"ok": False, "error": str(exc)[:200]}
+                else:
+                    result = _dns_filter_fetch_one(opener, sid, url, progress=progress)
+                results[sid] = result
+                job["sources_done"] = index + 1
+                if result.get("ok"):
+                    job["sources_ok"] += 1
+                    job["domains_loaded"] += int(
+                        result.get("domain_count") or result.get("count") or 0
+                    )
+                else:
+                    job["sources_failed"] += 1
+                job["results"].append(
+                    {
+                        "id": sid,
+                        "name": str(source.get("name") or "")[:200],
+                        "ok": bool(result.get("ok")),
+                        "error": str(result.get("error") or "")[:200],
+                        "domain_count": int(
+                            result.get("domain_count") or result.get("count") or 0
+                        ),
+                    }
+                )
+                job.update(phase="fetch", retry_at=0, retry_attempt=0)
+                touch(True)
+
+            job.update(
+                phase="apply",
+                message="Filter wird angewendet...",
+                current_bytes=0,
+                current_total_bytes=0,
+                retry_at=0,
+                retry_in=0,
+            )
+            touch(True)
+            current = _load_dns_filter_state()
+            try:
+                old_text: str | None = DNS_FILTER_FILE.read_text(encoding="utf-8")
+            except OSError:
+                old_text = None
+            candidate = copy.deepcopy(current)
+            now = int(time.time())
+            for source in candidate["sources"]:
+                if not source.get("enabled", True):
+                    continue
+                result = results.get(source["id"])
+                if result is None:
+                    continue
+                if result.get("ok"):
+                    domains = result.get("domains")
+                    if not isinstance(domains, list):
+                        domains = []
+                    domains_file = str(result.get("domains_file") or "")
+                    domain_count = int(result.get("domain_count") or len(domains))
+                    source["domains"] = domains if not domains_file else []
+                    source["domains_file"] = domains_file
+                    source["domain_count"] = domain_count
+                    source["updated_at"] = now
+                    source["error"] = ""
+                else:
+                    source["error"] = str(
+                        result.get("error") or "Abruf fehlgeschlagen"
+                    )[:180]
+            candidate = dnsfmod.normalize_state(candidate)
+            _write_state_json(DNS_FILTER_FILE, candidate)
+            apply_result = dns_filter_apply()
+            if not isinstance(apply_result, dict) or apply_result.get("ok") is False:
+                if old_text is not None:
+                    _write_state_text(DNS_FILTER_FILE, old_text)
+                else:
+                    DNS_FILTER_FILE.unlink(missing_ok=True)
+                try:
+                    _prune_dns_filter_source_files(current)
+                except OSError:
+                    pass
+                raise HelperError(
+                    str(
+                        (apply_result or {}).get("error")
+                        or "dns-filter-apply fehlgeschlagen"
+                    )
+                )
+            try:
+                _prune_dns_filter_source_files(candidate)
+            except OSError:
+                pass
+            ok_count = int(job.get("sources_ok") or 0)
+            fail_count = int(job.get("sources_failed") or 0)
+            domains_loaded = int(job.get("domains_loaded") or 0)
+            if fail_count and not ok_count:
+                final_state = "error"
+                message = f"Quellenabruf fehlgeschlagen: {fail_count} Fehler"
+            else:
+                final_state = "ok"
+                message = (
+                    f"Quellen aktualisiert: {ok_count} ok, {fail_count} Fehler, "
+                    f"{domains_loaded} Domains geladen"
+                )
+            job.update(
+                state=final_state,
+                phase="done",
+                finished_at=int(time.time()),
+                message=message,
+                current_source_id="",
+                current_url="",
+                current_bytes=0,
+                current_total_bytes=0,
+                retry_at=0,
+                retry_in=0,
+            )
+            touch(True)
+            return {"ok": final_state == "ok", "job": job}
+        except Exception as exc:  # noqa: BLE001 - worker must always finish the job
+            job.update(
+                state="error",
+                phase="done",
+                finished_at=int(time.time()),
+                message=str(exc)[:300],
+                retry_at=0,
+                retry_in=0,
+            )
+            try:
+                _dns_filter_job_write(job)
+            except OSError:
+                pass
+            return {"ok": False, "error": str(exc)}
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(lock_fd)
+        except OSError:
+            pass
 
 def blocklist_update() -> dict:
     """Fetch all enabled blocklists, persist state and re-apply nftables."""
@@ -8581,6 +10009,7 @@ def _bak_apply_chain() -> tuple[bool, str]:
         ("ipsec-psk", lambda: apply_psk()),
         ("ipsec-reload", lambda: ipsec_reload()),
         ("ocserv", lambda: ocserv_apply()),
+        ("openvpn", lambda: openvpn_apply()),
         ("ipsec-s2s", lambda: ipsec_s2s_apply()),
         ("acme-deploy", lambda: acme_deploy() if _acme_live_domain(_load_acme_state()) else {"ok": True, "skipped": True}),
         ("suricata", lambda: suricata_apply()),
@@ -10673,6 +12102,12 @@ def main(argv: list[str]) -> int:
             result = dns_filter_apply()
         elif action == "dns-filter-fetch":
             result = dns_filter_fetch(sys.stdin.read())
+        elif action == "dns-filter-update-start":
+            result = dns_filter_update_start()
+        elif action == "dns-filter-update-status":
+            result = dns_filter_update_status()
+        elif action == "dns-filter-update-run":
+            result = dns_filter_update_run(args[0] if args else "")
         elif action == "dns-filter-status":
             result = dns_filter_status()
         elif action == "blocklist-update":
@@ -10788,6 +12223,32 @@ def main(argv: list[str]) -> int:
             result = os_update_install()
         elif action == "os-update-run":
             result = os_update_run(args[0] if args else "")
+        elif action == "openvpn-status":
+            result = openvpn_status()
+        elif action == "openvpn-apply":
+            result = openvpn_apply()
+        elif action == "openvpn-firewall":
+            result = openvpn_firewall_apply()
+        elif action == "openvpn-user-set":
+            result = openvpn_user_set(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "openvpn-user-delete":
+            result = openvpn_user_delete(args[0] if args else "")
+        elif action == "openvpn-user-config":
+            result = openvpn_user_config(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "openvpn-peer-set":
+            result = openvpn_s2s_peer_set(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "openvpn-peer-delete":
+            result = openvpn_s2s_peer_delete(args[0] if args else "")
+        elif action == "openvpn-peer-config":
+            result = openvpn_peer_config(args[0] if args else "")
+        elif action == "openvpn-client-set":
+            result = openvpn_s2s_client_set(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "openvpn-client-delete":
+            result = openvpn_s2s_client_delete(args[0] if args else "")
+        elif action == "openvpn-disconnect":
+            result = openvpn_disconnect(args[0] if args else "")
+        elif action == "openvpn-user-totp":
+            result = openvpn_user_totp(args[0] if args else "")
         else:
             raise HelperError(f"unbekannte Aktion: {action}")
     except (HelperError, ValueError) as exc:

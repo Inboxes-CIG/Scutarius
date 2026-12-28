@@ -9,6 +9,7 @@
 | WireGuard | Roadwarrior-VPN | UDP 51820 |
 | strongSwan (charon) | IKEv1/IKEv2 LAN-to-LAN Site-to-Site (VTI route-based oder Policy-based; kein Roadwarrior) | UDP 500/4500, ESP, AH |
 | OpenConnect (ocserv) | AnyConnect-kompatibler SSL-VPN-Server, Gruppen-Policies, lokale/LDAP-/RADIUS-Auth und TOTP über PAM-Helfer, TUN `vpns*` | TCP/UDP 443 (WAN) |
+| OpenVPN | User-VPN (IPv4/IPv6, ohne Client-Zertifikate, Benutzername/Passwort + optionales TOTP) und Site-to-Site (Server mit Peer-Zertifikaten, ausgehende Clients mit Zertifikaten), Systemd-Dienste `scutarius-openvpn-*` | UDP/TCP 1194 (User), UDP/TCP 1195 (S2S) |
 | dnsmasq | DHCP-Server + DNS für LAN/DMZ/IoT | UDP 67, UDP/TCP 53 |
 | scutarius | WebGUI (FastAPI/uvicorn), lauscht auf Management-IP; Rollen/Audit/Dashboard/System | TCP 8443 |
 | chrony | NTP-Client/-Server (System-Tab) | UDP 123 (nur für Allow-Netze) |
@@ -1195,6 +1196,31 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Phase 72: OpenVPN, Hintergrund-DNS-Job und IPsec-UI-Fixes
+
+- **OpenVPN** (`webgui/app/openvpn.py`, `roothelper.py`, `main.py`,
+  `openvpn.html`, Auth-Helfer `provision/helper/scutarius-openvpn-auth`,
+  Systemd-Units `scutarius-openvpn-*`): getrennte Dienste fuer User-VPN
+  (`ovpns0`, Port 1194) und Site-to-Site-Server (`ovpns1`, Port 1195) sowie
+  ausgehende Site-to-Site-Clients (`scutarius-openvpn-client@<id>`).
+  User-VPN ohne Client-Zertifikate: Benutzername/Passwort + optionales TOTP
+  ueber `scutarius-openvpn-auth` (`via-file`, PBKDF2-Hashes, Lockout,
+  Event-State). State-Dateien `openvpn.json`, `openvpn-users.json`,
+  `openvpn-s2s.json`, `openvpn-auth-state.json`; PKI/CCD/Clients unter
+  `/etc/openvpn/scutarius/`. Firewallregeln werden statisch aus
+  `rules.render_firewall(..., openvpn=...)` erzeugt.
+- **DNS-Hintergrund-Update** (`roothelper.py` `dns_filter_update_start/run/status`,
+  `main.py` Routen `/dnsfilter/update` + `/dnsfilter/update/status`,
+  `dnsfilter_panel.html`, `app.js`): abgekoppelter Worker mit eigenem Lock,
+  Statusdatei unter `/run`, Fortschritt/Retry, Merge in `dns-filter.json`,
+  Apply/Rollback und Quellenbereinigung; UI pollt und zeigt Status auch nach
+  erneutem Login/Neuladen.
+- **IPsec-UI**: `ui.js` ergaenzt die fehlenden Builder-Icons; `ipsec.html`
+  markiert die IKE-/ESP-Hinzufuegen-Links mit `data-proposal-kind`, `app.js`
+  setzt Typ/Formular/Liste beim Oeffnen des Dialogs zurueck.
+- **Version**: 0.8.33. **Tests**: `tests/phase72_unit.py`, VM-Live- und
+  Browser-Tests.
+
 ## Phase 71: IPsec-Baukasten, TOTP-Auto-Pflicht und grosse DNS-Quellen
 
 - **IPsec**: getrennte Proposal-Listen, Baukasten-Optionen in
@@ -1206,7 +1232,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `domain_count`, `iter_filter_lines`, `parse_blocklist_line`),
   `roothelper.py` (Streaming-Fetch, dateibasiertes Apply mit laengeren
   Timeouts und Quellenbereinigung), `main.py` (1800-s-Timeouts, Merge).
-- **Version**: 0.8.32. **Tests**: `tests/phase71_unit.py`, VM-Live-Test.
+- **Version**: 0.8.33. **Tests**: `tests/phase71_unit.py`, VM-Live-Test.
 
 ## Phase 70: Passwort-Hashes fuer lokale OpenConnect-Benutzer
 
@@ -1221,7 +1247,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Lebenszyklus**: Passwort setzen entfernt Hash, Umbenennen verschiebt
   Hash-Eintrag, Loeschen entfernt ihn; `encrypted` behaelt den urspruenglichen
   Bindungsbenutzernamen. Backups enthalten die Datei nur als sensiblen State.
-- **Version**: 0.8.32. **Tests**: `tests/phase70_unit.py`.
+- **Version**: 0.8.33. **Tests**: `tests/phase70_unit.py`.
 
 ## Phase 69: Ubuntu-Systemupdates unter System -> Update
 
@@ -1242,7 +1268,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   in `main.py`; `system_page()` liefert `os_update_info`/`os_update_error`;
   Template `system.html` Update-Panel mit vier Karten; `app.js` Auto-Refresh
   fuer beide Update-Jobs.
-- **Version**: 0.8.32. **Tests**: `tests/phase69_unit.py`.
+- **Version**: 0.8.33. **Tests**: `tests/phase69_unit.py`.
 
 ## Phase 68: TOTP-QR-Code im Dialog
 
@@ -1257,7 +1283,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **CSS**: `.totp-qr-view`, `.totp-qr-user`, `.totp-qr-uri`; QR 240 px mit
   responsivem `max-width`; alte `.totp-enroll`-Regel entfernt.
 - **i18n**: Laufzeit-/Template-Kataloge ergänzt; keine fehlenden Schlüssel.
-- **Version**: 0.8.32. **Tests**: `tests/phase68_unit.py`.
+- **Version**: 0.8.33. **Tests**: `tests/phase68_unit.py`.
 
 ## Phase 67: OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -1288,7 +1314,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Mobiles Menue** (`base.html`, `style.css`, `ui.js`): `mobile-topbar`,
   `data-nav-toggle`, `#app-sidebar`, Scrim und `initMobileNav()`; unter 900 px
   Sidebar als Drawer, Desktop unverändert.
-- **Version**: 0.8.32. **Tests**: `tests/phase67_unit.py`.
+- **Version**: 0.8.33. **Tests**: `tests/phase67_unit.py`.
 
 ## Phase 66: Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Syslog
 
@@ -1331,7 +1357,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `tab=kernel`); Skripte/Cron mit Tabs Skripte/Jobs/Log; WireGuard-Tabs
   Interfaces/Peers/Log; OpenConnect-Tab Log; Interfaces-Zonen als Tabelle;
   IPsec-S2S-Dropdowns mit Profil-Reset und Proposal-Vorlage.
-- **Version**: 0.8.32. **Tests**: `tests/phase66_unit.py` und angepasste
+- **Version**: 0.8.33. **Tests**: `tests/phase66_unit.py` und angepasste
   Phase-Tests; Browser-/VM-Live-Prüfungen.
 
 ## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
@@ -1376,7 +1402,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.32"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.33"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

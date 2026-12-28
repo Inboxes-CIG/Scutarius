@@ -15,8 +15,11 @@
 {% set wg_state = status.services['wg-quick@wg0'] if status and status.services and status.services['wg-quick@wg0'] else 'unknown' %}
 {% set ipsec_state = status.services.strongswan if status and status.services and status.services.strongswan else 'unknown' %}
 {% set oc_state = status.services.ocserv if status and status.services and status.services.ocserv else 'unknown' %}
+{% set ovpn_state = status.services['scutarius-openvpn-user'] if status and status.services and status.services['scutarius-openvpn-user'] is defined else 'unknown' %}
+{% set ovpn_s2s_state = status.services['scutarius-openvpn-s2s-server'] if status and status.services and status.services['scutarius-openvpn-s2s-server'] is defined else 'unknown' %}
 {% set wg_peers = status.wireguard.peers if status and status.wireguard and status.wireguard.peers is defined else none %}
 {% set oc_clients = status.openconnect.clients if status and status.openconnect and status.openconnect.clients is defined else none %}
+{% set ovpn_clients = status.openvpn.clients if status and status.openvpn and status.openvpn.clients is defined else none %}
 
 <div data-dashboard-live>
   <section aria-labelledby="dash-ops-title">
@@ -81,6 +84,10 @@
           <div class="ds-inline" style="justify-content:space-between;">
             <span><a href="/openconnect">OpenConnect</a> <span class="muted small">Clients: {{ oc_clients if oc_clients is not none else 'unbekannt' }}</span></span>
             {% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}
+          </div>
+          <div class="ds-inline" style="justify-content:space-between;">
+            <span><a href="/openvpn">OpenVPN</a> <span class="muted small">Clients: {{ ovpn_clients if ovpn_clients is not none else 'unbekannt' }}{% if ovpn_s2s_state == 'active' %} · S2S aktiv{% endif %}</span></span>
+            {% if ovpn_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ovpn_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ovpn_state, 'x-circle') }}{% endif %}
           </div>
         </div>
       </section>
@@ -212,6 +219,7 @@
         <div class="ds-form-foot">
           <a class="ds-btn ds-btn--sm" href="/wireguard?tab=log">WireGuard-Protokoll</a>
           <a class="ds-btn ds-btn--sm" href="/openconnect?tab=log">OpenConnect-Protokoll</a>
+          <a class="ds-btn ds-btn--sm" href="/openvpn?tab=log">OpenVPN-Protokoll</a>
         </div>
       </section>
     </div>

@@ -221,7 +221,7 @@ def main() -> int:
         )
         == "TOTP: {0} entry/entries; secret = automatic 2FA (TOTP tab)",
     )
-    check("product version is 0.8.32", config.PRODUCT_VERSION == "0.8.32", config.PRODUCT_VERSION)
+    check("product version is 0.8.33", config.PRODUCT_VERSION == "0.8.33", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

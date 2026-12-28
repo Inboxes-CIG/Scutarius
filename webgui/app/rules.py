@@ -656,6 +656,126 @@ def _ocserv_accept_lines(wan: str, oc: dict) -> list[str]:
     ]
 
 
+
+def _openvpn_params(openvpn: object) -> dict:
+    """Validate/normalize the OpenVPN firewall view passed by the root helper."""
+    disabled = {
+        "uv_enabled": False,
+        "uv_port": 1194,
+        "uv_proto": "udp",
+        "uv_network": "",
+        "uv_ipv6_network": "",
+        "uv_full_tunnel": False,
+        "s2s_enabled": False,
+        "s2s_port": 1195,
+        "s2s_proto": "udp",
+        "client_ifaces": [],
+    }
+    if not isinstance(openvpn, dict) or not openvpn:
+        return disabled
+    settings = openvpn.get("settings")
+    if not isinstance(settings, dict):
+        settings = {}
+    s2s_state = openvpn.get("s2s")
+    if not isinstance(s2s_state, dict):
+        s2s_state = {}
+    uv = settings.get("user_vpn") if isinstance(settings.get("user_vpn"), dict) else {}
+    s2s = settings.get("s2s") if isinstance(settings.get("s2s"), dict) else {}
+
+    def port(raw: object, default: int, what: str) -> int:
+        try:
+            value = int(raw if raw not in (None, "") else default)
+        except (TypeError, ValueError) as exc:
+            raise RuleError(f"Ungueltiger {what}: {raw!r}") from exc
+        if not 1 <= value <= 65535:
+            raise RuleError(f"{what} ausserhalb 1-65535: {value}")
+        return value
+
+    def proto(raw: object, what: str) -> str:
+        value = str(raw or "udp").strip().lower()
+        if value not in PROTOS:
+            raise RuleError(f"Ungueltiges {what}: {value!r}")
+        return value
+
+    def network(raw: object, version: int, what: str) -> str:
+        text = str(raw or "").strip()
+        if not text:
+            return ""
+        try:
+            net = ipaddress.ip_network(text, strict=False)
+        except ValueError as exc:
+            raise RuleError(f"Ungueltiges {what}: {text!r}") from exc
+        if net.version != version:
+            raise RuleError(f"{what} muss IPv{version} sein")
+        return str(net)
+
+    client_ifaces: list[str] = []
+    for client in s2s_state.get("clients") or []:
+        if not isinstance(client, dict) or not client.get("enabled", True):
+            continue
+        ident = str(client.get("id") or "").strip().lower()
+        if not re.fullmatch(r"[a-f0-9]{12}", ident):
+            raise RuleError(f"Ungueltige OpenVPN-Client-ID: {ident!r}")
+        name = f"ovpnc{ident[:10]}"
+        if name not in client_ifaces:
+            client_ifaces.append(name)
+
+    return {
+        "uv_enabled": bool(uv.get("enabled")),
+        "uv_port": port(uv.get("port"), 1194, "OpenVPN-User-Port"),
+        "uv_proto": proto(uv.get("proto"), "OpenVPN-User-Protokoll"),
+        "uv_network": network(uv.get("network"), 4, "OpenVPN-User-Netz"),
+        "uv_ipv6_network": network(uv.get("ipv6_network"), 6, "OpenVPN-User-IPv6-Netz"),
+        "uv_full_tunnel": bool(uv.get("full_tunnel")),
+        "s2s_enabled": bool(s2s.get("enabled")),
+        "s2s_port": port(s2s.get("port"), 1195, "OpenVPN-S2S-Port"),
+        "s2s_proto": proto(s2s.get("proto"), "OpenVPN-S2S-Protokoll"),
+        "client_ifaces": client_ifaces,
+    }
+
+
+def _openvpn_accept_lines(wan: str, ov: dict) -> list[str]:
+    lines: list[str] = []
+    if ov.get("uv_enabled"):
+        lines.append(
+            f'        iifname "{wan}" {ov["uv_proto"]} dport {ov["uv_port"]} '
+            'accept comment "openvpn user"'
+        )
+    if ov.get("s2s_enabled"):
+        lines.append(
+            f'        iifname "{wan}" {ov["s2s_proto"]} dport {ov["s2s_port"]} '
+            'accept comment "openvpn s2s"'
+        )
+    return lines
+
+
+def _openvpn_forward_lines(
+    ov: dict, wan_ifaces: list[str], lan_ifaces: list[str]
+) -> list[str]:
+    lines: list[str] = []
+    if ov.get("uv_enabled"):
+        for wan in wan_ifaces:
+            lines.append(
+                f'        iifname "ovpns0" oifname "{wan}" accept comment "openvpn user"'
+            )
+        for lan in lan_ifaces:
+            lines.append(
+                f'        iifname "ovpns0" oifname "{lan}" accept comment "openvpn user"'
+            )
+            lines.append(
+                f'        iifname "{lan}" oifname "ovpns0" accept comment "openvpn user"'
+            )
+    if ov.get("s2s_enabled"):
+        lines.append('        iifname "ovpns1" accept comment "openvpn s2s"')
+        lines.append('        oifname "ovpns1" accept comment "openvpn s2s"')
+    for iface in ov.get("client_ifaces") or []:
+        lines.append(f'        iifname "{iface}" accept comment "openvpn client"')
+        lines.append(f'        oifname "{iface}" accept comment "openvpn client"')
+    if not lines:
+        lines.append("        # OpenVPN disabled")
+    return lines
+
+
 def valid_port(value: object) -> str:
     """Accept 1-65535 or a range 1000-2000."""
     text = str(value).strip()
@@ -1756,6 +1876,7 @@ def _render(
     ipsec_lines: list[str],
     wg_lines: list[str],
     ocserv_lines: list[str],
+    openvpn_lines: list[str] | None = None,
     group_filter_lines: list[str],
     ntp_lines: list[str],
     snmp_lines: list[str] | None = None,
@@ -1910,6 +2031,9 @@ table inet fw {{
         # OpenConnect VPN clients (tun devices vpns*)
 {block(ocserv_lines)}
 
+        # OpenVPN (User-VPN ovpns0, Site-to-Site ovpns1/ovpnc*)
+{block(openvpn_lines or [])}
+
         # IPsec VTI site-to-site (route-based, LAN bridge)
 {block(ipsec_lines)}
 
@@ -2003,6 +2127,7 @@ def _render_legacy(
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
+    openvpn: object = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -2018,6 +2143,7 @@ def _render_legacy(
     ipsec_active = bool(cfg.get("ipsec_configured", True))
     gui_port = int(cfg.get("gui_port", GUI_PORT))
     oc = _ocserv_params(ocserv)
+    ov = _openvpn_params(openvpn)
 
     managed_input, managed_fwd_in, managed_dnat = _managed_fragments(wan, inputs, forwards)
 
@@ -2029,6 +2155,8 @@ def _render_legacy(
     management += [f'        iifname "{name}" tcp dport 22 accept' for name in wg_names]
     if oc["enabled"]:
         management.append(f'        iifname "{OCSERV_IF}" tcp dport 22 accept')
+    if ov["uv_enabled"]:
+        management.append('        iifname "ovpns0" tcp dport 22 accept')
     dhcp_client = [
         f'        # DHCP client on {wan}',
         f'        iifname "{wan}" udp dport 68 accept',
@@ -2044,6 +2172,7 @@ def _render_legacy(
             f'        iifname "{wan}" meta l4proto ah accept',
         ]
     vpn_lines += _ocserv_accept_lines(wan, oc)
+    vpn_lines += _openvpn_accept_lines(wan, ov)
     outbound = [
         f'        iifname "{lan}" oifname "{wan}" accept',
     ]
@@ -2077,9 +2206,12 @@ def _render_legacy(
             ipsec_lines.append(f'        iifname "{wan}" ip saddr {net} accept')
     if not ipsec_lines:
         ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
+    openvpn_fwd = _openvpn_forward_lines(ov, [wan], [lan])
     nat_sources = _wg_nat_sources(cfg)
     if oc["enabled"]:
         nat_sources += f", {oc['network']}"
+    if ov["uv_enabled"] and ov["uv_full_tunnel"] and ov["uv_network"]:
+        nat_sources += f", {ov['uv_network']}"
     exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
     nat_line = (
         f'        # Internet access for LAN/WireGuard/IPsec/OpenConnect clients;\n'
@@ -2087,12 +2219,18 @@ def _render_legacy(
         f'        oifname "{wan}" ip saddr {{ {nat_sources} }} '
         f'{exempt_expr} masquerade'
     )
-    nat6_line = (
-        f'        oifname "{wan}" ip6 saddr {oc["ipv6_network"]} '
-        f'masquerade comment "openconnect ipv6 nat"'
-        if oc["enabled"] and oc["ipv6_network"]
-        else ""
-    )
+    nat6_parts: list[str] = []
+    if oc["enabled"] and oc["ipv6_network"]:
+        nat6_parts.append(
+            f'        oifname "{wan}" ip6 saddr {oc["ipv6_network"]} '
+            'masquerade comment "openconnect ipv6 nat"'
+        )
+    if ov["uv_enabled"] and ov["uv_full_tunnel"] and ov["uv_ipv6_network"]:
+        nat6_parts.append(
+            f'        oifname "{wan}" ip6 saddr {ov["uv_ipv6_network"]} '
+            'masquerade comment "openvpn ipv6 nat"'
+        )
+    nat6_line = "\n".join(nat6_parts)
 
     return _render(
         wan=wan,
@@ -2104,6 +2242,7 @@ def _render_legacy(
         ipsec_lines=ipsec_lines,
         wg_lines=wg,
         ocserv_lines=ocserv_fwd,
+        openvpn_lines=openvpn_fwd,
         group_filter_lines=group_filter,
         ntp_lines=_ntp_lines(ntp),
         snmp_lines=_snmp_lines(monitoring),
@@ -2154,6 +2293,7 @@ def _render_zones(
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
+    openvpn: object = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -2184,6 +2324,7 @@ def _render_zones(
     ipsec_net = cfg.get("ipsec_pool", "10.20.0.0/24")
     gui_port = int(cfg.get("gui_port", GUI_PORT))
     oc = _ocserv_params(ocserv)
+    ov = _openvpn_params(openvpn)
 
     management_ifs = [
         i["name"] for i in l3_ifaces
@@ -2218,6 +2359,8 @@ def _render_zones(
     management += [f'        iifname "{name}" tcp dport 22 accept' for name in wg_names]
     if oc["enabled"]:
         management.append(f'        iifname "{OCSERV_IF}" tcp dport 22 accept')
+    if ov["uv_enabled"]:
+        management.append('        iifname "ovpns0" tcp dport 22 accept')
 
     dhcp_client = []
     for name, has4, has6 in dhcp_clients:
@@ -2254,6 +2397,7 @@ def _render_zones(
                 f'        iifname "{_wan}" meta l4proto ah accept',
             ]
         vpn += _ocserv_accept_lines(_wan, oc)
+        vpn += _openvpn_accept_lines(_wan, ov)
 
     outbound = [
         f'        iifname "{name}" oifname "{_wan}" accept'
@@ -2296,27 +2440,32 @@ def _render_zones(
                 ipsec_lines.append(f'        iifname "{_wan}" ip saddr {net} accept')
     if not ipsec_lines:
         ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
+    openvpn_fwd = _openvpn_forward_lines(ov, wan_ifaces, lan_ifs)
 
     exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
-    nat_line = "\n".join(
-        [
-            "        # Masquerade all outbound traffic (works for static and DHCP",
-            "        # interfaces); policy-based S2S remote nets and legacy IPsec pool stay un-NATed."
-        ]
-        + [
-            f'        oifname "{_wan}" {exempt_expr} masquerade'
-            for _wan in wan_ifaces
-        ]
-    )
-    nat6_line = "\n".join(
-        [
+    nat_lines = [
+        "        # Masquerade all outbound traffic (works for static and DHCP",
+        "        # interfaces); policy-based S2S remote nets and legacy IPsec pool stay un-NATed.",
+    ]
+    nat_lines += [
+        f'        oifname "{_wan}" {exempt_expr} masquerade'
+        for _wan in wan_ifaces
+    ]
+    nat_line = "\n".join(nat_lines)
+    nat6_parts: list[str] = []
+    if oc["enabled"] and oc["ipv6_network"]:
+        nat6_parts += [
             f'        oifname "{_wan}" ip6 saddr {oc["ipv6_network"]} '
             f'masquerade comment "openconnect ipv6 nat"'
             for _wan in wan_ifaces
         ]
-        if oc["enabled"] and oc["ipv6_network"]
-        else []
-    )
+    if ov["uv_enabled"] and ov["uv_full_tunnel"] and ov["uv_ipv6_network"]:
+        nat6_parts += [
+            f'        oifname "{_wan}" ip6 saddr {ov["uv_ipv6_network"]} '
+            f'masquerade comment "openvpn ipv6 nat"'
+            for _wan in wan_ifaces
+        ]
+    nat6_line = "\n".join(nat6_parts)
 
     return _render(
         wan=wan,
@@ -2328,6 +2477,7 @@ def _render_zones(
         ipsec_lines=ipsec_lines,
         wg_lines=wg,
         ocserv_lines=ocserv_fwd,
+        openvpn_lines=openvpn_fwd,
         group_filter_lines=group_filter,
         ntp_lines=_ntp_lines(ntp),
         snmp_lines=_snmp_lines(monitoring),
@@ -2389,6 +2539,7 @@ def render_firewall(
     suricata_ips: bool = True,
     monitoring: dict | None = None,
     ipsec_policy_nets: object = None,
+    openvpn: object = None,
 ) -> str:
     inputs = [normalize_input_rule(r) for r in input_rules]
     forwards = [normalize_forward(r) for r in port_forwards]
@@ -2424,6 +2575,7 @@ def render_firewall(
             suricata_ips=suricata_ips,
             monitoring=monitoring,
             ipsec_policy_nets=policy_nets,
+            openvpn=openvpn,
         )
     return _render_legacy(
         cfg, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
@@ -2435,4 +2587,5 @@ def render_firewall(
         suricata_ips=suricata_ips,
         monitoring=monitoring,
         ipsec_policy_nets=policy_nets,
+        openvpn=openvpn,
     )

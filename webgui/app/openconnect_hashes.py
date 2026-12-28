@@ -17,6 +17,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 from pathlib import Path
 
@@ -294,6 +295,21 @@ def encrypted_hash(password: str, binding_username: str) -> str:
     digest = hashlib.md5(secret).digest()
     trimmed = bytes(byte for index, byte in enumerate(digest) if (index + 1) % 4 != 0)
     return hash64_encode(trimmed)
+
+
+def hash_password(password: str, iterations: int = 200_000) -> str:
+    if not isinstance(password, str) or not password:
+        raise HashError("Passwort fehlt")
+    iterations = max(_MIN_PBKDF2_ITERATIONS, min(int(iterations), _MAX_PBKDF2_ITERATIONS))
+    salt = os.urandom(16)
+    derived = hashlib.pbkdf2_hmac(
+        "sha512", password.encode("utf-8"), salt, iterations, dklen=_DK_BYTES
+    )
+    return (
+        f"$sha512${iterations}$"
+        f"{base64.b64encode(salt).decode('ascii')}$"
+        f"{base64.b64encode(derived).decode('ascii')}"
+    )
 
 
 def verify_password(password: str, record: object) -> bool:

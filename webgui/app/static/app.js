@@ -103,6 +103,7 @@
       { root: "[data-fw-tabs]", tab: "data-fw-tab", panel: "[data-fw-panel]", panelAttr: "data-fw-panel" },
       { root: "[data-net-tabs]", tab: "data-net-tab", panel: "[data-net-panel]", panelAttr: "data-net-panel" },
       { root: "[data-oc-tabs]", tab: "data-oc-tab", panel: "[data-oc-panel]", panelAttr: "data-oc-panel" },
+      { root: "[data-ovpn-tabs]", tab: "data-ovpn-tab", panel: "[data-ovpn-panel]", panelAttr: "data-ovpn-panel" },
       { root: "[data-ipsec-tabs]", tab: "data-ipsec-tab", panel: "[data-ipsec-panel]", panelAttr: "data-ipsec-panel" },
       { root: "[data-dns-tabs]", tab: "data-dns-tab", panel: "[data-dns-panel]", panelAttr: "data-dns-panel" },
       { root: "[data-dhcp-tabs]", tab: "data-dhcp-tab", panel: "[data-dhcp-panel]", panelAttr: "data-dhcp-panel" },
@@ -289,6 +290,7 @@
     var preview = form.querySelector("[data-ipsec-builder-preview]");
     var addBtn = form.querySelector("[data-ipsec-builder-add]");
     var msg = form.querySelector("[data-ipsec-builder-msg]");
+    var preset = form.querySelector("[data-ipsec-proposal-preset]");
     if (!list || !hidden || !enc || !integrity || !dh) return;
     var encOptions = Array.from(enc.options).map(function (opt) { return opt.value; });
     var integrityOptions = Array.from(integrity.options).map(function (opt) { return opt.value; });
@@ -490,8 +492,24 @@
     Array.from(list.querySelectorAll(".ipsec-combo-row")).forEach(bindRow);
     form.addEventListener("submit", syncHidden);
 
+    // Opening the add dialog from the IKE/ESP list resets the builder and selects
+    // the matching proposal type (the dialog is opened in-page via JS).
+    if (preset) {
+      document.querySelectorAll("[data-dialog-open=\"proposal-add\"][data-proposal-kind]").forEach(function (link) {
+        link.addEventListener("click", function () {
+          var wanted = link.getAttribute("data-proposal-kind");
+          if (wanted !== "ike" && wanted !== "esp") return;
+          form.reset();
+          Array.from(list.querySelectorAll(".ipsec-combo-row")).forEach(function (row) { row.remove(); });
+          if (kindSel) kindSel.value = wanted;
+          syncKind();
+          syncHidden();
+          setMessage("");
+        });
+      });
+    }
+
     // Standard template chooser fills kind/name/description and the ordered list.
-    var preset = form.querySelector("[data-ipsec-proposal-preset]");
     if (preset) {
       preset.addEventListener("change", function () {
         var opt = preset.options[preset.selectedIndex];
@@ -1277,4 +1295,82 @@
   updateUnitVisibility();
   updateFollowUi();
   if (followBox && followBox.checked) scheduleFollow();
+})();
+
+// DNS filter background update: poll job status while running and refresh on completion.
+(function () {
+  "use strict";
+  var box = document.querySelector("[data-dnsfilter-job]");
+  if (!box) return;
+  var state = box.getAttribute("data-job-state") || "";
+  if (state !== "starting" && state !== "running") return;
+  var lang = (document.documentElement.getAttribute("lang") || "de").toLowerCase();
+  function tr(de, en) { return lang.indexOf("en") === 0 ? en : de; }
+  var timer = null;
+  function formatMb(value) {
+    return (Math.max(0, Number(value) || 0) / 1048576).toFixed(1) + " MB";
+  }
+  function translateJobMessage(text) {
+    var value = text || "";
+    if (lang.indexOf("en") !== 0) return value;
+    var patterns = [
+      [/^Quellen aktualisiert: (\d+) ok, (\d+) Fehler, (\d+) Domains geladen$/, "Sources updated: $1 ok, $2 error(s), $3 domains loaded"],
+      [/^Quellenabruf fehlgeschlagen: (\d+) Fehler$/, "Source fetch failed: $1 error(s)"],
+      [/^Lade Quelle (\d+)\/(\d+): (.+)$/, "Loading source $1/$2: $3"],
+      [/^Filter wird angewendet\.\.\.$/, "Applying filter..."],
+      [/^Quellen werden geladen\.\.\.$/, "Loading sources..."],
+      [/^Update wird gestartet\.\.\.$/, "Update is starting..."],
+      [/^Update abgebrochen \(Hintergrundprozess nicht mehr aktiv\)$/, "Update aborted (background process is no longer running)"],
+      [/^Start fehlgeschlagen: (.+)$/, "Start failed: $1"],
+      [/^(HTTP \d+: .+) - neuer Versuch in (\d+) s$/, "$1 - retrying in $2 s"]
+    ];
+    for (var i = 0; i < patterns.length; i += 1) {
+      if (patterns[i][0].test(value)) return value.replace(patterns[i][0], patterns[i][1]);
+    }
+    return value;
+  }
+  function update(job) {
+    if (!job) return;
+    var message = box.querySelector("[data-dnsfilter-job-message]");
+    if (message) message.textContent = translateJobMessage(job.message || "");
+    var progress = box.querySelector("[data-dnsfilter-job-progress]");
+    if (progress) {
+      var parts = [];
+      parts.push(tr("Quellen: ", "Sources: ") + (job.sources_done || 0) + "/" + (job.sources_total || 0));
+      parts.push(tr("geladen: ", "loaded: ") + (job.domains_loaded || 0) + tr(" Domains", " domains"));
+      if (job.current_source_name) parts.push(tr("aktuell: ", "current: ") + job.current_source_name);
+      if (job.phase === "apply") parts.push(tr("Filter wird angewendet...", "Applying filter..."));
+      if (job.current_bytes) {
+        parts.push(formatMb(job.current_bytes) + (job.current_total_bytes ? " / " + formatMb(job.current_total_bytes) : ""));
+      }
+      if (job.phase === "wait" && job.retry_at) {
+        var remaining = Math.max(0, (job.retry_at || 0) - Math.floor(Date.now() / 1000));
+        parts.push(tr("Rate-Limit: neuer Versuch in ", "Rate limit: retrying in ") + remaining + " s");
+      }
+      progress.textContent = parts.join(" · ");
+    }
+  }
+  function poll() {
+    fetch("/dnsfilter/update/status", {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json" }
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (!data || !data.ok || !data.job) return;
+        var job = data.job;
+        update(job);
+        if (job.state === "starting" || job.state === "running") {
+          timer = window.setTimeout(poll, 2000);
+        } else {
+          if (timer) window.clearTimeout(timer);
+          window.setTimeout(function () { window.location.reload(); }, 800);
+        }
+      })
+      .catch(function () {
+        timer = window.setTimeout(poll, 5000);
+      });
+  }
+  timer = window.setTimeout(poll, 1200);
 })();

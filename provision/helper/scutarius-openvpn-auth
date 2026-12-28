@@ -1,0 +1,296 @@
+#!/usr/bin/python3
+"""OpenVPN auth-user-pass-verify helper: password + optional TOTP, lockout."""
+from __future__ import annotations
+
+import base64
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import re
+import struct
+import sys
+import syslog
+import tempfile
+import time
+from pathlib import Path
+
+USERS_FILE = Path("/etc/scutarius/openvpn-users.json")
+SETTINGS_FILE = Path("/etc/scutarius/openvpn.json")
+AUTH_STATE_FILE = Path("/etc/scutarius/openvpn-auth-state.json")
+AUTH_LOCK_FILE = Path("/run/scutarius-openvpn-auth.lock")
+DEFAULT_POLICY = {"enabled": True, "attempts": 5, "minutes": 15}
+
+
+def _load_hash_module():
+    candidates = [Path("/opt/scutarius/app")]
+    try:
+        repo_candidate = Path(__file__).resolve().parents[2] / "webgui" / "app"
+        if repo_candidate not in candidates:
+            candidates.append(repo_candidate)
+    except (IndexError, OSError):
+        pass
+    for candidate in candidates:
+        if (candidate / "openconnect_hashes.py").is_file():
+            if str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+            break
+    try:
+        import openconnect_hashes as module
+        return module
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_HASH = _load_hash_module()
+
+
+def log(level: int, message: str) -> None:
+    try:
+        syslog.syslog(level, message)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def load_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def policy() -> dict:
+    raw = load_json(SETTINGS_FILE, {})
+    uv = raw.get("user_vpn") if isinstance(raw, dict) and isinstance(raw.get("user_vpn"), dict) else {}
+    enabled = uv.get("lockout_enabled", DEFAULT_POLICY["enabled"])
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() in ("1", "true", "on", "yes")
+    try:
+        attempts = int(uv.get("lockout_attempts", DEFAULT_POLICY["attempts"]))
+    except (TypeError, ValueError):
+        attempts = DEFAULT_POLICY["attempts"]
+    try:
+        minutes = int(uv.get("lockout_minutes", DEFAULT_POLICY["minutes"]))
+    except (TypeError, ValueError):
+        minutes = DEFAULT_POLICY["minutes"]
+    return {"enabled": bool(enabled), "attempts": max(1, min(attempts, 20)), "seconds": max(60, min(minutes, 1440)) * 60}
+
+
+def load_state() -> dict:
+    raw = load_json(AUTH_STATE_FILE, {})
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        "version": 1,
+        "failures": raw.get("failures") if isinstance(raw.get("failures"), dict) else {},
+        "locked": raw.get("locked") if isinstance(raw.get("locked"), dict) else {},
+        "events": raw.get("events") if isinstance(raw.get("events"), list) else [],
+    }
+
+
+def save_state(state: dict) -> None:
+    AUTH_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(AUTH_STATE_FILE.parent), prefix=".openvpn-auth-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, AUTH_STATE_FILE)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+class AuthLock:
+    def __enter__(self):
+        AUTH_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+        self.fd = os.open(str(AUTH_LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+        finally:
+            os.close(self.fd)
+
+
+def prune(state: dict, now: int, window: int) -> None:
+    for ip, item in list(state["locked"].items()):
+        try:
+            if int(item.get("until") or 0) <= now:
+                state["locked"].pop(ip, None)
+        except (TypeError, ValueError):
+            state["locked"].pop(ip, None)
+    for ip, item in list(state["failures"].items()):
+        try:
+            first = int(item.get("first") or 0)
+        except (TypeError, ValueError):
+            first = 0
+        if not first or now - first > window:
+            state["failures"].pop(ip, None)
+
+
+def trim_events(state: dict) -> None:
+    events = state.setdefault("events", [])
+    if len(events) > 500:
+        del events[: len(events) - 500]
+
+
+def record_failure(ip: str, user: str, reason: str, pol: dict, now: int) -> bool:
+    locked_until = 0
+    with AuthLock():
+        state = load_state()
+        prune(state, now, pol["seconds"])
+        count = 0
+        if ip:
+            entry = state["failures"].get(ip) if isinstance(state["failures"].get(ip), dict) else {}
+            try:
+                count = int(entry.get("count") or 0)
+            except (TypeError, ValueError):
+                count = 0
+            first = int(entry.get("first") or now)
+            count += 1
+            state["failures"][ip] = {"count": count, "first": first, "last": now, "user": user}
+            if pol["enabled"] and count >= pol["attempts"]:
+                locked_until = now + pol["seconds"]
+                state["locked"][ip] = {"until": locked_until, "since": now, "attempts": count, "user": user}
+                state["failures"].pop(ip, None)
+        event = {"service": "openvpn", "type": "auth_fail", "time": now, "ip": ip, "user": user, "reason": reason[:40], "attempts": count}
+        if locked_until:
+            event["locked_until"] = locked_until
+        state["events"].append(event)
+        trim_events(state)
+        save_state(state)
+    return bool(locked_until)
+
+
+def record_blocked(ip: str, user: str, until: int, now: int) -> None:
+    with AuthLock():
+        state = load_state()
+        prune(state, now, DEFAULT_POLICY["seconds"])
+        state["events"].append({"service": "openvpn", "type": "auth_blocked", "time": now, "ip": ip, "user": user, "reason": "locked", "locked_until": until})
+        trim_events(state)
+        save_state(state)
+
+
+def is_locked(ip: str, now: int, pol: dict) -> int:
+    if not ip:
+        return 0
+    with AuthLock():
+        state = load_state()
+        prune(state, now, pol["seconds"])
+        entry = state["locked"].get(ip)
+        if isinstance(entry, dict):
+            try:
+                until = int(entry.get("until") or 0)
+            except (TypeError, ValueError):
+                until = 0
+            if until > now:
+                return until
+    return 0
+
+
+def clear_failures(ip: str) -> None:
+    if not ip:
+        return
+    with AuthLock():
+        state = load_state()
+        if state["failures"].pop(ip, None) is not None:
+            save_state(state)
+
+
+def verify_totp(secret: str, code: str, now: float | None = None) -> bool:
+    text = str(code or "").strip()
+    if not re.fullmatch(r"\d{6}", text):
+        return False
+    try:
+        padded = secret.strip().upper().rstrip("=")
+        padded += "=" * ((8 - len(padded) % 8) % 8)
+        raw = base64.b32decode(padded, casefold=False)
+    except Exception:  # noqa: BLE001
+        return False
+    current = time.time() if now is None else now
+    counter = int(current // 30)
+    for delta in (-1, 0, 1):
+        digest = hmac.new(raw, struct.pack(">Q", counter + delta), hashlib.sha1).digest()
+        offset = digest[-1] & 0x0F
+        value = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+        if hmac.compare_digest(str(value % 1000000).zfill(6), text):
+            return True
+    return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        syslog.openlog("scutarius-openvpn-auth", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
+    except Exception:  # noqa: BLE001
+        pass
+    argv = list(sys.argv[1:] if argv is None else argv)
+    username = os.environ.get("username", "").strip()
+    password = os.environ.get("password", "")
+    # OpenVPN calls auth-user-pass-verify via-file with a 0600 temp file
+    # (username on line 1, password on line 2). Keep env fallback for tests.
+    if argv:
+        try:
+            raw = Path(argv[0]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            raw = ""
+        parts = raw.split("\n")
+        if parts and parts[0]:
+            username = parts[0].strip()
+        if len(parts) >= 2:
+            password = parts[1].rstrip("\r")
+    safe_user = re.sub(r"[\x00-\x1f\x7f]", "", username)[:64] or "-"
+    ip = (os.environ.get("untrusted_ip") or os.environ.get("untrusted_ip6") or "").strip()
+    now = int(time.time())
+    pol = policy()
+    if pol["enabled"] and ip:
+        until = is_locked(ip, now, pol)
+        if until:
+            record_blocked(ip, safe_user, until, now)
+            log(syslog.LOG_NOTICE, f"OpenVPN-Login blockiert: IP {ip} gesperrt bis {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until))} user='{safe_user}'")
+            return 1
+    state = load_json(USERS_FILE, {})
+    users = state.get("users") if isinstance(state, dict) and isinstance(state.get("users"), dict) else {}
+    user = users.get(username)
+    if not isinstance(user, dict):
+        record_failure(ip, safe_user, "unknown_user", pol, now)
+        log(syslog.LOG_NOTICE, f"OpenVPN-Login fehlgeschlagen: unbekannter Benutzer '{safe_user}'")
+        return 1
+
+    def fail(reason: str) -> int:
+        locked = record_failure(ip, safe_user, reason, pol, int(time.time()))
+        log(syslog.LOG_NOTICE, f"OpenVPN-Login fehlgeschlagen fuer '{safe_user}' ({reason})")
+        if locked:
+            log(syslog.LOG_WARNING, f"IP {ip} nach {pol['attempts']} Fehlversuchen gesperrt")
+        return 1
+
+    if not user.get("enabled", True):
+        return fail("disabled")
+    if _HASH is None:
+        return fail("hash_module")
+    auth_password = password
+    totp_secret = str(user.get("totp_secret") or "").strip()
+    totp_ok = False
+    if totp_secret:
+        if len(password) >= 7 and password[-6:].isdigit():
+            base = password[:-6]
+            if base and verify_totp(totp_secret, password[-6:]):
+                auth_password = base
+                totp_ok = True
+        if not totp_ok:
+            return fail("totp_required")
+    record = {"type": "pbkdf2", "hash": str(user.get("password_hash") or "")}
+    if not _HASH.verify_password(auth_password, record):
+        return fail("bad_credentials")
+    clear_failures(ip)
+    log(syslog.LOG_INFO, f"OpenVPN-Login OK user='{safe_user}' totp={'yes' if totp_ok else 'no'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

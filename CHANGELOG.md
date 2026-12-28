@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.8.33 - 2026-12-28
+
+### OpenVPN, Hintergrund-DNS-Update und IPsec-UI-Fixes (Phase 72)
+
+- **OpenVPN User-VPN**: Eigener OpenVPN-Dienst (UDP/TCP 1194, IPv4 und
+  optionales IPv6 /64) **ohne Client-Zertifikate**. Anmeldung mit Benutzername
+  und Passwort; bei hinterlegtem TOTP-Secret wird der 6-stellige Code an das
+  Passwort angehaengt und vom Auth-Helfer `scutarius-openvpn-auth` geprueft
+  (Aufruf per `via-file`, Lockout pro Quell-IP, Ereignisprotokoll). Eigene
+  Benutzerverwaltung mit PBKDF2-Passwort-Hash, TOTP-Secret, statischen
+  IPv4/IPv6-Adressen (CCD), Aktiv/Inaktiv und Loeschen; `.ovpn`-Download mit CA
+  und tls-crypt, ohne Zugangsdaten oder Client-Zertifikate.
+- **OpenVPN Site-to-Site**: Server (Port 1195, IPv4/IPv6 /64,
+  `ccd-exclusive`, `iroute`/`route`) mit automatisch erzeugten
+  Peer-Zertifikaten und herunterladbaren Peer-`.ovpn`-Dateien (CA, Zertifikat,
+  Key, tls-crypt). Ausgehende Site-to-Site-Clients mit eigenen CA-/Zertifikats-
+  und Key-Angaben ueber `scutarius-openvpn-client@<id>.service` und Interface
+  `ovpnc...` inkl. Dual-Stack-Routen; Loeschen/Deaktivieren stoppt die Unit.
+  Management-Sockets nur fuer root (`management-client-user/group root`).
+- **Firewall, Dashboard, Diagnose, Backup, Installer**: OpenVPN-Regeln werden
+  statisch in `rules.py` erzeugt (WAN-Ports, Forwarding `ovpns0`/`ovpns1`/
+  `ovpnc*`, NAT inkl. IPv6, SSH auf `ovpns0`); Dashboard-Karte, Services,
+  Journal-Units, Backup/Restore der OpenVPN-State-/PKI-/Konfigurationsdateien,
+  Paket `openvpn`, Systemd-Units, Auth-Helfer und Abschlusspruefungen sind
+  integriert.
+- **DNS-Filter: Hintergrund-Update**: **Quellen aktualisieren** startet ueber
+  den Root-Helfer einen abgekoppelten Hintergrund-Job und kehrt sofort zurueck;
+  Download, Zusammenfuehren, Anwenden (mit Rollback bei Fehler) und Aufraeumen
+  laufen ohne geoeffnete WebGUI weiter. Status/Fortschritt (Quelle, MB,
+  Domains, Wartezeit) steht unter `/run/scutarius-dnsfilter-update.json`, wird
+  im Tab **DNS-Filter** angezeigt und per `/dnsfilter/update/status` automatisch
+  gepollt. Bei HTTP 429/502/503/504 wird automatisch erneut versucht
+  (`Retry-After` bzw. 60 s/120 s, maximal 3 Versuche).
+- **IPsec-UI-Fixes**: Die Aktions-Buttons der Kombinationsliste (Bearbeiten,
+  Hoch, Runter, Entfernen, Drag-Handle) verwenden jetzt die echten Inline-SVG-
+  Icons der UI-Bibliothek statt des Info-Fallbacks. **ESP hinzufuegen** waehlt
+  im Proposal-Dialog tatsaechlich ESP und setzt Baukasten/Liste zurueck; der
+  IKE-Button setzt entsprechend auf IKE zurueck.
+- **Version**: 0.8.33. **Tests**: `tests/phase72_unit.py`, alle Unit-Tests,
+  VM-Live-Tests (OpenVPN User-VPN mit TOTP und statischen IPv4/IPv6-Adressen,
+  Site-to-Site-Peer und ausgehender Client, DNS-Hintergrund-Job mit 429-Retry
+  und 260.000-Domain-Quelle, Browser-Pruefung).
+
 ## 0.8.32 - 2026-12-28
 
 ### IPsec-Baukasten, TOTP-Auto-Pflicht und sehr grosse DNS-Listen (Phase 71)
