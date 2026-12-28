@@ -65,8 +65,8 @@ ZONES = {
 # ------------------------------------------------------------ OpenVPN settings
 settings = ov.normalize_settings({})
 check(
-    "OpenVPN defaults cover user VPN and site-to-site with IPv4 + IPv6",
-    settings["user_vpn"]["enabled"] is True
+    "OpenVPN defaults cover disabled user VPN and site-to-site with IPv4 + IPv6",
+    settings["user_vpn"]["enabled"] is False
     and settings["user_vpn"]["port"] == 1194
     and settings["user_vpn"]["network"] == "10.40.0.0/24"
     and settings["user_vpn"]["ipv6_network"] == "fd40::/64"
@@ -219,7 +219,7 @@ check(
 
 s2s_settings = ov.normalize_settings(
     {
-        "user_vpn": settings["user_vpn"],
+        "user_vpn": {**settings["user_vpn"], "enabled": True},
         "s2s": {
             **settings["s2s"],
             "enabled": True,
@@ -495,7 +495,7 @@ check(
     and "kindSel.value = wanted;" in app_js,
 )
 
-check("product version is 0.8.33", config.PRODUCT_VERSION == "0.8.33", config.PRODUCT_VERSION)
+check("product version is 0.8.34", config.PRODUCT_VERSION == "0.8.34", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

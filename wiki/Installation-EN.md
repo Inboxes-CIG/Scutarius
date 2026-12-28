@@ -14,7 +14,7 @@
 > **No default passwords and no default VPN users.** The admin password is
 > generated randomly and shown only once at the end of the installation,
 > unless `ADMIN_PASS` was supplied. No OpenConnect user is created.
-> **WireGuard and IPsec are disabled after a fresh installation** and are
+> **WireGuard, IPsec and OpenVPN are disabled after a fresh installation** and are
 > configured in the web GUI first.
 
 ## 1. Get the repository and start the installer
@@ -36,7 +36,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Current version: **0.8.33** (from now on only the last digit is incremented).
+Current version: **0.8.34** (from now on only the last digit is incremented).
 Alternatively, download and extract the repository archive from the
 [GitHub releases page](https://github.com/Inboxes-CIG/Scutarius/releases).
 

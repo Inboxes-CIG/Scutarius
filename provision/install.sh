@@ -1162,6 +1162,56 @@ install -d -m 0700 -o root -g root /etc/openvpn/scutarius
 for unit in scutarius-openvpn-user.service scutarius-openvpn-s2s-server.service 'scutarius-openvpn-client@.service' scutarius-openvpn-firewall.service; do
     install -m 0644 -o root -g root "$SRC/provision/systemd/$unit" "/etc/systemd/system/$unit"
 done
+# Earlier releases created OpenVPN user-VPN enabled by default. On upgrade,
+# turn the untouched default off again (keep it if accounts, peers, clients or
+# site-to-site connections exist).
+if [[ -f /etc/scutarius/openvpn.json ]]; then
+    /usr/bin/python3 - <<'PY'
+import json, os, tempfile
+from pathlib import Path
+state = Path("/etc/scutarius")
+path = state / "openvpn.json"
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except Exception:
+    raise SystemExit(0)
+if not isinstance(data, dict):
+    raise SystemExit(0)
+uv = data.get("user_vpn") if isinstance(data.get("user_vpn"), dict) else {}
+s2s = data.get("s2s") if isinstance(data.get("s2s"), dict) else {}
+def entry_count(name, key):
+    try:
+        raw = json.loads((state / name).read_text(encoding="utf-8"))
+        value = raw.get(key) if isinstance(raw, dict) else None
+        return len(value) if isinstance(value, (list, dict)) else 0
+    except Exception:
+        return 0
+if (
+    uv.get("enabled") is True
+    and not s2s.get("enabled")
+    and entry_count("openvpn-users.json", "users") == 0
+    and entry_count("openvpn-s2s.json", "peers") == 0
+    and entry_count("openvpn-s2s.json", "clients") == 0
+):
+    uv["enabled"] = False
+    data["user_vpn"] = uv
+    st = path.stat()
+    fd, tmp_name = tempfile.mkstemp(dir=str(state), prefix=".tmp-openvpn-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        os.chmod(tmp_name, st.st_mode & 0o777)
+        try:
+            os.chown(tmp_name, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+PY
+fi
 systemctl daemon-reload
 systemctl enable scutarius-openvpn-firewall.service >/dev/null 2>&1 || true
 if ! /usr/local/sbin/scutarius-root openvpn-apply | tee /tmp/openvpn-apply.json | jq -e '.ok == true' >/dev/null; then
@@ -1437,10 +1487,14 @@ check "$(t "OpenVPN-PKI/Konfiguration" "OpenVPN PKI/configuration")" bash -c "te
 if [[ "$OVPN_UV_ENABLED" = "true" ]]; then
     check "$(t "OpenVPN User-VPN aktiv" "OpenVPN User-VPN active")" systemctl is-active --quiet scutarius-openvpn-user.service
     check "$(t "OpenVPN User-Port ${OVPN_UV_PORT}/${OVPN_UV_PROTO}" "OpenVPN user port ${OVPN_UV_PORT}/${OVPN_UV_PROTO}")" bash -c "nft list ruleset | grep -q '${OVPN_UV_PROTO} dport ${OVPN_UV_PORT} accept'"
+else
+    check "$(t "OpenVPN User-VPN deaktiviert (Standard)" "OpenVPN User-VPN disabled (default)")" bash -c '! systemctl is-active --quiet scutarius-openvpn-user.service'
 fi
 if [[ "$OVPN_S2S_ENABLED" = "true" ]]; then
     check "$(t "OpenVPN Site-to-Site aktiv" "OpenVPN Site-to-Site active")" systemctl is-active --quiet scutarius-openvpn-s2s-server.service
     check "$(t "OpenVPN S2S-Port ${OVPN_S2S_PORT}/${OVPN_S2S_PROTO}" "OpenVPN S2S port ${OVPN_S2S_PORT}/${OVPN_S2S_PROTO}")" bash -c "nft list ruleset | grep -q '${OVPN_S2S_PROTO} dport ${OVPN_S2S_PORT} accept'"
+else
+    check "$(t "OpenVPN Site-to-Site deaktiviert (Standard)" "OpenVPN Site-to-Site disabled (default)")" bash -c '! systemctl is-active --quiet scutarius-openvpn-s2s-server.service'
 fi
 check "$(t "NTP/chrony aktiv" "NTP/chrony active")"        systemctl is-active --quiet chrony
 check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 24' /etc/scutarius/schema.json"
@@ -1497,7 +1551,7 @@ cat >/etc/motd <<EOF
   SSH    : fwadmin
   LAN    : ${LAN_IF} ${LAN_IP} (${LAN_NET})
   WAN    : ${WAN_IF}
-  VPN    : WireGuard/IPsec (Standard aus, Konfiguration in der WebGUI) | OpenConnect TCP/UDP ${OC_PORT_SHOW}
+  VPN    : WireGuard/IPsec/OpenVPN (Standard aus, Konfiguration in der WebGUI) | OpenConnect TCP/UDP ${OC_PORT_SHOW}
   IDS/IPS: Suricata inline (NFQUEUE 0)
 
 EOF
@@ -1531,6 +1585,21 @@ else
 fi
 if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
     printf '  %s: %s\n' "$(t "OpenConnect       " "OpenConnect       ")" "$(t "https://<WAN-IP>:$OC_PORT_SHOW  (keine Standard-Benutzer; Konten in der WebGUI anlegen)" "https://<WAN-IP>:$OC_PORT_SHOW  (no default users; create accounts in the WebGUI)")"
+fi
+OVPN_UV_STATE_DE="aus"
+OVPN_UV_STATE_EN="off"
+if [[ "${OVPN_UV_ENABLED:-false}" = "true" ]]; then OVPN_UV_STATE_DE="aktiv"; OVPN_UV_STATE_EN="active"; fi
+OVPN_S2S_STATE_DE="aus"
+OVPN_S2S_STATE_EN="off"
+if [[ "${OVPN_S2S_ENABLED:-false}" = "true" ]]; then OVPN_S2S_STATE_DE="aktiv"; OVPN_S2S_STATE_EN="active"; fi
+if [[ "$OVPN_UV_STATE_DE" = "aktiv" || "$OVPN_S2S_STATE_DE" = "aktiv" ]]; then
+    if systemctl is-active --quiet scutarius-openvpn-user.service || systemctl is-active --quiet scutarius-openvpn-s2s-server.service; then
+        printf '  %s: %s\n' "$(t "OpenVPN           " "OpenVPN           ")" "$(t "aktiv (User-VPN ${OVPN_UV_PORT}/${OVPN_UV_PROTO}: ${OVPN_UV_STATE_DE}; Site-to-Site: ${OVPN_S2S_STATE_DE})" "active (user VPN ${OVPN_UV_PORT}/${OVPN_UV_PROTO}: ${OVPN_UV_STATE_EN}; site-to-site: ${OVPN_S2S_STATE_EN})")"
+    else
+        printf '  %s: %s\n' "$(t "OpenVPN           " "OpenVPN           ")" "$(t "aktiviert, aber Dienst nicht aktiv (in der WebGUI pruefen)" "enabled, but service not active (check in the WebGUI)")"
+    fi
+else
+    printf '  %s: %s\n' "$(t "OpenVPN           " "OpenVPN           ")" "$(t "deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)" "disabled (default; enable/configure in the WebGUI)")"
 fi
 if [[ $SHOW_ADMIN_PASS -eq 1 ]]; then
     printf '  %s\n' "$(t "Hinweis: Generierte Geheimnisse werden nur jetzt angezeigt. Bitte sicher speichern und danach aendern." "Note: generated secrets are shown only now. Store them safely and change them afterwards.")"

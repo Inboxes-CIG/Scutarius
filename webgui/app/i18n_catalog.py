@@ -3662,6 +3662,9 @@ TEXT_EN: dict[str, str] = {
   "§0§§1§ ·": "{0}{1} ·",
   "Öffentlicher Host/Name für Clients": "Public host/name for clients",
   "Öffentlicher Host/Name für Peers": "Public host/name for peers",
+  "PSK für diese Verbindung (optional; leer = unverändert bzw. globaler PSK)": "PSK for this connection (optional; empty = unchanged or global PSK)",
+  "PSK für diese Verbindung entfernen (globalen PSK verwenden)": "Remove PSK for this connection (use global PSK)",
+  "§0§§1§ §2§§3§ §4§§5§ §6§§7§§8§ §9§ §10§§11§ §12§§13§§14§ §15§ §16§ §17§": "{0}{1} {2}{3} {4}{5} {6}{7}{8} {9} {10}{11} {12}{13}{14} {15} {16} {17}",
 }
 
 RUNTIME_EN: dict[str, str] = {
@@ -4108,6 +4111,8 @@ RUNTIME_EN: dict[str, str] = {
   "OpenVPN-Site-to-Site-Client hinzufügen": "Add OpenVPN site-to-site client",
   "Ausgehende Verbindung zu einem entfernten Site-to-Site-Server (Zertifikat, Key, CA).": "Outgoing connection to a remote site-to-site server (certificate, key, CA).",
   "Änderungen an Zertifikaten oder Remote-Daten werden beim Speichern angewendet.": "Changes to certificates or remote data are applied on save.",
+  "gesetzt (leer lassen = unverändert)": "set (leave empty = unchanged)",
+  "User-VPN aus": "User VPN off",
 }
 
 # Conservative phrase replacements for dynamic flash messages. Applied after

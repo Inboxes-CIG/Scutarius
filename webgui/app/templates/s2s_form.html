@@ -45,9 +45,12 @@
     <option value="pubkey" {% if c and c.auth == 'pubkey' %}selected{% endif %}>Zertifikate (PKI)</option>
   </select>
 </label>
-<label>PSK für diese Verbindung (optional; leer = globaler PSK)
-  <input name="psk" type="password" value="" maxlength="128" autocomplete="new-password" placeholder="{{ 'gesetzt für diese Verbindung' if c and c.psk else 'leer = globaler PSK' }}">
+<label>PSK für diese Verbindung (optional; leer = unverändert bzw. globaler PSK)
+  <input name="psk" type="password" value="" maxlength="128" minlength="8" autocomplete="new-password" placeholder="{{ 'gesetzt (leer lassen = unverändert)' if c and c.psk else 'leer = globaler PSK' }}">
 </label>
+{% if c %}
+<label class="check"><input type="checkbox" name="psk_clear"> PSK für diese Verbindung entfernen (globalen PSK verwenden)</label>
+{% endif %}
 <label>IKE-Version
   <select name="version" data-s2s-field="version">
     <option value="2" {% if not c or c.version == 2 %}selected{% endif %}>IKEv2</option>

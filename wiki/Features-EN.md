@@ -19,7 +19,7 @@ LAN/management network, never directly from the WAN.
 | Multi-WAN / QoS | Up to eight providers, failover/balance, health checks, HTB QoS |
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |
-| OpenVPN | User VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate users, `.ovpn` download) and site-to-site (server + outgoing clients with certificates) |
+| OpenVPN (disabled by default) | User VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate users, `.ovpn` download) and site-to-site (server + outgoing clients with certificates) |
 | OpenConnect | TLS/DTLS VPN, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP), groups with IPv4/optional IPv6 pools, IPv6 routes/DNS/filters, NAT66, LDAP/AD, RADIUS, TOTP, no default users |
 | IDS/IPS & PKI | Suricata with custom rules, alerts tab, **EVE log tab** (prepared events from eve.json incl. raw JSON) and **rule category drop overrides**; internal CA, certificates, ACME/Let's Encrypt (automatically suspends active port-80 DNAT rules and restores them afterwards) |
 | System | Roles (`admin`/`operator`/`readonly`), audit log, NTP, backups with timer/retention, **bilingual German/English web GUI**; `systemd-resolved` disabled, `/etc/resolv.conf` written statically from DNS upstreams |
@@ -29,7 +29,7 @@ LAN/management network, never directly from the WAN.
 - **No default passwords and no default VPN users.**
 - **The installer is English by default**, with `--de` for German; the web GUI
   is German by default and can be switched to **EN** at the top right.
-- **WireGuard and IPsec are disabled** until configured in the web GUI. The
+- **WireGuard, IPsec and OpenVPN are disabled** until configured in the web GUI. The
   installer does not ask for their settings.
 - A **pre-installation backup** is created under `/var/backups/scutarius/`
   before every installation.

@@ -10006,7 +10006,11 @@ def _s2s_from_form(form, existing: dict | None = None) -> dict:
         "remote_id": str(form.get("remote_id", "")),
         "version": str(form.get("version", "2") or "2"),
         "auth": str(form.get("auth", "psk")),
-        "psk": str(form.get("psk", "")),
+        "psk": s2smod.merge_psk(
+            form.get("psk", ""),
+            (existing or {}).get("psk", ""),
+            form.get("psk_clear") == "on",
+        ),
         "local_cert_id": str(form.get("local_cert_id", "")),
         "remote_cert_id": str(form.get("remote_cert_id", "")),
         "proposals": str(form.get("proposals", "")),

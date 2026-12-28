@@ -157,7 +157,7 @@ def default_settings() -> dict:
     return {
         "version": 1,
         "user_vpn": {
-            "enabled": True,
+            "enabled": False,
             "port": 1194,
             "proto": "udp",
             "network": "10.40.0.0/24",
@@ -207,7 +207,7 @@ def normalize_settings(raw: object) -> dict:
     return {
         "version": 1,
         "user_vpn": {
-            "enabled": _bool(uv.get("enabled"), True),
+            "enabled": _bool(uv.get("enabled"), False),
             "port": _int(uv.get("port"), "User-VPN-Port", 1194, 1, 65535),
             "proto": proto,
             "network": _network(network_raw, 4, "User-VPN-Netz") if network_raw else "",

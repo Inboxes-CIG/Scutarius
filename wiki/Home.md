@@ -20,10 +20,10 @@ und Betriebsanleitungen in Deutsch und Englisch.
 
 ### Wichtig auf einen Blick
 
-- **Version 0.8.33** (künftig nur Patch-Stelle erhöhen); Installer
+- **Version 0.8.34** (künftig nur Patch-Stelle erhöhen); Installer
   standardmäßig englisch (`--de` = Deutsch), WebGUI umschaltbar **DE/EN**.
 - **Keine Standardpasswörter, keine Standard-VPN-Benutzer.**
-- **WireGuard und IPsec sind nach einer Neuinstallation deaktiviert** und
+- **WireGuard, IPsec und OpenVPN sind nach einer Neuinstallation deaktiviert** und
   werden erst in der WebGUI konfiguriert.
 - Der Installer fragt **keine WireGuard- oder IPsec-Einstellungen** ab.
 - Vor jeder Installation wird ein **Pre-Installations-Backup** unter
@@ -62,10 +62,10 @@ configuration, and operation guides in German and English.
 
 ### Key points
 
-- **Version 0.8.33** (patch increments only from now on); installer English
+- **Version 0.8.34** (patch increments only from now on); installer English
   by default (`--de` = German), web GUI switchable **DE/EN**.
 - **No default passwords, no default VPN users.**
-- **WireGuard and IPsec are disabled after a fresh installation** and are
+- **WireGuard, IPsec and OpenVPN are disabled after a fresh installation** and are
   configured in the web GUI first.
 - The installer does **not ask for WireGuard or IPsec settings**.
 - A **pre-installation backup** is created under `/var/backups/scutarius/`
@@ -78,4 +78,4 @@ configuration, and operation guides in German and English.
 - [Repository](https://github.com/Inboxes-CIG/Scutarius)
 - [German README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.md)
 - [English README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.en.md)
-- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.33**
+- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.34**

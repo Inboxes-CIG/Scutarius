@@ -142,6 +142,8 @@ def normalize_connection(
         raise S2sError("PSK enthaelt ungueltige Zeichen")
     if auth == "psk" and len(psk) > 128:
         raise S2sError("PSK ist zu lang (max. 128 Zeichen)")
+    if auth == "psk" and psk and len(psk) < 8:
+        raise S2sError("PSK muss mindestens 8 Zeichen haben")
     dpd_delay = str(raw.get("dpd_delay") or "30s").strip()
     if not DPD_DELAY_RE.fullmatch(dpd_delay):
         raise S2sError("DPD-Verzoegerung muss z. B. 30s sein")
@@ -311,6 +313,16 @@ def default_state() -> dict:
     return {"version": 2, "psk": "", "connections": []}
 
 
+def merge_psk(form_psk: object, existing_psk: object = "", clear: bool = False) -> str:
+    """Resolve the PSK form field: empty keeps an existing per-connection key."""
+    if clear:
+        return ""
+    value = str(form_psk or "")
+    if value:
+        return value
+    return str(existing_psk or "")
+
+
 def render_connections(state: dict, default_local_id: str | None = None) -> str:
     lines = [
         "# ============================================================================",
@@ -389,12 +401,23 @@ def render_secrets(state: dict, default_local_id: str | None = None) -> str:
         secret = str(conn.get("psk") or "") or global_psk
         if not secret:
             continue
-        lines += [
+        local_id = conn.get("local_id") or local_id_fallback
+        remote_id = conn.get("remote_id") or conn.get("remote_host") or ""
+        # Bind the secret to both peer identities. strongSwan prefers secrets
+        # matching both IDs and ranks a wildcard global secret higher than a
+        # secret that only matches the local ID, which would otherwise make a
+        # per-connection PSK ineffective whenever a global PSK is configured.
+        block = [
             f"    ike-{conn['name']} {{",
-            f"        id = {conn.get('local_id') or local_id_fallback}",
+            f"        id1 = {local_id}",
+        ]
+        if remote_id:
+            block.append(f"        id2 = {remote_id}")
+        block += [
             f'        secret = "{secret}"',
             "    }",
         ]
+        lines += block
         entries += 1
     if not entries:
         lines.append("    # (keine PSK-Secrets fuer Site-to-Site)")

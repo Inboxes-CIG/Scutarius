@@ -16,7 +16,8 @@
     </nav>
     <div class="ds-title-row">
       <h1 class="ds-page-title">OpenVPN</h1>
-      {% if uv_state == 'active' %}{{ ui.status('ok', 'User-VPN aktiv', 'check-circle') }}
+      {% if not uv.enabled and uv_state != 'active' %}{{ ui.status('disabled', 'User-VPN aus', 'minus-circle') }}
+      {% elif uv_state == 'active' %}{{ ui.status('ok', 'User-VPN aktiv', 'check-circle') }}
       {% elif uv_state == 'unknown' %}{{ ui.status('unknown', 'User-VPN unbekannt', 'help-circle') }}
       {% else %}{{ ui.status('down', 'User-VPN ' ~ uv_state, 'x-circle') }}{% endif %}
       {% if ss.enabled %}

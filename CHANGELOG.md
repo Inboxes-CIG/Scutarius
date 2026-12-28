@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.34 - 2026-12-28
+
+### IPsec PSK pro Verbindung und OpenVPN standardmaessig aus (Phase 73)
+
+- **IPsec Site-to-Site PSK pro Verbindung**: Per-Connection-PSK-Secrets
+  binden jetzt beide Peer-Identitaeten (`id1` = lokale ID, `id2` = Remote-ID).
+  Zuvor enthielt das Secret nur die lokale ID; strongSwan bevorzugt bei
+  vorhandenem globalem PSK (ohne ID) das Wildcard-Secret, sodass ein eigener
+  PSK pro Verbindung nicht verwendet wurde. Mit beiden IDs ist das
+  verbindungsspezifische Secret eindeutig bevorzugt; bei leerem Feld gilt
+  weiterhin der globale PSK als Fallback. Der Bearbeiten-Dialog leert einen
+  gesetzten Verbindungs-PSK nicht mehr versehentlich: leer = unveraendert,
+  neuer Wert ersetzt ihn, separate Checkbox entfernt ihn zugunsten des
+  globalen PSK. Mindestlaenge 8 Zeichen fuer Verbindungs-PSKs.
+- **OpenVPN-Standard aus**: `default_settings()`/`normalize_settings()` starten
+  User-VPN und Site-to-Site deaktiviert; die Oberflaeche zeigt **User-VPN aus**.
+  Beim Update wird ein unberuehrtes 0.8.33-Default (aktiviert, aber ohne
+  Benutzer, Peers, Clients und ohne S2S) automatisch deaktiviert; bestehende
+  Konfigurationen mit Konten/Verbindungen bleiben unveraendert.
+- **Installer/Updater-Status**: Die Abschlussausgabe zeigt jetzt wie bei
+  WireGuard/IPsec/OpenConnect eine **OpenVPN**-Statuszeile (User-VPN-Port/
+  Protokoll, Site-to-Site, aktiv/deaktiviert); die Abschlusspruefungen und
+  `verify.sh` pruefen bei deaktiviertem Standard, dass die Dienste nicht
+  laufen.
+- **Version**: 0.8.34. **Tests**: `tests/phase73_unit.py`, bestehende
+  Phase-Tests, VM-Live-Test (Installer-Migration, Statusausgabe, `verify.sh`,
+  PSK-Formular/Secrets).
+
 ## 0.8.33 - 2026-12-28
 
 ### OpenVPN, Hintergrund-DNS-Update und IPsec-UI-Fixes (Phase 72)

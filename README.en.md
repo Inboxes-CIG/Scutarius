@@ -8,14 +8,14 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 - **Product:** Scutarius by Inboxes
-- **Version:** `0.8.33` (patch versioning: only the last digit is incremented)
+- **Version:** `0.8.34` (patch versioning: only the last digit is incremented)
 - **Target system:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
 
 > **No default passwords or default users:** The admin password is **not**
 > hardcoded in the installer; on first provisioning a strong random value is
 > generated and printed once at the end, unless `ADMIN_PASS` was supplied. No
-> OpenConnect user is created automatically. WireGuard and IPsec are disabled
+> OpenConnect user is created automatically. WireGuard, IPsec and OpenVPN are disabled
 > by default and are configured in the web GUI first; an IPsec PSK is not
 > generated automatically. On later provisioning runs, existing users,
 > configurations, and secrets are preserved.
@@ -36,7 +36,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 | **WireGuard** | Multiple WireGuard interfaces (`wg0` to `wg999`, network, port, endpoint, DNS, optional MTU 576-65535), public/private key management per interface, key rotation by button (interface and peer), JSON import/export of the full configuration, read-only view without keys/configurations, peers with allowed IPs, full or split tunnel, custom DNS servers, preshared key, optional peer key pair, client configuration, and QR code. **Disabled by default** until enabled/configured in the web GUI. |
 | **IPsec (strongSwan)** | Site-to-site/LAN-to-LAN tunnels only (no roadwarrior, no prefabricated connections); per connection choose **VTI (route-based)** with its own VTI interface, mark, and automatic routes, or **Policy-based** via traffic selectors; PSK or certificates from the PKI, IKEv1/IKEv2, reusable IKE/ESP proposals and connection profiles, live status including VTI. **Disabled by default** until configured in the web GUI. |
 | **OpenConnect (ocserv)** | AnyConnect-compatible TLS/DTLS VPN server, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP while another WAN IP uses port 443 via DNAT), group filter rules also for traffic to the firewall itself (e.g. DNS on `vpns*`), local users with groups (including renaming; no prefabricated default users), RADIUS client with Filter-Id/Class and group mapping, LDAP/Active Directory, editable LDAP/AD and RADIUS mappings and TOTP entries, TOTP as a second factor per group (QR/otpauth), split-tunnel/DNS/filter policies per VPN group for IPv4 and optional IPv6 (ULA pools, automatic /64 per group, /128 per client, IPv6 routes/DNS/filters incl. ICMPv6 and NAT66 to the WAN), active sessions, and server status |
-| **OpenVPN** | Dedicated user VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate user management, `.ovpn` download) and site-to-site (server with peer certificates/`.ovpn`, outgoing clients with certificates); integrated into firewall/dashboard/diagnostics/backup/installer. DNS filter updates very large sources as a background job with status/progress and automatic 429/5xx retry. |
+| **OpenVPN** | **Disabled by default.** Dedicated user VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate user management, `.ovpn` download) and site-to-site (server with peer certificates/`.ovpn`, outgoing clients with certificates); integrated into firewall/dashboard/diagnostics/backup/installer. DNS filter updates very large sources as a background job with status/progress and automatic 429/5xx retry. |
 | **IDS / IPS** | Suricata inline via NFQUEUE 0 (IPS, drop rules) or AF_PACKET/alert-only (IDS), switchable in the GUI, custom rules with syntax and collision checks, rule updates, disabling base SIDs including search/notes, **rule categories with drop overrides** (`suricata-update --drop-conf`), dedicated **Alerts** tab filterable by action/source/destination with SID/rule number and interface display (derived from source/destination subnets under NFQUEUE), **EVE log** tab with prepared events of all types (alerts, DNS, HTTP, TLS, flow, netflow, anomalies, files, SSH, SMTP, FTP, DHCP, stats), filters and expandable raw JSON |
 | **DNS / Dynamic DNS** | Shared **DNS** menu with DNS server (global upstreams, DNS server per interface, static records), DNS filter (blocklists with null-IP/NXDOMAIN, sources, allowlist overrides), and Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, custom URL with auth) |
 | **Diagnostics / automation** | Allowlist-based diagnostic terminal (ping, MTR, DNS, routes, interfaces, nftables, WireGuard, conntrack, journalctl), nmap scans, packet capture, Torch/conntrack flows, managed scripts, cron jobs, and Netwatch monitors with up/down triggers |

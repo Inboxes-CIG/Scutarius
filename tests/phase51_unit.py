@@ -140,9 +140,10 @@ def main() -> int:
     check(
         "S2S render fallbacks also use configured FQDN instead of fw01",
         f"id = {config.effective_fqdn()}" in rendered_connections
-        and f"id = {config.effective_fqdn()}" in rendered_secrets
+        and f"id1 = {config.effective_fqdn()}" in rendered_secrets
+        and f"id2 = peer01" in rendered_secrets
         and "id = fw01\n" not in rendered_connections
-        and "id = fw01\n" not in rendered_secrets,
+        and "id1 = fw01\n" not in rendered_secrets,
         rendered_connections,
     )
 
@@ -221,7 +222,7 @@ def main() -> int:
         )
         == "TOTP: {0} entry/entries; secret = automatic 2FA (TOTP tab)",
     )
-    check("product version is 0.8.33", config.PRODUCT_VERSION == "0.8.33", config.PRODUCT_VERSION)
+    check("product version is 0.8.34", config.PRODUCT_VERSION == "0.8.34", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:
