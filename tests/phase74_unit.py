@@ -135,7 +135,7 @@ check(
     "English labels for CPU temperature exist",
     i18n_catalog.TEXT_EN.get("CPU-Temperatur:") == "CPU temperature:",
 )
-check("product version is 0.8.35", config.PRODUCT_VERSION == "0.8.35", config.PRODUCT_VERSION)
+check("product version is 0.8.36", config.PRODUCT_VERSION == "0.8.36", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

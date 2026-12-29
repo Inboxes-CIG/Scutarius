@@ -909,6 +909,36 @@ def apply_wireguard() -> dict:
 
 
 VPN_LOG_FILE = STATE / vpnlogmod.STATE_FILE
+VPN_LOG_TEXT_FILE = Path("/var/log/scutarius/vpn.log")
+VPN_LOG_LOCK = Path("/run/scutarius-vpnlog.lock")
+
+
+@contextmanager
+def _vpn_log_lock():
+    fd = -1
+    try:
+        VPN_LOG_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(VPN_LOG_LOCK), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        yield
+        return
+    try:
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _load_vpn_log() -> dict:
@@ -926,6 +956,36 @@ def _save_vpn_log(state: dict) -> None:
         0o644,
     )
     _chown_scutarius(VPN_LOG_FILE)
+
+
+def _append_vpn_log_text(events: list[dict]) -> None:
+    if not events:
+        return
+    text = "".join(vpnlogmod.format_event_line(event) + "\n" for event in events)
+    try:
+        VPN_LOG_TEXT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(
+            str(VPN_LOG_TEXT_FILE),
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+            0o640,
+        )
+        try:
+            os.write(fd, text.encode("utf-8"))
+        finally:
+            os.close(fd)
+        try:
+            shutil.chown(VPN_LOG_TEXT_FILE, "scutarius", "adm")
+        except (OSError, LookupError):
+            pass
+    except OSError:
+        pass
+
+
+def _persist_vpn_log(state: dict, changed: bool, emitted: list[dict]) -> None:
+    if changed:
+        _save_vpn_log(state)
+    if emitted:
+        _append_vpn_log_text(emitted)
 
 
 def _wg_state_for_log() -> dict:
@@ -1046,28 +1106,314 @@ def _ocserv_log_samples() -> tuple[bool, bool, list[dict]]:
     return True, True, sessions
 
 
-def vpn_log_collect() -> dict:
-    now = int(time.time())
-    state = _load_vpn_log()
+def _openvpn_status_rows_for_log(
+    socket_path: Path,
+) -> tuple[bool, bool, list[dict]]:
+    if not socket_path.exists():
+        return True, False, []
+    try:
+        text = _openvpn_mgmt(socket_path, "status 3", timeout=4.0, expect_end=True)
+    except HelperError:
+        return True, False, []
+    if "ERROR:" in text and "CLIENT_LIST" not in text:
+        return True, False, []
+    if "END" not in text and "CLIENT_LIST" not in text:
+        return True, False, []
+    return True, True, _parse_openvpn_status(text)
+
+
+def _openvpn_user_log_samples(now: int) -> tuple[bool, bool, list[dict]]:
+    if service_state("scutarius-openvpn-user.service") != "active":
+        return False, False, []
+    running, available, rows = _openvpn_status_rows_for_log(ovpnmod.USER_SOCKET)
+    samples: list[dict] = []
+    for row in rows:
+        username = str(row.get("username") or "").strip()
+        if not username:
+            continue
+        client_id = str(row.get("id") or "").strip()
+        remote_ip = str(row.get("remote_ip") or "").strip()
+        since = int(row.get("connected_ts") or 0)
+        samples.append(
+            {
+                "key": f"{client_id or username}|{since}|{username}|{remote_ip}",
+                "since": since,
+                "fields": {
+                    "user": username,
+                    "session_id": client_id,
+                    "remote_ip": remote_ip,
+                    "vpn_ip": str(row.get("vpn_ip") or "").strip(),
+                    "vpn_ip6": str(row.get("vpn_ip6") or "").strip(),
+                },
+            }
+        )
+    return running, available, samples
+
+
+def _openvpn_s2s_peer_names() -> dict[str, str]:
+    try:
+        s2s = _load_openvpn_s2s()
+        return {
+            str(peer.get("id") or ""): str(peer.get("name") or "")
+            for peer in s2s.get("peers") or []
+            if peer.get("id")
+        }
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _openvpn_s2s_log_samples(now: int) -> tuple[bool, bool, list[dict]]:
+    if service_state("scutarius-openvpn-s2s-server.service") != "active":
+        return False, False, []
+    running, available, rows = _openvpn_status_rows_for_log(ovpnmod.S2S_SOCKET)
+    peer_names = _openvpn_s2s_peer_names()
+    samples: list[dict] = []
+    for row in rows:
+        peer_id = str(row.get("username") or "").strip()
+        if not peer_id:
+            continue
+        client_id = str(row.get("id") or "").strip()
+        remote_ip = str(row.get("remote_ip") or "").strip()
+        since = int(row.get("connected_ts") or 0)
+        samples.append(
+            {
+                "key": f"{client_id}|{since}|{peer_id}|{remote_ip}",
+                "since": since,
+                "fields": {
+                    "peer": peer_names.get(peer_id) or peer_id,
+                    "peer_id": peer_id,
+                    "session_id": client_id,
+                    "remote_ip": remote_ip,
+                    "vpn_ip": str(row.get("vpn_ip") or "").strip(),
+                    "vpn_ip6": str(row.get("vpn_ip6") or "").strip(),
+                },
+            }
+        )
+    return running, available, samples
+
+
+def _openvpn_client_log_samples(
+    state: dict, now: int
+) -> tuple[list[dict], set[str], set[str]]:
+    try:
+        s2s = _load_openvpn_s2s()
+        clients = {
+            str(client.get("id") or ""): client
+            for client in s2s.get("clients") or []
+            if client.get("id")
+        }
+    except Exception:  # noqa: BLE001
+        clients = {}
+    samples: list[dict] = []
+    stop_keys: set[str] = set()
+    unavailable_keys: set[str] = set()
+    section = state.get("openvpn_client") if isinstance(state.get("openvpn_client"), dict) else {}
+    by_client: dict[str, list[str]] = {}
+    for key in (section.get("active") or {}):
+        cid = str(key).split("|", 1)[0]
+        by_client.setdefault(cid, []).append(str(key))
+    for cid in sorted(set(clients) | set(by_client)):
+        client = clients.get(cid)
+        active_keys = by_client.get(cid, [])
+        if client is None or not client.get("enabled", True):
+            stop_keys.update(active_keys)
+            continue
+        unit = f"scutarius-openvpn-client@{cid}.service"
+        if service_state(unit) != "active":
+            stop_keys.update(active_keys)
+            continue
+        try:
+            socket_path = ovpnmod.client_socket_path(cid)
+        except ovpnmod.OpenVpnError:
+            stop_keys.update(active_keys)
+            continue
+        if not socket_path.exists():
+            unavailable_keys.update(active_keys)
+            continue
+        try:
+            text = _openvpn_mgmt(socket_path, "state", timeout=4.0, expect_end=True)
+        except HelperError:
+            unavailable_keys.update(active_keys)
+            continue
+        parsed = ovpnmod.parse_management_state(text)
+        if parsed is None:
+            unavailable_keys.update(active_keys)
+            continue
+        if not parsed.get("connected"):
+            continue
+        since = int(parsed.get("time") or 0) or now
+        samples.append(
+            {
+                "key": f"{cid}|{since}",
+                "since": since,
+                "fields": {
+                    "peer": str(client.get("name") or cid),
+                    "peer_id": cid,
+                    "interface": ovpnmod.client_interface_name(client),
+                    "vpn_ip": str(parsed.get("local_ip") or ""),
+                    "vpn_ip6": str(parsed.get("local_ip6") or ""),
+                    "remote_ip": str(parsed.get("remote_ip") or ""),
+                    "endpoint": (
+                        f"{client.get('remote_host', '')}:{client.get('remote_port', '')}"
+                    ),
+                },
+            }
+        )
+    return samples, stop_keys, unavailable_keys
+
+
+def _ipsec_log_samples(now: int) -> tuple[bool, bool, list[dict]]:
+    try:
+        data = read_json(STATE / "ipsec.json", {})
+    except HelperError:
+        return True, False, []
+    if not _ipsec_configured_data(data):
+        return False, False, []
+    if service_state("strongswan") != "active":
+        return False, False, []
+    proc = run(["swanctl", "--list-sas"], timeout=20)
+    if proc.returncode != 0:
+        return True, False, []
+    parsed = s2smod.parse_swanctl_sas(proc.stdout, now=now)
+    by_name: dict[str, dict] = {}
+    for ike in parsed.get("ikes") or []:
+        name = str(ike.get("name") or "").strip()
+        if name and name not in by_name:
+            by_name[name] = ike
+    children: dict[str, list[dict]] = {}
+    for sa in parsed.get("sas") or []:
+        if str(sa.get("state") or "").upper() == "INSTALLED":
+            children.setdefault(str(sa.get("connection") or ""), []).append(sa)
+    samples: list[dict] = []
+    for name, ike in by_name.items():
+        since = int(ike.get("established_at") or 0) or now
+        fields = {
+            "connection": name,
+            "peer": str(ike.get("remote_id") or ike.get("remote_ip") or ""),
+            "remote_ip": str(ike.get("remote_ip") or ""),
+            "local_ip": str(ike.get("local_ip") or ""),
+            "session_id": str(ike.get("uniqueid") or ""),
+        }
+        child = (children.get(name) or [None])[0]
+        if child:
+            if child.get("local_ts"):
+                fields["local_ts"] = ", ".join(child["local_ts"])
+            if child.get("remote_ts"):
+                fields["remote_ts"] = ", ".join(child["remote_ts"])
+        samples.append({"key": name, "since": since, "fields": fields})
+    return True, True, samples
+
+
+def _vpn_log_collect_all(state: dict, emitted: list[dict], now: int) -> bool:
+    changed = False
     try:
         wg_samples = _wg_peer_samples()
     except Exception:  # noqa: BLE001
         wg_samples = []
-    changed = vpnlogmod.record_wireguard_snapshot(state, wg_samples, now=now)
+    changed = (
+        vpnlogmod.record_wireguard_snapshot(
+            state, wg_samples, now=now, emitted=emitted
+        )
+        or changed
+    )
     try:
         running, available, sessions = _ocserv_log_samples()
     except Exception:  # noqa: BLE001
         running, available, sessions = True, False, []
     changed = (
         vpnlogmod.record_openconnect_snapshot(
-            state, sessions, now=now, running=running, available=available
+            state,
+            sessions,
+            now=now,
+            running=running,
+            available=available,
+            emitted=emitted,
         )
         or changed
     )
-    if changed:
-        _save_vpn_log(state)
-    counts = vpnlogmod.active_counts(state)
-    return {"ok": True, **counts}
+    try:
+        running, available, samples = _openvpn_user_log_samples(now)
+    except Exception:  # noqa: BLE001
+        running, available, samples = True, False, []
+    changed = (
+        vpnlogmod.record_service_snapshot(
+            state,
+            "openvpn_user",
+            samples,
+            now=now,
+            running=running,
+            available=available,
+            emitted=emitted,
+            disconnect_reason="terminated",
+        )
+        or changed
+    )
+    try:
+        running, available, samples = _openvpn_s2s_log_samples(now)
+    except Exception:  # noqa: BLE001
+        running, available, samples = True, False, []
+    changed = (
+        vpnlogmod.record_service_snapshot(
+            state,
+            "openvpn_s2s",
+            samples,
+            now=now,
+            running=running,
+            available=available,
+            emitted=emitted,
+            disconnect_reason="terminated",
+        )
+        or changed
+    )
+    try:
+        samples, stop_keys, unavailable_keys = _openvpn_client_log_samples(state, now)
+    except Exception:  # noqa: BLE001
+        samples, stop_keys, unavailable_keys = [], set(), set()
+    changed = (
+        vpnlogmod.record_service_snapshot(
+            state,
+            "openvpn_client",
+            samples,
+            now=now,
+            running=True,
+            available=True,
+            emitted=emitted,
+            disconnect_reason="unreachable",
+            stop_keys=stop_keys,
+            unavailable_keys=unavailable_keys,
+        )
+        or changed
+    )
+    try:
+        running, available, samples = _ipsec_log_samples(now)
+    except Exception:  # noqa: BLE001
+        running, available, samples = True, False, []
+    changed = (
+        vpnlogmod.record_service_snapshot(
+            state,
+            "ipsec",
+            samples,
+            now=now,
+            running=running,
+            available=available,
+            emitted=emitted,
+            disconnect_reason="unreachable",
+        )
+        or changed
+    )
+    return changed
+
+
+def vpn_log_collect() -> dict:
+    now = int(time.time())
+    with _vpn_log_lock():
+        state = _load_vpn_log()
+        emitted: list[dict] = []
+        changed = _vpn_log_collect_all(state, emitted, now)
+        if changed:
+            _persist_vpn_log(state, changed, emitted)
+        counts = vpnlogmod.active_counts(state)
+    return {"ok": True, **counts, "logged": len(emitted)}
 
 
 def wg_show(interface: str = "wg0") -> str:
@@ -1080,12 +1426,14 @@ def wg_show(interface: str = "wg0") -> str:
     if proc.returncode != 0:
         raise HelperError(proc.stderr.strip() or "wg show fehlgeschlagen")
     try:
-        log_state = _load_vpn_log()
-        samples = _wg_samples_from_dump(name, proc.stdout)
-        if vpnlogmod.record_wireguard_snapshot(
-            log_state, samples, only_interface=name
-        ):
-            _save_vpn_log(log_state)
+        with _vpn_log_lock():
+            log_state = _load_vpn_log()
+            emitted: list[dict] = []
+            samples = _wg_samples_from_dump(name, proc.stdout)
+            if vpnlogmod.record_wireguard_snapshot(
+                log_state, samples, only_interface=name, emitted=emitted
+            ):
+                _persist_vpn_log(log_state, True, emitted)
     except Exception:  # noqa: BLE001 - logging must never break wg show
         pass
     return proc.stdout
@@ -1193,6 +1541,66 @@ def ipsec_status() -> str:
         if proc.returncode != 0 and proc.stderr.strip():
             parts.append(proc.stderr.strip())
     return "\n\n".join(parts)
+
+
+def ipsec_active() -> dict:
+    try:
+        data = read_json(STATE / "ipsec.json", {})
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "ipsec.json ist korrupt"}
+    configured = _ipsec_configured_data(data)
+    service = service_state("strongswan")
+    connections: dict[str, dict] = {}
+    try:
+        state = s2smod.normalize_state(copy.deepcopy(data))
+        connections = {
+            str(conn.get("name") or ""): conn
+            for conn in state.get("connections") or []
+            if conn.get("name")
+        }
+    except s2smod.S2sError:
+        connections = {}
+    empty = {
+        "ok": True,
+        "configured": configured,
+        "service": service,
+        "ikes": [],
+        "sas": [],
+        "summary": {"ikes": 0, "sas": 0},
+    }
+    if not configured or service != "active":
+        return empty
+    proc = run(["swanctl", "--list-sas"], timeout=20)
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "error": proc.stderr.strip()
+            or proc.stdout.strip()
+            or "swanctl --list-sas fehlgeschlagen",
+        }
+    parsed = s2smod.parse_swanctl_sas(proc.stdout, now=int(time.time()))
+    for ike in parsed.get("ikes") or []:
+        conn = connections.get(str(ike.get("name") or ""))
+        ike["mode"] = str(conn.get("mode") or "") if conn else ""
+        ike["vti_if"] = str(conn.get("vti_if") or "") if conn else ""
+        ike["configured"] = bool(conn)
+    for sa in parsed.get("sas") or []:
+        conn = connections.get(str(sa.get("connection") or ""))
+        sa["mode"] = str(conn.get("mode") or "") if conn else ""
+        sa["vti_if"] = str(conn.get("vti_if") or "") if conn else ""
+    return {
+        "ok": True,
+        "configured": configured,
+        "service": service,
+        "ikes": parsed.get("ikes") or [],
+        "sas": parsed.get("sas") or [],
+        "summary": {
+            "ikes": len(parsed.get("ikes") or []),
+            "sas": len(parsed.get("sas") or []),
+        },
+    }
 
 
 # --------------------------------------------------------------------------
@@ -3202,13 +3610,7 @@ def _chown_scutarius(path: Path) -> None:
 
 
 def _log_net(message: str) -> None:
-    try:
-        log_dir = Path("/var/log/scutarius")
-        log_dir.mkdir(parents=True, exist_ok=True)
-        with open(log_dir / "net.log", "a", encoding="utf-8") as handle:
-            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
-    except OSError:
-        pass
+    _append_log_line(Path("/var/log/scutarius/net.log"), message)
 
 
 def _write_network_state(state: dict) -> None:
@@ -5091,19 +5493,24 @@ def status() -> dict:
     except Exception:  # noqa: BLE001 - status must stay available
         ovpn_clients = 0
     try:
-        vpn_state = _load_vpn_log()
-        changed = vpnlogmod.record_wireguard_snapshot(vpn_state, wg_samples)
-        changed = (
-            vpnlogmod.record_openconnect_snapshot(
-                vpn_state,
-                oc_sessions,
-                running=oc_running,
-                available=oc_available,
+        with _vpn_log_lock():
+            vpn_state = _load_vpn_log()
+            emitted: list[dict] = []
+            changed = vpnlogmod.record_wireguard_snapshot(
+                vpn_state, wg_samples, emitted=emitted
             )
-            or changed
-        )
-        if changed:
-            _save_vpn_log(vpn_state)
+            changed = (
+                vpnlogmod.record_openconnect_snapshot(
+                    vpn_state,
+                    oc_sessions,
+                    running=oc_running,
+                    available=oc_available,
+                    emitted=emitted,
+                )
+                or changed
+            )
+            if changed:
+                _persist_vpn_log(vpn_state, True, emitted)
     except Exception:  # noqa: BLE001
         pass
 
@@ -6403,16 +6810,10 @@ def _openvpn_mgmt(
             pass
 
 
-def _openvpn_sessions(socket_path: Path) -> list[dict]:
-    if not socket_path.exists():
-        return []
-    try:
-        text = _openvpn_mgmt(socket_path, "status 3", timeout=4.0, expect_end=True)
-    except HelperError:
-        return []
+def _parse_openvpn_status(text: str) -> list[dict]:
     headers: list[str] = []
     rows: list[dict] = []
-    for raw_line in text.splitlines():
+    for raw_line in str(text or "").splitlines():
         line = raw_line.strip()
         if not line:
             continue
@@ -6436,6 +6837,11 @@ def _openvpn_sessions(socket_path: Path) -> list[dict]:
                 remote_ip = addr.rsplit(":", 1)[0]
             else:
                 remote_ip = addr
+            connected_raw = record.get("Connected Since (time_t)", "")
+            try:
+                connected_ts = int(str(connected_raw).strip())
+            except (TypeError, ValueError):
+                connected_ts = 0
             rows.append(
                 {
                     "id": record.get("Client ID", ""),
@@ -6443,12 +6849,23 @@ def _openvpn_sessions(socket_path: Path) -> list[dict]:
                     "remote_ip": remote_ip,
                     "vpn_ip": record.get("Virtual Address", ""),
                     "vpn_ip6": record.get("Virtual IPv6 Address", ""),
-                    "connected_since": record.get("Connected Since (time_t)", ""),
+                    "connected_since": connected_raw,
+                    "connected_ts": connected_ts,
                     "bytes_rx": record.get("Bytes Received", "0"),
                     "bytes_tx": record.get("Bytes Sent", "0"),
                 }
             )
     return rows
+
+
+def _openvpn_sessions(socket_path: Path) -> list[dict]:
+    if not socket_path.exists():
+        return []
+    try:
+        text = _openvpn_mgmt(socket_path, "status 3", timeout=4.0, expect_end=True)
+    except HelperError:
+        return []
+    return _parse_openvpn_status(text)
 
 def _openvpn_auth_view() -> dict:
     try:
@@ -7122,7 +7539,7 @@ def _append_log_line(path: Path, text: str) -> None:
             handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
         os.chmod(path, 0o640)
         try:
-            shutil.chown(path, "root", "scutarius")
+            shutil.chown(path, "root", "adm")
         except (OSError, LookupError):
             pass
     except OSError:
@@ -11958,6 +12375,8 @@ def main(argv: list[str]) -> int:
             result = wg_interface_keys(args[0] if args else "wg0")
         elif action == "ipsec-status":
             result = ipsec_status()
+        elif action == "ipsec-active":
+            result = ipsec_active()
         elif action == "ipsec-psk-apply":
             result = apply_psk()
         elif action == "ipsec-reload":

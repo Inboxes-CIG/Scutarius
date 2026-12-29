@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.8.36 - 2026-12-29
+
+### IPsec-Aktivtab und einheitliches VPN-Log (Phase 75)
+
+- **IPsec aktive Verbindungen und SAs**: Neuer Tab **Aktive Verbindungen &
+  SAs** auf der IPsec-Seite. Er liest den laufenden strongSwan-Daemon
+  (`swanctl --list-sas`) und zeigt aktive IKE-SAs (Verbindung, Status, IKE-
+  Version, lokale/Remote-Identitaet und Adresse, Aufbauzeit, Rekey, Proposal,
+  Modus/VTI) sowie aktive Child-SAs (Status, Modus/Proposal, lokale/Remote-
+  Traffic-Selektoren, Installationszeit, Rekey/Ablauf, Byte- und Paketzaehler
+  in/out). Die Kopfzeile zeigt die Anzahl aktiver IKE-/Child-SAs.
+- **Einheitliches VPN-Log**: Der 15-Sekunden-Sammler erfasst jetzt alle
+  VPN-Dienste in einem Protokoll: WireGuard, OpenConnect, OpenVPN User-VPN,
+  OpenVPN Site-to-Site (Server-Peers und ausgehende Clients mit root-
+  geschuetztem Management-Socket) sowie IPsec. Erfasst werden Aufbau und Ende
+  mit Grund (`unreachable` = nicht mehr erreichbar, `terminated` = beendet,
+  `service_stopped` = Dienst gestoppt) und Dauer. Die Ereignisse liegen in
+  `/etc/scutarius/vpn-sessions.json` und werden zusaetzlich als Textzeilen in
+  die separate Datei `/var/log/scutarius/vpn.log` geschrieben (nicht ins
+  Audit-Log; Logrotate ueber `/etc/logrotate.d/scutarius`).
+- **WebGUI**: Neuer Tab **Logs -> VPN-Log** (`/logs?tab=vpn`) mit Suche,
+  Zeilenauswahl und Daueranzeige; die Dashboard-Karte **Letzte VPN-
+  Verbindungen** zeigt alle Dienste inklusive Grund und verlinkt das VPN-Log.
+  Das OpenVPN-Verbindungsprotokoll verlinkt ebenfalls dorthin.
+- **rsyslog-Weitergabe**: Neue Quelle **VPN-Verbindungsprotokoll** unter
+  System -> Ueberwachung. Die generierte rsyslog-Konfiguration liest
+  `/var/log/scutarius/vpn.log` per `imfile` mit Tag `scutarius-vpn` und
+  leitet sie an Ziele mit Quelle `vpn` (oder `all`) weiter. Damit der als
+  `syslog` laufende rsyslog die Dateien lesen kann, erhaelt
+  `/var/log/scutarius` Durchquerungsrecht (`0751`) und die Logdateien die
+  Gruppe `adm`; `verify.sh` prueft die Lesbarkeit des VPN-Logs.
+- **Version**: 0.8.36. **Tests**: `tests/phase75_unit.py` (VPN-Log-Zustaende,
+  Textformat, Suchfunktion, swanctl-Parser, OpenVPN-Client-Management-Status,
+  rsyslog-Konfiguration, UI/Verdrahtung), bestehende Phase-Tests, VM-Live-Test.
+
 ## 0.8.35 - 2026-12-29
 
 ### Optionale CPU-Temperatur im Dashboard (Phase 74)

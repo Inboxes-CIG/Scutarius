@@ -247,7 +247,10 @@
 
 <div data-ovpn-panel="log" {% if active_tab != 'log' %}hidden{% endif %}>
   <section class="card ds-card" style="margin-bottom: var(--ds-space-3);">
-    <h2>Aktive OpenVPN-Sitzungen</h2>
+    <div class="ds-section-head">
+      <h2>Aktive OpenVPN-Sitzungen</h2>
+      <a class="ds-btn ds-btn--sm" href="/logs?tab=vpn">VPN-Log öffnen</a>
+    </div>
     {% if sessions %}
     <div class="ds-table-wrap"><table class="ds-table" data-ds-table="openvpn-sessions">
       <thead><tr><th>Benutzer</th><th>Quelle</th><th>VPN-IP</th><th>Seit</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>

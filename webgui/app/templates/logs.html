@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
 {% block page_description %}
-<p class="ds-page-desc">Dienst- und System-Logs, Block-Log und Audit-Log mit gemeinsamen Filtern und Follow-Modus.</p>
+<p class="ds-page-desc">Dienst- und System-Logs, Block-Log, Audit-Log und VPN-Log mit gemeinsamen Filtern und Follow-Modus.</p>
 {% endblock %}
 {% block content %}
 <nav class="tabs ds-tabs" aria-label="Log-Bereiche">
   <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services">Dienst-Logs</a>
   <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks">Block-Log</a>
   <a class="tab {{ 'active' if tab == 'audit' }}" href="/logs?tab=audit">Audit-Log</a>
+  <a class="tab {{ 'active' if tab == 'vpn' }}" href="/logs?tab=vpn">VPN-Log</a>
 </nav>
 
 {% if tab == 'blocks' %}
@@ -112,6 +113,89 @@
       </tr>
     {% else %}
       <tr><td colspan="6" class="ds-table-empty-row">Keine Audit-Einträge passen zu den Filtern.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% elif tab == 'vpn' %}
+<section class="card ds-card">
+  <div class="ds-section-head">
+    <h2>VPN-Verbindungsprotokoll</h2>
+    <span class="muted small">Datei: <code>/var/log/scutarius/vpn.log</code> · alle VPN-Dienste</span>
+  </div>
+  <form method="get" action="/logs" class="ds-filter-bar" data-log-form>
+    <input type="hidden" name="tab" value="vpn">
+    <div class="ds-field ds-field--search">
+      <label for="log-vpn-q">Suche (Dienst, Teilnehmer, IP, Grund)</label>
+      <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="log-vpn-q" type="search" name="q" value="{{ vpn_query }}" placeholder="z. B. wireguard, alice, unreachable"></div>
+    </div>
+    <div class="ds-field">
+      <label for="log-vpn-lines">Zeilen</label>
+      <select id="log-vpn-lines" name="lines">
+        {% for n in (100, 200, 500) %}
+          <option value="{{ n }}" {{ 'selected' if n == lines }}>{{ n }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="ds-btn" type="submit">{{ ui.icon('filter', 14) }} Anzeigen</button>
+    <span class="ds-badge ds-badge--warn" data-log-form-status hidden>Lade Logs…</span>
+  </form>
+  <details class="ds-help">
+    <summary>Hinweise zum VPN-Log und zur Weitergabe per rsyslog</summary>
+    <p class="muted small">
+      Das VPN-Log fasst alle VPN-Dienste in einer Datei zusammen: WireGuard, OpenConnect,
+      OpenVPN User-VPN, OpenVPN Site-to-Site (Server und ausgehende Clients) sowie IPsec.
+      Protokolliert werden Verbindungsaufbau und Verbindungsende inklusive Grund
+      (<code>unreachable</code> = nicht mehr erreichbar, <code>terminated</code> = beendet,
+      <code>service_stopped</code> = Dienst gestoppt) und Dauer.
+      Dieselben Ereignisse stehen als Textzeilen in <code>/var/log/scutarius/vpn.log</code>
+      bereit und können unter <a href="/system?tab=monitoring#remote-syslog">System → Überwachung</a>
+      als Quelle <strong>VPN-Verbindungsprotokoll</strong> per rsyslog an ein Remote-Ziel
+      weitergegeben werden.
+    </p>
+  </details>
+  <p class="muted small">{{ vpn_entries|length }} Einträge (neueste zuerst). Angezeigt werden die letzten 500 Ereignisse aus dem VPN-Zustand.</p>
+  <div class="ds-table-wrap">
+  <table class="ds-table">
+    <thead><tr><th>Zeit</th><th>Dienst</th><th>Ereignis</th><th>Teilnehmer</th><th>Quelle / VPN-IP</th><th>Details</th><th class="right">Dauer</th></tr></thead>
+    <tbody>
+    {% for e in vpn_entries %}
+      <tr>
+        <td class="small nowrap">{{ e.time|ts }}</td>
+        <td><span class="ds-badge">{{ vpn_service_labels.get(e.service, e.service)|tr }}</span></td>
+        <td>
+          {% if e.type == 'connect' %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}
+          {% else %}{{ ui.status('neutral', 'Getrennt', 'minus-circle') }}
+            {% if e.reason %}<br><span class="muted small">{{ vpn_reason_labels.get(e.reason, e.reason)|tr }}</span>{% endif %}
+          {% endif %}
+        </td>
+        <td class="small">
+          {% if e.user %}<code>{{ e.user }}</code>{% if e.group_label %} <span class="muted">{{ e.group_label }}</span>{% endif %}
+          {% elif e.peer %}
+            {{ e.peer }}{% if e.interface %} <code class="small">{{ e.interface }}</code>{% endif %}
+            {% if e.connection %} <span class="muted small">({{ e.connection }})</span>{% endif %}
+          {% elif e.connection %}<strong>{{ e.connection }}</strong>{% if e.peer %} <span class="muted small">{{ e.peer }}</span>{% endif %}
+          {% else %}-{% endif %}
+        </td>
+        <td class="small">
+          {% if e.remote_ip %}<code>{{ e.remote_ip }}</code>{% endif %}
+          {% if e.vpn_ip %}{% if e.remote_ip %}<br>{% endif %}<code>{{ e.vpn_ip }}</code>{% endif %}
+          {% if e.vpn_ip6 %}{% if e.remote_ip or e.vpn_ip %}<br>{% endif %}<code>{{ e.vpn_ip6 }}</code>{% endif %}
+          {% if e.remote_ts %}<br><span class="muted">→ {{ e.remote_ts }}</span>{% endif %}
+          {% if not e.remote_ip and not e.vpn_ip and not e.vpn_ip6 and not e.remote_ts %}-{% endif %}
+        </td>
+        <td class="small">
+          {% if e.endpoint %}<span class="muted">{{ e.endpoint }}</span>{% endif %}
+          {% if e.device %}<span class="muted">{{ e.device }}</span>{% endif %}
+          {% if e.group and e.group != e.group_label %}<span class="muted">{{ e.group }}</span>{% endif %}
+          {% if e.local_ts %}<span class="muted">{{ e.local_ts }} → {{ e.remote_ts or '-' }}</span>{% endif %}
+          {% if not e.endpoint and not e.device and not e.group and not e.local_ts %}-{% endif %}
+        </td>
+        <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="ds-table-empty-row">Keine VPN-Ereignisse passen zu den Filtern.</td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -446,8 +446,9 @@
     <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
       <summary>Was wird geloggt? – verfügbare Quellen pro Ziel</summary>
       <ul class="small" style="margin:6px 0 0;padding-left:18px;">
-        <li><strong>Alles</strong>: alle Syslog-Meldungen (<code>*.*</code>) inklusive Audit-, Auth-, IDS- und Skript-/Monitoring-Logs.</li>
+        <li><strong>Alles</strong>: alle Syslog-Meldungen (<code>*.*</code>) inklusive Audit-, VPN-, Auth-, IDS- und Skript-/Monitoring-Logs.</li>
         <li><strong>Scutarius-Audit-Log</strong>: GUI-Aktionen aus <code>/var/log/scutarius/audit.log</code> (Login, Änderungen, HTTP-POSTs).</li>
+        <li><strong>VPN-Verbindungsprotokoll</strong>: Auf-/Abbau aller VPN-Verbindungen (WireGuard, OpenConnect, OpenVPN, IPsec) aus <code>/var/log/scutarius/vpn.log</code>.</li>
         <li><strong>Authentifizierung</strong>: System-Auth-Meldungen (<code>auth/authpriv</code>, z. B. SSH/sudo) und <code>/var/log/scutarius/auth.log</code> (Login-Fehler).</li>
         <li><strong>Firewall/Kernel</strong>: Kernel-/nftables-Meldungen (<code>kern.*</code>), inklusive <code>scutarius:BLOCK:…</code>-Logs.</li>
         <li><strong>IDS/IPS-Alerts</strong>: Suricata-Alerts aus <code>/var/log/suricata/fast.log</code>.</li>

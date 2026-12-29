@@ -52,6 +52,16 @@ In the GUI under **IPsec**, choose the mode per connection:
 Reusable IKE/ESP proposals and profiles are available in the
 **Proposals & Profiles** tab.
 
+## Active connections and SAs
+
+The **Active connections & SAs** tab on `/ipsec` shows the currently
+established IKE SAs (connection, state, version, local/remote identity and
+address, establishment time, rekey, proposal, mode/VTI) and the active child
+SAs (state, mode/proposal, traffic selectors, installation time, rekey/expiry,
+byte/packet counters). The view is read from `swanctl --list-sas` when the page
+is opened or reloaded. IPsec connection setup and teardown are recorded in the
+shared **VPN log** (`/logs?tab=vpn`, file `/var/log/scutarius/vpn.log`).
+
 ## Checks
 
 ```bash

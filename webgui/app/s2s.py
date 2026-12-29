@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import time
 import uuid
 
 import config as appconfig
@@ -431,4 +432,204 @@ def summary(state: dict) -> dict:
         "connections": len(connections),
         "enabled": sum(1 for c in connections if c.get("enabled")),
         "psk_set": bool(state.get("psk")),
+    }
+
+
+def _duration_seconds(text: object) -> int:
+    total = 0
+    for value, unit in re.findall(r"(\d+)\s*([dhms])", str(text or "")):
+        total += int(value) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
+    return total
+
+
+def _split_addr_port(value: object) -> tuple[str, str]:
+    addr = str(value or "").strip()
+    port = ""
+    match = re.match(r"^(.*?)\[(\d+)\]$", addr)
+    if match:
+        addr = match.group(1).strip()
+        port = match.group(2)
+    if addr.startswith("[") and addr.endswith("]"):
+        addr = addr[1:-1]
+    return addr, port
+
+
+def _parse_sa_endpoint(text: object) -> tuple[str, str, str]:
+    raw = str(text or "").strip()
+    ident = ""
+    rest = raw
+    match = re.match(r"^'((?:[^'\\]|\\.)*)'\s*@\s*(.+)$", raw)
+    if match:
+        ident = match.group(1).replace("\\'", "'")
+        rest = match.group(2).strip()
+    else:
+        match = re.match(r"^(\S+)\s+@\s*(.+)$", raw)
+        if match:
+            ident = match.group(1)
+            rest = match.group(2).strip()
+    addr, port = _split_addr_port(rest)
+    return ident, addr, port
+
+
+def parse_swanctl_sas(text: object, now: int | None = None) -> dict:
+    """Parse `swanctl --list-sas` human-readable output into IKE/CHILD SAs."""
+    now = int(now if now is not None else time.time())
+    ikes: list[dict] = []
+    sas: list[dict] = []
+    current_ike: dict | None = None
+    current_child: dict | None = None
+
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.rstrip()
+        if not line.strip():
+            continue
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+
+        if indent == 0:
+            if current_ike is not None:
+                ikes.append(current_ike)
+            current_ike = None
+            current_child = None
+            match = re.match(
+                r"^(?P<name>.+?):\s+#(?P<uid>\d+),\s*(?P<state>[^,]+),\s*"
+                r"(?P<version>IKEv[12]),\s*(?P<spis>.*)$",
+                stripped,
+            )
+            if not match:
+                continue
+            current_ike = {
+                "name": match.group("name").strip(),
+                "uniqueid": match.group("uid"),
+                "state": match.group("state").strip(),
+                "version": match.group("version"),
+                "spis": match.group("spis").strip(),
+                "local_id": "",
+                "local_ip": "",
+                "local_port": "",
+                "remote_id": "",
+                "remote_ip": "",
+                "remote_port": "",
+                "proposal": "",
+                "established_s": 0,
+                "rekey_in_s": 0,
+            }
+            continue
+
+        if current_ike is None:
+            continue
+
+        child_match = re.match(
+            r"^(?P<name>.+?):\s+#(?P<uid>\d+),\s+reqid\s+(?P<reqid>\d+),\s*"
+            r"(?P<state>[^,]+),\s*(?P<mode>[^,]+),\s*(?P<proposal>.+)$",
+            stripped,
+        )
+        if child_match:
+            proposal = child_match.group("proposal").strip()
+            protocol = proposal.split(":", 1)[0].strip() if ":" in proposal else proposal
+            current_child = {
+                "connection": current_ike["name"],
+                "name": child_match.group("name").strip(),
+                "uniqueid": child_match.group("uid"),
+                "reqid": child_match.group("reqid"),
+                "state": child_match.group("state").strip(),
+                "mode": child_match.group("mode").strip(),
+                "proposal": proposal,
+                "protocol": protocol,
+                "installed_s": 0,
+                "rekey_in_s": 0,
+                "expires_in_s": 0,
+                "spi_in": "",
+                "spi_out": "",
+                "bytes_in": 0,
+                "packets_in": 0,
+                "bytes_out": 0,
+                "packets_out": 0,
+                "in_ago_s": 0,
+                "out_ago_s": 0,
+                "local_ts": [],
+                "remote_ts": [],
+            }
+            sas.append(current_child)
+            continue
+
+        if stripped.startswith("local "):
+            rest = stripped[len("local"):].strip()
+            if current_child is None:
+                ident, addr, port = _parse_sa_endpoint(rest)
+                current_ike["local_id"] = ident
+                current_ike["local_ip"] = addr
+                current_ike["local_port"] = port
+            else:
+                current_child["local_ts"].extend(rest.split())
+            continue
+
+        if stripped.startswith("remote "):
+            rest = stripped[len("remote"):].strip()
+            if current_child is None:
+                ident, addr, port = _parse_sa_endpoint(rest)
+                current_ike["remote_id"] = ident
+                current_ike["remote_ip"] = addr
+                current_ike["remote_port"] = port
+            else:
+                current_child["remote_ts"].extend(rest.split())
+            continue
+
+        if current_child is None:
+            if stripped.startswith("established"):
+                match = re.search(r"established\s+(.+?)\s+ago", stripped)
+                if match:
+                    current_ike["established_s"] = _duration_seconds(match.group(1))
+                match = re.search(r"rekeying\s+in\s+(.+?)(?:,|$)", stripped)
+                if match:
+                    current_ike["rekey_in_s"] = _duration_seconds(match.group(1))
+                continue
+            if not current_ike["proposal"] and ("/" in stripped or "-" in stripped):
+                current_ike["proposal"] = stripped[:240]
+            continue
+
+        if stripped.startswith("installed"):
+            match = re.search(r"installed\s+(.+?)\s+ago", stripped)
+            if match:
+                current_child["installed_s"] = _duration_seconds(match.group(1))
+            match = re.search(r"rekeying\s+in\s+(.+?)(?:,|$)", stripped)
+            if match:
+                current_child["rekey_in_s"] = _duration_seconds(match.group(1))
+            match = re.search(r"expires\s+in\s+(.+?)(?:,|$)", stripped)
+            if match:
+                current_child["expires_in_s"] = _duration_seconds(match.group(1))
+            continue
+
+        traffic_match = re.match(r"^(in|out)\s+([^,]+),\s*(.*)$", stripped)
+        if traffic_match:
+            direction = traffic_match.group(1)
+            current_child[f"spi_{direction}"] = traffic_match.group(2).strip()
+            parts = [p.strip() for p in traffic_match.group(3).split(",")]
+            for part in parts:
+                if not part:
+                    continue
+                if part.endswith("bytes"):
+                    try:
+                        current_child[f"bytes_{direction}"] = int(part.split()[0])
+                    except (ValueError, IndexError):
+                        pass
+                elif part.endswith("packets"):
+                    try:
+                        current_child[f"packets_{direction}"] = int(part.split()[0])
+                    except (ValueError, IndexError):
+                        pass
+                elif part.endswith("ago"):
+                    current_child[f"{direction}_ago_s"] = _duration_seconds(part)
+            continue
+
+    if current_ike is not None:
+        ikes.append(current_ike)
+    for ike in ikes:
+        ike["established_at"] = max(0, now - int(ike.get("established_s") or 0))
+    return {
+        "ikes": ikes,
+        "sas": sas,
+        "active_ikes": len(ikes),
+        "active_sas": len(sas),
+        "parsed_at": now,
     }

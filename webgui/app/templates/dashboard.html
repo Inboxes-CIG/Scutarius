@@ -194,7 +194,7 @@
       </section>
 
       <section class="card ds-card" id="dash-vpn-events">
-        <div class="card-head"><h2>Letzte VPN-Verbindungen</h2><span class="muted small">{{ vpn_active.wireguard }} WG aktiv · {{ vpn_active.openconnect }} OC aktiv</span></div>
+        <div class="card-head"><h2>Letzte VPN-Verbindungen</h2><span class="muted small">{{ vpn_active.wireguard }} WG · {{ vpn_active.openconnect }} OC · {{ vpn_active.openvpn_user + vpn_active.openvpn_s2s + vpn_active.openvpn_client }} OpenVPN · {{ vpn_active.ipsec }} IPsec aktiv</span></div>
         {% if vpn_events %}
         <div class="ds-table-wrap">
           <table class="ds-table">
@@ -203,9 +203,9 @@
             {% for e in vpn_events %}
               <tr>
                 <td class="nowrap small">{{ e.time|ts }}</td>
-                <td>{% if e.service == 'wireguard' %}<span class="ds-badge">WireGuard</span>{% else %}<span class="ds-badge">OpenConnect</span>{% endif %}</td>
-                <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Getrennt', 'minus-circle') }}{% endif %}</td>
-                <td class="small">{% if e.service == 'wireguard' %}{{ e.peer or '-' }}{% else %}<code>{{ e.user or '-' }}</code>{% if e.group_label %} <span class="muted">{{ e.group_label }}</span>{% endif %}{% endif %}</td>
+                <td><span class="ds-badge">{{ vpn_service_labels.get(e.service, e.service)|tr }}</span></td>
+                <td>{% if e.type == 'connect' %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}{% else %}{{ ui.status('neutral', 'Getrennt', 'minus-circle') }}{% if e.reason %}<br><span class="muted small">{{ vpn_reason_labels.get(e.reason, e.reason)|tr }}</span>{% endif %}{% endif %}</td>
+                <td class="small">{% if e.user %}<code>{{ e.user }}</code>{% if e.group_label %} <span class="muted">{{ e.group_label }}</span>{% endif %}{% elif e.peer %}{{ e.peer }}{% if e.interface %} <code class="small">{{ e.interface }}</code>{% endif %}{% elif e.connection %}{{ e.connection }}{% if e.peer %} <span class="muted small">{{ e.peer }}</span>{% endif %}{% else %}-{% endif %}</td>
                 <td class="small"><code>{{ e.remote_ip or e.vpn_ip or '-' }}</code></td>
                 <td class="right small">{% if e.type == 'disconnect' %}{{ e.duration_s|elapsed }}{% else %}<span class="muted">-</span>{% endif %}</td>
               </tr>
@@ -217,6 +217,7 @@
         <p class="muted small">Noch keine VPN-Verbindungsereignisse protokolliert.</p>
         {% endif %}
         <div class="ds-form-foot">
+          <a class="ds-btn ds-btn--sm" href="/logs?tab=vpn">VPN-Log</a>
           <a class="ds-btn ds-btn--sm" href="/wireguard?tab=log">WireGuard-Protokoll</a>
           <a class="ds-btn ds-btn--sm" href="/openconnect?tab=log">OpenConnect-Protokoll</a>
           <a class="ds-btn ds-btn--sm" href="/openvpn?tab=log">OpenVPN-Protokoll</a>

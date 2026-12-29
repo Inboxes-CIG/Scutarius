@@ -10,6 +10,7 @@
   {% if s2s_state.connections %}{{ ui.status('info', s2s_state.connections|length ~ ' Verbindung(en)', 'ipsec') }}{% endif %}
   <span class="ds-badge">{{ ui.icon('ipsec', 12) }} <span>Proposals:</span> {{ proposals_view|length }}</span>
   <span class="ds-badge">{{ ui.icon('list', 12) }} <span>Profile:</span> {{ profiles_view|length }}</span>
+  <span class="ds-badge">{{ ui.icon('diagnose', 12) }} <span>Aktive SAs:</span> {{ ipsec_active.summary.ikes }} IKE / {{ ipsec_active.summary.sas }} Child</span>
 </div>
 {% endblock %}
 {% block actions %}
@@ -28,6 +29,7 @@
 <nav class="tabs ds-tabs" data-ipsec-tabs data-initial-tab="{{ active_tab }}" aria-label="IPsec-Bereiche">
   <a class="tab {{ 'active' if active_tab == 's2s' }}" href="/ipsec?tab=s2s" data-ipsec-tab="s2s">Site-to-Site</a>
   <a class="tab {{ 'active' if active_tab == 'profiles' }}" href="/ipsec?tab=profiles" data-ipsec-tab="profiles">Proposals &amp; Profile</a>
+  <a class="tab {{ 'active' if active_tab == 'active' }}" href="/ipsec?tab=active" data-ipsec-tab="active">Aktive Verbindungen &amp; SAs</a>
 </nav>
 
 <div data-ipsec-panel="s2s" {% if active_tab != 's2s' %}hidden{% endif %}>
@@ -161,6 +163,94 @@
     <p class="muted small">Ports im WAN: UDP 500, UDP 4500, ESP, AH (bereits in der Firewall freigegeben). Der Status listet Verbindungen, SAs und die verwalteten VTI-Interfaces. Die Firewall erlaubt Forwarding zwischen LAN und <code>vti-*</code>.</p>
   </details>
 </section>
+</div>
+
+<div data-ipsec-panel="active" {% if active_tab != 'active' %}hidden{% endif %}>
+  {% if ipsec_active_error %}{{ ui.feedback('err', 'IPsec-Aktivstatus: ' ~ ipsec_active_error, False) }}{% endif %}
+  <section class="card ds-card" style="margin-bottom: var(--ds-space-3);">
+    <div class="ds-section-head">
+      <div>
+        <h2>Aktive Verbindungen (IKE-SA)</h2>
+        <span class="muted small">Aufgebaute IKE-Sicherheitsassoziationen aus <code>swanctl --list-sas</code></span>
+      </div>
+      <span class="ds-badge">{{ ipsec_active.ikes|length }} aktiv</span>
+    </div>
+    {% if ipsec_active.ikes %}
+    <div class="ds-table-wrap">
+      <table class="ds-table">
+        <thead>
+          <tr><th>Verbindung</th><th>Status</th><th>Version</th><th>Lokal</th><th>Remote</th><th>Aufgebaut</th><th class="right">Rekey in</th><th>Proposal</th></tr>
+        </thead>
+        <tbody>
+        {% for ike in ipsec_active.ikes %}
+          <tr>
+            <td>
+              <strong>{{ ike.name }}</strong> <span class="muted small">#{{ ike.uniqueid }}</span>
+              {% if ike.mode %}<br><span class="ds-badge">{{ 'VTI' if ike.mode == 'vti' else 'Policy' }}</span>{% if ike.vti_if %} <code class="small">{{ ike.vti_if }}</code>{% endif %}{% endif %}
+            </td>
+            <td>{{ ui.status('ok', ike.state, 'check-circle') }}</td>
+            <td>{{ ike.version }}</td>
+            <td class="small">{% if ike.local_id %}<code>{{ ike.local_id }}</code><br>{% endif %}<span class="mono">{{ ike.local_ip }}{% if ike.local_port %}[{{ ike.local_port }}]{% endif %}</span></td>
+            <td class="small">{% if ike.remote_id %}<code>{{ ike.remote_id }}</code><br>{% endif %}<span class="mono">{{ ike.remote_ip }}{% if ike.remote_port %}[{{ ike.remote_port }}]{% endif %}</span></td>
+            <td class="small nowrap">{{ ike.established_s|elapsed }}</td>
+            <td class="right small nowrap">{% if ike.rekey_in_s %}{{ ike.rekey_in_s|elapsed }}{% else %}-{% endif %}</td>
+            <td class="small"><code>{{ ike.proposal or '-' }}</code></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('ipsec', 22) }}</span>
+      <span class="ds-empty-title">Keine aktiven IPsec-Verbindungen.</span>
+      <span class="ds-empty-text">Sobald eine Site-to-Site-Verbindung aufgebaut ist, erscheint ihre IKE-SA hier.</span>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <div>
+        <h2>Aktive SAs (Child-SAs)</h2>
+        <span class="muted small">Installierte IPsec-Child-SAs inklusive Traffic-Selektoren und Zählern</span>
+      </div>
+      <span class="ds-badge">{{ ipsec_active.sas|length }} aktiv</span>
+    </div>
+    {% if ipsec_active.sas %}
+    <div class="ds-table-wrap">
+      <table class="ds-table">
+        <thead>
+          <tr><th>Verbindung / SA</th><th>Status</th><th>Modus / Proposal</th><th>Lokal (TS)</th><th>Remote (TS)</th><th>Installiert</th><th>Rekey / Ablauf</th><th>Traffic</th></tr>
+        </thead>
+        <tbody>
+        {% for sa in ipsec_active.sas %}
+          <tr>
+            <td><strong>{{ sa.connection }}</strong><br><code class="small">{{ sa.name }}</code> <span class="muted small">#{{ sa.uniqueid }}</span>{% if sa.mode %}<br><span class="ds-badge">{{ 'VTI' if sa.mode == 'vti' else 'Policy' }}</span>{% endif %}</td>
+            <td>{{ ui.status('ok', sa.state, 'check-circle') }}</td>
+            <td class="small"><code>{{ sa.mode }}</code><br><code>{{ sa.proposal }}</code></td>
+            <td class="small"><code>{{ (sa.local_ts or [])|join(', ') or '-' }}</code></td>
+            <td class="small"><code>{{ (sa.remote_ts or [])|join(', ') or '-' }}</code></td>
+            <td class="small nowrap">{{ sa.installed_s|elapsed }}</td>
+            <td class="small nowrap">{% if sa.rekey_in_s %}{{ sa.rekey_in_s|elapsed }}{% else %}-{% endif %}{% if sa.expires_in_s %}<br><span class="muted">Ablauf {{ sa.expires_in_s|elapsed }}</span>{% endif %}</td>
+            <td class="small">in {{ sa.bytes_in|bytes }} / {{ sa.packets_in }} Pakete<br>out {{ sa.bytes_out|bytes }} / {{ sa.packets_out }} Pakete</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="ds-empty">
+      <span class="ds-empty-icon">{{ ui.icon('ipsec', 22) }}</span>
+      <span class="ds-empty-title">Keine aktiven Child-SAs.</span>
+      <span class="ds-empty-text">Child-SAs werden zusammen mit der IKE-Verbindung aufgebaut und hier mit Traffic-Selektoren angezeigt.</span>
+    </div>
+    {% endif %}
+    <details class="ds-help">
+      <summary>Hinweise zu Aktualisierung und Protokollierung</summary>
+      <p class="muted small">Die Anzeige wird beim Öffnen bzw. Neuladen der Seite aus dem laufenden strongSwan-Daemon gelesen. Verbindungsaufbau und Verbindungsende werden im <a href="/logs?tab=vpn&amp;q=ipsec">VPN-Log</a> protokolliert.</p>
+    </details>
+  </section>
 </div>
 
 <div data-ipsec-panel="profiles" {% if active_tab != 'profiles' %}hidden{% endif %}>

@@ -174,6 +174,8 @@ for _env in (templates.env, templates_en.env):
         product_name=appconfig.PRODUCT_NAME,
         product_vendor=appconfig.PRODUCT_VENDOR,
         product_version=appconfig.PRODUCT_VERSION,
+        vpn_service_labels=vpnlogmod.SERVICE_LABELS,
+        vpn_reason_labels=vpnlogmod.REASON_LABELS,
     )
     _env.filters["bytes"] = human_bytes
     _env.filters["duration"] = human_duration
@@ -4059,7 +4061,7 @@ def ipsec(request: Request):
     except Exception:  # noqa: BLE001
         pki_certs = []
     active_tab = request.query_params.get("tab", "s2s")
-    if active_tab not in ("s2s", "profiles"):
+    if active_tab not in ("s2s", "profiles", "active"):
         active_tab = "s2s"
     edit_conn_id = request.query_params.get("edit_conn", "")
     edit_conn = next((c for c in s2s_state["connections"] if c["id"] == edit_conn_id), None)
@@ -4116,6 +4118,22 @@ def ipsec(request: Request):
         active_tab = "profiles"
     if open_dialog == "profile-add" and not (ike_proposals and esp_proposals):
         open_dialog = ""
+    try:
+        active_res = json_call("ipsec-active", timeout=30)
+        ipsec_active = (
+            active_res
+            if isinstance(active_res, dict)
+            else {"ikes": [], "sas": [], "summary": {"ikes": 0, "sas": 0}}
+        )
+        ipsec_active_error = ""
+    except HelperError as exc:
+        ipsec_active = {
+            "ikes": [],
+            "sas": [],
+            "summary": {"ikes": 0, "sas": 0},
+            "configured": bool(data.get("psk") or data.get("connections")),
+        }
+        ipsec_active_error = str(exc)
     return page(
         request,
         "ipsec.html",
@@ -4123,6 +4141,8 @@ def ipsec(request: Request):
         "ipsec",
         status=status,
         ipsec_error=ipsec_error,
+        ipsec_active=ipsec_active,
+        ipsec_active_error=ipsec_active_error,
         psk_set=bool(data.get("psk")),
         s2s_state=s2s_state,
         s2s_error=s2s_error,
@@ -7485,7 +7505,7 @@ async def ids_update(request: Request):
 
 def _logs_params(request: Request) -> dict:
     tab = request.query_params.get("tab", "services")
-    if tab not in ("services", "blocks", "audit"):
+    if tab not in ("services", "blocks", "audit", "vpn"):
         tab = "services"
     source = request.query_params.get("source", "unit")
     if source not in ("unit", "journal", "syslog"):
@@ -7526,6 +7546,7 @@ def logs(request: Request):
     block_entries: list[dict] = []
     block_error = ""
     audit_entries: list[dict] = []
+    vpn_entries: list[dict] = []
     if tab == "blocks":
         try:
             result = json_call("block-log", "1000", timeout=30)
@@ -7540,6 +7561,10 @@ def logs(request: Request):
             block_error = str(exc)
     elif tab == "audit":
         audit_entries = security.read_audit_entries(limit=min(lines, 1000), query=query)
+    elif tab == "vpn":
+        vpn_entries = vpnlogmod.search_events(
+            vpn_log_load(), query, limit=min(lines, vpnlogmod.MAX_EVENTS)
+        )
     else:
         try:
             output = text_call(
@@ -7566,6 +7591,8 @@ def logs(request: Request):
         block_query=query,
         audit_entries=audit_entries,
         audit_query=query,
+        vpn_entries=vpn_entries,
+        vpn_query=query,
     )
 
 

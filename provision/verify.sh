@@ -1334,6 +1334,16 @@ if [[ -f /var/log/scutarius/audit.log ]]; then
 else
     fail "Audit-Log fehlt"
 fi
+if [[ -f /var/log/scutarius/vpn.log ]]; then
+    pass "VPN-Log vorhanden"
+else
+    fail "VPN-Log fehlt"
+fi
+if sudo -u syslog cat /var/log/scutarius/vpn.log >/dev/null 2>&1; then
+    pass "VPN-Log fuer rsyslog lesbar"
+else
+    fail "VPN-Log fuer rsyslog nicht lesbar"
+fi
 
 section "System (Phase 1)"
 if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 24' /etc/scutarius/schema.json >/dev/null 2>&1; then

@@ -3,7 +3,7 @@
 State /etc/scutarius/monitoring.json (version 1):
   * snmp    - read-only SNMP v2c agent (community + allowed networks)
   * syslog  - remote syslog forwarding to multiple targets (rsyslog, UDP/TCP)
-             with per-target source selection (all/audit/auth/firewall/ids/scripts)
+             with per-target source selection (all/audit/vpn/auth/firewall/ids/scripts)
   * webhook - HTTP(S) notifications for Netwatch transitions + script failures
 
 The root helper renders /etc/snmp/snmpd.conf and
@@ -33,8 +33,9 @@ WEBHOOK_EVENTS = ("netwatch", "scripts")
 
 SYSLOG_MAX_TARGETS = 10
 SYSLOG_SOURCES = {
-    "all": "Alles (alle Syslog-Meldungen inkl. Audit-/IDS-/Skript-Logs)",
+    "all": "Alles (alle Syslog-Meldungen inkl. Audit-/VPN-/IDS-/Skript-Logs)",
     "audit": "Scutarius-Audit-Log (/var/log/scutarius/audit.log)",
+    "vpn": "VPN-Verbindungsprotokoll (/var/log/scutarius/vpn.log)",
     "auth": "Authentifizierung (auth/authpriv + Scutarius-Auth-Log)",
     "firewall": "Firewall/Kernel (nftables-Logs, kern.*)",
     "ids": "IDS/IPS-Alerts (Suricata fast.log)",
@@ -402,6 +403,11 @@ def render_syslog_conf(state: dict) -> str:
             'input(type="imfile" File="/var/log/scutarius/audit.log" Tag="scutarius-audit" '
             'Severity="info" Facility="local5" addMetadata="off" freshStartTail="on" readMode="0")'
         )
+    if wants_all or "vpn" in used_sources:
+        imfile_inputs.append(
+            'input(type="imfile" File="/var/log/scutarius/vpn.log" Tag="scutarius-vpn" '
+            'Severity="info" Facility="local5" addMetadata="off" freshStartTail="on" readMode="0")'
+        )
     if wants_all or "auth" in used_sources:
         imfile_inputs.append(
             'input(type="imfile" File="/var/log/scutarius/auth.log" Tag="scutarius-auth" '
@@ -443,6 +449,8 @@ def render_syslog_conf(state: dict) -> str:
         predicates: list[str] = []
         if "audit" in sources:
             predicates.append("$syslogtag startswith 'scutarius-audit'")
+        if "vpn" in sources:
+            predicates.append("$syslogtag startswith 'scutarius-vpn'")
         if "auth" in sources:
             predicates.append("$syslogfacility-text == 'authpriv'")
             predicates.append("$syslogfacility-text == 'auth'")

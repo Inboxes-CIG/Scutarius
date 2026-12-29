@@ -1335,7 +1335,7 @@ ok "$(t "Kernel-Routen bereit ($(jq -r '.applied' /tmp/kernel-routes-apply.json)
 
 # ---------------------------------------------------------------------------
 step "$(t "Skripte/Cron und Netwatch (Phase 7)" "Scripts/cron and Netwatch (Phase 7)")"
-install -d -o root -g scutarius -m 0750 /var/log/scutarius
+install -d -o root -g scutarius -m 0751 /var/log/scutarius
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.service" \
     /etc/systemd/system/scutarius-netwatch.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.timer" \
@@ -1415,9 +1415,10 @@ fi
 
 install -m 0644 "$SRC/provision/fail2ban/scutarius.conf" /etc/fail2ban/filter.d/scutarius.conf
 install -m 0644 "$SRC/provision/fail2ban/jail.local" /etc/fail2ban/jail.local
-touch /var/log/scutarius/auth.log /var/log/scutarius/audit.log
-chown scutarius:adm /var/log/scutarius/auth.log /var/log/scutarius/audit.log
-chmod 0640 /var/log/scutarius/auth.log /var/log/scutarius/audit.log
+touch /var/log/scutarius/auth.log /var/log/scutarius/audit.log /var/log/scutarius/vpn.log
+chown scutarius:adm /var/log/scutarius/auth.log /var/log/scutarius/audit.log /var/log/scutarius/vpn.log
+chmod 0640 /var/log/scutarius/auth.log /var/log/scutarius/audit.log /var/log/scutarius/vpn.log
+find /var/log/scutarius -maxdepth 1 -type f -name '*.log' -exec chgrp adm {} + 2>/dev/null || true
 systemctl enable fail2ban >/dev/null 2>&1
 systemctl restart fail2ban
 ok "$(t "fail2ban aktiv (sshd + WebGUI)" "fail2ban active (sshd + WebGUI)")"

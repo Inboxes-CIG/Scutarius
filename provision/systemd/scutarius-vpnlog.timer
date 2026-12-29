@@ -1,5 +1,5 @@
 [Unit]
-Description=scutarius WireGuard/OpenConnect session log timer
+Description=scutarius VPN session log timer (WireGuard/OpenConnect/OpenVPN/IPsec)
 Documentation=file:/opt/scutarius/README.md
 
 [Timer]

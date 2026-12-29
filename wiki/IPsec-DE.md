@@ -52,6 +52,16 @@ In der GUI unter **IPsec** wird pro Verbindung der Modus gewählt:
 Wiederverwendbare IKE-/ESP-Proposals und Profile stehen im Tab
 **Proposals & Profile**.
 
+## Aktive Verbindungen und SAs
+
+Der Tab **Aktive Verbindungen & SAs** auf `/ipsec` zeigt die aktuell
+aufgebauten IKE-SAs (Verbindung, Status, Version, lokale/Remote-Identität und
+Adresse, Aufbauzeit, Rekey, Proposal, Modus/VTI) sowie die aktiven Child-SAs
+(Status, Modus/Proposal, Traffic-Selektoren, Installationszeit, Rekey/Ablauf,
+Byte-/Paketzähler). Die Anzeige wird beim Öffnen bzw. Neuladen der Seite aus
+`swanctl --list-sas` gelesen. Aufbau und Ende von IPsec-Verbindungen stehen im
+gemeinsamen **VPN-Log** (`/logs?tab=vpn`, Datei `/var/log/scutarius/vpn.log`).
+
 ## Prüfen
 
 ```bash

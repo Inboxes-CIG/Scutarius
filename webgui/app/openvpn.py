@@ -631,6 +631,9 @@ def render_s2s_client_config(client: dict) -> str:
         f"data-ciphers {CIPHERS}",
         "tls-version-min 1.2",
         "verb 3",
+        f"management {client_socket_text(client['id'])} unix",
+        "management-client-user root",
+        "management-client-group root",
     ]
     for net in client.get("remote_networks") or []:
         lines += _route_line(net)
@@ -652,6 +655,53 @@ def render_s2s_client_config(client: dict) -> str:
 
 def client_interface_name(client: dict) -> str:
     return f"ovpnc{client['id'][:10]}"
+
+
+def client_socket_text(client_id: object) -> str:
+    ident = str(client_id or "").strip().lower()
+    if not ID_RE.fullmatch(ident):
+        raise OpenVpnError("Ungueltige Client-ID")
+    return f"/run/scutarius-openvpn-client-{ident}.sock"
+
+
+def client_socket_path(client_id: object) -> Path:
+    return Path(client_socket_text(client_id))
+
+
+def parse_management_state(text: object) -> dict | None:
+    """Return the latest state line from an OpenVPN management `state` reply.
+
+    Management state lines are ``timestamp,state,detail,local_ip,remote_ip,
+    remote_port,local_ipv6,remote_ipv6``.  Returns None if no state line is
+    present.
+    """
+    latest: list[str] | None = None
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line or "," not in line:
+            continue
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 3 or not parts[0].isdigit():
+            continue
+        latest = parts
+    if latest is None:
+        return None
+    try:
+        timestamp = int(latest[0])
+    except (TypeError, ValueError):
+        timestamp = 0
+    ipv6_fields = [part for part in latest[6:] if ":" in part]
+    return {
+        "time": timestamp,
+        "state": latest[1].upper(),
+        "detail": latest[2].upper(),
+        "local_ip": latest[3] if len(latest) > 3 else "",
+        "remote_ip": latest[4] if len(latest) > 4 else "",
+        "remote_port": latest[5] if len(latest) > 5 else "",
+        "local_ip6": ipv6_fields[0] if ipv6_fields else "",
+        "remote_ip6": ipv6_fields[1] if len(ipv6_fields) > 1 else "",
+        "connected": latest[1].upper() == "CONNECTED" and latest[2].upper() == "SUCCESS",
+    }
 
 
 def to_otpauth_uri(username: str, secret: str, issuer: str) -> str:
