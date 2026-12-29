@@ -1196,6 +1196,16 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Phase 74: Optionale CPU-Temperatur im Dashboard
+
+- `sysinfo.py` liest CPU-Temperatur aus hwmon/thermal-Sysfs (coretemp,
+  k10temp, cpu_thermal, x86_pkg_temp; Plausibilitätsprüfung -40..150 °C).
+- `roothelper.dashboard_data()` -> `main._dashboard_snapshot()` ->
+  `/api/dashboard`/`dashboard.html` als optionales Feld `cpu_temp`
+  (`{celsius, label}` oder `null`); UI-Zeile nur bei Sensorwert sichtbar,
+  Live-Update alle 2 s in `app.js`.
+- **Version**: 0.8.35. **Tests**: `tests/phase74_unit.py`.
+
 ## Phase 73: PSK-Spezifitaet und OpenVPN-Default
 
 - **IPsec-PSK**: `s2s.render_secrets` bindet PSK-Secrets an `id1`/`id2`
@@ -1205,7 +1215,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **OpenVPN**: Default `user_vpn.enabled=false`, `s2s.enabled=false`;
   Update-Migration in `provision/install.sh` fuer unberuehrte 0.8.33-Defaults;
   Installer-/Updater-Abschlussstatus und `verify.sh` beruecksichtigen OpenVPN.
-- **Version**: 0.8.34. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
+- **Version**: 0.8.35. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
 
 ## Phase 72: OpenVPN, Hintergrund-DNS-Job und IPsec-UI-Fixes
 
@@ -1229,7 +1239,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **IPsec-UI**: `ui.js` ergaenzt die fehlenden Builder-Icons; `ipsec.html`
   markiert die IKE-/ESP-Hinzufuegen-Links mit `data-proposal-kind`, `app.js`
   setzt Typ/Formular/Liste beim Oeffnen des Dialogs zurueck.
-- **Version**: 0.8.34. **Tests**: `tests/phase72_unit.py`, VM-Live- und
+- **Version**: 0.8.35. **Tests**: `tests/phase72_unit.py`, VM-Live- und
   Browser-Tests.
 
 ## Phase 71: IPsec-Baukasten, TOTP-Auto-Pflicht und grosse DNS-Quellen
@@ -1243,7 +1253,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `domain_count`, `iter_filter_lines`, `parse_blocklist_line`),
   `roothelper.py` (Streaming-Fetch, dateibasiertes Apply mit laengeren
   Timeouts und Quellenbereinigung), `main.py` (1800-s-Timeouts, Merge).
-- **Version**: 0.8.34. **Tests**: `tests/phase71_unit.py`, VM-Live-Test.
+- **Version**: 0.8.35. **Tests**: `tests/phase71_unit.py`, VM-Live-Test.
 
 ## Phase 70: Passwort-Hashes fuer lokale OpenConnect-Benutzer
 
@@ -1258,7 +1268,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Lebenszyklus**: Passwort setzen entfernt Hash, Umbenennen verschiebt
   Hash-Eintrag, Loeschen entfernt ihn; `encrypted` behaelt den urspruenglichen
   Bindungsbenutzernamen. Backups enthalten die Datei nur als sensiblen State.
-- **Version**: 0.8.34. **Tests**: `tests/phase70_unit.py`.
+- **Version**: 0.8.35. **Tests**: `tests/phase70_unit.py`.
 
 ## Phase 69: Ubuntu-Systemupdates unter System -> Update
 
@@ -1279,7 +1289,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   in `main.py`; `system_page()` liefert `os_update_info`/`os_update_error`;
   Template `system.html` Update-Panel mit vier Karten; `app.js` Auto-Refresh
   fuer beide Update-Jobs.
-- **Version**: 0.8.34. **Tests**: `tests/phase69_unit.py`.
+- **Version**: 0.8.35. **Tests**: `tests/phase69_unit.py`.
 
 ## Phase 68: TOTP-QR-Code im Dialog
 
@@ -1294,7 +1304,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **CSS**: `.totp-qr-view`, `.totp-qr-user`, `.totp-qr-uri`; QR 240 px mit
   responsivem `max-width`; alte `.totp-enroll`-Regel entfernt.
 - **i18n**: Laufzeit-/Template-Kataloge ergänzt; keine fehlenden Schlüssel.
-- **Version**: 0.8.34. **Tests**: `tests/phase68_unit.py`.
+- **Version**: 0.8.35. **Tests**: `tests/phase68_unit.py`.
 
 ## Phase 67: OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -1325,7 +1335,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Mobiles Menue** (`base.html`, `style.css`, `ui.js`): `mobile-topbar`,
   `data-nav-toggle`, `#app-sidebar`, Scrim und `initMobileNav()`; unter 900 px
   Sidebar als Drawer, Desktop unverändert.
-- **Version**: 0.8.34. **Tests**: `tests/phase67_unit.py`.
+- **Version**: 0.8.35. **Tests**: `tests/phase67_unit.py`.
 
 ## Phase 66: Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Syslog
 
@@ -1368,7 +1378,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `tab=kernel`); Skripte/Cron mit Tabs Skripte/Jobs/Log; WireGuard-Tabs
   Interfaces/Peers/Log; OpenConnect-Tab Log; Interfaces-Zonen als Tabelle;
   IPsec-S2S-Dropdowns mit Profil-Reset und Proposal-Vorlage.
-- **Version**: 0.8.34. **Tests**: `tests/phase66_unit.py` und angepasste
+- **Version**: 0.8.35. **Tests**: `tests/phase66_unit.py` und angepasste
   Phase-Tests; Browser-/VM-Live-Prüfungen.
 
 ## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
@@ -1413,7 +1423,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.34"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.35"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

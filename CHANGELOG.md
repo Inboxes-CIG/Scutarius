@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.35 - 2026-12-29
+
+### Optionale CPU-Temperatur im Dashboard (Phase 74)
+
+- **CPU-Temperatur**: Das Dashboard liest die CPU-Temperatur direkt aus dem
+  Linux-Sysfs, sofern das System einen passenden Sensor bereitstellt
+  (`/sys/class/hwmon`: `coretemp`, `k10temp`/`zenpower`, `cpu_thermal` usw.
+  sowie `/sys/class/thermal/thermal_zone*` mit `x86_pkg_temp`/CPU-Zonen).
+  Bevorzugt werden Package-/Tctl-Sensoren; unplausible Werte (ausserhalb
+  -40..150 °C) werden verworfen.
+- **Anzeige**: Die CPU-Karte zeigt **CPU-Temperatur: xx.x °C** inkl.
+  Sensorname nur dann an, wenn ein Messwert abrufbar ist; ohne Sensor (z. B.
+  in der VirtualBox-Test-VM) bleibt die Zeile ausgeblendet. Die Live-
+  Aktualisierung alle 2 Sekunden aktualisiert den Wert mit.
+- **Version**: 0.8.35. **Tests**: `tests/phase74_unit.py` (synthetische
+  Sysfs-Baeume fuer coretemp, k10temp, thermal_zone, ungueltige Werte),
+  bestehende Phase-Tests, VM-/Browser-Pruefung (API `cpu_temp: null` und
+  ausgeblendete Zeile ohne Sensor).
+
 ## 0.8.34 - 2026-12-28
 
 ### IPsec PSK pro Verbindung und OpenVPN standardmaessig aus (Phase 73)

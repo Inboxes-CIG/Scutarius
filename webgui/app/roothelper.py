@@ -67,6 +67,7 @@ import qos  # noqa: E402
 import routing  # noqa: E402
 import rules  # noqa: E402  (local module next to this file)
 import suricata as surmod  # noqa: E402
+import sysinfo  # noqa: E402
 import systemconf  # noqa: E402  (local module next to this file)
 import osupdate as osumod  # noqa: E402
 import updater as updatermod  # noqa: E402  (local module next to this file)
@@ -4502,6 +4503,7 @@ def dashboard_data() -> dict:
         "cpu": cpu,
         "mem": mem,
         "disk": disk,
+        "cpu_temp": sysinfo.read_cpu_temperature(),
         "net": net,
         "processes": processes,
     }

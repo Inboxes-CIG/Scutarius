@@ -233,6 +233,7 @@
         <div class="metric-value"><span data-dash="cpu-pct">{{ telemetry.cpu_pct if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
         <div class="bar"><span data-bar="cpu" style="width: {{ telemetry.cpu_pct if telemetry else 0 }}%"></span></div>
         <div class="metric-foot">{{ telemetry.cpu_count if telemetry else 'unbekannt' }} Kerne · Load <span data-dash="load-small">{{ telemetry.load|join(' / ') if telemetry else 'unbekannt' }}</span></div>
+        <div class="metric-foot" data-cpu-temp-row {% if not (telemetry and telemetry.cpu_temp) %}hidden{% endif %}>CPU-Temperatur: <span data-dash="cpu-temp">{% if telemetry and telemetry.cpu_temp %}{{ '%.1f'|format(telemetry.cpu_temp.celsius) }}{% else %}-{% endif %}</span> °C <span class="muted small" data-dash="cpu-temp-label">{% if telemetry and telemetry.cpu_temp %}{{ telemetry.cpu_temp.label }}{% endif %}</span></div>
         <canvas class="spark wide" data-spark="__cpu__" width="320" height="48"></canvas>
       </section>
 

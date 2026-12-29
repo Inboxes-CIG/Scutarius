@@ -805,6 +805,17 @@
         setDash("time", new Date().toLocaleTimeString("de-DE"));
         setDash("cpu-pct", Number(data.cpu_pct || 0).toFixed(1));
         setBar("cpu", data.cpu_pct);
+        var tempRow = document.querySelector("[data-cpu-temp-row]");
+        if (tempRow) {
+          var temp = data.cpu_temp;
+          if (temp && temp.celsius !== null && temp.celsius !== undefined && !isNaN(Number(temp.celsius))) {
+            tempRow.hidden = false;
+            setDash("cpu-temp", Number(temp.celsius).toFixed(1));
+            setDash("cpu-temp-label", temp.label || "");
+          } else {
+            tempRow.hidden = true;
+          }
+        }
         var mem = data.mem || {};
         setDash("mem-pct", Number(mem.percent || 0).toFixed(1));
         setDash("mem-used", fmtBytes(mem.used) + " / " + fmtBytes(mem.total));

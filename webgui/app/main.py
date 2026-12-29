@@ -837,6 +837,18 @@ def _dashboard_snapshot() -> dict:
         disk = raw.get("disk") or {}
         disk_total = int(disk.get("total", 0))
         disk_used = int(disk.get("used", 0))
+        cpu_temp = None
+        raw_temp = raw.get("cpu_temp")
+        if isinstance(raw_temp, dict):
+            try:
+                temp_c = round(float(raw_temp.get("celsius")), 1)
+            except (TypeError, ValueError):
+                temp_c = None
+            if temp_c is not None and -40.0 <= temp_c <= 150.0:
+                cpu_temp = {
+                    "celsius": temp_c,
+                    "label": str(raw_temp.get("label") or "CPU")[:64],
+                }
         result = {
             "ok": True,
             "time": now,
@@ -858,6 +870,7 @@ def _dashboard_snapshot() -> dict:
                 "used": disk_used,
                 "percent": round(disk_used / disk_total * 100.0, 1) if disk_total else 0,
             },
+            "cpu_temp": cpu_temp,
             "net": net_out,
             "processes": top,
             "process_count": len(processes),

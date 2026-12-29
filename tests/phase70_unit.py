@@ -240,7 +240,7 @@ check(
     and oc_html.count("{% for") == oc_html.count("{% endfor %}")
     and oc_html.count("{% call") == oc_html.count("{% endcall %}"),
 )
-check("product version is 0.8.34", config.PRODUCT_VERSION == "0.8.34", config.PRODUCT_VERSION)
+check("product version is 0.8.35", config.PRODUCT_VERSION == "0.8.35", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:
