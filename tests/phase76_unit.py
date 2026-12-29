@@ -191,7 +191,7 @@ check(
     str(missing_i18n[:5]),
 )
 
-check("product version is 0.8.38", config.PRODUCT_VERSION == "0.8.38", config.PRODUCT_VERSION)
+check("product version is 0.8.39", config.PRODUCT_VERSION == "0.8.39", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

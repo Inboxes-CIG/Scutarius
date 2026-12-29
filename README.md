@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.8.38` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
+- **Version:** `0.8.39` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
@@ -80,7 +80,25 @@ Die beiden gewünschten Karten notieren, zum Beispiel:
 - WAN-Karte: `AA:BB:CC:DD:EE:01` (bekommt Internet per DHCP)
 - LAN-Karte: `AA:BB:CC:DD:EE:02` (bekommt die statische Management-/LAN-IP)
 
-### 2. Scutarius-Repository holen und Installer starten
+### 2. Scutarius installieren (Ein-Befehl-Installer)
+
+Voraussetzung: Ubuntu 26.04 LTS (amd64) mit `curl` und `bash` (auf einem frischen
+Ubuntu Server ggf. `sudo apt-get update && sudo apt-get install -y curl ca-certificates`).
+Das Skript lädt das aktuelle Quellarchiv von GitHub, entpackt es in ein
+temporäres Verzeichnis und startet `provision/install.sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh
+sudo bash /tmp/get.sh
+```
+
+Auf einer bestehenden Installation erkennt `get.sh` die vorhandene
+Konfiguration und ergänzt automatisch `--update` (Konfiguration, Benutzer und
+Zertifikate bleiben erhalten). Optionen des Installers können direkt angehängt
+werden, z. B. `sudo bash /tmp/get.sh --de`, `--interactive`,
+`--non-interactive`, `--dry-run` oder `--help`.
+
+Alternative mit Git-Checkout:
 
 ```bash
 sudo apt-get update

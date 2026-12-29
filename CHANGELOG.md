@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.39 - 2026-12-29
+
+### Vereinfachter Installationsweg mit get.sh (Phase 78)
+
+- **Ein-Befehl-Installer**: Neues Skript `get.sh` im Repository. Aufruf:
+  `curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh`
+  und `sudo bash /tmp/get.sh`. Es benoetigt nur `curl`, `tar` und `bash`,
+  laedt das aktuelle Quellarchiv von GitHub (`main`), entpackt es in ein
+  temporaeres Verzeichnis (mit Aufraeumen per Trap) und startet
+  `provision/install.sh` mit allen uebergebenen Argumenten.
+- **Update-Erkennung**: Besteht bereits `/etc/scutarius/config.json` und
+  `users.json` und wurde kein Modus-Flag (z. B. `--interactive`,
+  `--non-interactive`, `--dry-run`, `--help`) angegeben, ergaenzt `get.sh`
+  automatisch `--update`; bestehende Konfiguration, Benutzer und Zertifikate
+  bleiben erhalten.
+- **Robustheit**: Root-/sudo-Weiterstart, amd64-Pruefung, klare Fehlermeldungen
+  fuer Download/Archiv/fehlende Dateien, DE/EN-Ausgabe (`--de`/`--en`),
+  ueberschreibbare Umgebungsvariablen `SCUTARIUS_REPO`, `SCUTARIUS_BRANCH`,
+  `SCUTARIUS_GET_ARCHIVE_URL` (fuer Forks/Tests).
+- **Doku**: README, Wiki-Installationsseiten, Betrieb/Architektur und
+  CAPABILITIES beschreiben den curl/bash-Schnellstart; der Git-Checkout bleibt
+  als Alternative dokumentiert.
+- **Version**: 0.8.39. **Tests**: `tests/phase78_unit.py`, `bash -n get.sh`,
+  VM-Live-Test (Download/Extraktion, automatischer Update-Modus, Temp-Aufraeumen).
+
 ## 0.8.38 - 2026-12-29
 
 ### Firewall-Filterregeln mit Quell- und Ziel-Zone (Phase 77)

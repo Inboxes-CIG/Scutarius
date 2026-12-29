@@ -79,42 +79,42 @@ VPN-Portregeln fehlen entsprechend.
   mit mehreren Zielen und Quellenauswahl pro Ziel sowie Skripte/Cron mit drei
   Tabs.
 
-- **OpenConnect-Schutz & Protokoll (0.8.38)**: Unter **OpenConnect → Server**
+- **OpenConnect-Schutz & Protokoll (0.8.39)**: Unter **OpenConnect → Server**
   ist der Brute-Force-Schutz konfigurierbar (Standard: aktiv, 5 Fehlversuche,
   15 Minuten Sperre je Quell-IP); der PAM-Helfer führt den Zustand in
   `/etc/scutarius/vpn-auth-state.json`. Fehlgeschlagene Anmeldeversuche stehen
   mit versuchtem Benutzernamen, Quell-IP, Grund und Sperrzeit im
   **Verbindungsprotokoll**; aktive IP-Sperren lassen sich dort aufheben. Die
   Tabelle **Aktive Sitzungen** bietet je Sitzung **Trennen**.
-- **Mobiles Menü (0.8.38)**: Unter 900 px öffnet der Menü-Button in der
+- **Mobiles Menü (0.8.39)**: Unter 900 px öffnet der Menü-Button in der
   Kopfleiste die Navigation als Drawer (Schließen per X, Scrim, Escape oder
   nach Auswahl); die Menüpunkte werden nicht mehr oben ausgebreitet.
 
-- **TOTP-QR-Code (0.8.38)**: In der Tabelle **TOTP** öffnet der Button
+- **TOTP-QR-Code (0.8.39)**: In der Tabelle **TOTP** öffnet der Button
   **QR-Code** je Eintrag einen Dialog mit großem QR-Code, Benutzername,
   Beschreibung und otpauth-URI; die Tabelle bleibt kompakt.
 
-- **Ubuntu-Systemupdates (0.8.38)**: Unter **System → Update** zeigt die
+- **Ubuntu-Systemupdates (0.8.39)**: Unter **System → Update** zeigt die
   WebGUI verfügbare Ubuntu- und Sicherheitsupdates, `unattended-upgrades` und
   einen Neustart-Hinweis. **Nach Ubuntu-Updates suchen** führt `apt-get update`
   und `apt list --upgradable` aus; **Ubuntu-Updates installieren** startet
   `apt-get dist-upgrade` nichtinteraktiv im Hintergrund (Log/Status, Auto-
   Refresh, Konflikt-Schutz mit dem Scutarius-Update).
 
-- **Passwort-Hashes (0.8.38)**: Beim Anlegen/Bearbeiten lokaler
+- **Passwort-Hashes (0.8.39)**: Beim Anlegen/Bearbeiten lokaler
   OpenConnect-Benutzer kann statt eines Passworts ein Hash hinterlegt werden
   (`pbkdf2`, `nt-encrypted`, `encrypted`; bei `encrypted` optional mit
   Bindungsbenutzername). Hashes werden getrennt root-only gespeichert und nie
   angezeigt; Passwort setzen, Umbenennen und Loeschen halten den Eintrag
   synchron.
 
-- **IPsec & TOTP & grosse DNS-Listen (0.8.38)**: IKE-/ESP-Proposals sind
+- **IPsec & TOTP & grosse DNS-Listen (0.8.39)**: IKE-/ESP-Proposals sind
   getrennte Listen; der Proposal-Dialog baut Kombinationen per Baukasten und
   haelt sie sortierbar. Start-Aktionen heissen Auto/Always-On/Receiver,
   MOBIKE/Mobility. Ein OpenConnect-TOTP-Secret erzwingt 2FA automatisch.
   Sehr grosse DNS-Quellen werden gestreamt und dateibasiert verarbeitet.
 
-- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.38)**: Neuer Menüpunkt
+- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.39)**: Neuer Menüpunkt
   **OpenVPN** mit **User-VPN** (IPv4 + IPv6, ohne Client-Zertifikate,
   Benutzername + Passwort, optional TOTP, eigene Benutzerverwaltung mit
   statischen IPs, `.ovpn`-Download) und **Site-to-Site** (Server mit
@@ -124,19 +124,19 @@ VPN-Portregeln fehlen entsprechend.
   HTTP 429/5xx automatisch erneut versucht. IPsec-Baukasten zeigt echte
   Aktions-Icons; **ESP hinzufügen** wählt ESP und setzt den Dialog zurück.
 
-- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.38)**: Ein eigener
+- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.39)**: Ein eigener
   PSK pro Site-to-Site-Verbindung wird jetzt über beide Peer-IDs gebunden und
   damit zuverlässig vor dem globalen Shared-PSK bevorzugt; beim Bearbeiten
   bleibt er erhalten (Checkbox zum Entfernen). OpenVPN ist standardmäßig
   deaktiviert, die Oberfläche zeigt **User-VPN aus**; Installer/Updater zeigen
   OpenVPN im Abschlussstatus.
 
-- **CPU-Temperatur im Dashboard (0.8.38)**: Das Dashboard liest die
+- **CPU-Temperatur im Dashboard (0.8.39)**: Das Dashboard liest die
   CPU-Temperatur aus Sysfs (hwmon/thermal, z. B. coretemp, k10temp oder
   x86_pkg_temp) und zeigt sie in der CPU-Karte mit Sensorname an; ohne Sensor
   bleibt die Zeile ausgeblendet. Live-Aktualisierung alle 2 Sekunden.
 
-- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.38)**: Unter **IPsec** zeigt
+- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.39)**: Unter **IPsec** zeigt
   der Tab **Aktive Verbindungen & SAs** aktive IKE-SAs sowie Child-SAs mit
   Traffic-Selektoren, Zählern, Laufzeiten und Modus/VTI. Das **VPN-Log**
   (`/logs?tab=vpn`, Datei `/var/log/scutarius/vpn.log`) fasst Aufbau und Ende
@@ -145,7 +145,7 @@ VPN-Portregeln fehlen entsprechend.
   zusammen. Die Weitergabe per rsyslog ist unter **System → Überwachung** als
   Quelle **VPN-Verbindungsprotokoll** wählbar.
 
-- **Konfigurierbare SSH-Anmeldung (0.8.38)**: Unter **System → SSH** lässt
+- **Konfigurierbare SSH-Anmeldung (0.8.39)**: Unter **System → SSH** lässt
   sich zwischen **Nur SSH-Schlüssel** (Standard) und **Passwort-Anmeldung
   zusätzlich zu SSH-Schlüsseln** wählen; Root-Login bleibt deaktiviert. Die
   Auswahl wird in `/etc/scutarius/ssh.json` gespeichert, erzeugt
@@ -153,11 +153,16 @@ VPN-Portregeln fehlen entsprechend.
   `ssh.service`/`sshd.service` neu (bei `ssh.socket` gilt sie ab der nächsten
   Verbindung). Installer/Update behalten die GUI-Auswahl bei.
 
-- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.38)**: Im Filterregel-
+- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.39)**: Im Filterregel-
   Dialog unter **Quelle & Ziel** lassen sich **Quell-Zone** und **Ziel-Zone**
   wählen; die Zonen werden aus `interfaces.json` auf die L3-Interfaces
   abgebildet (`iifname`/`oifname`-Sets, ohne Bridge-/Bond-Slaves). Zone und
   Interface sind pro Seite nicht kombinierbar; die Tabelle zeigt Zonen-Badges.
+
+- **Vereinfachter Installationsweg (0.8.39)**: Statt Git-Checkout genügt
+  `curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh` und `sudo bash /tmp/get.sh`. `get.sh` lädt das aktuelle Quellarchiv, entpackt es
+  temporär und startet den Installer; bestehende Installationen werden ohne
+  Modus-Flag automatisch mit `--update` aktualisiert.
 
 ## DHCP, DNS und aktuelle Leases
 
@@ -327,8 +332,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.38**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.38` …).
+- **Version**: aktuell **0.8.39**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.39` …).
 
 ## Bestehende Installation aktualisieren
 

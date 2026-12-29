@@ -18,7 +18,7 @@
 > kein Benutzer angelegt. **WireGuard, IPsec und OpenVPN sind nach einer
 > Neuinstallation deaktiviert** und werden erst in der WebGUI konfiguriert.
 
-## 1. Repository holen und Installer starten
+## 1. Schnellinstallation mit get.sh
 
 Zuerst die Interfaces und MAC-Adressen ermitteln:
 
@@ -27,7 +27,20 @@ ip -br link
 ip -br addr
 ```
 
-Dann das Repository holen und den interaktiven Konsolen-Installer starten:
+Dann den Ein-Befehl-Installer (nur `curl` und `bash`, kein Git) ausführen:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh
+sudo bash /tmp/get.sh
+```
+
+`get.sh` lädt das aktuelle Quellarchiv von GitHub, entpackt es temporär und
+startet `provision/install.sh` mit allen übergebenen Optionen. Auf einer
+bestehenden Installation wird automatisch `--update` ergänzt (Konfiguration,
+Benutzer und Zertifikate bleiben erhalten); z. B. `sudo bash /tmp/get.sh --de`
+oder `--help`.
+
+### Alternative: Git-Checkout
 
 ```bash
 sudo apt-get update
@@ -36,11 +49,6 @@ sudo git clone --branch main https://github.com/Inboxes-CIG/Scutarius.git /opt/s
 cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
-
-Aktuelle Version: **0.8.38** (künftig wird nur die letzte Stelle erhöht).
-Alternativ kann das Repository als Archiv über die
-[GitHub-Release-Seite](https://github.com/Inboxes-CIG/Scutarius/releases)
-heruntergeladen und entpackt werden.
 
 ## 2. Interaktiver Installer
 
