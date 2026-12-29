@@ -46,10 +46,17 @@ VPN-Portregeln fehlen entsprechend.
   Filter-, NAT- und Adresslisten-Formulare öffnen in nativen Dialogen
   (`?dialog=…` bzw. `edit_*` dient als Fallback ohne JavaScript).
 - **Konsolidierung**: Es gibt genau ein Stylesheet (`style.css`) mit flachen
-  Graphit-/Blaugrau-Flächen, 1px-Trennlinien, ruhiger Typografie und wenigen
-  Akzentfarben; Farbverläufe, Glows und dekorative Animationen sind entfernt.
-  Die Sidebar hat einen flachen Firewall-Einstieg; IPv4/IPv6 und Filter/NAT/
-  Adresslisten werden auf der Firewall-Seite umgeschaltet.
+  Slate-/Graphit-Flächen, 1px-Trennlinien, klarer Typografie und elektroblauem
+  Akzent; Farbverläufe, Glows, Backdrop-Blur und dekorative Animationen sind
+  entfernt. Die Sidebar hat einen flachen Firewall-Einstieg; IPv4/IPv6 und
+  Filter/NAT/Adresslisten werden auf der Firewall-Seite umgeschaltet.
+- **Refined Flat Ops (0.8.44)**: Fira Sans (UI) und Fira Code (Daten) sind als
+  lokale WOFF2-Dateien (SIL OFL) gebündelt und funktionieren offline. Sidebar
+  mit scrollbarer Navigation und festem Benutzer-Footer, Seitenkopf mit
+  Icon-Kachel, Kennzahlenleisten, Terminal-Panels, Tab-Counts und
+  Formularspalten sind auf allen Fachseiten konsistent; doppelte Kopf-Badges
+  und redundante Untertitel wurden entfernt, das Login ist eine schlichte
+  Karte ohne Zusatztexte.
 - **Migrierte Seiten**: Firewall, OpenConnect (inkl. LDAP/RADIUS/TOTP und
   Gruppenregeln), Dashboard, Interfaces (inkl. Interface-Add-Assistent, VRRP
   und Zonen), IDS/IPS, Logs, Blocklisten, Geo-IP, Multi-WAN, QoS, Konto,
@@ -79,42 +86,43 @@ VPN-Portregeln fehlen entsprechend.
   mit mehreren Zielen und Quellenauswahl pro Ziel sowie Skripte/Cron mit drei
   Tabs.
 
-- **OpenConnect-Schutz & Protokoll (0.8.43)**: Unter **OpenConnect → Server**
+- **UI-Update „Refined Flat Ops“ (0.8.44)**: Einheitliches Slate-/Elektroblau-Design mit lokal gebündelten Schriften Fira Sans/Fira Code (offline, SIL OFL); überarbeitete Sidebar, Seitenkopf, Karten, Tabellen, Formulare, Tabs, Dialoge/Drawer, Status- und Kennzahlenleisten sowie Terminal-Panels auf allen Fachseiten; schlankeres Login und bereinigte Kopfbereiche.
+- **OpenConnect-Schutz & Protokoll (0.8.44)**: Unter **OpenConnect → Server**
   ist der Brute-Force-Schutz konfigurierbar (Standard: aktiv, 5 Fehlversuche,
   15 Minuten Sperre je Quell-IP); der PAM-Helfer führt den Zustand in
   `/etc/scutarius/vpn-auth-state.json`. Fehlgeschlagene Anmeldeversuche stehen
   mit versuchtem Benutzernamen, Quell-IP, Grund und Sperrzeit im
   **Verbindungsprotokoll**; aktive IP-Sperren lassen sich dort aufheben. Die
   Tabelle **Aktive Sitzungen** bietet je Sitzung **Trennen**.
-- **Mobiles Menü (0.8.43)**: Unter 900 px öffnet der Menü-Button in der
+- **Mobiles Menü (0.8.44)**: Unter 900 px öffnet der Menü-Button in der
   Kopfleiste die Navigation als Drawer (Schließen per X, Scrim, Escape oder
   nach Auswahl); die Menüpunkte werden nicht mehr oben ausgebreitet.
 
-- **TOTP-QR-Code (0.8.43)**: In der Tabelle **TOTP** öffnet der Button
+- **TOTP-QR-Code (0.8.44)**: In der Tabelle **TOTP** öffnet der Button
   **QR-Code** je Eintrag einen Dialog mit großem QR-Code, Benutzername,
   Beschreibung und otpauth-URI; die Tabelle bleibt kompakt.
 
-- **Ubuntu-Systemupdates (0.8.43)**: Unter **System → Update** zeigt die
+- **Ubuntu-Systemupdates (0.8.44)**: Unter **System → Update** zeigt die
   WebGUI verfügbare Ubuntu- und Sicherheitsupdates, `unattended-upgrades` und
   einen Neustart-Hinweis. **Nach Ubuntu-Updates suchen** führt `apt-get update`
   und `apt list --upgradable` aus; **Ubuntu-Updates installieren** startet
   `apt-get dist-upgrade` nichtinteraktiv im Hintergrund (Log/Status, Auto-
   Refresh, Konflikt-Schutz mit dem Scutarius-Update).
 
-- **Passwort-Hashes (0.8.43)**: Beim Anlegen/Bearbeiten lokaler
+- **Passwort-Hashes (0.8.44)**: Beim Anlegen/Bearbeiten lokaler
   OpenConnect-Benutzer kann statt eines Passworts ein Hash hinterlegt werden
   (`pbkdf2`, `nt-encrypted`, `encrypted`; bei `encrypted` optional mit
   Bindungsbenutzername). Hashes werden getrennt root-only gespeichert und nie
   angezeigt; Passwort setzen, Umbenennen und Loeschen halten den Eintrag
   synchron.
 
-- **IPsec & TOTP & grosse DNS-Listen (0.8.43)**: IKE-/ESP-Proposals sind
+- **IPsec & TOTP & grosse DNS-Listen (0.8.44)**: IKE-/ESP-Proposals sind
   getrennte Listen; der Proposal-Dialog baut Kombinationen per Baukasten und
   haelt sie sortierbar. Start-Aktionen heissen Auto/Always-On/Receiver,
   MOBIKE/Mobility. Ein OpenConnect-TOTP-Secret erzwingt 2FA automatisch.
   Sehr grosse DNS-Quellen werden gestreamt und dateibasiert verarbeitet.
 
-- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.43)**: Neuer Menüpunkt
+- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.44)**: Neuer Menüpunkt
   **OpenVPN** mit **User-VPN** (IPv4 + IPv6, ohne Client-Zertifikate,
   Benutzername + Passwort, optional TOTP, eigene Benutzerverwaltung mit
   statischen IPs, `.ovpn`-Download) und **Site-to-Site** (Server mit
@@ -124,19 +132,19 @@ VPN-Portregeln fehlen entsprechend.
   HTTP 429/5xx automatisch erneut versucht. IPsec-Baukasten zeigt echte
   Aktions-Icons; **ESP hinzufügen** wählt ESP und setzt den Dialog zurück.
 
-- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.43)**: Ein eigener
+- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.44)**: Ein eigener
   PSK pro Site-to-Site-Verbindung wird jetzt über beide Peer-IDs gebunden und
   damit zuverlässig vor dem globalen Shared-PSK bevorzugt; beim Bearbeiten
   bleibt er erhalten (Checkbox zum Entfernen). OpenVPN ist standardmäßig
   deaktiviert, die Oberfläche zeigt **User-VPN aus**; Installer/Updater zeigen
   OpenVPN im Abschlussstatus.
 
-- **CPU-Temperatur im Dashboard (0.8.43)**: Das Dashboard liest die
+- **CPU-Temperatur im Dashboard (0.8.44)**: Das Dashboard liest die
   CPU-Temperatur aus Sysfs (hwmon/thermal, z. B. coretemp, k10temp oder
   x86_pkg_temp) und zeigt sie in der CPU-Karte mit Sensorname an; ohne Sensor
   bleibt die Zeile ausgeblendet. Live-Aktualisierung alle 2 Sekunden.
 
-- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.43)**: Unter **IPsec** zeigt
+- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.44)**: Unter **IPsec** zeigt
   der Tab **Aktive Verbindungen & SAs** aktive IKE-SAs sowie Child-SAs mit
   Traffic-Selektoren, Zählern, Laufzeiten und Modus/VTI. Das **VPN-Log**
   (`/logs?tab=vpn`, Datei `/var/log/scutarius/vpn.log`) fasst Aufbau und Ende
@@ -145,7 +153,7 @@ VPN-Portregeln fehlen entsprechend.
   zusammen. Die Weitergabe per rsyslog ist unter **System → Überwachung** als
   Quelle **VPN-Verbindungsprotokoll** wählbar.
 
-- **Konfigurierbare SSH-Anmeldung (0.8.43)**: Unter **System → SSH** lässt
+- **Konfigurierbare SSH-Anmeldung (0.8.44)**: Unter **System → SSH** lässt
   sich zwischen **Nur SSH-Schlüssel** (Standard) und **Passwort-Anmeldung
   zusätzlich zu SSH-Schlüsseln** wählen; Root-Login bleibt deaktiviert. Die
   Auswahl wird in `/etc/scutarius/ssh.json` gespeichert, erzeugt
@@ -153,23 +161,23 @@ VPN-Portregeln fehlen entsprechend.
   `ssh.service`/`sshd.service` neu (bei `ssh.socket` gilt sie ab der nächsten
   Verbindung). Installer/Update behalten die GUI-Auswahl bei.
 
-- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.43)**: Im Filterregel-
+- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.44)**: Im Filterregel-
   Dialog unter **Quelle & Ziel** lassen sich **Quell-Zone** und **Ziel-Zone**
   wählen; die Zonen werden aus `interfaces.json` auf die L3-Interfaces
   abgebildet (`iifname`/`oifname`-Sets, ohne Bridge-/Bond-Slaves). Zone und
   Interface sind pro Seite nicht kombinierbar; die Tabelle zeigt Zonen-Badges.
 
-- **Vereinfachter Installationsweg (0.8.43)**: Statt Git-Checkout genügt
+- **Vereinfachter Installationsweg (0.8.44)**: Statt Git-Checkout genügt
   `curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh` und `sudo bash /tmp/get.sh`. `get.sh` lädt das aktuelle Quellarchiv, entpackt es
   temporär und startet den Installer; bestehende Installationen werden ohne
   Modus-Flag automatisch mit `--update` aktualisiert.
 
-- **IPsec-Partner ohne feste IP (0.8.43)**: Site-to-Site-Verbindungen können
+- **IPsec-Partner ohne feste IP (0.8.44)**: Site-to-Site-Verbindungen können
   als dynamischer Responder (`remote_addrs = %any`) angelegt werden:
   Checkbox **Keine feste Remote-IP – Partner baut Verbindung auf**, IKEv2 +
   Policy-based + Receiver + MOBIKE, Remote-ID-Pflicht und explizite Netze.
 
-- **Dynamisches Suricata HOME_NET (0.8.43)**: Suricata übernimmt die internen
+- **Dynamisches Suricata HOME_NET (0.8.44)**: Suricata übernimmt die internen
   Netze automatisch aus `/etc/scutarius/interfaces.json` (alle L3-Interfaces
   außerhalb der Zone `wan`, IPv4/IPv6, ohne Bridge-/Bond-Slaves) sowie aus
   aktivierten WireGuard-, OpenConnect-/Gruppen- und OpenVPN-Pools, lokalen
@@ -180,7 +188,7 @@ VPN-Portregeln fehlen entsprechend.
   Fehler und Rollbacks stellen das alte `HOME_NET` wieder her. Installer und
   `verify.sh` nutzen dieselbe Ableitung.
 
-- **Suricata lokaler Traffic & IDS auf allen Interfaces (0.8.43)**: Im
+- **Suricata lokaler Traffic & IDS auf allen Interfaces (0.8.44)**: Im
   IPS-Modus binden die nftables-Chains `ips_input`/`ips_output` zusätzlich zu
   `ips` (forward) auch lokalen Input-/Output-Traffic außer Loopback in NFQUEUE 0
   ein (Drop/Reject blockiert inline, `queue flags bypass` bleibt als Fail-open).
@@ -190,7 +198,7 @@ VPN-Portregeln fehlen entsprechend.
   Bridge-Ports/Bond-Slaves, eindeutige `cluster-id`). Interface-/VPN-Änderungen
   aktualisieren die Liste.
 
-- **IPsec-Policy-Schutz & FRR nur bei Bedarf (0.8.43)**: Policy-based
+- **IPsec-Policy-Schutz & FRR nur bei Bedarf (0.8.44)**: Policy-based
   IPsec-Verbindungen werden auf dem WAN-Interface nur noch für tatsächlich per
   IPsec entschlüsselte Pakete (`ipsec in`) und je Verbindung auf
   `remote_ts` → `local_ts` begrenzt freigegeben (IPv4 und IPv6); gespoofte
@@ -409,8 +417,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.43**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.43` …).
+- **Version**: aktuell **0.8.44**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.44` …).
 
 ## Bestehende Installation aktualisieren
 
