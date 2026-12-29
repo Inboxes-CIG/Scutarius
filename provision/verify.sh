@@ -760,15 +760,62 @@ if command -v vtysh >/dev/null 2>&1 && [[ -x /usr/lib/frr/bgpd && -x /usr/lib/fr
 else
     fail "FRR/vtysh fehlt"
 fi
-if systemctl is-active --quiet frr; then
-    pass "frr-Dienst aktiv"
-else
-    fail "frr-Dienst nicht aktiv"
+FRR_MODE="error"
+FRR_DAEMONS=""
+if FRR_INFO=$(/usr/bin/python3 - <<'PY'
+import json, sys
+sys.path.insert(0, "/opt/scutarius/app")
+import routing
+try:
+    raw = json.load(open("/etc/scutarius/routing.json", encoding="utf-8"))
+    state = routing.normalize_routing(raw)
+except Exception:
+    sys.exit(1)
+print("needed" if routing.frr_needed(state) else "idle")
+print(",".join(routing.frr_required_daemons(state)))
+PY
+); then
+    FRR_MODE=$(printf '%s\n' "$FRR_INFO" | sed -n '1p')
+    FRR_DAEMONS=$(printf '%s\n' "$FRR_INFO" | sed -n '2p')
 fi
-if pgrep -x bgpd >/dev/null 2>&1 && pgrep -x ospfd >/dev/null 2>&1 && pgrep -x ospf6d >/dev/null 2>&1 && pgrep -x staticd >/dev/null 2>&1; then
-    pass "FRR-Daemons bgpd/ospfd/ospf6d/staticd laufen"
+if [[ "$FRR_MODE" == "needed" ]]; then
+    if systemctl is-active --quiet frr; then
+        pass "frr-Dienst aktiv (Bedarfsdaemons: ${FRR_DAEMONS:-keine})"
+    else
+        fail "frr-Dienst nicht aktiv trotz aktiver Routing-Konfiguration"
+    fi
+    FRR_DAEMON_FAIL=0
+    for daemon in ${FRR_DAEMONS//,/ }; do
+        if ! pgrep -x "$daemon" >/dev/null 2>&1; then
+            fail "FRR-Daemon ${daemon} laeuft nicht"
+            FRR_DAEMON_FAIL=1
+        fi
+    done
+    for daemon in bgpd ospfd ospf6d staticd; do
+        case ",${FRR_DAEMONS}," in
+            *",${daemon},"*) continue ;;
+        esac
+        if pgrep -x "$daemon" >/dev/null 2>&1; then
+            fail "FRR-Daemon ${daemon} laeuft unnoetig"
+            FRR_DAEMON_FAIL=1
+        fi
+    done
+    if [[ $FRR_DAEMON_FAIL -eq 0 ]]; then
+        pass "FRR-Daemons bedarfsgerecht aktiv (${FRR_DAEMONS:-keine})"
+    fi
+elif [[ "$FRR_MODE" == "idle" ]]; then
+    if systemctl is-active --quiet frr; then
+        fail "frr-Dienst laeuft unnoetig (keine aktive Routing-Konfiguration)"
+    else
+        pass "frr-Dienst deaktiviert (keine aktive Routing-Konfiguration)"
+    fi
+    if systemctl is-enabled --quiet frr 2>/dev/null; then
+        fail "frr-Dienst unnoetig fuer Autostart aktiviert"
+    else
+        pass "frr-Dienst nicht fuer Autostart aktiviert"
+    fi
 else
-    fail "FRR-Daemons unvollstaendig"
+    fail "FRR-Bedarf nicht ermittelbar"
 fi
 if [[ -s /etc/frr/frr.conf ]] && vtysh -C -f /etc/frr/frr.conf >/dev/null 2>&1; then
     pass "FRR-Konfiguration validiert (vtysh -C)"

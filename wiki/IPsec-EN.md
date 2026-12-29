@@ -33,8 +33,12 @@ In the GUI under **IPsec**, choose the mode per connection:
 
 - No VTI interface and no mark lines; strongSwan uses the traffic-selector
   policies (`local_ts`/`remote_ts`).
-- The firewall allows `remote_ts` on the WAN interface and excludes these
-  networks from masquerade (also in the Multi-WAN script).
+- The firewall allows inbound traffic on the WAN interface only if it was
+  actually decrypted by IPsec (`ipsec in`) and matches the traffic-selector
+  pairs: source in `remote_ts`, destination in `local_ts` (IPv4 and IPv6).
+  Spoofed plaintext packets with a source IP from `remote_ts` are rejected.
+  Remote networks (IPv4) remain excluded from masquerade (also in the
+  Multi-WAN script).
 - Suitable when the peer also works policy-based.
 
 ## Configuration
@@ -79,7 +83,8 @@ Requirements and rules:
   `::/0` are not allowed.
 - The appliance's WAN address (fixed IP or DNS name) must be reachable for the
   partner. The firewall opens UDP 500/4500 and ESP/AH; remote networks are
-  allowed via traffic selectors and excluded from NAT.
+  allowed only for IPsec-decrypted traffic and within the traffic selectors
+  (`remote_ts` → `local_ts`, IPv4/IPv6) and excluded from NAT.
 - **Security**: `%any` accepts IKE from any WAN source IP – use a strong
   per-connection PSK or certificates from the PKI.
 

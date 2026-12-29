@@ -877,7 +877,13 @@
   <h2>FRR-Status</h2>
   {% if live_error %}<div class="flash err">{{ live_error }}</div>{% endif %}
   {% if live %}
-    <p class="muted small">FRR-Dienst: <span class="badge {{ 'ok' if live.service == 'active' else 'bad' }}">{{ live.service }}</span></p>
+    <p class="muted small">FRR-Dienst:
+      {% if live.needed %}
+        <span class="badge {{ 'ok' if live.service == 'active' else 'bad' }}">{{ live.service }}</span>
+      {% else %}
+        <span class="badge">inaktiv (keine Routing-Konfiguration)</span>
+      {% endif %}
+    </p>
     {% for key, label in [('bgp_summary','BGP IPv4 Summary'),('bgp_v6_summary','BGP IPv6 Summary'),('ospf_neighbors','OSPF Neighbors'),('ospf6_neighbors','OSPFv3 Neighbors'),('routes_v4','IPv4-Routen'),('routes_v6','IPv6-Routen')] %}
       <details>
         <summary>{{ label }}</summary>
@@ -885,7 +891,7 @@
       </details>
     {% endfor %}
   {% endif %}
-  <p class="muted small">Konfiguration: <code>/etc/frr/frr.conf</code> (generiert); Validierung mit <code>vtysh -C -f</code> vor jedem Apply, Rollback bei Fehler.</p>
+  <p class="muted small">Konfiguration: <code>/etc/frr/frr.conf</code> (generiert); Validierung mit <code>vtysh -C -f</code> vor jedem Apply, Rollback bei Fehler. FRR startet automatisch, sobald statische Routen oder BGP/OSPF/OSPFv3 aktiviert sind, und wird sonst gestoppt/deaktiviert.</p>
 </section>
 {% call ui.drawer('neighbor-add', 'BGP-Neighbor hinzufügen', open=(open_dialog == 'neighbor-add'), wide=True, close_href='/routing?tab=bgp') %}
 <form method="post" action="/routing/bgp/neighbor/add" class="form-grid">

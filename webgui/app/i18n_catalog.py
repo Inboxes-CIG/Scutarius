@@ -3795,6 +3795,9 @@ TEXT_EN: dict[str, str] = {
   "--af-packet": "--af-packet",
   "mit allen Interfaces aus": "with all interfaces from",
   "suricata.yaml": "suricata.yaml",
+  "FRR-Dienst: §0§": "FRR service: {0}",
+  "inaktiv (keine Routing-Konfiguration)": "inactive (no routing configuration)",
+  "vor jedem Apply, Rollback bei Fehler. FRR startet automatisch, sobald statische Routen oder BGP/OSPF/OSPFv3 aktiviert sind, und wird sonst gestoppt/deaktiviert.": "before each apply, rollback on error. FRR starts automatically as soon as static routes or BGP/OSPF/OSPFv3 are enabled and is otherwise stopped/disabled.",
 }
 
 RUNTIME_EN: dict[str, str] = {

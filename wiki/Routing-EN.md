@@ -81,3 +81,22 @@ sudo nft list ruleset | grep -E 'dport 179|meta l4proto 89'
 
 Note: area filters only control inter-area announcements on an ABR; they do not
 replace firewall rules.
+
+## FRR on demand
+
+FRR only runs when at least one static route is enabled or BGP, OSPFv2, or
+OSPFv3 is switched on. Prefix/community lists and route maps alone do not start
+the service. On apply, the configurable daemons in `/etc/frr/daemons` are set
+as needed (`bgpd`, `ospfd`, `ospf6d`; `zebra`, `mgmtd` and `staticd` are always
+started by FRR) and `frr.service` is started/enabled. When the last active
+routing configuration is removed or disabled, Scutarius stops and disables
+`frr.service`; the status card then shows **inactive (no routing
+configuration)**.
+
+Checks:
+
+```bash
+sudo jq . /etc/scutarius/routing.json
+sudo systemctl status frr
+sudo grep -E '^(bgpd|ospfd|ospf6d)=' /etc/frr/daemons
+```

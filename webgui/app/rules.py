@@ -2217,6 +2217,129 @@ def _ipsec_policy_net_list(value: object) -> list[str]:
     return result
 
 
+def _ipsec_ts_items(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw = re.split(r"[\s,;]+", value.strip())
+    elif isinstance(value, (list, tuple)):
+        raw = [str(item) for item in value]
+    else:
+        return []
+    return [str(item).strip() for item in raw if str(item or "").strip()]
+
+
+def _ipsec_ts_networks(
+    value: object, allow_zero: bool = False
+) -> tuple[list[str], list[str], bool, bool]:
+    v4: list[str] = []
+    v6: list[str] = []
+    wildcard4 = False
+    wildcard6 = False
+    for text in _ipsec_ts_items(value):
+        try:
+            network = ipaddress.ip_network(text, strict=False)
+        except ValueError:
+            continue
+        if network.prefixlen == 0:
+            if allow_zero:
+                if network.version == 4:
+                    wildcard4 = True
+                else:
+                    wildcard6 = True
+            continue
+        canonical = str(network)
+        target = v4 if network.version == 4 else v6
+        if canonical not in target:
+            target.append(canonical)
+    return v4, v6, wildcard4, wildcard6
+
+
+def _ipsec_policy_connection_list(
+    value: object, fallback_nets: list[str]
+) -> list[dict]:
+    """Normalize policy-based connection traffic selectors into rule pairs."""
+    connections: list[dict] = []
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            remote_v4, remote_v6, _rw4, _rw6 = _ipsec_ts_networks(
+                item.get("remote_ts"), allow_zero=False
+            )
+            if not remote_v4 and not remote_v6:
+                continue
+            local_items = _ipsec_ts_items(item.get("local_ts"))
+            if not local_items:
+                local_v4, local_v6 = [], []
+                wildcard4 = True
+                wildcard6 = True
+            else:
+                local_v4, local_v6, wildcard4, wildcard6 = _ipsec_ts_networks(
+                    item.get("local_ts"), allow_zero=True
+                )
+            connections.append(
+                {
+                    "remote4": remote_v4,
+                    "remote6": remote_v6,
+                    "local4": local_v4,
+                    "local6": local_v6,
+                    "wildcard4": wildcard4,
+                    "wildcard6": wildcard6,
+                }
+            )
+    elif fallback_nets:
+        connections.append(
+            {
+                "remote4": list(fallback_nets),
+                "remote6": [],
+                "local4": [],
+                "local6": [],
+                "wildcard4": True,
+                "wildcard6": True,
+            }
+        )
+    return connections
+
+
+def _nft_addr_value(networks: list[str]) -> str:
+    if len(networks) == 1:
+        return networks[0]
+    return "{ " + ", ".join(networks) + " }"
+
+
+def _ipsec_policy_accept_lines(
+    wan_ifaces: list[str], connections: list[dict] | None
+) -> list[str]:
+    """Allow only IPsec-decrypted WAN traffic for each connection's selectors."""
+    lines: list[str] = []
+    for conn in connections or []:
+        for wan in wan_ifaces:
+            if conn.get("remote4"):
+                if not conn.get("wildcard4") and not conn.get("local4"):
+                    pass
+                else:
+                    rule = (
+                        f'        iifname "{wan}" ipsec in ip saddr '
+                        f'{_nft_addr_value(conn["remote4"])}'
+                    )
+                    if not conn.get("wildcard4"):
+                        rule += f' ip daddr {_nft_addr_value(conn["local4"])}'
+                    lines.append(rule + " accept")
+            if conn.get("remote6"):
+                if not conn.get("wildcard6") and not conn.get("local6"):
+                    pass
+                else:
+                    rule = (
+                        f'        iifname "{wan}" ipsec in ip6 saddr '
+                        f'{_nft_addr_value(conn["remote6"])}'
+                    )
+                    if not conn.get("wildcard6"):
+                        rule += f' ip6 daddr {_nft_addr_value(conn["local6"])}'
+                    lines.append(rule + " accept")
+    return lines
+
+
 def _nat_exempt_expr(ipsec_net: str, policy_nets: list[str]) -> str:
     targets = [ipsec_net]
     for net in policy_nets:
@@ -2245,6 +2368,7 @@ def _render_legacy(
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
     openvpn: object = None,
+    ipsec_policy_conns: list[dict] | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -2319,8 +2443,7 @@ def _render_legacy(
             f'        iifname "vti-*" oifname "{lan}" accept',
             f'        iifname "{lan}" oifname "vti-*" accept',
         ]
-        for net in ipsec_policy_nets or []:
-            ipsec_lines.append(f'        iifname "{wan}" ip saddr {net} accept')
+        ipsec_lines.extend(_ipsec_policy_accept_lines([wan], ipsec_policy_conns))
     if not ipsec_lines:
         ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
     openvpn_fwd = _openvpn_forward_lines(ov, [wan], [lan])
@@ -2411,6 +2534,7 @@ def _render_zones(
     monitoring: dict | None = None,
     ipsec_policy_nets: list[str] | None = None,
     openvpn: object = None,
+    ipsec_policy_conns: list[dict] | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -2552,9 +2676,9 @@ def _render_zones(
         for name in lan_ifs:
             ipsec_lines.append(f'        iifname "vti-*" oifname "{name}" accept')
             ipsec_lines.append(f'        iifname "{name}" oifname "vti-*" accept')
-        for net in ipsec_policy_nets or []:
-            for _wan in wan_ifaces:
-                ipsec_lines.append(f'        iifname "{_wan}" ip saddr {net} accept')
+        ipsec_lines.extend(
+            _ipsec_policy_accept_lines(wan_ifaces, ipsec_policy_conns)
+        )
     if not ipsec_lines:
         ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
     openvpn_fwd = _openvpn_forward_lines(ov, wan_ifaces, lan_ifs)
@@ -2657,6 +2781,7 @@ def render_firewall(
     monitoring: dict | None = None,
     ipsec_policy_nets: object = None,
     openvpn: object = None,
+    ipsec_policy_conns: object = None,
 ) -> str:
     inputs = [normalize_input_rule(r) for r in input_rules]
     forwards = [normalize_forward(r) for r in port_forwards]
@@ -2684,6 +2809,14 @@ def render_firewall(
     nat_state = normalize_nat_state(nat_rules or {}, wan, list_index)
     nat = render_nat_rules(nat_state, wan, list_index)
     policy_nets = _ipsec_policy_net_list(ipsec_policy_nets)
+    policy_conns = _ipsec_policy_connection_list(
+        ipsec_policy_conns if ipsec_policy_conns is not None else None,
+        policy_nets,
+    )
+    for conn in policy_conns:
+        for net in conn.get("remote4") or []:
+            if net not in policy_nets:
+                policy_nets.append(net)
 
     if state and state.get("adopted") and state.get("interfaces"):
         return _render_zones(
@@ -2697,6 +2830,7 @@ def render_firewall(
             monitoring=monitoring,
             ipsec_policy_nets=policy_nets,
             openvpn=openvpn,
+            ipsec_policy_conns=policy_conns,
         )
     return _render_legacy(
         cfg, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
@@ -2709,4 +2843,5 @@ def render_firewall(
         monitoring=monitoring,
         ipsec_policy_nets=policy_nets,
         openvpn=openvpn,
+        ipsec_policy_conns=policy_conns,
     )

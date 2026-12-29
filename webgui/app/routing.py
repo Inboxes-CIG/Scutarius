@@ -65,6 +65,70 @@ def default_routing() -> dict:
     }
 
 
+FRR_MANAGED_DAEMONS = ("bgpd", "ospfd", "ospf6d")
+
+
+def _frr_has_static_routes(state: dict) -> bool:
+    return any(
+        isinstance(item, dict) and _bool(item.get("enabled"), True)
+        for item in (state.get("static_routes") or [])
+    )
+
+
+def frr_daemon_flags(state: dict) -> dict[str, bool]:
+    """Return which configurable FRR daemons are required by the routing state.
+
+    zebra, mgmtd and staticd are always started by FRR's init script whenever
+    frr.service runs; only bgpd, ospfd and ospf6d can be switched individually.
+    """
+    state = state if isinstance(state, dict) else {}
+    bgp = state.get("bgp") if isinstance(state.get("bgp"), dict) else {}
+    ospf = state.get("ospf") if isinstance(state.get("ospf"), dict) else {}
+    ospf6 = state.get("ospf6") if isinstance(state.get("ospf6"), dict) else {}
+    return {
+        "bgpd": _bool(bgp.get("enabled"), False),
+        "ospfd": _bool(ospf.get("enabled"), False),
+        "ospf6d": _bool(ospf6.get("enabled"), False),
+    }
+
+
+def frr_required_daemons(state: dict) -> list[str]:
+    """Return daemons expected to run while FRR is active (incl. always-on staticd)."""
+    if not frr_needed(state):
+        return []
+    flags = frr_daemon_flags(state)
+    return [daemon for daemon in FRR_MANAGED_DAEMONS if flags.get(daemon)] + ["staticd"]
+
+
+def frr_needed(state: dict) -> bool:
+    """FRR is only needed for active BGP/OSPF/OSPFv3 or enabled static routes."""
+    return bool(_frr_has_static_routes(state) or any(frr_daemon_flags(state).values()))
+
+
+def render_frr_daemons(template: str, state: dict) -> str:
+    """Update managed daemon switches in /etc/frr/daemons from routing state."""
+    flags = frr_daemon_flags(state)
+    lines: list[str] = []
+    seen: set[str] = set()
+    for line in str(template or "").splitlines():
+        match = re.match(r"^([a-z0-9_]+)=", line)
+        if match and match.group(1) in FRR_MANAGED_DAEMONS:
+            name = match.group(1)
+            if name in seen:
+                continue
+            seen.add(name)
+            lines.append(f"{name}={'yes' if flags.get(name) else 'no'}")
+        elif match and match.group(1) == "staticd":
+            # staticd is always started by frrinit.sh when frr runs; drop stale switches.
+            continue
+        else:
+            lines.append(line)
+    for daemon in FRR_MANAGED_DAEMONS:
+        if daemon not in seen:
+            lines.append(f"{daemon}={'yes' if flags.get(daemon) else 'no'}")
+    return "\n".join(lines) + "\n"
+
+
 def _bool(value: object, default: bool = False) -> bool:
     if value is None:
         return default

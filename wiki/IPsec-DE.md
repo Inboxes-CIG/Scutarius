@@ -33,8 +33,12 @@ In der GUI unter **IPsec** wird pro Verbindung der Modus gewählt:
 
 - Kein VTI-Interface und keine Mark-Zeilen; strongSwan nutzt die
   Traffic-Selector-Policies (`local_ts`/`remote_ts`).
-- Die Firewall gibt `remote_ts` auf dem WAN-Interface frei und nimmt diese
-  Netze von der Masquerade aus (auch im Multi-WAN-Skript).
+- Die Firewall gibt eingehenden Traffic auf dem WAN-Interface nur frei, wenn
+  er tatsächlich per IPsec entschlüsselt wurde (`ipsec in`) und die
+  Traffic-Selector-Paare passen: Quelle in `remote_ts`, Ziel in `local_ts`
+  (IPv4 und IPv6). Gespoofte Klartext-Pakete mit einer Quell-IP aus
+  `remote_ts` werden abgewiesen. Remote-Netze (IPv4) bleiben von der
+  Masquerade ausgenommen (auch im Multi-WAN-Skript).
 - Passt, wenn die Gegenseite ebenfalls policy-basiert arbeitet.
 
 ## Konfiguration
@@ -79,8 +83,9 @@ Voraussetzungen und Regeln:
   und `::/0` sind nicht erlaubt.
 - Die WAN-Adresse der Appliance (feste IP oder DNS-Name) muss für den Partner
   erreichbar sein. Die Firewall öffnet UDP 500/4500 sowie ESP/AH; die
-  Remote-Netze werden über die Traffic-Selektoren freigegeben und nicht
-  maskiert.
+  Remote-Netze werden nur für per IPsec entschlüsselte Pakete und innerhalb
+  der Traffic-Selektoren (`remote_ts` → `local_ts`, IPv4/IPv6) freigegeben und
+  nicht maskiert.
 - **Sicherheit**: `%any` akzeptiert IKE von beliebigen WAN-Quell-IPs – einen
   starken, verbindungsspezifischen PSK oder Zertifikate aus der PKI verwenden.
 

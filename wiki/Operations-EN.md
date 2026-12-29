@@ -78,41 +78,41 @@ the corresponding VPN port rules are absent.
   with multiple targets and per-target source selection, and Scripts & Cron
   with three tabs.
 
-- **OpenConnect protection & log (0.8.42)**: **OpenConnect → Server** lets
+- **OpenConnect protection & log (0.8.43)**: **OpenConnect → Server** lets
   you configure brute-force protection (default: enabled, 5 failed attempts,
   15 minute IP lock per source IP); the PAM helper keeps state in
   `/etc/scutarius/vpn-auth-state.json`. Failed logins appear in the
   **Connection log** with the attempted username, source IP, reason and lock
   time; active IP locks can be lifted there. Each row in **Active sessions**
   has a **Disconnect** button.
-- **Mobile menu (0.8.42)**: Below 900 px a menu button in the top bar opens
+- **Mobile menu (0.8.43)**: Below 900 px a menu button in the top bar opens
   the navigation as a drawer (close via X, scrim, Escape or after selection);
   menu items are no longer expanded at the top.
 
-- **TOTP QR code (0.8.42)**: In the **TOTP** table the **QR code** button
+- **TOTP QR code (0.8.43)**: In the **TOTP** table the **QR code** button
   opens a dialog per entry with a large QR code, username, description and
   otpauth URI; the table stays compact.
 
-- **Ubuntu system updates (0.8.42)**: Under **System → Update** the WebGUI
+- **Ubuntu system updates (0.8.43)**: Under **System → Update** the WebGUI
   shows available Ubuntu and security updates, `unattended-upgrades` state and
   a reboot hint. **Check for Ubuntu updates** runs `apt-get update` and
   `apt list --upgradable`; **Install Ubuntu updates** runs
   `apt-get dist-upgrade` non-interactively in the background (log/status, auto
   refresh, mutual exclusion with Scutarius updates).
 
-- **Password hashes (0.8.42)**: When creating/editing local OpenConnect
+- **Password hashes (0.8.43)**: When creating/editing local OpenConnect
   users, an existing hash can be stored instead of a password (`pbkdf2`,
   `nt-encrypted`, `encrypted`; optionally with a binding username for
   `encrypted`). Hashes are kept separately as root-only data and never shown;
   setting a password, renaming and deleting keep the entry in sync.
 
-- **IPsec & TOTP & large DNS lists (0.8.42)**: IKE/ESP proposals are
+- **IPsec & TOTP & large DNS lists (0.8.43)**: IKE/ESP proposals are
   separate lists; the proposal dialog builds combinations with a builder and
   keeps them ordered. Start actions are labelled Auto/Always-On/Receiver,
   MOBIKE/Mobility. An OpenConnect TOTP secret enforces 2FA automatically.
   Very large DNS sources are streamed and processed as files.
 
-- **OpenVPN, background DNS and IPsec UI (0.8.42)**: New **OpenVPN** menu
+- **OpenVPN, background DNS and IPsec UI (0.8.43)**: New **OpenVPN** menu
   with **user VPN** (IPv4 + IPv6, no client certificates, username + password,
   optional TOTP, separate user management with static IPs, `.ovpn` download) and
   **site-to-site** (server with peer certificates and peer `.ovpn`, outgoing
@@ -121,18 +121,18 @@ the corresponding VPN port rules are absent.
   automatically on HTTP 429/5xx. The IPsec builder shows real action icons;
   **Add ESP** selects ESP and resets the dialog.
 
-- **Per-connection IPsec PSK & OpenVPN off by default (0.8.42)**: A dedicated
+- **Per-connection IPsec PSK & OpenVPN off by default (0.8.43)**: A dedicated
   PSK per site-to-site connection is now bound to both peer IDs and reliably
   preferred over the global shared PSK; editing keeps it (checkbox to remove).
   OpenVPN is disabled by default and the UI shows **User VPN off**;
   installer/updater include OpenVPN in the final status.
 
-- **CPU temperature on the dashboard (0.8.42)**: The dashboard reads the
+- **CPU temperature on the dashboard (0.8.43)**: The dashboard reads the
   CPU temperature from sysfs (hwmon/thermal, e.g. coretemp, k10temp or
   x86_pkg_temp) and shows it in the CPU card with the sensor name; without a
   sensor the row stays hidden. Live refresh every 2 seconds.
 
-- **IPsec active tab & unified VPN log (0.8.42)**: Under **IPsec**, the tab
+- **IPsec active tab & unified VPN log (0.8.43)**: Under **IPsec**, the tab
   **Active connections & SAs** shows active IKE SAs and child SAs with traffic
   selectors, counters, lifetimes and mode/VTI. The **VPN log**
   (`/logs?tab=vpn`, file `/var/log/scutarius/vpn.log`) combines setup and
@@ -141,7 +141,7 @@ the corresponding VPN port rules are absent.
   dedicated log. rsyslog forwarding can be selected under **System → Monitoring**
   with the source **VPN connection log**.
 
-- **Configurable SSH login (0.8.42)**: Under **System → SSH** you can choose
+- **Configurable SSH login (0.8.43)**: Under **System → SSH** you can choose
   between **SSH key only** (default) and **password login in addition to SSH
   keys**; root login stays disabled. The selection is stored in
   `/etc/scutarius/ssh.json`, generates `/etc/ssh/sshd_config.d/00-fw01.conf`,
@@ -149,24 +149,24 @@ the corresponding VPN port rules are absent.
   `ssh.socket` it applies to the next connection). Installer/update keep the
   GUI selection.
 
-- **Firewall rules with source and destination zone (0.8.42)**: In the filter
+- **Firewall rules with source and destination zone (0.8.43)**: In the filter
   rule dialog under **Source & destination** you can choose a **source zone**
   and a **destination zone**; zones are mapped from `interfaces.json` to their
   L3 interfaces (`iifname`/`oifname` sets, excluding bridge/bond slaves). Zone
   and interface cannot be combined on the same side; the table shows zone
   badges.
 
-- **Simplified installation path (0.8.42)**: Instead of a Git checkout, run
+- **Simplified installation path (0.8.43)**: Instead of a Git checkout, run
   `curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh` and `sudo bash /tmp/get.sh`. `get.sh` downloads the current source archive, extracts
   it temporarily and starts the installer; existing installations are
   automatically updated with `--update` unless a mode flag is given.
 
-- **IPsec partner without fixed IP (0.8.42)**: Site-to-site connections can be
+- **IPsec partner without fixed IP (0.8.43)**: Site-to-site connections can be
   created as a dynamic responder (`remote_addrs = %any`): checkbox **No fixed
   remote IP – partner initiates connection**, IKEv2 + policy-based + receiver
   + MOBIKE, required remote ID and explicit networks.
 
-- **Dynamic Suricata HOME_NET (0.8.42)**: Suricata derives its internal
+- **Dynamic Suricata HOME_NET (0.8.43)**: Suricata derives its internal
   networks automatically from `/etc/scutarius/interfaces.json` (all L3
   interfaces outside zone `wan`, IPv4/IPv6, excluding bridge/bond slaves) plus
   enabled WireGuard, OpenConnect/group and OpenVPN pools, local OpenVPN S2S
@@ -177,7 +177,7 @@ the corresponding VPN port rules are absent.
   restore the previous `HOME_NET`. Installer and `verify.sh` use the same
   derivation.
 
-- **Suricata local traffic & IDS on all interfaces (0.8.42)**: In IPS mode the
+- **Suricata local traffic & IDS on all interfaces (0.8.43)**: In IPS mode the
   nftables chains `ips_input`/`ips_output` queue local input/output traffic
   except loopback into NFQUEUE 0 in addition to `ips` (forward); drop/reject
   blocks inline and `queue flags bypass` remains as fail-open. In IDS mode the
@@ -185,6 +185,16 @@ the corresponding VPN port rules are absent.
   Suricata with `--af-packet` and an automatically maintained `af-packet` list
   in `suricata.yaml` (no `lo`, no bridge ports/bond slaves, unique
   `cluster-id`). Interface/VPN changes update the list.
+
+- **IPsec policy protection & FRR on demand (0.8.43)**: Policy-based IPsec
+  connections are allowed on the WAN interface only for packets actually
+  decrypted by IPsec (`ipsec in`) and per connection limited to
+  `remote_ts` → `local_ts` (IPv4 and IPv6); spoofed plaintext packets with a
+  source IP from `remote_ts` are rejected. FRR now runs only when static routes
+  or BGP/OSPF/OSPFv3 are enabled and enables `bgpd`/`ospfd`/`ospf6d` on demand
+  (`staticd` is always started by FRR when the service runs); prefix/community
+  lists and route maps alone do not start the service. Disabling the last
+  routing configuration stops and disables `frr.service`.
 
 ## DHCP, DNS and current leases
 
@@ -387,8 +397,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.42**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.42` ...).
+- **Version**: currently **0.8.43**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.43` ...).
 
 ## Update an existing installation
 

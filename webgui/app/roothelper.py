@@ -603,6 +603,22 @@ def _ipsec_policy_nets_from_state(state: dict) -> list[str]:
     return nets
 
 
+def _ipsec_policy_conns_from_state(state: dict) -> list[dict]:
+    conns: list[dict] = []
+    for conn in state.get("connections") or []:
+        if not isinstance(conn, dict):
+            continue
+        if not conn.get("enabled") or str(conn.get("mode") or "vti") != "policy":
+            continue
+        conns.append(
+            {
+                "remote_ts": list(conn.get("remote_ts") or []),
+                "local_ts": list(conn.get("local_ts") or []),
+            }
+        )
+    return conns
+
+
 def _load_ocserv_state() -> dict:
     raw = read_json(OPENCONNECT_FILE, None)
     if raw is None:
@@ -653,7 +669,9 @@ def apply_firewall(
         address_lists = _load_address_lists()
         blocklists_state = _load_blocklists_state()
         geoip_state = _load_geoip_state()
-        ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
+        ipsec_state = _load_ipsec_state()
+        ipsec_policy_nets = _ipsec_policy_nets_from_state(ipsec_state)
+        ipsec_policy_conns = _ipsec_policy_conns_from_state(ipsec_state)
         openvpn_settings = _load_openvpn_settings()
         openvpn_s2s = _load_openvpn_s2s()
         if monitoring_state is None:
@@ -680,6 +698,7 @@ def apply_firewall(
             suricata_ips=(mode == "ips"),
             monitoring=monitoring_state,
             ipsec_policy_nets=ipsec_policy_nets,
+            ipsec_policy_conns=ipsec_policy_conns,
             openvpn={"settings": openvpn_settings, "s2s": openvpn_s2s},
         )
     except (rules.RuleError, HelperError) as exc:
@@ -4174,9 +4193,12 @@ def _render_firewall_for(
     if mode is None:
         mode = _load_suricata_state().get("mode", "ips")
     try:
-        ipsec_policy_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
+        ipsec_state = _load_ipsec_state()
+        ipsec_policy_nets = _ipsec_policy_nets_from_state(ipsec_state)
+        ipsec_policy_conns = _ipsec_policy_conns_from_state(ipsec_state)
     except HelperError:
         ipsec_policy_nets = []
+        ipsec_policy_conns = []
     try:
         openvpn_settings = _load_openvpn_settings()
         openvpn_s2s = _load_openvpn_s2s()
@@ -4199,6 +4221,7 @@ def _render_firewall_for(
         suricata_ips=(mode == "ips"),
         monitoring=monitoring_state,
         ipsec_policy_nets=ipsec_policy_nets,
+        ipsec_policy_conns=ipsec_policy_conns,
         openvpn=(
             {"settings": openvpn_settings, "s2s": openvpn_s2s}
             if openvpn_settings is not None and openvpn_s2s is not None
@@ -7585,24 +7608,20 @@ def _load_routing_state() -> tuple[dict, list[str]]:
         raise HelperError(f"routing.json ungueltig: {exc}") from exc
 
 
-def _frr_daemons_text(text: str) -> str:
-    managed = ("bgpd", "ospfd", "ospf6d", "staticd")
-    lines: list[str] = []
-    seen: set[str] = set()
-    for line in text.splitlines():
-        match = re.match(r"^([a-z0-9_]+)=", line)
-        if match and match.group(1) in managed:
-            name = match.group(1)
-            if name in seen:
-                continue
-            seen.add(name)
-            lines.append(f"{name}=yes")
-        else:
-            lines.append(line)
-    for daemon in managed:
-        if daemon not in seen:
-            lines.append(f"{daemon}=yes")
-    return "\n".join(lines) + "\n"
+def _frr_daemons_text(text: str, state: dict) -> str:
+    return routing.render_frr_daemons(text, state)
+
+
+def _unit_enabled(name: str) -> bool:
+    return run(["systemctl", "is-enabled", name], timeout=15).returncode == 0
+
+
+def _wait_unit_inactive(unit: str, timeout: int = 15) -> bool:
+    for _ in range(max(1, timeout * 2)):
+        if service_state(unit) != "active":
+            return True
+        time.sleep(0.5)
+    return service_state(unit) != "active"
 
 
 def _write_frr_conf(text: str) -> None:
@@ -7642,6 +7661,8 @@ def routing_apply() -> dict:
     try:
         state, _ = _load_routing_state()
         text = routing.render_frr(state)
+        needed = routing.frr_needed(state)
+        required_daemons = routing.frr_required_daemons(state)
     except (HelperError, routing.RoutingError) as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -7665,9 +7686,36 @@ def routing_apply() -> dict:
         old_daemons = FRR_DAEMONS.read_text(encoding="utf-8")
     except OSError as exc:
         return {"ok": False, "error": f"FRR-Konfiguration nicht lesbar: {exc}"}
-    new_daemons = _frr_daemons_text(old_daemons)
-    if text == old_conf and new_daemons == old_daemons and service_state("frr") == "active":
-        return {"ok": True, "changed": False}
+    new_daemons = _frr_daemons_text(old_daemons, state)
+    old_active = service_state("frr") == "active"
+    old_enabled = _unit_enabled("frr")
+    if not needed:
+        if (
+            text == old_conf
+            and new_daemons == old_daemons
+            and not old_active
+            and not old_enabled
+        ):
+            return {
+                "ok": True,
+                "changed": False,
+                "needed": False,
+                "daemons": [],
+                "service": service_state("frr"),
+            }
+    elif (
+        text == old_conf
+        and new_daemons == old_daemons
+        and old_active
+        and old_enabled
+    ):
+        return {
+            "ok": True,
+            "changed": False,
+            "needed": True,
+            "daemons": required_daemons,
+            "service": service_state("frr"),
+        }
 
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
     backup = BACKUP_ROOT / f"routing-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
@@ -7683,13 +7731,38 @@ def routing_apply() -> dict:
             else:
                 FRR_CONF.unlink(missing_ok=True)
             write_file(FRR_DAEMONS, old_daemons, 0o644)
-            _restart_frr()
+            if old_active:
+                if old_enabled:
+                    run(["systemctl", "enable", "frr"], timeout=30)
+                _restart_frr()
+                _wait_unit("frr", 20)
+            elif old_enabled:
+                run(["systemctl", "enable", "frr"], timeout=30)
+                run(["systemctl", "stop", "frr"], timeout=60)
+            else:
+                run(["systemctl", "disable", "--now", "frr"], timeout=60)
         except Exception as exc:  # noqa: BLE001
             _log_net(f"ROUTING rollback failed: {exc}")
 
     try:
         write_file(FRR_DAEMONS, new_daemons, 0o644)
         _write_frr_conf(text)
+        if not needed:
+            proc = run(["systemctl", "disable", "--now", "frr"], timeout=60)
+            if proc.returncode != 0:
+                raise HelperError(
+                    "FRR deaktivieren: "
+                    + (proc.stderr.strip() or proc.stdout.strip())
+                )
+            if not _wait_unit_inactive("frr", 15):
+                raise HelperError("FRR laeuft nach Deaktivierung weiter")
+            return {
+                "ok": True,
+                "changed": True,
+                "needed": False,
+                "daemons": [],
+                "service": service_state("frr"),
+            }
         run(["systemctl", "enable", "frr"], timeout=30)
         restart = _restart_frr()
         if restart.returncode != 0:
@@ -7707,13 +7780,38 @@ def routing_apply() -> dict:
                 "FRR laeuft nicht korrekt: "
                 + (verify.stderr.strip() or verify.stdout.strip())[:800]
             )
-        return {"ok": True, "changed": True}
+        missing = [
+            daemon
+            for daemon in required_daemons
+            if run(["pgrep", "-x", daemon], timeout=5).returncode != 0
+        ]
+        if missing:
+            raise HelperError(
+                "FRR-Daemon(s) nicht aktiv: " + ", ".join(missing)
+            )
+        return {
+            "ok": True,
+            "changed": True,
+            "needed": True,
+            "daemons": required_daemons,
+            "service": service_state("frr"),
+        }
     except Exception as exc:  # noqa: BLE001
         _restore()
         return {"ok": False, "error": str(exc)}
 
 
 def routing_status() -> dict:
+    state = None
+    try:
+        state, _ = _load_routing_state()
+    except HelperError:
+        state = None
+    needed = routing.frr_needed(state) if isinstance(state, dict) else False
+    required_daemons = (
+        routing.frr_required_daemons(state) if isinstance(state, dict) else []
+    )
+    active = service_state("frr") == "active"
     commands = {
         "bgp_summary": ["vtysh", "-c", "show ip bgp summary"],
         "bgp_v6_summary": ["vtysh", "-c", "show ip bgp ipv6 unicast summary"],
@@ -7723,7 +7821,11 @@ def routing_status() -> dict:
         "routes_v6": ["ip", "-6", "route", "show"],
     }
     outputs: dict[str, str] = {}
+    inactive_msg = "FRR ist nicht aktiv (keine aktive Routing-Konfiguration)"
     for key, cmd in commands.items():
+        if not active and key not in ("routes_v4", "routes_v6"):
+            outputs[key] = inactive_msg
+            continue
         try:
             proc = run(cmd, timeout=15)
             outputs[key] = (proc.stdout.strip() or proc.stderr.strip())[:6000]
@@ -7732,6 +7834,8 @@ def routing_status() -> dict:
     return {
         "ok": True,
         "installed": bool(shutil.which("vtysh")),
+        "needed": needed,
+        "daemons": required_daemons,
         "service": service_state("frr"),
         "outputs": outputs,
     }

@@ -249,8 +249,9 @@ legacy_policy = rules.render_firewall(
     CFG, [], [], None, [], [], {}, ipsec_policy_nets=["192.168.78.0/24"]
 )
 check(
-    "legacy firewall allows policy S2S remote net from WAN and exempts it from NAT",
-    'iifname "wan0" ip saddr 192.168.78.0/24 accept' in legacy_policy
+    "legacy firewall allows policy S2S remote net only from IPsec and exempts it from NAT",
+    'iifname "wan0" ipsec in ip saddr 192.168.78.0/24 accept' in legacy_policy
+    and 'iifname "wan0" ip saddr 192.168.78.0/24 accept' not in legacy_policy
     and 'ip daddr != { 10.20.0.0/24, 192.168.78.0/24 } masquerade' in legacy_policy,
     legacy_policy[:2000],
 )
@@ -274,8 +275,9 @@ zone_policy = rules.render_firewall(
     ipsec_policy_nets=["192.168.78.0/24", "bad; rule", "0.0.0.0/0"],
 )
 check(
-    "zones firewall includes policy remote net in forward and NAT exemption set",
-    'iifname "wan0" ip saddr 192.168.78.0/24 accept' in zone_policy
+    "zones firewall includes IPsec policy remote net in forward and NAT exemption set",
+    'iifname "wan0" ipsec in ip saddr 192.168.78.0/24 accept' in zone_policy
+    and 'iifname "wan0" ip saddr 192.168.78.0/24 accept' not in zone_policy
     and 'oifname "wan0" ip daddr != { 10.20.0.0/24, 192.168.78.0/24 } masquerade' in zone_policy
     and "bad; rule" not in zone_policy
     and "0.0.0.0/0" not in zone_policy,

@@ -1,5 +1,98 @@
 # Changelog
 
+## 0.8.43 - 2026-12-29
+
+### Release 0.8.43 - IPsec-Policy-Spoofing-Schutz und FRR nur bei Bedarf (Phase 82)
+
+#### Ueberblick
+
+- **Sicherheitsfix IPsec Policy-based**: Eingehender Traffic fuer Policy-basierte
+  Site-to-Site-Verbindungen wird am WAN-Interface nur noch akzeptiert, wenn er
+  tatsaechlich per IPsec entschluesselt wurde (`ipsec in`) und die
+  Traffic-Selector-Paare der jeweiligen Verbindung passen (`remote_ts` als
+  Quelle, `local_ts` als Ziel). Ein Angreifer kann damit keine Quell-IP aus
+  `remote_ts` mehr spoofen und unverschluesselten Traffic ins interne Netz
+  leiten.
+- **IPv6-Policy-Selektoren**: IPv4 und IPv6 werden in der Forward-Chain
+  getrennt abgebildet (`ip`/`ip6`, nftables-Sets bei mehreren Netzen); die
+  NAT-Ausnahmen bleiben fuer IPv4-Remote-Netze erhalten.
+- **FRR nur bei Bedarf**: `frr.service` laeuft nur noch, wenn mindestens eine
+  statische Route aktiviert ist oder BGP/OSPFv2/OSPFv3 eingeschaltet ist.
+  Reine Prefix-/Community-Listen oder Route-Maps starten den Dienst nicht.
+  Beim Deaktivieren der letzten Routing-Konfiguration wird FRR gestoppt und
+  deaktiviert.
+
+#### IPsec Policy-based: Spoofing-Schutz und Selector-Bindung
+
+- `rules.py` rendert fuer jede aktive Policy-Verbindung getrennte Regeln:
+  - IPv4: `iifname "<wan>" ipsec in ip saddr <remote_ts> ip daddr <local_ts> accept`
+  - IPv6: `iifname "<wan>" ipsec in ip6 saddr <remote_ts> ip6 daddr <local_ts> accept`
+  - Mehrere Netze werden als nftables-Set `{ ... }` gerendert; jede Verbindung
+    behaelt ihre eigene `remote_ts`/`local_ts`-Zuordnung (kein Cross-Produkt
+    zwischen Verbindungen).
+- `remote_ts`-Eintraege mit Prefix `/0` (`0.0.0.0/0`, `::/0`) werden nicht
+  freigegeben. Ist `local_ts` leer oder enthaelt es `0.0.0.0/0` bzw. `::/0`,
+  bleibt die `ipsec in`-Pruefung bestehen und nur die Zielbeschraenkung
+  entfaellt fuer diese Adressfamilie; bei unpassender Adressfamilie wird
+  fail-closed keine Regel erzeugt.
+- `roothelper.py` liest die Verbindungspaare ueber
+  `_ipsec_policy_conns_from_state()` aus dem IPsec-State und uebergibt sie
+  zusammen mit den bisherigen `ipsec_policy_nets` (IPv4-Remote-Netze fuer
+  NAT-Ausnahmen) an `apply_firewall()` bzw. `_render_firewall_for()`.
+- `rules.render_firewall()` akzeptiert weiterhin `ipsec_policy_nets` allein
+  (Altaufrufer erhalten eine `ipsec in`-Regel ohne Zielbeschraenkung) und
+  zusaetzlich `ipsec_policy_conns`. Die Multi-WAN-NAT-Ausnahmen bleiben
+  unveraendert auf IPv4-Remote-Netze bezogen.
+- **Hintergrund**: Bisher erlaubte `iifname "<wan>" ip saddr <remote_net> accept`
+  auch Klartext-Pakete mit gespoofter Quell-IP aus `remote_ts`; `rp_filter=2`
+  (loose) verhinderte das nicht.
+
+#### FRR nur bei Bedarf starten
+
+- Neue reine Funktionen in `routing.py`:
+  - `frr_daemon_flags()` / `frr_required_daemons()`: `bgpd` nur bei aktivem
+    BGP, `ospfd` nur bei OSPFv2, `ospf6d` nur bei OSPFv3. `staticd` wird von
+    FRRs Init-Skript immer zusammen mit `zebra`/`mgmtd` gestartet, sobald
+    `frr.service` laeuft, und daher fuer den aktiven Dienst als erforderlich
+    gefuehrt (im Leerlauf laeuft kein Daemon).
+  - `frr_needed()`: `true` bei aktivierten statischen Routen oder aktivem
+    BGP/OSPF/OSPFv3.
+  - `render_frr_daemons()`: aktualisiert die verwalteten Schalter in
+    `/etc/frr/daemons` (`bgpd`, `ospfd`, `ospf6d`), entfernt veraltete
+    `staticd=`-Zeilen (FRR startet `staticd` ohnehin immer mit), ergaenzt
+    fehlende Zeilen und laesst `zebra`, `mgmtd`, `watchfrr` unveraendert.
+- `roothelper.routing_apply()`:
+  - Bei Bedarf: Daemons passend setzen (`bgpd`/`ospfd`/`ospf6d`; `staticd`
+    laeuft automatisch mit), `frr` aktivieren, neu starten, auf `active`
+    warten, Running-Config pruefen und benoetigte Daemons inkl. `staticd`
+    per `pgrep` verifizieren.
+  - Ohne Bedarf: `frr.conf`/`daemons` schreiben, `systemctl disable --now frr`
+    ausfuehren und den inaktiven Zustand pruefen. Der Rollback stellt
+    Konfiguration, Daemons und den vorherigen Dienstzustand wieder her.
+  - Rueckgabe enthaelt `needed`, `daemons`, `service` und `changed`.
+- `routing_status()` liefert `needed`/`daemons`; bei inaktivem Dienst werden
+  `vtysh`-Abfragen uebersprungen (Kernel-Routen bleiben sichtbar). Die
+  Routing-Statuskarte zeigt im Leerlauf **inaktiv (keine Routing-Konfiguration)**
+  und dokumentiert den bedarfsgesteuerten Start.
+- `provision/install.sh` erzwingt keine `=yes`-Daemons mehr, sondern ruft
+  `routing-apply` auf und prueft je nach Ergebnis aktive Bedarfsdaemons oder
+  den deaktivierten Zustand; `provision/verify.sh` prueft denselben Bedarf,
+  unerwartete Daemons und den Autostart-Status.
+- **Hinweis**: FRR-Konfiguration (inkl. Prefix-/Community-Listen und
+  Route-Maps) wird weiterhin validiert und geschrieben; nur der Dienst startet
+  erst bei tatsaechlich benoetigter Routing-Funktion. BGP/OSPF/Static-Routen
+  werden beim Aktivieren automatisch wirksam.
+
+#### Version und Tests
+
+- **Produktversion**: `0.8.43` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase82_unit.py` (IPsec-Regeln IPv4/IPv6/Paare/Wildcards,
+  NAT-Ausnahmen, FRR-Bedarf/Daemon-Flags/Daemons-Rendering, UI/i18n,
+  Installer/Verify-Verdrahtung), bestehende Phase-Tests, VM-Live-Test.
+- **Kompatibilitaet**: State-Schema unveraendert; bestehende Policy- und
+  VTI-Verbindungen sowie Routing-States bleiben gueltig. Bestehende
+  `ids_interface`-/Netzwerk-Konfigurationen sind nicht betroffen.
+
 ## 0.8.42 - 2026-12-29
 
 ### Release 0.8.42 - Suricata erfasst lokalen Traffic und alle IDS-Interfaces (Phase 81)

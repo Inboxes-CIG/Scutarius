@@ -488,9 +488,11 @@ def main() -> int:
         and not any(name.startswith("p35_") for name in restored_names),
         str(sorted(restored_names)),
     )
+    restored_status = helper("routing-status", timeout=30)
     check(
-        "FRR running and no test filter rules remain active",
-        helper("routing-status", timeout=30).get("service") == "active"
+        "FRR state matches restored routing config and no test filter rules remain",
+        restored_status.get("service")
+        == ("active" if restored_status.get("needed") else "inactive")
         and "p35_" not in frr_conf(),
     )
 

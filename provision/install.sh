@@ -942,28 +942,26 @@ ok "$(t "systemd-resolved deaktiviert/maskiert; /etc/resolv.conf nutzt $RESOLVER
 
 # ---------------------------------------------------------------------------
 step "$(t "FRR (BGP/OSPF/OSPFv3/staticd) und QoS (tc) initialisieren" "Initialize FRR (BGP/OSPF/OSPFv3/staticd) and QoS (tc)")"
-if [[ -f /etc/frr/daemons ]]; then
-    tmp=$(mktemp)
-    grep -vE '^(bgpd|ospfd|ospf6d|staticd)=' /etc/frr/daemons >"$tmp" || true
-    for daemon in bgpd ospfd ospf6d staticd; do
-        printf '%s=yes\n' "$daemon" >>"$tmp"
-    done
-    cat "$tmp" >/etc/frr/daemons
-    rm -f "$tmp"
-fi
-systemctl enable frr >/dev/null 2>&1
-systemctl reset-failed frr >/dev/null 2>&1 || true
-systemctl restart frr
-wait_active frr 30 || die "$(t "FRR startet nicht" "FRR does not start")"
 if ! /usr/local/sbin/scutarius-root routing-apply | tee /tmp/routing-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/routing-apply.json
     die "$(t "FRR-Konfiguration konnte nicht angewendet werden" "FRR configuration could not be applied")"
+fi
+if [[ "$(jq -r '.needed // false' /tmp/routing-apply.json)" == "true" ]]; then
+    FRR_ACTIVE_DAEMONS="$(jq -r '.daemons | join(", ")' /tmp/routing-apply.json)"
+    systemctl is-active --quiet frr \
+        || die "$(t "FRR startet nicht" "FRR does not start")"
+    ok "$(t "FRR aktiv (Daemons: ${FRR_ACTIVE_DAEMONS})" "FRR active (daemons: ${FRR_ACTIVE_DAEMONS})")"
+else
+    if systemctl is-active --quiet frr; then
+        die "$(t "FRR laeuft trotz leerer Routing-Konfiguration" "FRR is running despite empty routing configuration")"
+    fi
+    ok "$(t "FRR deaktiviert (keine aktive Routing-Konfiguration)" "FRR disabled (no active routing configuration)")"
 fi
 if ! /usr/local/sbin/scutarius-root qos-apply | tee /tmp/qos-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/qos-apply.json
     die "$(t "QoS-Konfiguration konnte nicht angewendet werden" "QoS configuration could not be applied")"
 fi
-ok "$(t "FRR aktiv (bgpd, ospfd, ospf6d, staticd) und QoS-Dienst eingerichtet" "FRR active (bgpd, ospfd, ospf6d, staticd) and QoS service configured")"
+ok "$(t "FRR-Bedarf ermittelt und QoS-Dienst eingerichtet" "FRR demand determined and QoS service configured")"
 
 # ---------------------------------------------------------------------------
 step "$(t "nftables-Regelsatz anwenden" "Apply nftables ruleset")"
@@ -1530,8 +1528,12 @@ check "$(t "Audit-Log vorhanden" "Audit log present")"     test -f /var/log/scut
 check "$(t "keepalived installiert" "keepalived installed")"  command -v keepalived
 check "$(t "mstpd/mstpctl fuer RSTP" "mstpd/mstpctl for RSTP")" bash -c "command -v mstpd && command -v mstpctl && test -x /usr/sbin/bridge-stp"
 check "$(t "ethtool installiert" "ethtool installed")"     command -v ethtool
-check "$(t "FRR aktiv" "FRR active")"               systemctl is-active --quiet frr
-check "$(t "FRR-Daemons laufen" "FRR daemons running")"      bash -c "pgrep -x bgpd && pgrep -x ospfd && pgrep -x ospf6d && pgrep -x staticd"
+if [[ "$(jq -r '.needed // false' /tmp/routing-apply.json 2>/dev/null)" == "true" ]]; then
+    check "$(t "FRR aktiv" "FRR active")"               systemctl is-active --quiet frr
+    check "$(t "FRR-Daemons laufen" "FRR daemons running")"      bash -c 'for d in $(jq -r ".daemons[]" /tmp/routing-apply.json); do pgrep -x "$d" >/dev/null || exit 1; done'
+else
+    check "$(t "FRR deaktiviert (keine Routing-Konfiguration)" "FRR disabled (no routing configuration)")" bash -c '! systemctl is-active --quiet frr && ! systemctl is-enabled --quiet frr'
+fi
 check "$(t "FRR-Konfiguration" "FRR configuration")"       bash -c "vtysh -C -f /etc/frr/frr.conf"
 check "$(t "QoS-Dienst aktiv" "QoS service active")"        systemctl is-active --quiet scutarius-qos
 check "$(t "QoS-Helfer vorhanden" "QoS helper present")"    test -x /usr/local/sbin/scutarius-qos-apply

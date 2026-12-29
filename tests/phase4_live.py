@@ -844,7 +844,13 @@ def main() -> int:
         "qdisc noqueue" in run(["tc", "qdisc", "show", "dev", "vxlan100"])
         and "qdisc htb" not in run(["tc", "qdisc", "show", "dev", "vxlan100"]),
     )
-    check("FRR-Dienst weiter aktiv", helper("routing-status").get("service") == "active")
+    restored_status = helper("routing-status")
+    check(
+        "FRR service state matches restored routing configuration",
+        restored_status.get("service")
+        == ("active" if restored_status.get("needed") else "inactive"),
+        str(restored_status.get("needed")) + "/" + str(restored_status.get("service")),
+    )
 
     print()
     if failures:
