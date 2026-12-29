@@ -10161,6 +10161,7 @@ def _s2s_from_form(form, existing: dict | None = None) -> dict:
         "mode": str(form.get("mode", (existing or {}).get("mode", "vti")) or "vti"),
         "vti_if": str(vti_raw),
         "mark": str(mark_raw),
+        "dynamic_remote": form.get("dynamic_remote") == "on",
         "remote_host": str(form.get("remote_host", "")),
         "local_id": str(form.get("local_id", "")),
         "remote_id": str(form.get("remote_id", "")),
@@ -10237,7 +10238,8 @@ async def ipsec_s2s_add(request: Request):
     normalized, error = await _s2s_commit(before, candidate, add_target)
     if error:
         return error
-    _audit_action(request, "ipsec.s2s.add", f"id={conn['id']} name={conn['name'][:60]} remote={conn['remote_host'][:80]}")
+    remote_detail = "dynamic" if conn.get("dynamic_remote") else str(conn.get("remote_host") or "")[:80]
+    _audit_action(request, "ipsec.s2s.add", f"id={conn['id']} name={conn['name'][:60]} remote={remote_detail}")
     return back("/ipsec", ok=f"Site-to-Site-Verbindung {conn['name']} angelegt und geladen")
 
 

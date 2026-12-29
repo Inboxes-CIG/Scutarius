@@ -118,7 +118,7 @@
     {% for c in s2s_state.connections %}
       <tr data-ds-row data-filter-enabled="{{ 'true' if c.enabled else 'false' }}" data-filter-mode="{{ c.mode }}" data-sort-name="{{ c.name }}">
         <td><strong>{{ c.name }}</strong> <span class="ds-badge {{ 'ds-badge--ok' if c.mode == 'vti' else '' }}">{{ 'VTI' if c.mode == 'vti' else 'Policy' }}</span><br><code class="small">{{ c.id }}</code><br><span class="muted small">lokal {{ c.local_id }} · remote {{ c.remote_id }}</span><br><span class="muted small">{% if c.mode == 'vti' %}VTI <code>{{ c.vti_if }}</code> · Mark {{ c.mark }}{% else %}Policy-based (Traffic-Selector){% endif %}</span></td>
-        <td><code>{{ c.remote_host }}</code></td>
+        <td>{% if c.dynamic_remote %}<span class="ds-badge ds-badge--info">dynamisch / %any</span><br><span class="muted small">Remote-ID: <code>{{ c.remote_id }}</code></span>{% else %}<code>{{ c.remote_host }}</code>{% endif %}</td>
         <td>IKEv{{ c.version }} · {{ c.auth }}{% if c.profile_id %}<br><span class="muted small">Profil: {{ profile_names.get(c.profile_id) or c.profile_id }}</span>{% endif %}{% if c.auth == 'pubkey' %}<br><span class="muted small">lokal: {{ c.local_cert_id or '-' }} · remote: {{ c.remote_cert_id or '-' }}</span>{% endif %}</td>
         <td class="small">{{ (c.local_ts or [])|join(', ') or '0.0.0.0/0' }} → {{ (c.remote_ts or [])|join(', ') or '0.0.0.0/0' }}</td>
         <td>{% if c.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>

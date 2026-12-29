@@ -62,6 +62,28 @@ Byte-/Paketzähler). Die Anzeige wird beim Öffnen bzw. Neuladen der Seite aus
 `swanctl --list-sas` gelesen. Aufbau und Ende von IPsec-Verbindungen stehen im
 gemeinsamen **VPN-Log** (`/logs?tab=vpn`, Datei `/var/log/scutarius/vpn.log`).
 
+## Partner ohne feste IP (dynamisch / %any)
+
+Im Formular der Site-to-Site-Verbindung kann **Keine feste Remote-IP – Partner
+baut Verbindung auf (dynamisch / %any)** gewählt werden. Dann entfällt der
+Remote-Host; die Appliance arbeitet als Responder und akzeptiert IKEv2-
+Verbindungen des Partners (`remote_addrs = %any`).
+
+Voraussetzungen und Regeln:
+
+- **IKEv2**, **Policy-based** (VTI benötigt eine feste Remote-IP),
+  Start-Aktion **Receiver** und MOBIKE werden automatisch erzwungen.
+- **Remote-ID** ist Pflicht und muss zur Authentifizierung des Partners passen
+  (bei PSK wird das Secret an lokale ID und Remote-ID gebunden).
+- **Lokale und Remote-Netze** müssen explizit angegeben werden; `0.0.0.0/0`
+  und `::/0` sind nicht erlaubt.
+- Die WAN-Adresse der Appliance (feste IP oder DNS-Name) muss für den Partner
+  erreichbar sein. Die Firewall öffnet UDP 500/4500 sowie ESP/AH; die
+  Remote-Netze werden über die Traffic-Selektoren freigegeben und nicht
+  maskiert.
+- **Sicherheit**: `%any` akzeptiert IKE von beliebigen WAN-Quell-IPs – einen
+  starken, verbindungsspezifischen PSK oder Zertifikate aus der PKI verwenden.
+
 ## Prüfen
 
 ```bash

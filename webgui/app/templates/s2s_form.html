@@ -1,21 +1,23 @@
 {% set c = edit_conn %}
+{% set is_dynamic = c and c.dynamic_remote %}
 <label>Name (swanctl, Kleinbuchstaben)
-  <input name="name" value="{{ c.name if c else 'site-a-site' }}" maxlength="32" pattern="[a-z0-9][a-z0-9_-]{1,31}" required>
+  <input name="name" value="{{ c.name if c else 'site-a-site' }}" maxlength="32" pattern="[a-z0-9][a-z0-9_\-]{1,31}" required>
 </label>
-<label>Remote-Host (IP/Hostname)
-  <input name="remote_host" value="{{ c.remote_host if c else '' }}" maxlength="253" placeholder="198.51.100.10 oder vpn.remote.example" required>
+<label>Remote-Host (IP/Hostname; bei dynamisch leer lassen)
+  <input name="remote_host" data-s2s-host value="{{ '' if is_dynamic else (c.remote_host if c else '') }}" maxlength="253" placeholder="198.51.100.10 oder vpn.remote.example" {% if not is_dynamic %}required{% endif %} {% if is_dynamic %}disabled{% endif %}>
 </label>
+<label class="check"><input type="checkbox" name="dynamic_remote" data-s2s-dynamic {% if is_dynamic %}checked{% endif %}> Keine feste Remote-IP – Partner baut Verbindung auf (dynamisch / %any)</label>
 <label>Lokale ID
   <input name="local_id" value="{{ c.local_id if c else default_local_id }}" maxlength="128">
 </label>
-<label>Remote-ID (leer = Remote-Host)
-  <input name="remote_id" value="{{ c.remote_id if c and c.remote_id != c.remote_host else '' }}" maxlength="128">
+<label>Remote-ID (Pflicht bei dynamisch; leer = Remote-Host)
+  <input name="remote_id" data-s2s-remote-id value="{{ c.remote_id if c and (is_dynamic or c.remote_id != c.remote_host) else '' }}" maxlength="128" {% if is_dynamic %}required{% endif %}>
 </label>
 <label>VTI-Interface (optional; <code>vti-...</code>, max. 15 Zeichen; leer = automatisch)
-  <input name="vti_if" value="{{ c.vti_if if c else '' }}" maxlength="15" pattern="vti-[a-z0-9][a-z0-9_-]{0,10}" placeholder="automatisch">
+  <input name="vti_if" data-s2s-vti value="{{ c.vti_if if c and not is_dynamic else '' }}" maxlength="15" pattern="vti-[a-z0-9][a-z0-9_\-]{0,10}" placeholder="automatisch" {% if is_dynamic %}disabled{% endif %}>
 </label>
 <label>VTI-Mark/Key (optional, 50000-59999; leer = automatisch)
-  <input name="mark" type="number" min="50000" max="59999" value="{{ c.mark if c and c.mark else '' }}" placeholder="automatisch">
+  <input name="mark" data-s2s-vti type="number" min="50000" max="59999" value="{{ c.mark if c and c.mark and not is_dynamic else '' }}" placeholder="automatisch" {% if is_dynamic %}disabled{% endif %}>
 </label>
 <label>Profil (überschreibt IKE-Version, Proposals, DPD, Start, MOBIKE)
   <select name="profile_id" data-s2s-profile>
@@ -34,9 +36,9 @@
   </select>
 </label>
 <label>Modus
-  <select name="mode">
+  <select name="mode" data-s2s-mode>
     <option value="vti" {% if not c or c.mode == 'vti' %}selected{% endif %}>VTI (route-based)</option>
-    <option value="policy" {% if c and c.mode == 'policy' %}selected{% endif %}>Policy-based (Traffic-Selector)</option>
+    <option value="policy" {% if (c and c.mode == 'policy') or is_dynamic %}selected{% endif %}>Policy-based (Traffic-Selector)</option>
   </select>
 </label>
 <label>Authentifizierung
@@ -95,13 +97,13 @@
     {% endfor %}
   </select>
 </label>
-<label>Lokale Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0)
-  <input name="local_ts" value="{{ (c.local_ts or [])|join(', ') if c else '' }}" placeholder="192.168.56.0/24">
+<label>Lokale Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0; bei dynamisch Pflicht)
+  <input name="local_ts" data-s2s-dynamic-required value="{{ (c.local_ts or [])|join(', ') if c else '' }}" placeholder="192.168.56.0/24" {% if is_dynamic %}required{% endif %}>
 </label>
-<label>Remote-Netze (CIDR, kommagetrennt; werden als Routen über das VTI-Interface eingetragen)
-  <input name="remote_ts" value="{{ (c.remote_ts or [])|join(', ') if c else '' }}" placeholder="192.168.77.0/24">
+<label>Remote-Netze (CIDR, kommagetrennt; bei dynamisch Pflicht, kein 0.0.0.0/0)
+  <input name="remote_ts" data-s2s-dynamic-required value="{{ (c.remote_ts or [])|join(', ') if c else '' }}" placeholder="192.168.77.0/24" {% if is_dynamic %}required{% endif %}>
 </label>
-<p class="muted small span2">Modus pro Verbindung wählbar: <strong>VTI (route-based)</strong> legt ein eigenes VTI-Interface (Standard <code>vti-&lt;Name&gt;</code>, Mark 50000–59999) an und routet die Remote-Netze darüber; <strong>Policy-based</strong> nutzt die Traffic-Selector-Policies von strongSwan (Remote-Netze werden in der Firewall freigegeben und nicht maskiert). Es werden keine Roadwarrior-Pools oder vorgefertigten Verbindungen angelegt. Remote-Host muss per IPv4 oder DNS mit IPv4-Auflösung erreichbar sein.</p>
+<p class="muted small span2">Modus pro Verbindung wählbar: <strong>VTI (route-based)</strong> legt ein eigenes VTI-Interface (Standard <code>vti-&lt;Name&gt;</code>, Mark 50000–59999) an und routet die Remote-Netze darüber; <strong>Policy-based</strong> nutzt die Traffic-Selector-Policies von strongSwan (Remote-Netze werden in der Firewall freigegeben und nicht maskiert). Es werden keine Roadwarrior-Pools oder vorgefertigten Verbindungen angelegt. Remote-Host muss per IPv4 oder DNS mit IPv4-Auflösung erreichbar sein – oder die Option <strong>dynamisch / %any</strong> aktivieren: dann baut der Partner die Verbindung zu dieser Appliance auf (IKEv2, Policy-based, Start-Aktion Receiver, Remote-ID und explizite Netze erforderlich; die WAN-Adresse dieser Appliance muss für den Partner erreichbar sein).</p>
 <label>DPD-Verzögerung (z. B. 30s)
   <input name="dpd_delay" value="{{ c.dpd_delay if c else '30s' }}" maxlength="8" data-s2s-field="dpd_delay">
 </label>

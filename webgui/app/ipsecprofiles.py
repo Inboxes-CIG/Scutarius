@@ -355,7 +355,13 @@ def resolve_connection(raw: object, state: dict) -> dict:
     if not profile_id:
         return {**raw, "profile_id": ""}
     settings = profile_settings(state, profile_id)
-    return {**raw, **settings}
+    resolved = {**raw, **settings}
+    if _bool(raw.get("dynamic_remote"), False):
+        # Dynamic (%any) peers are responder-only: IKEv2, policy mode, receiver.
+        resolved["version"] = 2
+        resolved["mobike"] = True
+        resolved["start_action"] = "none"
+    return resolved
 
 
 def resolve_connections(connections: list, state: dict) -> list[dict]:

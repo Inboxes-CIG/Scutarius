@@ -265,32 +265,76 @@
     });
   });
 
-  // Site-to-Site: selecting an IPsec profile fills the overridden fields
+  // Site-to-Site: selecting an IPsec profile fills overridden fields; dynamic
+  // remote (%any) forces IKEv2, policy mode, receiver start action and MOBIKE.
   document.querySelectorAll("[data-s2s-form]").forEach(function (form) {
     var select = form.querySelector("[data-s2s-profile]");
-    if (!select) return;
-    var syncFromProfile = function () {
-      var option = select.options[select.selectedIndex];
-      if (!option || !option.value) return;
-      var assign = function (field, value) {
-        var input = form.querySelector('[data-s2s-field="' + field + '"]');
-        if (input) input.value = value || "";
-      };
-      assign("version", option.getAttribute("data-version") || "2");
-      assign("proposals", option.getAttribute("data-proposals"));
-      assign("esp_proposals", option.getAttribute("data-esp-proposals"));
-      assign("dpd_delay", option.getAttribute("data-dpd-delay"));
-      assign("dpd_action", option.getAttribute("data-dpd-action"));
-      assign("start_action", option.getAttribute("data-start-action"));
-      var mobike = form.querySelector('[data-s2s-field="mobike"]');
-      if (mobike) mobike.checked = option.getAttribute("data-mobike") === "1";
+    var dynamic = form.querySelector("[data-s2s-dynamic]");
+    var host = form.querySelector("[data-s2s-host]");
+    var remoteId = form.querySelector("[data-s2s-remote-id]");
+    var mode = form.querySelector("[data-s2s-mode]");
+    var version = form.querySelector('[data-s2s-field="version"]');
+    var startAction = form.querySelector('[data-s2s-field="start_action"]');
+    var mobike = form.querySelector('[data-s2s-field="mobike"]');
+    var vtiFields = form.querySelectorAll("[data-s2s-vti]");
+    var dynamicRequired = form.querySelectorAll("[data-s2s-dynamic-required]");
+    var syncDynamic = function () {
+      var on = !!(dynamic && dynamic.checked);
+      if (host) {
+        host.required = !on;
+        host.disabled = on;
+      }
+      if (remoteId) remoteId.required = on;
+      dynamicRequired.forEach(function (field) { field.required = on; });
+      if (mode) {
+        var vtiOption = mode.querySelector('option[value="vti"]');
+        if (on) mode.value = "policy";
+        if (vtiOption) vtiOption.disabled = on;
+      }
+      if (version) {
+        var v1Option = version.querySelector('option[value="1"]');
+        if (on) version.value = "2";
+        if (v1Option) v1Option.disabled = on;
+      }
+      if (startAction) {
+        if (on) startAction.value = "none";
+        startAction.disabled = on;
+      }
+      if (mobike) {
+        if (on) mobike.checked = true;
+        mobike.disabled = on;
+      }
+      vtiFields.forEach(function (field) { field.disabled = on; });
     };
-    select.addEventListener("change", syncFromProfile);
-    form.querySelectorAll('[data-s2s-field="proposals"], [data-s2s-field="esp_proposals"]').forEach(function (field) {
-      field.addEventListener("change", function () {
-        if (select.value) select.value = "";
+    if (dynamic) dynamic.addEventListener("change", syncDynamic);
+    if (select) {
+      var syncFromProfile = function () {
+        var option = select.options[select.selectedIndex];
+        if (!option || !option.value) {
+          syncDynamic();
+          return;
+        }
+        var assign = function (field, value) {
+          var input = form.querySelector('[data-s2s-field="' + field + '"]');
+          if (input) input.value = value || "";
+        };
+        assign("version", option.getAttribute("data-version") || "2");
+        assign("proposals", option.getAttribute("data-proposals"));
+        assign("esp_proposals", option.getAttribute("data-esp-proposals"));
+        assign("dpd_delay", option.getAttribute("data-dpd-delay"));
+        assign("dpd_action", option.getAttribute("data-dpd-action"));
+        assign("start_action", option.getAttribute("data-start-action"));
+        if (mobike) mobike.checked = option.getAttribute("data-mobike") === "1";
+        syncDynamic();
+      };
+      select.addEventListener("change", syncFromProfile);
+      form.querySelectorAll('[data-s2s-field="proposals"], [data-s2s-field="esp_proposals"]').forEach(function (field) {
+        field.addEventListener("change", function () {
+          if (select.value) select.value = "";
+        });
       });
-    });
+    }
+    syncDynamic();
   });
 
   // IPsec proposal builder: ordered strongSwan combinations from dropdown fields.

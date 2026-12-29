@@ -912,7 +912,7 @@
     {% call ui.dialog('zone-add', 'Zone hinzufügen', open=(open_dialog == 'zone-add'), size='md', close_href='/interfaces?tab=zones', subtitle='Neue Zone mit Label, Farbe und Freigaben anlegen.') %}
       <form method="post" action="/interfaces/zone/add" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>ID <input name="id" placeholder="iot" pattern="[a-z][a-z0-9_-]{1,15}" required></label>
+        <label>ID <input name="id" placeholder="iot" pattern="[a-z][a-z0-9_\-]{1,15}" required></label>
         <label>Label <input name="label" placeholder="IoT"></label>
         <label>Farbe <input type="color" name="color" value="#a78bfa"></label>
         <label class="check"><input type="checkbox" name="outbound" checked> Outbound ins Internet + NAT</label>

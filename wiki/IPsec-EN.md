@@ -62,6 +62,27 @@ byte/packet counters). The view is read from `swanctl --list-sas` when the page
 is opened or reloaded. IPsec connection setup and teardown are recorded in the
 shared **VPN log** (`/logs?tab=vpn`, file `/var/log/scutarius/vpn.log`).
 
+## Partners without a fixed IP (dynamic / %any)
+
+In the site-to-site connection form, enable **No fixed remote IP – partner
+initiates connection (dynamic / %any)**. The remote host field is no longer
+needed; the appliance acts as responder and accepts the partner's IKEv2
+connections (`remote_addrs = %any`).
+
+Requirements and rules:
+
+- **IKEv2**, **policy-based** mode (VTI requires a fixed remote IP), start
+  action **Receiver** and MOBIKE are enforced automatically.
+- **Remote ID** is required and must match the partner identity (with PSK the
+  secret is bound to local ID and remote ID).
+- **Local and remote networks** must be specified explicitly; `0.0.0.0/0` and
+  `::/0` are not allowed.
+- The appliance's WAN address (fixed IP or DNS name) must be reachable for the
+  partner. The firewall opens UDP 500/4500 and ESP/AH; remote networks are
+  allowed via traffic selectors and excluded from NAT.
+- **Security**: `%any` accepts IKE from any WAN source IP – use a strong
+  per-connection PSK or certificates from the PKI.
+
 ## Checks
 
 ```bash

@@ -120,14 +120,23 @@ def normalize_connection(
     name = str(raw.get("name") or "").strip().lower()
     if not NAME_RE.fullmatch(name):
         raise S2sError(f"Ungueltiger Verbindungsname {raw.get('name')!r} (Kleinbuchstaben, Ziffern, _ -, 2-32 Zeichen)")
+    dynamic_remote = _bool(raw.get("dynamic_remote"), False)
     remote_raw = str(raw.get("remote_host") or "").strip()
-    try:
-        remote_host = diagnostics.clean_host(remote_raw, "Remote-Host")
-    except diagnostics.DiagnosticsError as exc:
-        raise S2sError(str(exc)) from exc
+    if remote_raw.lower() in ("%any", "any", "*", "dynamic", "dynamisch"):
+        dynamic_remote = True
+        remote_raw = ""
+    if dynamic_remote:
+        remote_host = ""
+    else:
+        try:
+            remote_host = diagnostics.clean_host(remote_raw, "Remote-Host")
+        except diagnostics.DiagnosticsError as exc:
+            raise S2sError(str(exc)) from exc
     version_raw = str(raw.get("version") or "2").strip()
     if version_raw not in ("1", "2"):
         raise S2sError("IKE-Version muss 1 oder 2 sein")
+    if dynamic_remote and version_raw != "2":
+        raise S2sError("Dynamischer Partner: IKEv2 ist erforderlich")
     auth = str(raw.get("auth") or "psk").strip().lower()
     if auth not in AUTH_TYPES:
         raise S2sError("Authentifizierung muss psk oder pubkey sein")
@@ -154,31 +163,64 @@ def normalize_connection(
     start_action = str(raw.get("start_action") or "trap").strip().lower()
     if start_action not in ("none", "trap", "start"):
         raise S2sError("Start-Aktion muss none, trap oder start sein")
+    if dynamic_remote:
+        start_action = "none"
     profile_id = str(raw.get("profile_id") or "").strip().lower()
     if profile_id and not PROFILE_ID_RE.fullmatch(profile_id):
         raise S2sError("Ungueltige IPsec-Profil-ID")
-    mode = str(raw.get("mode") or "vti").strip().lower()
+    mode_raw = str(raw.get("mode") or "").strip().lower()
+    if not mode_raw:
+        mode = "policy" if dynamic_remote else "vti"
+    else:
+        mode = mode_raw
     if mode not in IPSEC_MODES:
         raise S2sError("Modus muss vti (route-based) oder policy (policy-based) sein")
-    vti_if = str(raw.get("vti_if") or "").strip().lower()
-    if vti_if and not VTI_IF_RE.fullmatch(vti_if):
+    if dynamic_remote and mode != "policy":
         raise S2sError(
-            "Ungueltiges VTI-Interface (vti-..., max. 15 Zeichen: Kleinbuchstaben, Ziffern, _ -)"
+            "Dynamischer Partner: nur Policy-based Modus moeglich (VTI benoetigt feste Remote-IP)"
         )
-    mark_raw = raw.get("mark")
-    if mark_raw is None or (
-        not isinstance(mark_raw, bool) and str(mark_raw).strip() in ("", "0")
-    ):
+    if dynamic_remote:
+        vti_if = ""
         mark = 0
     else:
-        if isinstance(mark_raw, bool):
-            raise S2sError("Ungueltiger VTI-Mark")
-        try:
-            mark = int(str(mark_raw).strip())
-        except ValueError as exc:
-            raise S2sError("Ungueltiger VTI-Mark") from exc
-        if not VTI_MARK_MIN <= mark <= VTI_MARK_MAX:
-            raise S2sError(f"VTI-Mark muss zwischen {VTI_MARK_MIN} und {VTI_MARK_MAX} liegen")
+        vti_if = str(raw.get("vti_if") or "").strip().lower()
+        if vti_if and not VTI_IF_RE.fullmatch(vti_if):
+            raise S2sError(
+                "Ungueltiges VTI-Interface (vti-..., max. 15 Zeichen: Kleinbuchstaben, Ziffern, _ -)"
+            )
+        mark_raw = raw.get("mark")
+        if mark_raw is None or (
+            not isinstance(mark_raw, bool) and str(mark_raw).strip() in ("", "0")
+        ):
+            mark = 0
+        else:
+            if isinstance(mark_raw, bool):
+                raise S2sError("Ungueltiger VTI-Mark")
+            try:
+                mark = int(str(mark_raw).strip())
+            except ValueError as exc:
+                raise S2sError("Ungueltiger VTI-Mark") from exc
+            if not VTI_MARK_MIN <= mark <= VTI_MARK_MAX:
+                raise S2sError(f"VTI-Mark muss zwischen {VTI_MARK_MIN} und {VTI_MARK_MAX} liegen")
+    local_ts = _network_list(raw.get("local_ts"), "Lokale Traffic-Selector")
+    remote_ts = _network_list(raw.get("remote_ts"), "Remote Traffic-Selector")
+    if dynamic_remote:
+        if not local_ts or not remote_ts:
+            raise S2sError(
+                "Dynamischer Partner: lokale und Remote-Netze (Traffic-Selector) muessen angegeben werden"
+            )
+        for label, networks in (("Lokale", local_ts), ("Remote", remote_ts)):
+            if any(ipaddress.ip_network(net, strict=False).prefixlen == 0 for net in networks):
+                raise S2sError(
+                    f"Dynamischer Partner: {label} Netze duerfen kein 0.0.0.0/0 oder ::/0 enthalten"
+                )
+    if dynamic_remote and not str(raw.get("remote_id") or "").strip():
+        raise S2sError("Dynamischer Partner: Remote-ID ist Pflicht")
+    remote_id = _peer_id(
+        raw.get("remote_id"),
+        "" if dynamic_remote else remote_host,
+        "Remote-ID",
+    )
     return {
         "id": ident,
         "name": name,
@@ -187,13 +229,14 @@ def normalize_connection(
         "mode": mode,
         "vti_if": vti_if,
         "mark": mark,
+        "dynamic_remote": dynamic_remote,
         "remote_host": remote_host,
         "local_id": _peer_id(
             raw.get("local_id"),
             default_local_id or appconfig.effective_fqdn(),
             "Lokale ID",
         ),
-        "remote_id": _peer_id(raw.get("remote_id"), remote_host, "Remote-ID"),
+        "remote_id": remote_id,
         "version": int(version_raw),
         "auth": auth,
         "psk": psk,
@@ -201,12 +244,12 @@ def normalize_connection(
         "remote_cert_id": remote_cert_id,
         "proposals": _proposal_list(raw.get("proposals"), "aes256gcm16-prfsha384-ecp384,aes256-sha256-prfsha256-modp2048"),
         "esp_proposals": _proposal_list(raw.get("esp_proposals"), "aes256gcm16-ecp384,aes256-sha256-modp2048"),
-        "local_ts": _network_list(raw.get("local_ts"), "Lokale Traffic-Selector"),
-        "remote_ts": _network_list(raw.get("remote_ts"), "Remote Traffic-Selector"),
+        "local_ts": local_ts,
+        "remote_ts": remote_ts,
         "dpd_delay": dpd_delay,
         "dpd_action": dpd_action,
         "start_action": start_action,
-        "mobike": _bool(raw.get("mobike"), True),
+        "mobike": True if dynamic_remote else _bool(raw.get("mobike"), True),
     }
 
 
@@ -219,6 +262,7 @@ def default_connection(local_id: str | None = None) -> dict:
         "mode": "vti",
         "vti_if": "",
         "mark": 0,
+        "dynamic_remote": False,
         "remote_host": "203.0.113.10",
         "local_id": local_id or appconfig.effective_fqdn(),
         "remote_id": "fw02",
@@ -340,11 +384,12 @@ def render_connections(state: dict, default_local_id: str | None = None) -> str:
     for conn in enabled:
         local_ts = ", ".join(conn.get("local_ts") or []) or "0.0.0.0/0"
         remote_ts = ", ".join(conn.get("remote_ts") or []) or "0.0.0.0/0"
+        remote_addr = "%any" if conn.get("dynamic_remote") else conn["remote_host"]
         lines += [
             f"    {conn['name']} {{",
             f"        version = {conn.get('version', 2)}",
             "        local_addrs = %any",
-            f"        remote_addrs = {conn['remote_host']}",
+            f"        remote_addrs = {remote_addr}",
             f"        proposals = {conn.get('proposals', '')}",
             f"        dpd_delay = {conn.get('dpd_delay', '30s')}",
         ]
@@ -403,7 +448,9 @@ def render_secrets(state: dict, default_local_id: str | None = None) -> str:
         if not secret:
             continue
         local_id = conn.get("local_id") or local_id_fallback
-        remote_id = conn.get("remote_id") or conn.get("remote_host") or ""
+        remote_id = conn.get("remote_id") or (
+            "" if conn.get("dynamic_remote") else conn.get("remote_host") or ""
+        )
         # Bind the secret to both peer identities. strongSwan prefers secrets
         # matching both IDs and ranks a wildcard global secret higher than a
         # secret that only matches the local ID, which would otherwise make a

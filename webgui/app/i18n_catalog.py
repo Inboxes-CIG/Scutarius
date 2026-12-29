@@ -3772,6 +3772,15 @@ TEXT_EN: dict[str, str] = {
   ", Ziel-Zone →": ", destination zone →",
   "oifname": "oifname",
   ". Zone und Interface auf derselben Seite nicht kombinieren; besonders für Forward-Regeln (z. B. LAN → DMZ/WAN).": ". Do not combine zone and interface on the same side; especially useful for forward rules (e.g. LAN → DMZ/WAN).",
+  "dynamisch / %any": "dynamic / %any",
+  "Remote-ID:": "Remote ID:",
+  "Remote-Host (IP/Hostname; bei dynamisch leer lassen)": "Remote host (IP/hostname; leave empty for dynamic)",
+  "Keine feste Remote-IP – Partner baut Verbindung auf (dynamisch / %any)": "No fixed remote IP – partner initiates connection (dynamic / %any)",
+  "Remote-ID (Pflicht bei dynamisch; leer = Remote-Host)": "Remote ID (required for dynamic; empty = remote host)",
+  "Lokale Netze (CIDR, kommagetrennt; leer = 0.0.0.0/0; bei dynamisch Pflicht)": "Local networks (CIDR, comma-separated; empty = 0.0.0.0/0; required for dynamic)",
+  "Remote-Netze (CIDR, kommagetrennt; bei dynamisch Pflicht, kein 0.0.0.0/0)": "Remote networks (CIDR, comma-separated; required for dynamic, no 0.0.0.0/0)",
+  "nutzt die Traffic-Selector-Policies von strongSwan (Remote-Netze werden in der Firewall freigegeben und nicht maskiert). Es werden keine Roadwarrior-Pools oder vorgefertigten Verbindungen angelegt. Remote-Host muss per IPv4 oder DNS mit IPv4-Auflösung erreichbar sein – oder die Option": "uses strongSwan's traffic-selector policies (remote networks are allowed in the firewall and not masqueraded). No roadwarrior pools or prefabricated connections are created. The remote host must be reachable via IPv4 or DNS with IPv4 resolution – or enable the option",
+  "aktivieren: dann baut der Partner die Verbindung zu dieser Appliance auf (IKEv2, Policy-based, Start-Aktion Receiver, Remote-ID und explizite Netze erforderlich; die WAN-Adresse dieser Appliance muss für den Partner erreichbar sein).": "activate: then the partner initiates the connection to this appliance (IKEv2, policy-based, start action receiver, remote ID and explicit networks required; the WAN address of this appliance must be reachable for the partner).",
 }
 
 RUNTIME_EN: dict[str, str] = {
@@ -4235,6 +4244,10 @@ RUNTIME_EN: dict[str, str] = {
   "Ziel: entweder Ziel-Zone oder Ausgangsinterface angeben, nicht beides": "Destination: specify either destination zone or egress interface, not both",
   "Ungueltige Quell-Zone": "Invalid source zone",
   "Ungueltige Ziel-Zone": "Invalid destination zone",
+  "Dynamischer Partner: IKEv2 ist erforderlich": "Dynamic partner: IKEv2 is required",
+  "Dynamischer Partner: nur Policy-based Modus moeglich (VTI benoetigt feste Remote-IP)": "Dynamic partner: policy-based mode only (VTI requires a fixed remote IP)",
+  "Dynamischer Partner: lokale und Remote-Netze (Traffic-Selector) muessen angegeben werden": "Dynamic partner: local and remote networks (traffic selectors) must be specified",
+  "Dynamischer Partner: Remote-ID ist Pflicht": "Dynamic partner: remote ID is required",
 }
 
 # Conservative phrase replacements for dynamic flash messages. Applied after
@@ -4671,4 +4684,5 @@ PATTERNS_EN: list[tuple[str, str]] = [
     ('^Ziel-Zone (.+) existiert nicht$', 'Destination zone \\1 does not exist'),
     ('^Quell-Zone (.+) hat keine Interfaces$', 'Source zone \\1 has no interfaces'),
     ('^Ziel-Zone (.+) hat keine Interfaces$', 'Destination zone \\1 has no interfaces'),
+    ('^Dynamischer Partner: (Lokale|Remote) Netze duerfen kein 0\\.0\\.0\\.0/0 oder ::/0 enthalten$', 'Dynamic partner: \\1 networks must not contain 0.0.0.0/0 or ::/0'),
 ]

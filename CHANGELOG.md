@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.8.40 - 2026-12-29
+
+### IPsec-Partner ohne feste IP (dynamisch / %any, Phase 79)
+
+- **Dynamischer Remote-Partner**: In der Site-to-Site-Verbindung gibt es die
+  Option **Keine feste Remote-IP - Partner baut Verbindung auf (dynamisch /
+  %any)**. Damit entfaellt der Remote-Host; die Appliance antwortet als
+  Responder auf IKE-Verbindungen des Partners (`remote_addrs = %any`).
+- **Erzwungene Randbedingungen**: IKEv2, Policy-based Modus (kein VTI, da VTI
+  eine feste Remote-IP benoetigt), Start-Aktion **Receiver** (`start_action =
+  none`), MOBIKE aktiv, explizite Remote-ID (Pflicht, kein Fallback auf
+  `%any`), explizite lokale/Remote-Traffic-Selector-Netze ohne `0.0.0.0/0`
+  bzw. `::/0`, VTI-Felder werden deaktiviert/geleert.
+- **Konfiguration**: `render_connections()` schreibt `remote_addrs = %any`;
+  per-Verbindung-PSK-Secrets binden weiterhin `id1` (lokale ID) und `id2`
+  (Remote-ID). Profile mit IKEv1/Always-On werden fuer dynamische Verbindungen
+  auf IKEv2/Receiver/MOBIKE abgebildet.
+- **GUI/Tabelle**: Checkbox im Verbindungsformular mit JS-Hinweisen und
+  Pflichtfeldsteuerung, dynamischer Modus in der Tabelle als `dynamisch / %any`
+  mit Remote-ID; im Tab **Aktive Verbindungen & SAs** erscheint nach dem
+  Verbindungsaufbau die tatsaechliche Partner-IP. Die WAN-Firewall öffnet
+  weiterhin UDP 500/4500 sowie ESP/AH; Policy-Netze werden ueber `remote_ts`
+  freigegeben und von NAT ausgenommen.
+- **Sicherheitshinweis**: `%any` akzeptiert IKE von beliebigen WAN-Quell-IPs;
+  die Authentifizierung muss ueber eine eindeutige Remote-ID + starken
+  verbindungsspezifischen PSK oder Zertifikate erfolgen. Die WAN-Adresse der
+  Appliance muss fuer den Partner erreichbar sein (feste IP oder DNS).
+- **Version**: 0.8.40. **Tests**: `tests/phase79_unit.py`, bestehende
+  Phase-Tests, VM-Live-Test (Anlegen ueber die GUI, `swanctl --load-all`,
+  Konfigurationspruefung, Aufraeumen).
+
 ## 0.8.39 - 2026-12-29
 
 ### Vereinfachter Installationsweg mit get.sh (Phase 78)
