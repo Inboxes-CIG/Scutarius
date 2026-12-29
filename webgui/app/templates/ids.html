@@ -62,10 +62,10 @@
       <summary>Hinweise zu Betriebsmodus und Alert-Ablage</summary>
       <p class="muted small">
         {% if sur_cfg.mode == 'ips' %}
-          Der gesamte weitergeleitete Traffic läuft über NFQUEUE 0 durch Suricata. Regeln mit <code>drop</code>/<code>reject</code>
+          Der gesamte weitergeleitete Traffic sowie lokaler Input-/Output-Traffic (außer Loopback) läuft über NFQUEUE 0 durch Suricata. Regeln mit <code>drop</code>/<code>reject</code>
           blockieren Pakete inline; bei Ausfall greift der nftables-Bypass.
         {% else %}
-          Suricata analysiert den Traffic auf <code>{{ sur_cfg.ids_interface }}</code> per AF_PACKET und erzeugt nur Alerts.
+          Suricata analysiert den Traffic auf <code>{{ sur_cfg.ids_interface }}</code> per AF_PACKET (bei <code>all</code> auf allen konfigurierten Interfaces) und erzeugt nur Alerts.
           Es gibt keine NFQUEUE-Regel; <code>drop</code>/<code>reject</code>-Regeln blockieren im IDS-Modus nicht.
         {% endif %}
         Alerts stehen in <code>/var/log/suricata/eve.json</code> und im Tab <strong>Alerts</strong>.
@@ -85,6 +85,7 @@
       </label>
       <label>IDS-Capture-Interface (nur im Modus IDS)
         <select name="ids_interface">
+          <option value="all" {% if sur_cfg.ids_interface == 'all' %}selected{% endif %}>Alle Interfaces (außer Loopback)</option>
           {% for opt in interface_options %}
             <option value="{{ opt.name }}" {% if sur_cfg.ids_interface == opt.name %}selected{% endif %}>{{ opt.display }}</option>
           {% endfor %}
@@ -94,9 +95,9 @@
       <details class="ds-help">
         <summary>Hinweise zu IPS/IDS und Rollback</summary>
         <p class="muted small">
-          <strong>IPS:</strong> nftables-Chain <code>ips</code> (Hook forward, Priorität -10) stellt weitergeleitete Pakete in NFQUEUE 0;
+          <strong>IPS:</strong> nftables-Chains <code>ips</code> (Hook forward), <code>ips_input</code> (input) und <code>ips_output</code> (output) stellen Traffic außer Loopback in NFQUEUE 0;
           Suricata entscheidet inline, die Firewall-Policy bleibt zusätzlich aktiv.<br>
-          <strong>IDS:</strong> keine NFQUEUE-Chain; Suricata sniffed <code>--af-packet=&lt;interface&gt;</code> und loggt nur.
+          <strong>IDS:</strong> keine NFQUEUE-Chain; Suricata sniffed <code>--af-packet=&lt;interface&gt;</code> bzw. <code>--af-packet</code> mit allen Interfaces aus <code>suricata.yaml</code> und loggt nur.
           Umschalten wird mit Datei-Rollback und Firewall-Neuanwendung abgesichert.
         </p>
       </details>

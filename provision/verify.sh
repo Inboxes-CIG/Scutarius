@@ -208,6 +208,27 @@ then
 else
     fail "Suricata HOME_NET nicht synchron zu interfaces.json/VPN"
 fi
+if /usr/bin/python3 - <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "/opt/scutarius/app")
+import suricata
+try:
+    text = Path("/etc/suricata/suricata.yaml").read_text(encoding="utf-8")
+except OSError:
+    sys.exit(1)
+expected = suricata.live_capture_interfaces()
+actual = suricata.parse_af_packet_interfaces(text)
+if not expected or actual != expected:
+    print("AF_PACKET erwartet: " + ",".join(expected))
+    print("AF_PACKET gefunden: " + ",".join(actual))
+    sys.exit(1)
+PY
+then
+    pass "Suricata AF_PACKET-Interfaces synchron"
+else
+    fail "Suricata AF_PACKET-Interfaces nicht synchron zu den System-Interfaces"
+fi
 if /usr/bin/python3 - "$SUR_STATE" "$RULE_DIR/suricata.rules" <<'PY'
 import json, re, sys
 try:
@@ -248,9 +269,15 @@ if systemctl is-active --quiet suricata; then
             warn "IPS: NFQ-Initialisierung nicht im Log gefunden"
         fi
         if grep -Fq 'queue flags bypass to 0' <<<"$RULESET"; then
-            pass "IPS: nftables NFQUEUE-Chain aktiv"
+            pass "IPS: nftables NFQUEUE-Regeln aktiv"
         else
-            fail "IPS: nftables queue-Regel fehlt"
+            fail "IPS: nftables queue-Regeln fehlen"
+        fi
+        if grep -Fq 'chain ips_input {' <<<"$RULESET" \
+                && grep -Fq 'chain ips_output {' <<<"$RULESET"; then
+            pass "IPS: lokaler Input-/Output-Traffic in NFQUEUE eingebunden"
+        else
+            fail "IPS: nftables-Chains ips_input/ips_output fehlen"
         fi
         if grep -Fq -- '-q 0' <<<"$SUR_ARGS"; then
             pass "IPS: Suricata-Prozess mit -q 0"
@@ -263,7 +290,13 @@ if systemctl is-active --quiet suricata; then
         else
             pass "IDS: keine NFQUEUE-Regel in nftables"
         fi
-        if grep -Fq -- "--af-packet=${SUR_IFACE}" <<<"$SUR_ARGS"; then
+        if [[ "$SUR_IFACE" = "all" ]]; then
+            if grep -Eq -- '--af-packet([^=]|$)' <<<"$SUR_ARGS"; then
+                pass "IDS: AF_PACKET auf allen Interfaces"
+            else
+                fail "IDS: Suricata-Prozess nicht mit --af-packet (alle Interfaces)"
+            fi
+        elif grep -Fq -- "--af-packet=${SUR_IFACE}" <<<"$SUR_ARGS"; then
             pass "IDS: AF_PACKET auf ${SUR_IFACE}"
         else
             fail "IDS: Suricata-Prozess nicht mit --af-packet=${SUR_IFACE}"

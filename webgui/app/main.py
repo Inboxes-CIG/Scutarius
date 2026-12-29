@@ -7424,6 +7424,8 @@ async def ids_mode(request: Request):
         return error
     if normalized["mode"] == "ips":
         msg = "Suricata auf Inline-IPS (NFQUEUE 0) umgestellt"
+    elif normalized["ids_interface"] == surmod.ALL_INTERFACES:
+        msg = "Suricata auf IDS (AF_PACKET, alle Interfaces, alert-only) umgestellt"
     else:
         msg = f"Suricata auf IDS (AF_PACKET, {normalized['ids_interface']}, alert-only) umgestellt"
     return back("/ids", ok=msg)

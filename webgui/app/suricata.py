@@ -16,6 +16,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import socket
 import uuid
 from pathlib import Path
 
@@ -69,6 +70,7 @@ PROTOS = (
     "enip",
 )
 IFACE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,14}$")
+ALL_INTERFACES = "all"
 RULE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
 OPTION_FORBIDDEN_RE = re.compile(r"(?i)(?:^|;)\s*(?:sid|rev|msg)\s*:")
 CATEGORY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _+.,()/-]{0,63}$")
@@ -285,9 +287,11 @@ def normalize_state(raw: object, interface_names: list[str] | None = None) -> di
             iface_raw = "wan0" if "wan0" in allowed else allowed[0]
         else:
             iface_raw = "wan0"
-    if not IFACE_RE.fullmatch(iface_raw) or iface_raw == "lo":
+    if iface_raw != ALL_INTERFACES and (
+        not IFACE_RE.fullmatch(iface_raw) or iface_raw == "lo"
+    ):
         raise SuricataError(f"Ungueltiges IDS-Interface {iface_raw!r}")
-    if allowed is not None and iface_raw not in allowed:
+    if allowed is not None and iface_raw != ALL_INTERFACES and iface_raw not in allowed:
         if mode == "ids":
             raise SuricataError(
                 f"IDS-Interface {iface_raw!r} ist nicht konfiguriert"
@@ -671,9 +675,147 @@ def parse_home_net(yaml_text: str) -> list[str]:
     return []
 
 
+def normalize_capture_interfaces(names: object) -> list[str]:
+    """Return sorted, unique, usable system interface names for AF_PACKET."""
+    if not isinstance(names, (list, tuple, set)):
+        return []
+    result: list[str] = []
+    for value in names:
+        name = str(value or "").strip().lower()
+        if not name or name == "lo" or name == ALL_INTERFACES:
+            continue
+        if not IFACE_RE.fullmatch(name):
+            continue
+        if name not in result:
+            result.append(name)
+    return sorted(result)
+
+
+def live_capture_interfaces() -> list[str]:
+    """Return current non-loopback, non-bridge/bond-slave interfaces."""
+    names: list[str] = []
+    try:
+        names = [name for _index, name in socket.if_nameindex()]
+    except OSError:
+        try:
+            names = [path.name for path in Path("/sys/class/net").iterdir()]
+        except OSError:
+            names = []
+    sys_net = Path("/sys/class/net")
+    filtered: list[str] = []
+    for name in normalize_capture_interfaces(names):
+        if (sys_net / name / "master").exists():
+            continue
+        filtered.append(name)
+    return filtered
+
+
+def _render_af_packet_block(interfaces: list[str]) -> list[str]:
+    lines = ["af-packet:"]
+    for index, name in enumerate(interfaces):
+        lines.extend(
+            [
+                f"  - interface: {name}",
+                "    cluster-type: cluster_flow",
+                f"    cluster-id: {99 + index}",
+                "    defrag: yes",
+            ]
+        )
+    return lines
+
+
+def update_af_packet(yaml_text: str, interfaces: object) -> str:
+    """Replace suricata.yaml's af-packet list with the given live interfaces."""
+    normalized = normalize_capture_interfaces(interfaces)
+    if not normalized:
+        return yaml_text
+    block = _render_af_packet_block(normalized)
+    lines = yaml_text.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^af-packet[ \t]*:\s*(?:#.*)?$", line)
+        ),
+        None,
+    )
+    if start is None:
+        insert_at = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if re.match(r"^[A-Za-z0-9_.-]+[ \t]*:", line)
+                and not line.startswith("af-packet")
+            ),
+            len(lines),
+        )
+        # Prefer placing the block before outputs/capture later sections.
+        out_index = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if re.match(r"^outputs[ \t]*:", line)
+            ),
+            None,
+        )
+        insert_at = out_index if out_index is not None else insert_at
+        prefix = lines[:insert_at]
+        suffix = lines[insert_at:]
+        if prefix and prefix[-1].strip():
+            prefix = prefix + [""]
+        new_lines = prefix + block + ([""] + suffix if suffix else [])
+    else:
+        end = len(lines)
+        for index in range(start + 1, len(lines)):
+            line = lines[index]
+            if not line.strip():
+                continue
+            if line.startswith((" ", "\t", "#")):
+                continue
+            end = index
+            break
+        trailing = [""] if end < len(lines) else []
+        new_lines = lines[:start] + block + trailing + lines[end:]
+    result = "\n".join(new_lines)
+    if yaml_text.endswith("\n"):
+        result += "\n"
+    return result
+
+
+def parse_af_packet_interfaces(yaml_text: str) -> list[str]:
+    """Return interface names configured in suricata.yaml's af-packet section."""
+    lines = yaml_text.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^af-packet[ \t]*:\s*(?:#.*)?$", line)
+        ),
+        None,
+    )
+    if start is None:
+        return []
+    found: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.strip() and not line.startswith((" ", "\t", "#")):
+            break
+        match = re.match(
+            r"^[ \t]*(?:-[ \t]*)?interface[ \t]*:[ \t]*([a-z0-9][a-z0-9_.-]{0,14})[ \t]*(?:#.*)?$",
+            line,
+        )
+        if match and match.group(1) != "default":
+            found.append(match.group(1))
+    return normalize_capture_interfaces(found)
+
+
 def _systemd_exec_start(mode: str, ids_interface: str) -> str:
     if mode == "ids":
         iface = str(ids_interface or "").strip().lower()
+        if iface == ALL_INTERFACES:
+            return (
+                "ExecStart=/usr/bin/suricata -c /etc/suricata/suricata.yaml "
+                "--af-packet"
+            )
         if not IFACE_RE.fullmatch(iface) or iface == "lo":
             raise SuricataError(f"Ungueltiges IDS-Interface {ids_interface!r}")
         return (

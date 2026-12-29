@@ -1036,6 +1036,7 @@ if not home_networks:
     print("No internal networks for Suricata HOME_NET", file=sys.stderr)
     sys.exit(1)
 new = suricata.update_home_net(text, home_networks)
+new = suricata.update_af_packet(new, suricata.live_capture_interfaces())
 new = suricata.ensure_custom_rule_file(new)
 if new != text:
     yaml_path.write_text(new, encoding="utf-8")

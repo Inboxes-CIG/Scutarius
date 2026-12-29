@@ -2036,17 +2036,28 @@ table ip6 nat {{
 
     if suricata_ips:
         ips_block = (
-            "\n    # Inline IPS runs BEFORE the policy chain (priority -10). An NFQUEUE\n"
+            "\n    # Inline IPS runs BEFORE the policy chains (priority -10). An NFQUEUE\n"
             "    # verdict does not skip other base chains, so the filter rules below\n"
             "    # still enforce the policy even when Suricata accepts a packet.\n"
+            "    # Forwarded traffic and local input/output traffic (except loopback)\n"
+            "    # are queued to Suricata; the bypass flag keeps traffic flowing when\n"
+            "    # no NFQUEUE listener is present.\n"
             "    chain ips {\n"
             "        type filter hook forward priority -10; policy accept;\n"
             "        queue flags bypass to 0\n"
             "    }\n"
+            "    chain ips_input {\n"
+            "        type filter hook input priority -10; policy accept;\n"
+            "        iifname != \"lo\" queue flags bypass to 0\n"
+            "    }\n"
+            "    chain ips_output {\n"
+            "        type filter hook output priority -10; policy accept;\n"
+            "        oifname != \"lo\" queue flags bypass to 0\n"
+            "    }\n"
         )
     else:
         ips_block = (
-            "\n    # Suricata IDS mode (AF_PACKET, alert-only): no inline NFQUEUE chain\n"
+            "\n    # Suricata IDS mode (AF_PACKET, alert-only): no inline NFQUEUE chains\n"
         )
 
     return f"""#!/usr/sbin/nft -f

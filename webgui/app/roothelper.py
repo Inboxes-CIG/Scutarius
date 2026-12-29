@@ -3438,17 +3438,20 @@ def _sync_suricata_home_net(
         cfg_now = cfg or config()
         state = network_state if network_state is not None else _load_network_state()
         networks = _suricata_home_networks(cfg_now, state)
+        capture_interfaces = surmod.live_capture_interfaces()
         yaml_old = SURICATA_YAML.read_text(encoding="utf-8")
     except (OSError, HelperError) as exc:
         return {"ok": False, "error": f"HOME_NET: {exc}"}
     if not networks:
         return {"ok": False, "error": "HOME_NET: keine internen Netze ermittelbar"}
     yaml_new = surmod.update_home_net(yaml_old, networks)
+    yaml_new = surmod.update_af_packet(yaml_new, capture_interfaces)
     result = {
         "ok": True,
         "changed": yaml_new != yaml_old,
         "restarted": False,
         "home_net": networks,
+        "capture_interfaces": capture_interfaces,
     }
     if yaml_new == yaml_old:
         return result
@@ -3521,8 +3524,10 @@ def suricata_apply(ready_timeout: object = None) -> dict:
     if not home_networks:
         return {"ok": False, "error": "HOME_NET: keine internen Netze ermittelbar"}
     try:
+        capture_interfaces = surmod.live_capture_interfaces()
         yaml_old = SURICATA_YAML.read_text(encoding="utf-8")
         yaml_new = surmod.update_home_net(yaml_old, home_networks)
+        yaml_new = surmod.update_af_packet(yaml_new, capture_interfaces)
         yaml_new = surmod.ensure_custom_rule_file(yaml_new)
         override_new = surmod.render_systemd_override(
             state["mode"], state["ids_interface"]
@@ -3688,6 +3693,7 @@ def suricata_apply(ready_timeout: object = None) -> dict:
             "disabled_sids": len(state["disabled_sids"]),
             "drop_categories": len(state.get("drop_categories") or []),
             "home_net": home_networks,
+            "capture_interfaces": capture_interfaces,
             "base_rules_regenerated": need_base_regen,
             "service": service_state("suricata"),
         }
