@@ -2,30 +2,147 @@
 
 ## 0.8.42 - 2026-12-29
 
-### Suricata erfasst lokalen Traffic und alle IDS-Interfaces (Phase 81)
+### Release 0.8.42 - Suricata erfasst lokalen Traffic und alle IDS-Interfaces (Phase 81)
 
-- **IPS inkl. lokaler Firewall-Pakete**: Im IPS-Modus stellen jetzt drei
-  nftables-Chains Traffic in NFQUEUE 0: `ips` (Hook `forward`),
-  `ips_input` (Hook `input`) und `ips_output` (Hook `output`), jeweils mit
-  Prioritaet -10 und `queue flags bypass to 0`. Damit durchlaufen auch
-  SSH-/GUI-/DNS-/VPN-Endpunkt-Traffic zur und von der Firewall Suricata
-  (Loopback `lo` bleibt ausgenommen). Bei fehlendem Listener greift weiterhin
-  der Bypass; die Firewall-Policy bleibt nachgelagert aktiv.
-- **IDS auf allen Interfaces**: Neuer Capture-Wert `all` im Suricata-State
-  und in der WebGUI (**Alle Interfaces (ausser Loopback)**). Suricata startet
-  dann mit `--af-packet` ohne Device und nutzt die in `suricata.yaml` gepflegte
-  `af-packet`-Liste. Diese wird automatisch aus den aktuellen, nicht
-  gesklavten System-Interfaces (ohne `lo`, Bridge-Ports/Bond-Slaves) erzeugt,
-  mit eindeutigen `cluster-id`-Werten; Aenderungen an Interfaces/VPNs
-  aktualisieren die Liste und starten Suricata neu. Einzel-Interface-Auswahl
-  bleibt unveraendert (`--af-packet=<interface>`).
-- **Installation/Update/Verify**: `install.sh` pflegt die `af-packet`-Liste
-  mit; `verify.sh` prueft die AF_PACKET-Synchronitaet sowie im IPS-Modus die
-  Chains `ips_input`/`ips_output` und im IDS-Modus `all` das Startargument
-  ohne Device.
-- **Version**: 0.8.42. **Tests**: `tests/phase81_unit.py`, bestehende
-  Phase-Tests, VM-Live-Test (lokale IPS-Chains, Erreichbarkeit/Fail-open,
-  IDS auf allen Interfaces, `verify.sh`).
+Dieses Release erweitert den Suricata-Betrieb der Appliance so, dass im
+IPS-Modus auch Pakete der Firewall selbst geprueft und im IDS-Modus alle
+relevanten Interfaces gleichzeitig ueberwacht werden koennen. Die interne
+`HOME_NET`-Pflege aus 0.8.41 bleibt dabei aktiv und wird mit der
+AF_PACKET-Interface-Liste synchronisiert.
+
+#### Ueberblick
+
+- **IPS (Inline, NFQUEUE 0)**: Weitergeleiteter Traffic **und** lokaler
+  Input-/Output-Traffic der Firewall laufen durch Suricata. Drop-/Reject-Regeln
+  blockieren inline; die normale nftables-Firewall-Policy bleibt zusaetzlich
+  aktiv. Loopback (`lo`) ist ausgenommen.
+- **IDS (AF_PACKET, Alert-only)**: Neuer Capture-Modus **Alle Interfaces
+  (ausser Loopback)**. Suricata ueberwacht alle aktuellen, nicht gesklavten
+  System-Interfaces ueber eine automatisch gepflegte `af-packet`-Liste in
+  `/etc/suricata/suricata.yaml`. Einzel-Interface-Auswahl bleibt erhalten.
+- **Betriebssicherheit**: Alle neuen NFQUEUE-Regeln nutzen
+  `queue flags bypass to 0`; bei fehlendem Listener bleibt der Traffic
+  durchleitbar. Interface-/VPN-/Suricata-Aenderungen aktualisieren beide
+  Konfigurationsbereiche und validieren die Kandidaten-YAML vor dem Neustart.
+
+#### IPS inklusive lokaler Firewall-Pakete
+
+- Drei nftables-Basis-Chains mit Prioritaet `-10`:
+  - `ips` (Hook `forward`) fuer weitergeleiteten Traffic,
+  - `ips_input` (Hook `input`, `iifname != "lo"`) fuer Pakete an die Firewall,
+  - `ips_output` (Hook `output`, `oifname != "lo"`) fuer Pakete von der Firewall.
+- Alle drei Chains stellen Pakete in NFQUEUE 0 (`queue flags bypass to 0`).
+  Damit erreichen auch SSH, WebGUI, DNS, NTP, Routing-Protokolle und
+  VPN-Endpunkte auf der Firewall den Regelabgleich von Suricata.
+- Die nachgelagerten Firewall-Chains (`input`, `forward`, `output`) behalten
+  ihre Policy; ein Suricata-`accept` umgeht die Policy nicht.
+- **Wichtig fuer den Betrieb**: Fehlerhafte Custom-Drop-Regeln koennen nun auch
+  Management-Verbindungen (SSH/WebGUI) blockieren. Bei Regel- oder
+  Modus-Aenderungen zweite SSH-Sitzung bzw. Konsole bereithalten. Faellt der
+  NFQUEUE-Listener aus (Suricata gestoppt/abgestuerzt), greift der Bypass;
+  laufende oder neue Verbindungen bleiben erreichbar (live getestet).
+
+#### IDS auf allen Interfaces
+
+- Neue Auswahl im GUI unter **IDS / IPS -> Betriebsmodus & Capture**:
+  **Alle Interfaces (ausser Loopback)** (`ids_interface="all"` im State).
+- Systemd-Override und lokale Unit starten im Modus `all` mit
+  `--af-packet` ohne Device; Suricata verwendet dann die `af-packet`-Liste aus
+  `/etc/suricata/suricata.yaml`.
+- `live_capture_interfaces()` ermittelt die aktuellen System-Interfaces ohne
+  `lo` sowie ohne Bridge-Ports/Bond-Slaves (erkannt ueber
+  `/sys/class/net/<name>/master`), sortiert und dedupliziert sie.
+- `update_af_packet()` ersetzt den `af-packet`-Block idempotent durch diese
+  Liste und vergibt je Interface eine eindeutige `cluster-id`
+  (`cluster_flow`, `defrag: yes`); `parse_af_packet_interfaces()` liest die
+  Liste fuer Pruefungen zurueck.
+- Aenderungen an Interfaces oder VPNs aktualisieren die Liste ueber
+  `_sync_suricata_home_net()` bzw. `suricata-apply()` und starten Suricata neu;
+  die `HOME_NET`-Aktualisierung aus 0.8.41 laeuft im selben Vorgang.
+- Einzel-Interface-Betrieb (`--af-packet=<interface>`) bleibt unveraendert und
+  wird weiterhin von `render_systemd_override()`/`render_systemd_unit()`
+  erzeugt. Der Default-State bleibt aus Kompatibilitaetsgruenden `wan0`;
+  **Alle Interfaces** wird im GUI bewusst ausgewaehlt.
+- **Hinweis zur Last**: AF_PACKET auf allen Interfaces erzeugt mehr
+  CPU-Last und deutlich mehr EVE-Events als die Einzel-Interface-Erfassung;
+  Log-Rotation und Plattenplatz entsprechend dimensionieren.
+
+#### Technische Aenderungen
+
+- `webgui/app/suricata.py`:
+  - `ALL_INTERFACES = "all"` und Akzeptanz in `normalize_state()` (auch fuer
+    bestehende Aufrufer mit Interface-Allowlist).
+  - `normalize_capture_interfaces()`, `live_capture_interfaces()`,
+    `update_af_packet()`, `parse_af_packet_interfaces()`.
+  - Systemd-Unit/Override fuer IDS `all` mit `--af-packet` ohne `=`.
+- `webgui/app/rules.py`: IPS-Block um `ips_input`/`ips_output` mit
+  Loopback-Ausnahme und Bypass erweitert; IDS-Modus bleibt ohne NFQUEUE-Chains.
+- `webgui/app/roothelper.py`: `_sync_suricata_home_net()` und
+  `suricata_apply()` aktualisieren und validieren `HOME_NET` **und**
+  `af-packet`-Liste; Ergebnis enthaelt `capture_interfaces`.
+- `webgui/app/main.py`, `webgui/app/templates/ids.html`,
+  `webgui/app/i18n_catalog.py`: neue Option, aktualisierte Hilfetexte,
+  IDS-`all`-Meldung und DE/EN-Uebersetzungen.
+- `provision/install.sh`: Installer/Update pflegt die `af-packet`-Liste ueber
+  `update_af_packet(new, live_capture_interfaces())`.
+- `provision/verify.sh`: neue Pruefungen fuer `AF_PACKET`-Synchronitaet,
+  IPS-Chains `ips_input`/`ips_output` und IDS-Start mit `--af-packet` ohne
+  Device bei `ids_interface=all`.
+- `tests/phase81_unit.py`: Unit-Tests fuer IPS-Chains, Loopback-Ausnahme,
+  IDS-`all`, `af-packet`-YAML-Roundtrip/Idempotenz/Eindeutigkeit, GUI/i18n
+  und Installer/Verify-Verdrahtung; Versionsbump auf 0.8.42 in bestehenden
+  Tests/Doku.
+
+#### Upgrade und Kompatibilitaet
+
+- Update ueber `get.sh` (curl + `sudo bash`) oder
+  `sudo bash provision/install.sh --update`; State-Schema bleibt unveraendert.
+- Bestehende `suricata.json`-Zustaende mit konkretem `ids_interface` werden
+  weiter akzeptiert; `ids_interface="all"` ist additiv. IPS- und IDS-Modus
+  koennen in der WebGUI weiterhin umgeschaltet werden; `suricata-apply`
+  validiert die Kandidaten-YAML inkl. Kandidatenregeln vor dem Schreiben.
+- Die Aenderung ist fuer Neuinstallation und Update wirksam; bestehende
+  Custom-Regeln, SID-Disable-/Drop-Kategorien und VPN-Konfigurationen bleiben
+  erhalten. Netzwerk-Rollbacks stellen `HOME_NET` und AF_PACKET-Liste ueber den
+  Synchronisierungspfad wieder her.
+
+#### Tests und Verifikation (Release 0.8.42)
+
+- **Unit-Tests**: `tests/phase81_unit.py`; auf der VM liefen **80
+  Phase-Unit-Suiten** ohne Fehler (Phase 81 nach Anpassung des
+  hostabhaengigen Slave-Tests erneut bestaetigt). Lokal liefen alle 79 unter
+  Windows ausfuehrbaren Suiten (ohne `phase5` wegen `fcntl`).
+- **Installation/Update auf VM**: `provision/install.sh --update --en`
+  erfolgreich auf 0.8.42; `suricata.yaml` enthielt die gepflegte
+  `HOME_NET`-Zeile und die sechs AF_PACKET-Interfaces.
+- **IPS-Live-Test**: Temporaere Custom-Regeln (Alert auf TCP/8443 Input und
+  Output, Drop auf ICMP Input) ueber `suricata-apply` geladen; HTTPS-Zugriff
+  auf die GUI erzeugte Alerts `1000081`/`1000082` mit `action=allowed`,
+  Ping auf die Firewall wurde durch `1000083` blockiert (`action=blocked`).
+  SSH und WebGUI blieben erreichbar.
+- **Fail-open-Live-Test**: Suricata gestoppt (automatischer Neustart
+  eingeplant); neue SSH-Verbindung und WebGUI (HTTP 200) funktionierten
+  waehrend der Dienst inaktiv war, anschliessend startete Suricata automatisch
+  und war wieder `active`.
+- **IDS-`all`-Live-Test**: Umschaltung auf `mode=ids`, `ids_interface=all`;
+  Suricata startete mit `--af-packet` und Logeintraegen fuer `br0`, `lan0`,
+  `lan0.20`, `vxlan100`, `wan0`, `wg0`. HTTPS-Alert wurde mit `in_iface=lan0`
+  erkannt; die zuvor als Drop markierte Regel blockierte im IDS-Modus nicht
+  (`action=allowed`, Ping erfolgreich).
+- **Verify**: `provision/verify.sh` meldete im IPS- und im IDS-`all`-Modus
+  jeweils **0 Fehler / 0 Warnungen**; geprueft wurden u.a.
+  `Suricata HOME_NET synchron`, `Suricata AF_PACKET-Interfaces synchron`,
+  `IPS: lokaler Input-/Output-Traffic in NFQUEUE eingebunden` bzw.
+  `IDS: AF_PACKET auf allen Interfaces`.
+- **Aufraeumen**: Testregeln, Test-Alerts, temporaere Dateien und
+  Test-SIDs wurden entfernt; der ausgelieferte VM-Zustand ist wieder
+  `IPS`, `ids_interface=wan0`, 0 Custom-Regeln; VM-Snapshot
+  `phase81-v0.8.42`.
+
+#### Version
+
+- **Produktversion**: `0.8.42` (`webgui/app/config.py`), Patch-Versionierung.
+- **Commit**: `038c0af` (Phase 81) auf `main`.
 
 ## 0.8.41 - 2026-12-29
 
