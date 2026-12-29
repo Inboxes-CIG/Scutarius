@@ -433,6 +433,244 @@ def ensure_custom_rule_file(yaml_text: str, path: str = CUSTOM_RULES_FILE) -> st
     return result
 
 
+# ---------------------------------------------------------------------------
+# Dynamic HOME_NET (interfaces + VPN pools)
+# ---------------------------------------------------------------------------
+def _home_network(value: object) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """Parse a usable local network; wildcards and special ranges are ignored."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        return None
+    if network.prefixlen == 0:
+        return None
+    if (
+        network.is_loopback
+        or network.is_link_local
+        or network.is_multicast
+        or network.is_unspecified
+    ):
+        return None
+    return network
+
+
+def normalize_home_networks(values: object) -> list[str]:
+    """Canonicalise, deduplicate, collapse contained nets and sort deterministically."""
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    parsed: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network] = {}
+    for value in values:
+        network = _home_network(value)
+        if network is not None:
+            parsed.setdefault(str(network), network)
+    ordered = sorted(
+        parsed.values(),
+        key=lambda net: (net.version, int(net.network_address), net.prefixlen),
+    )
+    kept: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for network in ordered:
+        if any(
+            network.version == other.version and network.subnet_of(other)
+            for other in kept
+        ):
+            continue
+        kept.append(network)
+    return [str(network) for network in kept]
+
+
+def collect_home_networks(
+    interfaces_state: object = None,
+    cfg: object = None,
+    wireguard_state: object = None,
+    openconnect_state: object = None,
+    openconnect_groups: object = None,
+    openvpn_state: object = None,
+    ipsec_state: object = None,
+) -> list[str]:
+    """Derive Suricata HOME_NET from configured internal networks.
+
+    Sources:
+      * all non-WAN L3 interfaces from interfaces.json (IPv4 + IPv6; bridge
+        members and bond slaves excluded), falling back to cfg.lan_net only
+        while no adopted interface state exists,
+      * enabled WireGuard interface subnets,
+      * enabled OpenConnect global/group pools,
+      * enabled OpenVPN user-VPN/S2S pools and S2S local networks,
+      * enabled IPsec local traffic selectors (never remote_ts) and the
+        configured IPsec pool.
+
+    Remote partner networks, wildcard routes and link-local/loopback ranges
+    are never added to HOME_NET.
+    """
+    networks: list[str] = []
+
+    def add(value: object) -> None:
+        text = str(value or "").strip()
+        if text:
+            networks.append(text)
+
+    if isinstance(interfaces_state, dict) and interfaces_state.get("adopted"):
+        items = [
+            item
+            for item in (interfaces_state.get("interfaces") or [])
+            if isinstance(item, dict)
+        ]
+        enslaved: set[str] = set()
+        for item in items:
+            kind = str(item.get("kind") or "").strip().lower()
+            if kind == "bridge":
+                for member in item.get("members") or []:
+                    name = str(member or "").strip().lower()
+                    if name:
+                        enslaved.add(name)
+            elif kind == "bond":
+                for slave in item.get("slaves") or []:
+                    name = str(slave or "").strip().lower()
+                    if name:
+                        enslaved.add(name)
+        for item in items:
+            name = str(item.get("name") or "").strip().lower()
+            zone = str(item.get("zone") or "").strip().lower()
+            if not name or name in enslaved or zone == "wan":
+                continue
+            for address in item.get("addresses") or []:
+                try:
+                    parsed = ipaddress.ip_interface(str(address).strip())
+                except ValueError:
+                    continue
+                add(parsed.network)
+    elif isinstance(cfg, dict) and cfg.get("lan_net"):
+        add(cfg.get("lan_net"))
+
+    if isinstance(wireguard_state, dict):
+        for item in wireguard_state.get("interfaces") or []:
+            if isinstance(item, dict) and _bool(item.get("enabled"), True):
+                add(item.get("network"))
+
+    if isinstance(openconnect_state, dict) and _bool(
+        openconnect_state.get("enabled"), True
+    ):
+        add(openconnect_state.get("network"))
+        add(openconnect_state.get("ipv6_network"))
+        groups = (
+            openconnect_groups.get("groups")
+            if isinstance(openconnect_groups, dict)
+            else []
+        )
+        for group in groups or []:
+            if isinstance(group, dict):
+                add(group.get("network"))
+                add(group.get("ipv6_network"))
+
+    if isinstance(openvpn_state, dict):
+        user_vpn = openvpn_state.get("user_vpn")
+        if isinstance(user_vpn, dict) and _bool(user_vpn.get("enabled"), False):
+            add(user_vpn.get("network"))
+            add(user_vpn.get("ipv6_network"))
+        s2s = openvpn_state.get("s2s")
+        if isinstance(s2s, dict) and _bool(s2s.get("enabled"), False):
+            add(s2s.get("network"))
+            add(s2s.get("ipv6_network"))
+            for network in s2s.get("local_networks") or []:
+                add(network)
+
+    if isinstance(ipsec_state, dict):
+        for conn in ipsec_state.get("connections") or []:
+            if isinstance(conn, dict) and _bool(conn.get("enabled"), False):
+                for network in conn.get("local_ts") or []:
+                    add(network)
+    if isinstance(cfg, dict):
+        add(cfg.get("ipsec_pool"))
+
+    return normalize_home_networks(networks)
+
+
+def update_home_net(yaml_text: str, networks: object) -> str:
+    """Set the active HOME_NET variable in suricata.yaml (idempotent)."""
+    normalized = normalize_home_networks(networks)
+    if not normalized:
+        return yaml_text
+    value = ",".join(normalized)
+    lines = yaml_text.splitlines()
+    found = False
+    changed = False
+    active = re.compile(r"^([ \t]*)HOME_NET[ \t]*:")
+    for index, line in enumerate(lines):
+        match = active.match(line)
+        if not match:
+            continue
+        found = True
+        new_line = f'{match.group(1)}HOME_NET: "[{value}]"'
+        if line != new_line:
+            lines[index] = new_line
+            changed = True
+    if not found:
+        inserted = False
+        for index, line in enumerate(lines):
+            match = re.match(r"^([ \t]*)address-groups[ \t]*:\s*(?:#.*)?$", line)
+            if not match:
+                continue
+            base_indent = len(match.group(1))
+            child_indent = " " * (base_indent + 2)
+            for sibling in lines[index + 1 :]:
+                if not sibling.strip() or sibling.lstrip().startswith("#"):
+                    continue
+                indent = len(sibling) - len(sibling.lstrip(" \t"))
+                if indent <= base_indent:
+                    break
+                child_indent = sibling[:indent]
+                break
+            lines.insert(index + 1, f'{child_indent}HOME_NET: "[{value}]"')
+            inserted = True
+            break
+        if not inserted:
+            for index, line in enumerate(lines):
+                if re.match(r"^vars[ \t]*:\s*(?:#.*)?$", line):
+                    lines.insert(
+                        index + 1,
+                        f'  address-groups:\n    HOME_NET: "[{value}]"',
+                    )
+                    inserted = True
+                    break
+        if not inserted:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines.extend(["vars:", "  address-groups:", f'    HOME_NET: "[{value}]"'])
+        changed = True
+    if not changed:
+        return yaml_text
+    result = "\n".join(lines)
+    if yaml_text.endswith("\n"):
+        result += "\n"
+    return result
+
+
+def parse_home_net(yaml_text: str) -> list[str]:
+    """Return the active HOME_NET list from suricata.yaml in canonical form."""
+    for line in yaml_text.splitlines():
+        match = re.match(r"^[ \t]*HOME_NET[ \t]*:\s*(.*)$", line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if value.startswith('"'):
+            end = value.find('"', 1)
+            value = value[1:end] if end >= 0 else value[1:]
+        elif value.startswith("'"):
+            end = value.find("'", 1)
+            value = value[1:end] if end >= 0 else value[1:]
+        else:
+            value = value.split("#", 1)[0].strip()
+        value = value.strip()
+        if value.startswith("[") and value.endswith("]"):
+            value = value[1:-1]
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+        return normalize_home_networks(parts)
+    return []
+
+
 def _systemd_exec_start(mode: str, ids_interface: str) -> str:
     if mode == "ids":
         iface = str(ids_interface or "").strip().lower()

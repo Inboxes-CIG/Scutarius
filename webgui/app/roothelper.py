@@ -899,6 +899,12 @@ def apply_wireguard() -> dict:
                 STATE / f"wg-{stale}.pub",
             ):
                 path.unlink(missing_ok=True)
+        home_result = _sync_suricata_home_net()
+        if not home_result.get("ok"):
+            raise HelperError(
+                "Suricata HOME_NET: "
+                + str(home_result.get("error") or "unbekannter Fehler")
+            )
     except (HelperError, OSError, wgmod.WireGuardError) as exc:
         rollback()
         return {"ok": False, "error": str(exc)}
@@ -2381,6 +2387,15 @@ def ocserv_apply() -> dict:
         restore_old()
         return {"ok": False, "error": "Firewall: " + str(fw.get("error"))}
 
+    home_result = _sync_suricata_home_net()
+    if not home_result.get("ok"):
+        restore_old()
+        return {
+            "ok": False,
+            "error": "Suricata HOME_NET: "
+            + str(home_result.get("error") or "unbekannter Fehler"),
+        }
+
     return {
         "ok": True,
         "enabled": bool(settings["enabled"]),
@@ -3368,6 +3383,98 @@ def _generate_suricata_base(
         return None, None, f"Basissatz-Neuerzeugung fehlgeschlagen: {exc}"
 
 
+def _suricata_home_networks(cfg: dict, network_state: dict | None) -> list[str]:
+    oc_state = _load_ocserv_state()
+    return surmod.collect_home_networks(
+        network_state,
+        cfg=cfg,
+        wireguard_state=_load_wireguard_state(cfg),
+        openconnect_state=oc_state,
+        openconnect_groups=_load_groups_state(oc_state),
+        openvpn_state=_load_openvpn_settings(),
+        ipsec_state=_load_ipsec_state(),
+    )
+
+
+def _validate_suricata_yaml_text(
+    yaml_text: str, rules_path: Path | None = None
+) -> str:
+    """Validate a candidate suricata.yaml; return '' or a short error detail."""
+    candidate = Path(f"/run/scutarius-suricata-yaml-{secrets.token_hex(4)}.yaml")
+    try:
+        write_file(candidate, yaml_text, 0o600)
+        cmd = [surmod.SURICATA_BIN, "-T", "-c", str(candidate)]
+        if rules_path is not None:
+            cmd += ["-S", str(rules_path)]
+        check = run(cmd, timeout=120)
+    except (HelperError, OSError) as exc:
+        return str(exc)
+    finally:
+        candidate.unlink(missing_ok=True)
+    if check.returncode == 0:
+        return ""
+    lines = [
+        line.strip()
+        for line in (check.stderr or check.stdout).splitlines()
+        if line.strip()
+    ]
+    errors = [
+        line for line in lines if line.startswith(("E:", "W:")) or "Error" in line
+    ]
+    return " | ".join((errors or lines)[-4:])[:1500]
+
+
+def _sync_suricata_home_net(
+    network_state: dict | None = None,
+    cfg: dict | None = None,
+    ready_timeout: object = None,
+) -> dict:
+    """Update HOME_NET in suricata.yaml from current interface/VPN state."""
+    if not SURICATA_YAML.exists():
+        return {"ok": False, "error": f"{SURICATA_YAML} fehlt"}
+    if not Path(surmod.SURICATA_BIN).exists() and not shutil.which("suricata"):
+        return {"ok": False, "error": "Suricata ist nicht installiert"}
+    try:
+        cfg_now = cfg or config()
+        state = network_state if network_state is not None else _load_network_state()
+        networks = _suricata_home_networks(cfg_now, state)
+        yaml_old = SURICATA_YAML.read_text(encoding="utf-8")
+    except (OSError, HelperError) as exc:
+        return {"ok": False, "error": f"HOME_NET: {exc}"}
+    if not networks:
+        return {"ok": False, "error": "HOME_NET: keine internen Netze ermittelbar"}
+    yaml_new = surmod.update_home_net(yaml_old, networks)
+    result = {
+        "ok": True,
+        "changed": yaml_new != yaml_old,
+        "restarted": False,
+        "home_net": networks,
+    }
+    if yaml_new == yaml_old:
+        return result
+    detail = _validate_suricata_yaml_text(yaml_new)
+    if detail:
+        return {"ok": False, "error": "HOME_NET-Pruefung: " + detail}
+    try:
+        write_file(SURICATA_YAML, yaml_new, 0o644)
+    except OSError as exc:
+        return {"ok": False, "error": f"HOME_NET schreiben: {exc}"}
+    ready, restart_detail = _restart_suricata_ready(ready_timeout)
+    if not ready:
+        try:
+            write_file(SURICATA_YAML, yaml_old, 0o644)
+            _restart_suricata_ready(ready_timeout)
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"SURICATA HOME_NET rollback failed: {exc}")
+        return {
+            "ok": False,
+            "error": f"Suricata nach HOME_NET-Update nicht bereit: {restart_detail}",
+        }
+    result["restarted"] = True
+    _log_net(f"SURICATA HOME_NET updated: {','.join(networks)}")
+    return result
+
+
 def suricata_apply(ready_timeout: object = None) -> dict:
     wait_timeout = _suricata_ready_timeout(ready_timeout)
     if not shutil.which("suricata"):
@@ -3407,8 +3514,16 @@ def suricata_apply(ready_timeout: object = None) -> dict:
     custom_text = surmod.render_custom_rules(state)
     disable_text = surmod.render_disable_conf(state)
     try:
+        network_state = _load_network_state()
+        home_networks = _suricata_home_networks(config(), network_state)
+    except HelperError as exc:
+        return {"ok": False, "error": f"HOME_NET: {exc}"}
+    if not home_networks:
+        return {"ok": False, "error": "HOME_NET: keine internen Netze ermittelbar"}
+    try:
         yaml_old = SURICATA_YAML.read_text(encoding="utf-8")
-        yaml_new = surmod.ensure_custom_rule_file(yaml_old)
+        yaml_new = surmod.update_home_net(yaml_old, home_networks)
+        yaml_new = surmod.ensure_custom_rule_file(yaml_new)
         override_new = surmod.render_systemd_override(
             state["mode"], state["ids_interface"]
         )
@@ -3421,31 +3536,11 @@ def suricata_apply(ready_timeout: object = None) -> dict:
     SURICATA_CANDIDATE_RULES.parent.mkdir(parents=True, exist_ok=True)
     try:
         write_file(SURICATA_CANDIDATE_RULES, custom_text, 0o644)
-        check = run(
-            [
-                surmod.SURICATA_BIN,
-                "-T",
-                "-c",
-                str(SURICATA_YAML),
-                "-S",
-                str(SURICATA_CANDIDATE_RULES),
-            ],
-            timeout=120,
+        detail = _validate_suricata_yaml_text(
+            yaml_new, rules_path=SURICATA_CANDIDATE_RULES
         )
-        if check.returncode != 0:
-            lines = [
-                line.strip()
-                for line in (check.stderr or check.stdout).splitlines()
-                if line.strip()
-            ]
-            errors = [
-                line for line in lines if line.startswith(("E:", "W:")) or "Error" in line
-            ]
-            return {
-                "ok": False,
-                "error": "Suricata-Regelpruefung: "
-                + " | ".join((errors or lines)[-4:])[:1500],
-            }
+        if detail:
+            return {"ok": False, "error": "Suricata-Regelpruefung: " + detail}
     finally:
         SURICATA_CANDIDATE_RULES.unlink(missing_ok=True)
 
@@ -3592,6 +3687,7 @@ def suricata_apply(ready_timeout: object = None) -> dict:
             ),
             "disabled_sids": len(state["disabled_sids"]),
             "drop_categories": len(state.get("drop_categories") or []),
+            "home_net": home_networks,
             "base_rules_regenerated": need_base_regen,
             "service": service_state("suricata"),
         }
@@ -3943,6 +4039,14 @@ def _restore_network(backup: Path) -> None:
             _log_net(f"ROLLBACK firewall: {result.get('error')}")
     except HelperError as exc:
         _log_net(f"ROLLBACK firewall exception: {exc}")
+
+    if state is not None:
+        try:
+            home = _sync_suricata_home_net(network_state=state)
+            if not home.get("ok"):
+                _log_net(f"ROLLBACK HOME_NET: {home.get('error')}")
+        except Exception as exc:  # noqa: BLE001
+            _log_net(f"ROLLBACK HOME_NET exception: {exc}")
 
     ka_enabled_file = backup / "keepalived.enabled"
     ka_enabled = (
@@ -4406,6 +4510,19 @@ def _apply_network(
 
         _write_network_state(state)
         _write_applied(state)
+
+        if not initial:
+            home_result = _sync_suricata_home_net(network_state=state)
+            if not home_result.get("ok"):
+                raise HelperError(
+                    "Suricata HOME_NET: "
+                    + str(home_result.get("error") or "unbekannter Fehler")
+                )
+            _log_net(
+                "APPLY HOME_NET "
+                + (",".join(home_result.get("home_net") or []) or "-")
+                + (" (restart)" if home_result.get("restarted") else "")
+            )
 
         if initial:
             cfg_now = read_json(CONFIG_FILE, {})
@@ -6941,6 +7058,13 @@ def openvpn_apply() -> dict:
     fw_result = apply_firewall()
     if isinstance(fw_result, dict) and fw_result.get("ok") is False:
         errors.append("Firewall: " + str(fw_result.get("error") or "unbekannter Fehler"))
+    if not errors:
+        home_result = _sync_suricata_home_net()
+        if not home_result.get("ok"):
+            errors.append(
+                "Suricata HOME_NET: "
+                + str(home_result.get("error") or "unbekannter Fehler")
+            )
     if errors:
         return {"ok": False, "error": "; ".join(errors)}
     return {
@@ -11702,6 +11826,12 @@ def ipsec_s2s_apply() -> dict:
         if not fw_result.get("ok"):
             raise HelperError(
                 "Firewall nach IPsec-Apply: " + str(fw_result.get("error") or "fehlgeschlagen")
+            )
+        home_result = _sync_suricata_home_net()
+        if not home_result.get("ok"):
+            raise HelperError(
+                "Suricata HOME_NET: "
+                + str(home_result.get("error") or "unbekannter Fehler")
             )
         multiwan_refreshed = False
         if MULTIWAN_UNIT.exists():

@@ -79,42 +79,42 @@ VPN-Portregeln fehlen entsprechend.
   mit mehreren Zielen und Quellenauswahl pro Ziel sowie Skripte/Cron mit drei
   Tabs.
 
-- **OpenConnect-Schutz & Protokoll (0.8.40)**: Unter **OpenConnect → Server**
+- **OpenConnect-Schutz & Protokoll (0.8.41)**: Unter **OpenConnect → Server**
   ist der Brute-Force-Schutz konfigurierbar (Standard: aktiv, 5 Fehlversuche,
   15 Minuten Sperre je Quell-IP); der PAM-Helfer führt den Zustand in
   `/etc/scutarius/vpn-auth-state.json`. Fehlgeschlagene Anmeldeversuche stehen
   mit versuchtem Benutzernamen, Quell-IP, Grund und Sperrzeit im
   **Verbindungsprotokoll**; aktive IP-Sperren lassen sich dort aufheben. Die
   Tabelle **Aktive Sitzungen** bietet je Sitzung **Trennen**.
-- **Mobiles Menü (0.8.40)**: Unter 900 px öffnet der Menü-Button in der
+- **Mobiles Menü (0.8.41)**: Unter 900 px öffnet der Menü-Button in der
   Kopfleiste die Navigation als Drawer (Schließen per X, Scrim, Escape oder
   nach Auswahl); die Menüpunkte werden nicht mehr oben ausgebreitet.
 
-- **TOTP-QR-Code (0.8.40)**: In der Tabelle **TOTP** öffnet der Button
+- **TOTP-QR-Code (0.8.41)**: In der Tabelle **TOTP** öffnet der Button
   **QR-Code** je Eintrag einen Dialog mit großem QR-Code, Benutzername,
   Beschreibung und otpauth-URI; die Tabelle bleibt kompakt.
 
-- **Ubuntu-Systemupdates (0.8.40)**: Unter **System → Update** zeigt die
+- **Ubuntu-Systemupdates (0.8.41)**: Unter **System → Update** zeigt die
   WebGUI verfügbare Ubuntu- und Sicherheitsupdates, `unattended-upgrades` und
   einen Neustart-Hinweis. **Nach Ubuntu-Updates suchen** führt `apt-get update`
   und `apt list --upgradable` aus; **Ubuntu-Updates installieren** startet
   `apt-get dist-upgrade` nichtinteraktiv im Hintergrund (Log/Status, Auto-
   Refresh, Konflikt-Schutz mit dem Scutarius-Update).
 
-- **Passwort-Hashes (0.8.40)**: Beim Anlegen/Bearbeiten lokaler
+- **Passwort-Hashes (0.8.41)**: Beim Anlegen/Bearbeiten lokaler
   OpenConnect-Benutzer kann statt eines Passworts ein Hash hinterlegt werden
   (`pbkdf2`, `nt-encrypted`, `encrypted`; bei `encrypted` optional mit
   Bindungsbenutzername). Hashes werden getrennt root-only gespeichert und nie
   angezeigt; Passwort setzen, Umbenennen und Loeschen halten den Eintrag
   synchron.
 
-- **IPsec & TOTP & grosse DNS-Listen (0.8.40)**: IKE-/ESP-Proposals sind
+- **IPsec & TOTP & grosse DNS-Listen (0.8.41)**: IKE-/ESP-Proposals sind
   getrennte Listen; der Proposal-Dialog baut Kombinationen per Baukasten und
   haelt sie sortierbar. Start-Aktionen heissen Auto/Always-On/Receiver,
   MOBIKE/Mobility. Ein OpenConnect-TOTP-Secret erzwingt 2FA automatisch.
   Sehr grosse DNS-Quellen werden gestreamt und dateibasiert verarbeitet.
 
-- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.40)**: Neuer Menüpunkt
+- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.41)**: Neuer Menüpunkt
   **OpenVPN** mit **User-VPN** (IPv4 + IPv6, ohne Client-Zertifikate,
   Benutzername + Passwort, optional TOTP, eigene Benutzerverwaltung mit
   statischen IPs, `.ovpn`-Download) und **Site-to-Site** (Server mit
@@ -124,19 +124,19 @@ VPN-Portregeln fehlen entsprechend.
   HTTP 429/5xx automatisch erneut versucht. IPsec-Baukasten zeigt echte
   Aktions-Icons; **ESP hinzufügen** wählt ESP und setzt den Dialog zurück.
 
-- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.40)**: Ein eigener
+- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.41)**: Ein eigener
   PSK pro Site-to-Site-Verbindung wird jetzt über beide Peer-IDs gebunden und
   damit zuverlässig vor dem globalen Shared-PSK bevorzugt; beim Bearbeiten
   bleibt er erhalten (Checkbox zum Entfernen). OpenVPN ist standardmäßig
   deaktiviert, die Oberfläche zeigt **User-VPN aus**; Installer/Updater zeigen
   OpenVPN im Abschlussstatus.
 
-- **CPU-Temperatur im Dashboard (0.8.40)**: Das Dashboard liest die
+- **CPU-Temperatur im Dashboard (0.8.41)**: Das Dashboard liest die
   CPU-Temperatur aus Sysfs (hwmon/thermal, z. B. coretemp, k10temp oder
   x86_pkg_temp) und zeigt sie in der CPU-Karte mit Sensorname an; ohne Sensor
   bleibt die Zeile ausgeblendet. Live-Aktualisierung alle 2 Sekunden.
 
-- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.40)**: Unter **IPsec** zeigt
+- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.41)**: Unter **IPsec** zeigt
   der Tab **Aktive Verbindungen & SAs** aktive IKE-SAs sowie Child-SAs mit
   Traffic-Selektoren, Zählern, Laufzeiten und Modus/VTI. Das **VPN-Log**
   (`/logs?tab=vpn`, Datei `/var/log/scutarius/vpn.log`) fasst Aufbau und Ende
@@ -145,7 +145,7 @@ VPN-Portregeln fehlen entsprechend.
   zusammen. Die Weitergabe per rsyslog ist unter **System → Überwachung** als
   Quelle **VPN-Verbindungsprotokoll** wählbar.
 
-- **Konfigurierbare SSH-Anmeldung (0.8.40)**: Unter **System → SSH** lässt
+- **Konfigurierbare SSH-Anmeldung (0.8.41)**: Unter **System → SSH** lässt
   sich zwischen **Nur SSH-Schlüssel** (Standard) und **Passwort-Anmeldung
   zusätzlich zu SSH-Schlüsseln** wählen; Root-Login bleibt deaktiviert. Die
   Auswahl wird in `/etc/scutarius/ssh.json` gespeichert, erzeugt
@@ -153,21 +153,32 @@ VPN-Portregeln fehlen entsprechend.
   `ssh.service`/`sshd.service` neu (bei `ssh.socket` gilt sie ab der nächsten
   Verbindung). Installer/Update behalten die GUI-Auswahl bei.
 
-- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.40)**: Im Filterregel-
+- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.41)**: Im Filterregel-
   Dialog unter **Quelle & Ziel** lassen sich **Quell-Zone** und **Ziel-Zone**
   wählen; die Zonen werden aus `interfaces.json` auf die L3-Interfaces
   abgebildet (`iifname`/`oifname`-Sets, ohne Bridge-/Bond-Slaves). Zone und
   Interface sind pro Seite nicht kombinierbar; die Tabelle zeigt Zonen-Badges.
 
-- **Vereinfachter Installationsweg (0.8.40)**: Statt Git-Checkout genügt
+- **Vereinfachter Installationsweg (0.8.41)**: Statt Git-Checkout genügt
   `curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh` und `sudo bash /tmp/get.sh`. `get.sh` lädt das aktuelle Quellarchiv, entpackt es
   temporär und startet den Installer; bestehende Installationen werden ohne
   Modus-Flag automatisch mit `--update` aktualisiert.
 
-- **IPsec-Partner ohne feste IP (0.8.40)**: Site-to-Site-Verbindungen können
+- **IPsec-Partner ohne feste IP (0.8.41)**: Site-to-Site-Verbindungen können
   als dynamischer Responder (`remote_addrs = %any`) angelegt werden:
   Checkbox **Keine feste Remote-IP – Partner baut Verbindung auf**, IKEv2 +
   Policy-based + Receiver + MOBIKE, Remote-ID-Pflicht und explizite Netze.
+
+- **Dynamisches Suricata HOME_NET (0.8.41)**: Suricata übernimmt die internen
+  Netze automatisch aus `/etc/scutarius/interfaces.json` (alle L3-Interfaces
+  außerhalb der Zone `wan`, IPv4/IPv6, ohne Bridge-/Bond-Slaves) sowie aus
+  aktivierten WireGuard-, OpenConnect-/Gruppen- und OpenVPN-Pools, lokalen
+  OpenVPN-S2S-Netzen, IPsec-`local_ts` und dem IPsec-Pool. Remote-Partner-Netze
+  und Wildcards (`0.0.0.0/0`, `::/0`) werden nie eingetragen. Änderungen an
+  Interface-IPs/-Netzen oder VPN-Einstellungen aktualisieren
+  `/etc/suricata/suricata.yaml` nach `suricata -T`-Prüfung und Suricata-Neustart;
+  Fehler und Rollbacks stellen das alte `HOME_NET` wieder her. Installer und
+  `verify.sh` nutzen dieselbe Ableitung.
 
 ## DHCP, DNS und aktuelle Leases
 
@@ -295,6 +306,26 @@ lädt die Feeds manuell neu.
   Der Installer richtet das bei Neuinstallation und `--update` ein; jedes
   Netzwerk-Apply aktualisiert die Datei. `verify.sh` prüft den Zustand.
 
+## Suricata HOME_NET
+
+- `HOME_NET` in `/etc/suricata/suricata.yaml` wird von Scutarius automatisch
+  gepflegt und bei jedem Interface-Apply, an den VPN-Apply-Pfaden sowie bei
+  Installation/Update aus dem aktuellen Zustand neu berechnet.
+- Enthalten sind alle L3-Interfaces außerhalb der Zone `wan` (IPv4 und IPv6,
+  ohne Bridge-Ports/Bond-Slaves), aktivierte WireGuard-Interfaces, aktivierte
+  OpenConnect-Pools inkl. Gruppen-Netzen, aktivierte OpenVPN-Pools und lokale
+  S2S-Netze, `local_ts` aktivierter IPsec-Verbindungen sowie der konfigurierte
+  IPsec-Pool. Remote-Partner-Netze (`remote_ts`, OpenVPN-Remote-Netze),
+  Wildcards und Link-Local-/Loopback-Bereiche werden ausgeschlossen;
+  enthaltene Subnetze werden zusammengefasst.
+- Nach einer Änderung prüft der Root-Helfer die Kandidaten-YAML mit
+  `suricata -T`, schreibt die Datei und startet Suricata neu. Bei Fehler oder
+  Netzwerk-Rollback wird das alte `HOME_NET` wiederhergestellt. Manuelle
+  Änderungen an der `HOME_NET`-Zeile werden bei Apply/Update überschrieben.
+- Prüfung: `sudo bash provision/verify.sh` meldet
+  **Suricata HOME_NET synchron (Interfaces + VPN)**. Aktuellen Wert anzeigen:
+  `sudo grep -n HOME_NET /etc/suricata/suricata.yaml`.
+
 ## Suricata EVE-Log
 
 - Unter **IDS / IPS → EVE-Log** werden die neuesten Events aus
@@ -337,8 +368,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.40**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.40` …).
+- **Version**: aktuell **0.8.41**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.41` …).
 
 ## Bestehende Installation aktualisieren
 

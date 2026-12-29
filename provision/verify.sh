@@ -171,6 +171,43 @@ then
 else
     fail "drop.conf fehlt oder nicht synchron zu suricata.json"
 fi
+if /usr/bin/python3 - <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "/opt/scutarius/app")
+import suricata
+state_dir = Path("/etc/scutarius")
+def load(name):
+    try:
+        return json.loads((state_dir / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+expected = suricata.collect_home_networks(
+    load("interfaces.json"),
+    cfg=load("config.json"),
+    wireguard_state=load("wireguard.json"),
+    openconnect_state=load("openconnect.json"),
+    openconnect_groups=load("openconnect-groups.json"),
+    openvpn_state=load("openvpn.json"),
+    ipsec_state=load("ipsec.json"),
+)
+if not expected:
+    sys.exit(1)
+try:
+    text = Path("/etc/suricata/suricata.yaml").read_text(encoding="utf-8")
+except OSError:
+    sys.exit(1)
+actual = suricata.parse_home_net(text)
+if actual != expected:
+    print("HOME_NET erwartet: " + ",".join(expected))
+    print("HOME_NET gefunden: " + ",".join(actual))
+    sys.exit(1)
+PY
+then
+    pass "Suricata HOME_NET synchron (Interfaces + VPN)"
+else
+    fail "Suricata HOME_NET nicht synchron zu interfaces.json/VPN"
+fi
 if /usr/bin/python3 - "$SUR_STATE" "$RULE_DIR/suricata.rules" <<'PY'
 import json, re, sys
 try:

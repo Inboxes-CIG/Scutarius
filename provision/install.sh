@@ -1000,8 +1000,6 @@ fi
 step "$(t "Suricata als Inline-IPS konfigurieren" "Configure Suricata as inline IPS")"
 SURI_YAML=/etc/suricata/suricata.yaml
 [[ -f $SURI_YAML ]] || die "$(t "suricata.yaml fehlt" "suricata.yaml is missing")"
-sed -i -E 's|^([[:space:]]*)HOME_NET:.*|\1HOME_NET: "[192.168.56.0/24,10.10.0.0/24,10.20.0.0/24,10.30.0.0/24]"|' "$SURI_YAML"
-grep -qE '^[[:space:]]*HOME_NET:' "$SURI_YAML" || die "$(t "HOME_NET konnte nicht gesetzt werden" "HOME_NET could not be set")"
 if ! grep -qE '^nfq:' "$SURI_YAML"; then
     printf '\nnfq:\n  - fail-open: yes\n' >>"$SURI_YAML"
 fi
@@ -1019,7 +1017,26 @@ sys.path.insert(0, "/opt/scutarius/app")
 import suricata
 yaml_path = Path(suricata.SURICATA_YAML)
 text = yaml_path.read_text(encoding="utf-8")
-new = suricata.ensure_custom_rule_file(text)
+state_dir = Path("/etc/scutarius")
+def _load_state_json(name):
+    try:
+        return json.loads((state_dir / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+home_networks = suricata.collect_home_networks(
+    _load_state_json("interfaces.json"),
+    cfg=_load_state_json("config.json"),
+    wireguard_state=_load_state_json("wireguard.json"),
+    openconnect_state=_load_state_json("openconnect.json"),
+    openconnect_groups=_load_state_json("openconnect-groups.json"),
+    openvpn_state=_load_state_json("openvpn.json"),
+    ipsec_state=_load_state_json("ipsec.json"),
+)
+if not home_networks:
+    print("No internal networks for Suricata HOME_NET", file=sys.stderr)
+    sys.exit(1)
+new = suricata.update_home_net(text, home_networks)
+new = suricata.ensure_custom_rule_file(new)
 if new != text:
     yaml_path.write_text(new, encoding="utf-8")
 custom = Path(suricata.CUSTOM_RULES_FILE)
@@ -1038,6 +1055,7 @@ disable_path.write_text(suricata.render_disable_conf(state), encoding="utf-8")
 drop_path = Path(suricata.DROP_CONF_FILE)
 drop_path.write_text(suricata.render_drop_conf(state), encoding="utf-8")
 PY
+grep -qE '^[[:space:]]*HOME_NET:' "$SURI_YAML" || die "$(t "HOME_NET konnte nicht gesetzt werden" "HOME_NET could not be set")"
 chown root:root "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata/disable.conf /etc/suricata/drop.conf
 chmod 0644 "$SURI_YAML" /etc/suricata/rules/scutarius-custom.rules /etc/suricata/disable.conf /etc/suricata/drop.conf
 

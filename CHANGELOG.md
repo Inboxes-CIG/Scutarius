@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.41 - 2026-12-29
+
+### Dynamisches Suricata HOME_NET (Phase 80)
+
+- **Automatische Ableitung**: `HOME_NET` in `/etc/suricata/suricata.yaml`
+  wird aus dem aktuellen Netzwerk-/VPN-Zustand berechnet: alle L3-Interfaces
+  ausser WAN (IPv4 + IPv6, ohne Bridge-Ports/Bond-Slaves), aktivierte
+  WireGuard-, OpenConnect-/Gruppen- und OpenVPN-Pools, lokale OpenVPN-S2S-Netze,
+  IPsec-`local_ts` aktiver Verbindungen sowie der konfigurierte IPsec-Pool.
+  Remote-Partner-Netze (`remote_ts`, OpenVPN-Remote-Netze), Wildcards
+  (`0.0.0.0/0`, `::/0`) und Link-Local-/Loopback-Bereiche werden nie
+  aufgenommen; enthaltene Subnetze werden zusammengefasst.
+- **Apply und Rollback**: Jeder Interface-Apply (`_sync_suricata_home_net`)
+  aktualisiert `HOME_NET` nach dem Schreiben des neuen Zustands, validiert
+  die Kandidaten-YAML mit `suricata -T`, schreibt sie und startet Suricata neu.
+  Schlaegt das fehl, wird der Netzwerk-Apply zurueckgerollt; ein
+  Netzwerk-Rollback (auch automatischer Timer) stellt das alte `HOME_NET`
+  wieder her. VPN-Apply-Pfade (WireGuard, OpenConnect, OpenVPN, IPsec) und
+  `suricata-apply` synchronisieren ebenfalls; `suricata-apply` validiert die
+  Kandidaten-YAML mit Kandidatenregeln statt der alten Datei.
+- **Installation/Update/Verify**: `install.sh` setzt keinen statischen Wert mehr,
+  sondern leitet `HOME_NET` aus den vorhandenen States ab; `verify.sh` prueft,
+  dass `HOME_NET` exakt zur erwarteten Liste aus `interfaces.json` und
+  VPN-States passt.
+- **Version**: 0.8.41. **Tests**: `tests/phase80_unit.py`, bestehende
+  Phase-Tests, VM-Live-Test (HOME_NET-Aenderung nach Interface-/Netzaenderung,
+  Kandidatenpruefung, Rollback, `verify.sh`).
+
 ## 0.8.40 - 2026-12-29
 
 ### IPsec-Partner ohne feste IP (dynamisch / %any, Phase 79)
