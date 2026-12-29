@@ -7,10 +7,6 @@
   {% if ipsec_error %}{{ ui.status('warn', 'strongSwan-Status eingeschränkt', 'alert-triangle') }}
   {% elif psk_set %}{{ ui.status('ok', 'PSK gesetzt', 'check-circle') }}
   {% else %}{{ ui.status('disabled', 'Kein PSK', 'minus-circle') }}{% endif %}
-  {% if s2s_state.connections %}{{ ui.status('info', s2s_state.connections|length ~ ' Verbindung(en)', 'ipsec') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('ipsec', 12) }} <span>Proposals:</span> {{ proposals_view|length }}</span>
-  <span class="ds-badge">{{ ui.icon('list', 12) }} <span>Profile:</span> {{ profiles_view|length }}</span>
-  <span class="ds-badge">{{ ui.icon('diagnose', 12) }} <span>Aktive SAs:</span> {{ ipsec_active.summary.ikes }} IKE / {{ ipsec_active.summary.sas }} Child</span>
 </div>
 {% endblock %}
 {% block actions %}
@@ -26,10 +22,41 @@
 {% endif %}
 {% endblock %}
 {% block content %}
+<div class="ds-stat-strip">
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('ipsec', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Verbindungen</span>
+      <span class="ds-stat-value">{{ s2s_state.connections|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Proposals</span>
+      <span class="ds-stat-value">{{ proposals_view|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('filter', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Profile</span>
+      <span class="ds-stat-value">{{ profiles_view|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat {{ 'ds-stat--ok' if ipsec_active.summary.sas else 'ds-stat--neutral' }}">
+    <span class="ds-stat-icon">{{ ui.icon('shield-check', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Aktive Child-SAs</span>
+      <span class="ds-stat-value">{{ ipsec_active.summary.sas }}</span>
+      <span class="ds-stat-sub">{{ ipsec_active.summary.ikes }} IKE-SA</span>
+    </span>
+  </div>
+</div>
 <nav class="tabs ds-tabs" data-ipsec-tabs data-initial-tab="{{ active_tab }}" aria-label="IPsec-Bereiche">
-  <a class="tab {{ 'active' if active_tab == 's2s' }}" href="/ipsec?tab=s2s" data-ipsec-tab="s2s">Site-to-Site</a>
-  <a class="tab {{ 'active' if active_tab == 'profiles' }}" href="/ipsec?tab=profiles" data-ipsec-tab="profiles">Proposals &amp; Profile</a>
-  <a class="tab {{ 'active' if active_tab == 'active' }}" href="/ipsec?tab=active" data-ipsec-tab="active">Aktive Verbindungen &amp; SAs</a>
+  <a class="tab {{ 'active' if active_tab == 's2s' }}" href="/ipsec?tab=s2s" data-ipsec-tab="s2s">{{ ui.icon('ipsec', 14) }} Site-to-Site</a>
+  <a class="tab {{ 'active' if active_tab == 'profiles' }}" href="/ipsec?tab=profiles" data-ipsec-tab="profiles">{{ ui.icon('list', 14) }} Proposals &amp; Profile</a>
+  <a class="tab {{ 'active' if active_tab == 'active' }}" href="/ipsec?tab=active" data-ipsec-tab="active">{{ ui.icon('diagnose', 14) }} Aktive Verbindungen &amp; SAs</a>
 </nav>
 
 <div data-ipsec-panel="s2s" {% if active_tab != 's2s' %}hidden{% endif %}>
@@ -40,7 +67,7 @@
       <h2>Authentifizierung</h2>
       {% if psk_set %}{{ ui.status('ok', 'PSK gesetzt', 'check-circle') }}{% else %}{{ ui.status('warn', 'kein PSK', 'alert-triangle') }}{% endif %}
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Hinweise zu Authentifizierung und LAN-to-LAN</summary>
       <p class="muted small">
         IPsec wird ausschließlich für <strong>Site-to-Site-Tunnel (LAN-to-LAN)</strong> verwendet.
@@ -382,7 +409,7 @@
         {% endif %}
       </div>
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Hinweise zu Profilen</summary>
       <p class="muted small">Ein Profil bündelt ein IKE- und ein ESP-Proposal sowie IKE-Version, DPD, Start-Aktion und MOBIKE/Mobility. Im Tab <a href="/ipsec?tab=s2s">Site-to-Site</a> wird es pro Verbindung ausgewählt; Änderungen an Profilen oder referenzierten Proposals werden auf bestehende Verbindungen übertragen und neu geladen.</p>
     </details>

@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.8.44 - 2026-12-29
+
+### Release 0.8.44 - Refined Flat Ops UI mit lokalen Fira-Schriften (Phase 83)
+
+#### Ueberblick
+
+- **Refined Flat Ops**: Die WebGUI behaelt ihre flache Linie und erhaelt ein
+  verfeinertes Slate-/Elektroblau-Design mit klarer Typografie, praeziser
+  Flaechenhierarchie, besseren Tabellen/Formularen und konsistenten
+  Kennzahlenleisten auf allen Fachseiten.
+- **Lokale Schriften**: Fira Sans (UI) und Fira Code (Daten/Monospace) sind als
+  WOFF2-Dateien inklusive SIL-OFL-Lizenzen unter `webgui/app/static/fonts/`
+  gebuendelt. Keine externen Schrift-/CDN-Anfragen; die Appliance bleibt
+  offlinefaehig.
+- **Schlankere Texte**: Marketingtexte beim Login sowie doppelte Kopf-Badges
+  und redundante Untertitel wurden entfernt; das Login ist eine schlichte
+  Karte mit Marke, Anmeldung und einem kurzen Hinweis.
+
+#### Designsystem und Schriften
+
+- `webgui/app/static/style.css` definiert weiterhin genau ein Stylesheet mit
+  den vorhandenen Dark-/Light-Tokens; neue Tokens ergaenzen Slate-Flaechen,
+  elektroblauen Akzent (`--ds-accent-solid: #2563eb`), Fira Sans/Fira Code
+  und semantische Statusfarben mit geprueftem Kontrast.
+- Zehn lokale WOFF2-Dateien (Fira Sans 400/500/600/700, Fira Code 400/500/600,
+  jeweils latin/latin-ext) werden ueber `@font-face` mit `/static/fonts/...`
+  geladen; `FiraSans-OFL.txt` und `FiraCode-OFL.txt` liegen bei.
+- Flache Designregeln bleiben aktiv: keine Gradienten, Glows, Backdrop-Blur
+  oder Keyframes; `box-shadow: none` fuer Flaechen bleibt erhalten.
+- Verfeinert wurden Sidebar (scrollbare Navigation, fester Benutzer-Footer,
+  mobiler Drawer), Seitenkopf (Icon-Kachel, Breadcrumb, Titel, Status, Aktionen),
+  Karten, Kennzahlenleisten (`.ds-stat-strip`), Tabellen mit Sticky-Header und
+  Zeilenaktionen, Formulare/Formularspalten, Tabs mit Counts, Status/Badges,
+  Banner, Dialoge/Drawer, Toasts, Hilfen und Terminal-Panels (`.ds-terminal`).
+- Fokusringe, `prefers-reduced-motion`, mobile Vollbild-Dialoge und groessere
+  Touch-Ziele auf groben Zeigern bleiben erhalten.
+
+#### Seiten
+
+- **Login**: schlichte zentrierte Karte mit Marke/Hostname, Versionszeile,
+  Benutzername/Passwort, Anmelden-Button und einem kurzen Hinweis; die
+  Marketing-/Feature-Texte wurden entfernt.
+- **Dashboard**: operative Statuskarten (WAN, Management-Zugriff, IDS/IPS,
+  VPN-Dienste, Kritische Alerts, Netzwerkbestaetigung), Interface-Traffic,
+  VPN-/Sicherheitsuebersicht, Systemressourcen und eingeklappte Prozess-/
+  Dienstdetails im neuen Design; doppelte Live-Anzeigen entfernt.
+- **Alle Fachseiten**: Firewall, Interfaces, IDS/IPS, Routing, System,
+  Diagnose, OpenConnect, OpenVPN, WireGuard, IPsec, DHCP, DNS, QoS, Skripte &
+  Cron, Logs, Blocklisten, Geo-IP, Multi-WAN und Konto wurden visuell und
+  strukturell ueberarbeitet (konsistente Kennzahlenleisten, Tab-Icons,
+  Terminal-Ausgaben, bereinigte Kopfbereiche).
+- **i18n**: Alle neuen UI-Texte sind in Deutsch und Englisch vorhanden
+  (`TEXT_EN`/`RUNTIME_EN`).
+
+#### Verifikation und Version
+
+- **Tests**: `tests/phase83_unit.py` prueft gebuendelte Schriften, Tokens,
+  Komponenten, Template-Balance, i18n, Doku und die `verify.sh`-Pruefung;
+  Phase-65-Designregeln und alle bestehenden Phase-Tests bleiben aktiv.
+- **Browser-Checks**: Dark/Light, 1440 px und 375 px, Deutsch/Englisch,
+  Dialoge/Drawer, mobiles Menue, lokale Fonts geladen, keine horizontalen
+  Ueberlaeufe.
+- **Produktversion**: `0.8.44` (`webgui/app/config.py`), Patch-Versionierung.
+- **Kompatibilitaet**: Keine Aenderungen an State-Schema, Diensten, Firewall-
+  Regeln, VPN-Konfigurationen oder bestehenden Routen/CSRF/Hooks.
+
 ## 0.8.43 - 2026-12-29
 
 ### Release 0.8.43 - IPsec-Policy-Spoofing-Schutz und FRR nur bei Bedarf (Phase 82)

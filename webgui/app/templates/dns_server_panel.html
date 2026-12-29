@@ -28,7 +28,7 @@
     <h2>DNS-Server pro Interface</h2>
     <span class="muted small">Per-Interface-Aktivierung für dnsmasq</span>
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu DNS pro Interface</summary>
     <p class="muted small">
       DNS wird nur auf Interfaces mit statischer Adresse außerhalb der WAN-Zone angeboten.
@@ -77,7 +77,7 @@
     <a class="ds-btn ds-btn--primary ds-btn--sm" href="/dns?tab=server&amp;dialog=dns-static-add#dns-static-add" data-dialog-open="dns-static-add">{{ ui.icon('plus', 14) }} Hinzufügen</a>
     {% endif %}
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu lokalen A/AAAA/CNAME-Einträgen</summary>
     <p class="muted small">Lokale A/AAAA/CNAME-Einträge (<code>host-record</code>/<code>cname</code>) werden auf Interfaces mit aktiviertem DNS beantwortet; pro Name sind ein A- und ein AAAA-Eintrag (oder alternativ ein CNAME) möglich. Die Per-Interface-Aktivierung liegt oben unter <a href="/dns?tab=server#dns-interfaces">DNS-Server pro Interface</a>.</p>
   </details>

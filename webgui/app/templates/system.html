@@ -5,9 +5,6 @@
 {% block page_status %}
 <div class="ds-page-meta">
   {% if role_label %}{{ ui.status('info', role_label|tr, 'lock') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('system', 12) }} <span>Benutzer:</span> {{ users|length }}</span>
-  <span class="ds-badge">{{ ui.icon('shield', 12) }} <span>Zertifikate:</span> {{ certificates|length }}</span>
-  <span class="ds-badge">{{ ui.icon('logs', 12) }} <span>Backups:</span> {{ backups|length }}</span>
 </div>
 {% endblock %}
 {% block actions %}
@@ -20,17 +17,47 @@
 <a class="ds-btn ds-btn--primary" data-tab-action="certs" {{ 'hidden' if active_tab != 'certs' }} href="/system?tab=certs&amp;dialog=add-cert-panel#add-cert-panel" data-drawer-open="add-cert-panel">{{ ui.icon('plus', 14) }} Zertifikat hinzufügen</a>
 {% endblock %}
 {% block content %}
+<div class="ds-stat-strip">
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('system', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Benutzer</span>
+      <span class="ds-stat-value">{{ users|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('lock', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Zertifikate</span>
+      <span class="ds-stat-value">{{ certificates|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('logs', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Backups</span>
+      <span class="ds-stat-value">{{ backups|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat {{ 'ds-stat--ok' if pki_status.ca_exists else 'ds-stat--neutral' }}">
+    <span class="ds-stat-icon">{{ ui.icon('shield-check' if pki_status.ca_exists else 'help-circle', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">PKI</span>
+      <span class="ds-stat-value">{{ 'CA vorhanden' if pki_status.ca_exists else 'keine CA' }}</span>
+    </span>
+  </div>
+</div>
 <nav class="tabs ds-tabs" data-sys-tabs data-initial-tab="{{ active_tab }}" aria-label="System-Bereiche">
-  <a class="tab {{ 'active' if active_tab == 'users' }}" href="/system?tab=users" data-sys-tab="users">Benutzer &amp; Rollen</a>
-  <a class="tab {{ 'active' if active_tab == 'gui' }}" href="/system?tab=gui" data-sys-tab="gui">GUI-Zugriff</a>
-  <a class="tab {{ 'active' if active_tab == 'ssh' }}" href="/system?tab=ssh" data-sys-tab="ssh">SSH</a>
-  <a class="tab {{ 'active' if active_tab == 'update' }}" href="/system?tab=update" data-sys-tab="update">Update</a>
-  <a class="tab {{ 'active' if active_tab == 'ntp' }}" href="/system?tab=ntp" data-sys-tab="ntp">NTP</a>
-  <a class="tab {{ 'active' if active_tab == 'monitoring' }}" href="/system?tab=monitoring" data-sys-tab="monitoring">Überwachung</a>
-  <a class="tab {{ 'active' if active_tab == 'backup' }}" href="/system?tab=backup" data-sys-tab="backup">Backup &amp; Restore</a>
-  <a class="tab {{ 'active' if active_tab == 'pki' }}" href="/system?tab=pki" data-sys-tab="pki">PKI (CA)</a>
-  <a class="tab {{ 'active' if active_tab == 'certs' }}" href="/system?tab=certs" data-sys-tab="certs">Zertifikate</a>
-  <a class="tab {{ 'active' if active_tab == 'control' }}" href="/system?tab=control" data-sys-tab="control">Steuerung</a>
+  <a class="tab {{ 'active' if active_tab == 'users' }}" href="/system?tab=users" data-sys-tab="users">{{ ui.icon('system', 14) }} Benutzer &amp; Rollen</a>
+  <a class="tab {{ 'active' if active_tab == 'gui' }}" href="/system?tab=gui" data-sys-tab="gui">{{ ui.icon('lock', 14) }} GUI-Zugriff</a>
+  <a class="tab {{ 'active' if active_tab == 'ssh' }}" href="/system?tab=ssh" data-sys-tab="ssh">{{ ui.icon('scripts', 14) }} SSH</a>
+  <a class="tab {{ 'active' if active_tab == 'update' }}" href="/system?tab=update" data-sys-tab="update">{{ ui.icon('refresh', 14) }} Update</a>
+  <a class="tab {{ 'active' if active_tab == 'ntp' }}" href="/system?tab=ntp" data-sys-tab="ntp">{{ ui.icon('clock', 14) }} NTP</a>
+  <a class="tab {{ 'active' if active_tab == 'monitoring' }}" href="/system?tab=monitoring" data-sys-tab="monitoring">{{ ui.icon('ids', 14) }} Überwachung</a>
+  <a class="tab {{ 'active' if active_tab == 'backup' }}" href="/system?tab=backup" data-sys-tab="backup">{{ ui.icon('save', 14) }} Backup &amp; Restore</a>
+  <a class="tab {{ 'active' if active_tab == 'pki' }}" href="/system?tab=pki" data-sys-tab="pki">{{ ui.icon('shield', 14) }} PKI (CA)</a>
+  <a class="tab {{ 'active' if active_tab == 'certs' }}" href="/system?tab=certs" data-sys-tab="certs">{{ ui.icon('lock', 14) }} Zertifikate</a>
+  <a class="tab {{ 'active' if active_tab == 'control' }}" href="/system?tab=control" data-sys-tab="control">{{ ui.icon('rotate-ccw', 14) }} Steuerung</a>
 </nav>
 
 <div data-sys-panel="users" {% if active_tab != 'users' %}hidden{% endif %}>
@@ -79,39 +106,57 @@
   </section>
 
   <section class="card ds-card">
-      <h2>Passwort zurücksetzen</h2>
-      <form method="post" action="/system/users/password" class="stack">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Benutzer
-          <select name="username" required>
-            {% for u in users %}
-              <option value="{{ u.username }}">{{ u.username }} ({{ u.role_label }})</option>
-            {% endfor %}
-          </select>
-        </label>
-        <label>Neues Passwort
-          <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-        </label>
-        <label>Passwort wiederholen
-          <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-        </label>
-        <button class="ds-btn" type="submit">Passwort setzen</button>
-      </form>
+      <div class="card-head">
+        <h2>{{ ui.icon('lock', 15) }} Passwort zurücksetzen</h2>
+      </div>
+      <div class="ds-form-columns">
+        <div class="ds-form-panel">
+          <form method="post" action="/system/users/password" class="ds-form-grid">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="ds-field ds-field--wide">
+              <label for="reset-username">Benutzer</label>
+              <select id="reset-username" name="username" required>
+                {% for u in users %}
+                  <option value="{{ u.username }}">{{ u.username }} ({{ u.role_label }})</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="ds-field">
+              <label for="reset-password">Neues Passwort</label>
+              <input id="reset-password" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+            </div>
+            <div class="ds-field">
+              <label for="reset-password-confirm">Passwort wiederholen</label>
+              <input id="reset-password-confirm" name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+            </div>
+            <div class="ds-form-foot ds-field--wide">
+              <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Passwort setzen</button>
+            </div>
+          </form>
+        </div>
 
-      <h3 style="margin-top:20px">Eigenes Passwort ändern ({{ user }})</h3>
-      <form method="post" action="/system/password" class="stack">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Aktuelles Passwort
-          <input name="current_password" type="password" required autocomplete="current-password">
-        </label>
-        <label>Neues Passwort
-          <input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-        </label>
-        <label>Neues Passwort wiederholen
-          <input name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
-        </label>
-        <button class="ds-btn" type="submit">Eigenes Passwort ändern</button>
-      </form>
+        <div class="ds-form-panel">
+          <h3 class="subhead">Eigenes Passwort ändern ({{ user }})</h3>
+          <form method="post" action="/system/password" class="ds-form-grid">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="ds-field ds-field--wide">
+              <label for="own-current-password">Aktuelles Passwort</label>
+              <input id="own-current-password" name="current_password" type="password" required autocomplete="current-password">
+            </div>
+            <div class="ds-field">
+              <label for="own-new-password">Neues Passwort</label>
+              <input id="own-new-password" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+            </div>
+            <div class="ds-field">
+              <label for="own-new-password-confirm">Neues Passwort wiederholen</label>
+              <input id="own-new-password-confirm" name="password_confirm" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+            </div>
+            <div class="ds-form-foot ds-field--wide">
+              <button class="ds-btn ds-btn--primary" type="submit">{{ ui.icon('save', 14) }} Eigenes Passwort ändern</button>
+            </div>
+          </form>
+        </div>
+      </div>
   </section>
   {% call ui.dialog('users-add', 'GUI-Benutzer hinzufügen', open=(open_dialog == 'users-add'), size='md', close_href='/system?tab=users', subtitle='Neues WebGUI-Konto mit Rolle und Passwort anlegen.') %}
     <form method="post" action="/system/users/add" class="form-grid">
@@ -156,7 +201,7 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label class="check"><input type="checkbox" name="enabled" {% if gui_access.enabled %}checked{% endif %}> Externen GUI-Zugriff über WAN erlauben</label>
         <label>Erlaubte Quell-IPs/CIDRs (eine pro Zeile oder kommagetrennt; IPv4/IPv6; 0.0.0.0/0 und ::/0 sind nicht erlaubt)
-          <textarea name="ips" rows="5" placeholder="203.0.113.10&#10;2001:db8::10/128" style="font-family: var(--ds-font-mono); font-size: 12px;">{{ gui_access.ips|join('\n') }}</textarea>
+          <textarea name="ips" rows="5" placeholder="203.0.113.10&#10;2001:db8::10/128" class="ds-input-mono">{{ gui_access.ips|join('\n') }}</textarea>
         </label>
         <button class="ds-btn ds-btn--primary" type="submit">GUI-Zugriff speichern und anwenden</button>
         <p class="muted small">
@@ -479,7 +524,7 @@
       </div>
       <a class="ds-btn ds-btn--primary ds-btn--sm" href="/system?tab=monitoring&amp;dialog=syslog-add#syslog-add" data-dialog-open="syslog-add">{{ ui.icon('plus', 14) }} Ziel hinzufügen</a>
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Was wird geloggt? – verfügbare Quellen pro Ziel</summary>
       <ul class="small" style="margin:6px 0 0;padding-left:18px;">
         <li><strong>Alles</strong>: alle Syslog-Meldungen (<code>*.*</code>) inklusive Audit-, VPN-, Auth-, IDS- und Skript-/Monitoring-Logs.</li>
@@ -969,7 +1014,7 @@
 <form method="post" action="/system/acme/issue" class="form-grid" data-confirm="Jetzt ein Let's-Encrypt-Zertifikat ausstellen (HTTP-01 über Port 80)?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Domain(s) (eine pro Zeile)
-        <textarea name="domains" rows="3" placeholder="vpn.example.org&#10;fw01.example.org" required style="font-family: var(--ds-font-mono); font-size: 12px;">{{ acme.domains|join('\n') }}</textarea>
+        <textarea name="domains" rows="3" placeholder="vpn.example.org&#10;fw01.example.org" required class="ds-input-mono">{{ acme.domains|join('\n') }}</textarea>
       </label>
       <label>E-Mail (Ablaufwarnungen)
         <input name="email" type="email" value="{{ acme.email }}" maxlength="254" placeholder="admin@example.org" required>
@@ -1106,7 +1151,7 @@
             <input name="days" type="number" min="1" max="3650" value="825" required>
           </label>
           <label>CSR (PEM)
-            <textarea name="csr_pem" rows="6" required style="font-family: var(--ds-font-mono); font-size: 12px;" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
+            <textarea name="csr_pem" rows="6" required class="ds-input-mono" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
           </label>
           <button class="ds-btn" type="submit" {% if not pki_status.ca_exists %}disabled{% endif %}>Externe CSR signieren</button>
         </form>
@@ -1191,16 +1236,16 @@
         <input name="name" maxlength="64" placeholder="z. B. vpn.example.org" required>
       </label>
       <label>CSR (PEM)
-        <textarea name="csr_pem" rows="3" required style="font-family: var(--ds-font-mono); font-size: 12px;" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
+        <textarea name="csr_pem" rows="3" required class="ds-input-mono" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
       </label>
       <label>Private-Key (PEM, unverschlüsselt)
-        <textarea name="key_pem" rows="3" required style="font-family: var(--ds-font-mono); font-size: 12px;" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+        <textarea name="key_pem" rows="3" required class="ds-input-mono" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
       </label>
       <label>Zertifikat (PEM)
-        <textarea name="cert_pem" rows="3" required style="font-family: var(--ds-font-mono); font-size: 12px;" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+        <textarea name="cert_pem" rows="3" required class="ds-input-mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
       </label>
       <label>Intermediate-Zertifikat(er) (PEM, ein oder mehrere)
-        <textarea name="chain_pem" rows="3" required style="font-family: var(--ds-font-mono); font-size: 12px;" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+        <textarea name="chain_pem" rows="3" required class="ds-input-mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
       </label>
       <div class="ds-form-foot">
         <a class="ds-btn" data-dialog-close href="/system?tab=certs">Abbrechen</a>

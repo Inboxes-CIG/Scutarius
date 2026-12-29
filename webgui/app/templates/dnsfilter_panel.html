@@ -198,7 +198,7 @@
     <div class="muted small">Gestartet: {{ dns_job.started_at|ts }}{% if dns_job.finished_at %} · beendet: {{ dns_job.finished_at|ts }}{% endif %}</div>
   </div>
   {% endif %}
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu Format, Grenzen und Hintergrund-Aktualisierung der Quellen</summary>
     <p class="muted small">
       Quellen werden per HTTP/HTTPS ohne Größen- oder Domainlimit geladen. Unterstützt werden Hosts-Dateien wie
@@ -237,7 +237,7 @@
     {% for s in dns_state.sources %}
       <tr data-ds-row data-filter-enabled="{{ 'true' if s.enabled else 'false' }}">
         <td><strong>{{ s.name }}</strong>{% if s.description %}<br><span class="muted small">{{ s.description }}</span>{% endif %}<br><code class="small">{{ s.id }}</code></td>
-        <td class="small"><code style="word-break: break-all;">{{ s.url }}</code></td>
+        <td class="small"><code class="ds-break-all">{{ s.url }}</code></td>
         <td>{% if s.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}</td>
         <td class="right">{{ s.domain_count }}</td>
         <td class="small">{% if s.updated_at %}{{ s.updated_at|ts }}{% else %}-{% endif %}</td>
@@ -276,7 +276,7 @@
     <input type="hidden" name="kind" value="block">
     <div class="ds-field ds-field--wide">
       <label for="dnsfilter-block-domains">Domain(s)</label>
-      <textarea id="dnsfilter-block-domains" name="domains" rows="4" placeholder="z. B. ads.example.com&#10;tracker.example.org" required style="font-family: var(--ds-font-mono); font-size: 12px;"></textarea>
+      <textarea id="dnsfilter-block-domains" name="domains" rows="4" placeholder="z. B. ads.example.com&#10;tracker.example.org" required class="ds-input-mono"></textarea>
     </div>
     <div class="ds-form-foot ds-field--wide">
       <a class="ds-btn" data-dialog-close href="/dns?tab=filter">Abbrechen</a>
@@ -291,7 +291,7 @@
     <input type="hidden" name="kind" value="allow">
     <div class="ds-field ds-field--wide">
       <label for="dnsfilter-allow-domains">Domain(s)</label>
-      <textarea id="dnsfilter-allow-domains" name="domains" rows="4" placeholder="z. B. www.example.com" required style="font-family: var(--ds-font-mono); font-size: 12px;"></textarea>
+      <textarea id="dnsfilter-allow-domains" name="domains" rows="4" placeholder="z. B. www.example.com" required class="ds-input-mono"></textarea>
     </div>
     <div class="ds-form-foot ds-field--wide">
       <a class="ds-btn" data-dialog-close href="/dns?tab=filter">Abbrechen</a>

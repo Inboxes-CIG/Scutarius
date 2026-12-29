@@ -1,4 +1,11 @@
 {% import "_ui.html" as ui %}
+{% set page_icons = {
+  'dashboard': 'dashboard', 'interfaces': 'interfaces', 'dhcp': 'dhcp', 'firewall': 'firewall',
+  'routing': 'routing', 'multiwan': 'multiwan', 'dns': 'dns', 'qos': 'qos',
+  'wireguard': 'wireguard', 'ipsec': 'ipsec', 'openconnect': 'openconnect', 'openvpn': 'network',
+  'blocklists': 'blocklists', 'geoip': 'geoip', 'ids': 'ids', 'diagnose': 'diagnose',
+  'system': 'system', 'scripts': 'scripts', 'logs': 'logs', 'account': 'system'
+} %}
 <!doctype html>
 <html lang="{{ lang or 'de' }}">
 <head>
@@ -69,9 +76,9 @@
 
     <div class="side-foot">
       <div class="user">
-        <span class="avatar">{{ user[:1]|upper }}</span>
+        <span class="avatar" aria-hidden="true">{{ user[:1]|upper }}</span>
         <span class="user-block">
-          <span>{{ user }}</span>
+          <span class="user-name">{{ user }}</span>
           {% if role_label %}<span class="role-pill">{{ role_label|tr }}</span>{% endif %}
         </span>
       </div>
@@ -92,7 +99,10 @@
         <nav class="ds-breadcrumb" aria-label="Brotkrümelnavigation">
           <span>{{ cfg.site_name }}</span><span aria-hidden="true">/</span><span>{{ title|tr }}</span>
         </nav>
-        <div class="ds-title-row"><h1 class="ds-page-title">{{ title|tr }}</h1></div>
+        <div class="ds-title-row">
+          <span class="ds-page-title-icon" aria-hidden="true">{{ ui.icon(page_icons.get(page, 'dashboard'), 20) }}</span>
+          <h1 class="ds-page-title">{{ title|tr }}</h1>
+        </div>
         {% block page_description %}{% endblock %}
         {% block page_status %}{% endblock %}
       </div>

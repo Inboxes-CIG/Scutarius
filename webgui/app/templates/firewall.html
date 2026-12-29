@@ -13,6 +13,7 @@
       <a href="{{ filter_url }}">Firewall</a>
     </nav>
     <div class="ds-title-row">
+      <span class="ds-page-title-icon" aria-hidden="true">{{ ui.icon('firewall', 20) }}</span>
       <h1 class="ds-page-title">Firewall</h1>
       {{ ui.status('info', family_label, 'shield') }}
     </div>
@@ -23,9 +24,6 @@
       {% else %}
         {{ ui.status('ok', 'Ruleset aktiv', 'shield-check') }}
       {% endif %}
-      <span class="ds-badge">{{ ui.icon('filter', 12) }} <span>Filterregeln:</span> {{ filter_rules|length }}</span>
-      <span class="ds-badge">{{ ui.icon('network', 12) }} <span>NAT-Regeln:</span> {{ nat_count }}</span>
-      <span class="ds-badge">{{ ui.icon('list', 12) }} <span>Adresslisten:</span> {{ address_lists|length }}</span>
     </div>
   </div>
   <div class="ds-page-actions">
@@ -47,6 +45,33 @@
 <datalist id="wan-address-options">
   {% for a in wan_address_options %}<option value="{{ a.ip }}">{{ a.display }}</option>{% endfor %}
 </datalist>
+
+<div class="ds-stat-strip">
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('filter', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Filterregeln</span>
+      <span class="ds-stat-value">{{ filter_rules|length }}</span>
+      <span class="ds-stat-sub">{{ family_label }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('network', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">NAT-Regeln</span>
+      <span class="ds-stat-value">{{ nat_count }}</span>
+      <span class="ds-stat-sub">srcnat / dstnat</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Adresslisten</span>
+      <span class="ds-stat-value">{{ address_lists|length }}</span>
+      <span class="ds-stat-sub">{{ family_label }}</span>
+    </span>
+  </div>
+</div>
 
 <nav class="ds-tabs" data-ds-tabs data-fw-tabs aria-label="Firewall-Bereiche">
   <a class="ds-tab {{ 'active' if active_tab == 'filter' }}" href="{{ filter_url }}" data-ds-tab="filter" data-fw-tab="filter" aria-selected="{{ 'true' if active_tab == 'filter' else 'false' }}">{{ ui.icon('filter', 15) }} Filter</a>
@@ -1072,9 +1097,12 @@
     {% endif %}
   </div>
   {% if ruleset_error %}{{ ui.feedback('err', ruleset_error, False) }}{% endif %}
-  <details>
+  <details class="ds-help">
     <summary>{{ ui.icon('logs', 14) }} nft list ruleset anzeigen</summary>
-    <pre class="code">{{ ruleset }}</pre>
+    <div class="ds-terminal">
+      <div class="ds-terminal-bar"><span>nft list ruleset</span><span>{{ family_label }} · read-only</span></div>
+      <pre class="code">{{ ruleset }}</pre>
+    </div>
   </details>
   <p class="muted small">Das Ruleset wird von der GUI generiert. Manuelle Aenderungen an <code>/etc/nftables.conf</code> werden bei der naechsten Aenderung ueberschrieben.</p>
 </section>

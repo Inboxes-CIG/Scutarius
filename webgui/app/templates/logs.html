@@ -5,8 +5,8 @@
 {% endblock %}
 {% block content %}
 <nav class="tabs ds-tabs" aria-label="Log-Bereiche">
-  <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services">Dienst-Logs</a>
-  <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks">Block-Log</a>
+  <a class="tab {{ 'active' if tab == 'services' }}" href="/logs?tab=services">{{ ui.icon('logs', 14) }} Dienst-Logs</a>
+  <a class="tab {{ 'active' if tab == 'blocks' }}" href="/logs?tab=blocks">{{ ui.icon('blocklists', 14) }} Block-Log</a>
   <a class="tab {{ 'active' if tab == 'audit' }}" href="/logs?tab=audit">Audit-Log</a>
   <a class="tab {{ 'active' if tab == 'vpn' }}" href="/logs?tab=vpn">VPN-Log</a>
 </nav>
@@ -109,7 +109,7 @@
           <code class="small">{{ e.action }}</code>
         </td>
         <td class="small mono">{{ e.ip }}</td>
-        <td class="small" style="word-break: break-word;">{{ e.detail or '-' }}</td>
+        <td class="small ds-break-word">{{ e.detail or '-' }}</td>
       </tr>
     {% else %}
       <tr><td colspan="6" class="ds-table-empty-row">Keine Audit-Einträge passen zu den Filtern.</td></tr>
@@ -242,11 +242,13 @@
     <span class="ds-badge ds-badge--warn" data-logs-loading hidden>Verarbeite Logs…</span>
   </form>
   {% if logs_error %}{{ ui.feedback('err', logs_error, False) }}{% endif %}
-  <div class="ds-inline" style="justify-content:space-between;margin-bottom:6px;">
-    <span class="muted small" data-logs-follow-state>Follow-Modus: {{ 'aktiv' if follow else 'aus' }}</span>
-    <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" data-logs-new hidden>{{ ui.icon('arrow-down', 13) }} Neue Einträge anzeigen</button>
+  <div class="ds-terminal">
+    <div class="ds-terminal-bar">
+      <span class="ds-inline"><span class="ds-dot {{ 'ds-dot--ok' if follow else 'ds-dot--muted' }}"></span><span data-logs-follow-state>Follow-Modus: {{ 'aktiv' if follow else 'aus' }}</span></span>
+      <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" data-logs-new hidden>{{ ui.icon('arrow-down', 13) }} Neue Einträge anzeigen</button>
+    </div>
+    <pre class="code tall" data-log-output tabindex="0">{{ output or 'Keine Logeinträge.' }}</pre>
   </div>
-  <pre class="code tall" data-log-output tabindex="0">{{ output or 'Keine Logeinträge.' }}</pre>
   <p class="muted small" data-logs-meta>Quelle: {% if source == 'unit' %}Dienst {{ unit }}{% elif source == 'journal' %}System-Journal{% else %}/var/log/syslog{% endif %}{% if logs_query %} · Filter: <code>{{ logs_query }}</code>{% endif %}{% if follow %} · Follow-Mode aktiv{% endif %}</p>
 </section>
 {% endif %}

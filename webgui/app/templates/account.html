@@ -2,28 +2,28 @@
 {% block page_description %}
 <p class="ds-page-desc">Konto- und Passwortdaten des angemeldeten WebGUI-Benutzers verwalten.</p>
 {% endblock %}
-{% block page_status %}
-<div class="ds-page-meta">
-  <span class="ds-badge">{{ ui.icon('system', 12) }} <span>Benutzer:</span> <code>{{ user }}</code></span>
-  {% if role_label %}<span class="ds-badge">{{ role_label|tr }}</span>{% endif %}
-</div>
-{% endblock %}
+{% block page_status %}{% endblock %}
 {% block content %}
 <div class="grid two">
   <section class="card ds-card">
-    <div class="ds-section-head">
-      <h2>Konto</h2>
+    <div class="card-head">
+      <h2>{{ ui.icon('system', 15) }} Konto</h2>
     </div>
-    <dl class="kv">
-      <dt>Benutzer</dt><dd><code>{{ user }}</code></dd>
-      <dt>Rolle</dt><dd>{{ role_label }}</dd>
-      <dt>Linux/SSH</dt><dd class="muted small">separat: fwadmin mit SSH-Key</dd>
-    </dl>
+    <div class="ds-inline ds-inline--between ds-profile-line">
+      <span class="ds-inline">
+        <span class="avatar big" aria-hidden="true">{{ user[:1]|upper }}</span>
+        <span class="user-block">
+          <strong>{{ user }}</strong>
+          <span class="muted small">{{ role_label|tr }}</span>
+        </span>
+      </span>
+    </div>
+    <p class="muted small ds-mb-0">Linux/SSH: separat: fwadmin mit SSH-Key</p>
   </section>
 
   <section class="card ds-card">
-    <div class="ds-section-head">
-      <h2>Eigenes Passwort ändern</h2>
+    <div class="card-head">
+      <h2>{{ ui.icon('lock', 15) }} Eigenes Passwort ändern</h2>
     </div>
     <form method="post" action="/account/password" class="ds-form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">

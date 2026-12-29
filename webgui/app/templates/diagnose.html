@@ -6,9 +6,6 @@
 <div class="ds-page-meta">
   {% if netwatch_errors or script_errors %}{{ ui.status('warn', 'Hinweise vorhanden', 'alert-triangle') }}
   {% else %}{{ ui.status('ok', 'Diagnose bereit', 'check-circle') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('diagnose', 12) }} <span>Monitore:</span> {{ monitors|length }}</span>
-  <span class="ds-badge">{{ ui.icon('scripts', 12) }} <span>Skripte:</span> {{ scripts|length }}</span>
-  {% if role == 'admin' %}{{ ui.status('info', 'Administrator', 'lock') }}{% else %}{{ ui.status('disabled', 'Nur Lesen', 'lock') }}{% endif %}
 </div>
 {% endblock %}
 {% block content %}
@@ -18,11 +15,43 @@
 {% set sv = scan_values if scan_values is defined else {} %}
 {% set cv = capture_values if capture_values is defined else {} %}
 
+<div class="ds-stat-strip">
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('diagnose', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Befehle</span>
+      <span class="ds-stat-value">{{ terminal_commands|length }}</span>
+      <span class="ds-stat-sub">Allowlist</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('ids', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Netwatch</span>
+      <span class="ds-stat-value">{{ monitors|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('scripts', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Skripte</span>
+      <span class="ds-stat-value">{{ scripts|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat {{ 'ds-stat--info' if role == 'admin' else 'ds-stat--neutral' }}">
+    <span class="ds-stat-icon">{{ ui.icon('lock', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Zugriff</span>
+      <span class="ds-stat-value">{{ 'Admin' if role == 'admin' else 'Lesen' }}</span>
+    </span>
+  </div>
+</div>
+
 <nav class="tabs ds-tabs" data-fw-tabs data-initial-tab="{{ active_tab }}" aria-label="Diagnose-Bereiche">
-  <a class="tab {{ 'active' if active_tab == 'terminal' }}" href="/diagnose?tab=terminal" data-fw-tab="terminal">Terminal</a>
-  <a class="tab {{ 'active' if active_tab == 'active' }}" href="/diagnose?tab=active" data-fw-tab="active">IP-Scan &amp; Capture</a>
-  <a class="tab {{ 'active' if active_tab == 'torch' }}" href="/diagnose?tab=torch" data-fw-tab="torch">Torch / Live-Traffic</a>
-  <a class="tab {{ 'active' if active_tab == 'netwatch' }}" href="/diagnose?tab=netwatch" data-fw-tab="netwatch">Netwatch</a>
+  <a class="tab {{ 'active' if active_tab == 'terminal' }}" href="/diagnose?tab=terminal" data-fw-tab="terminal">{{ ui.icon('scripts', 14) }} Terminal</a>
+  <a class="tab {{ 'active' if active_tab == 'active' }}" href="/diagnose?tab=active" data-fw-tab="active">{{ ui.icon('search', 14) }} IP-Scan &amp; Capture</a>
+  <a class="tab {{ 'active' if active_tab == 'torch' }}" href="/diagnose?tab=torch" data-fw-tab="torch">{{ ui.icon('qos', 14) }} Torch / Live-Traffic</a>
+  <a class="tab {{ 'active' if active_tab == 'netwatch' }}" href="/diagnose?tab=netwatch" data-fw-tab="netwatch">{{ ui.icon('clock', 14) }} Netwatch</a>
 </nav>
 
 <!-- ------------------------------------------------------------- Terminal -->
@@ -32,7 +61,7 @@
       <div class="ds-section-head">
         <h2>Diagnose-Terminal (Allowlist)</h2>
       </div>
-      <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <details class="ds-help">
         <summary>Hinweise zu Allowlist, Timeouts und Audit</summary>
         <p class="muted small">
           Eingeschränkte Diagnosekonsole ohne Shell: Es stehen nur fest definierte Befehle mit geprüften Parametern zur Verfügung
@@ -114,7 +143,10 @@
           <span class="muted small">{{ term_result.duration_ms }} ms</span>
           {% if term_result.timed_out %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>Timeout</span></span>{% endif %}
         </p>
-        <pre class="code tall">{{ term_result.output or '(keine Ausgabe)' }}</pre>
+        <div class="ds-terminal">
+          <div class="ds-terminal-bar"><span>stdout / stderr</span><span>{{ term_result.duration_ms }} ms</span></div>
+          <pre class="code tall">{{ term_result.output or '(keine Ausgabe)' }}</pre>
+        </div>
       {% else %}
         <div class="ds-empty">
           <span class="ds-empty-icon">{{ ui.icon('diagnose', 22) }}</span>
@@ -132,7 +164,7 @@
       <div class="ds-section-head">
         <h2>IP-Scan (nmap)</h2>
       </div>
-      <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <details class="ds-help">
         <summary>Hinweise zu Discovery, Portscans und Grenzen</summary>
         <p class="muted small">
           Host-Discovery findet alle antwortenden IPs im Netzbereich und ermittelt, wenn verfügbar, den NetBIOS-Namen.
@@ -194,10 +226,16 @@
           {% endif %}
           <details class="ds-help">
             <summary>Nmap-Rohausgabe</summary>
-            <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+            <div class="ds-terminal">
+              <div class="ds-terminal-bar"><span>nmap</span><span>{{ scan_result.duration_ms }} ms</span></div>
+              <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+            </div>
           </details>
         {% else %}
-          <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+          <div class="ds-terminal">
+            <div class="ds-terminal-bar"><span>nmap</span><span>{{ scan_result.duration_ms }} ms</span></div>
+            <pre class="code tall">{{ scan_result.output or '(keine Ausgabe)' }}</pre>
+          </div>
         {% endif %}
       {% endif %}
     </section>
@@ -206,7 +244,7 @@
       <div class="ds-section-head">
         <h2>Packet Capture (tcpdump)</h2>
       </div>
-      <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+      <details class="ds-help">
         <summary>Hinweise zu Capture und Filtern</summary>
         <p class="muted small">
           Kurzer Paket-Mitschnitt (Textausgabe, kein Pcap-Download) über den Root-Helfer. Filter werden aus den Feldern sicher gebaut;
@@ -255,7 +293,10 @@
           <span class="muted small">{{ capture_result.duration_ms }} ms</span>
           {% if capture_result.timed_out %}<span class="ds-status ds-status--warn">{{ ui.icon('alert-triangle', 13) }}<span>Zeitlimit erreicht</span></span>{% endif %}
         </p>
-        <pre class="code tall">{{ capture_result.output or '(keine Pakete mitgeschneidert)' }}</pre>
+        <div class="ds-terminal">
+          <div class="ds-terminal-bar"><span>tcpdump</span><span>{{ capture_result.duration_ms }} ms</span></div>
+          <pre class="code tall">{{ capture_result.output or '(keine Pakete mitgeschneidert)' }}</pre>
+        </div>
       {% endif %}
     </section>
   </div>
@@ -268,7 +309,7 @@
       <h2>Torch — Live-Traffic &amp; Verbindungen</h2>
       <span class="ds-status ds-status--ok" data-torch-state>Aktualisierung aktiv</span>
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Hinweise zu Live-Raten, Conntrack und Filtern</summary>
       <p class="muted small">
         Live-Ansicht (Aktualisierung alle 2 s): Durchsatz/Paketraten je Interface (aus <code>/sys/class/net/*/statistics</code>) und
@@ -350,7 +391,7 @@
         {% endif %}
       </div>
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Hinweise zu Intervall, Statuswechseln und Skript-Triggern</summary>
       <p class="muted small">
         Periodische Erreichbarkeitsprüfung (ICMP-Ping oder TCP-Connect) durch <code>scutarius-netwatch.timer</code> (alle 10 s; Intervall pro

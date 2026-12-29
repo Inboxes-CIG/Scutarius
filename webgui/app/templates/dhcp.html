@@ -9,19 +9,52 @@
     {% if leases_status.services.dnsmasq == 'active' %}{{ ui.status('ok', 'dnsmasq aktiv', 'check-circle') }}
     {% else %}{{ ui.status('unknown', 'dnsmasq ' ~ (leases_status.services.dnsmasq or 'unbekannt'), 'help-circle') }}{% endif %}
   {% else %}{{ ui.status('unknown', 'DHCP-Status unbekannt', 'help-circle') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('dhcp', 12) }} <span>Statische Leases:</span> {{ dhcp_static|length }}</span>
-  {% if status and status.pending %}{{ ui.status('pending', 'Netzwerkänderung wartet auf Bestätigung', 'clock') }}{% endif %}
 </div>
 {% endblock %}
 {% block content %}
 {% if status_error %}{{ ui.feedback('err', 'Netzwerkstatus nicht verfügbar: ' ~ status_error, False) }}{% endif %}
 {% include "_pending_banner.html" %}
 
+{% set lease_v4_count = (leases_status.ipv4|length) if leases_status and leases_status.ipv4 else 0 %}
+{% set lease_v6_count = (leases_status.ipv6|length) if leases_status and leases_status.ipv6 else 0 %}
+<div class="ds-stat-strip">
+  <div class="ds-stat {{ 'ds-stat--ok' if dhcp_server_interfaces else 'ds-stat--neutral' }}">
+    <span class="ds-stat-icon">{{ ui.icon('dhcp', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">DHCPv4</span>
+      <span class="ds-stat-value">{{ dhcp_server_interfaces|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('interfaces', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">IPv4-Leases</span>
+      <span class="ds-stat-value">{{ lease_v4_count }}</span>
+      <span class="ds-stat-sub">dnsmasq</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('network', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">IPv6-Leases</span>
+      <span class="ds-stat-value">{{ lease_v6_count }}</span>
+      <span class="ds-stat-sub">Kea DHCPv6</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Statische Leases</span>
+      <span class="ds-stat-value">{{ dhcp_static|length }}</span>
+    </span>
+  </div>
+</div>
+
 <nav class="tabs ds-tabs" data-dhcp-tabs data-initial-tab="{{ active_tab or 'v4' }}" aria-label="DHCP-Bereiche">
-  <a class="tab {{ 'active' if active_tab == 'v4' }}" href="/dhcp?tab=v4" data-dhcp-tab="v4">DHCPv4-Server</a>
-  <a class="tab {{ 'active' if active_tab == 'ipv6' }}" href="/dhcp?tab=ipv6" data-dhcp-tab="ipv6">IPv6-Server (SLAAC/DHCPv6)</a>
-  <a class="tab {{ 'active' if active_tab == 'static' }}" href="/dhcp?tab=static" data-dhcp-tab="static">Statische Leases</a>
-  <a class="tab {{ 'active' if active_tab == 'leases' }}" href="/dhcp?tab=leases" data-dhcp-tab="leases">Aktuelle Leases</a>
+  <a class="tab {{ 'active' if active_tab == 'v4' }}" href="/dhcp?tab=v4" data-dhcp-tab="v4">{{ ui.icon('dhcp', 14) }} DHCPv4-Server</a>
+  <a class="tab {{ 'active' if active_tab == 'ipv6' }}" href="/dhcp?tab=ipv6" data-dhcp-tab="ipv6">{{ ui.icon('network', 14) }} IPv6-Server (SLAAC/DHCPv6)</a>
+  <a class="tab {{ 'active' if active_tab == 'static' }}" href="/dhcp?tab=static" data-dhcp-tab="static">{{ ui.icon('list', 14) }} Statische Leases</a>
+  <a class="tab {{ 'active' if active_tab == 'leases' }}" href="/dhcp?tab=leases" data-dhcp-tab="leases">{{ ui.icon('clock', 14) }} Aktuelle Leases</a>
 </nav>
 
 <div data-dhcp-panel="v4" {{ 'hidden' if active_tab != 'v4' }}>

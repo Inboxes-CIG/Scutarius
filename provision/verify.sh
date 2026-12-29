@@ -1351,7 +1351,7 @@ if [[ -f /opt/scutarius/app/i18n.py ]] && [[ -f /opt/scutarius/app/i18n_catalog.
 else
     fail "WebGUI-Sprachumschaltung DE/EN fehlt"
 fi
-APP_VERSION=$(sed -nE 's/^PRODUCT_VERSION = "([^"]+)"/\1/p' /opt/scutarius/app/config.py 2>/dev/null | head -1)
+APP_VERSION=$(sed -nE 's/^PRODUCT_VERSION = "([^"]+)"/\1/p' /opt/scutarius/app/config.py 2>/dev/null | head -1 | tr -d '\r')
 if [[ "$APP_VERSION" =~ ^0\.8\.[0-9]+$ ]]; then
     pass "Produktversion ${APP_VERSION} aktiv"
 else
@@ -1526,6 +1526,16 @@ section "WebGUI"
 code=$(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 "https://${MGMT_IP}:${GUI_PORT}/login" || true)
 code=${code:-000}
 if [[ $code = 200 ]]; then pass "GUI antwortet (HTTP 200)"; else fail "GUI HTTP $code"; fi
+FONT_WOFF2=$(find /opt/scutarius/app/static/fonts -maxdepth 1 -type f -name '*.woff2' 2>/dev/null | wc -l)
+if [[ -f /opt/scutarius/app/static/style.css ]] && [[ "$FONT_WOFF2" -ge 8 ]] \
+    && grep -q '/static/fonts/' /opt/scutarius/app/static/style.css 2>/dev/null \
+    && grep -q 'Fira Sans' /opt/scutarius/app/static/style.css 2>/dev/null \
+    && grep -q 'Fira Code' /opt/scutarius/app/static/style.css 2>/dev/null \
+    && ! grep -q 'fonts.googleapis' /opt/scutarius/app/static/style.css 2>/dev/null; then
+    pass "Lokale Fira-Schriften gebuendelt (${FONT_WOFF2} WOFF2, offline)"
+else
+    fail "Lokale Fira-Schriften oder Stylesheet-Referenzen fehlen"
+fi
 LISTEN=$(ss -ltn 2>/dev/null || true)
 GUI_EXTERNAL=$(jq -r '((.gui_access_enabled == true) and ((.gui_access_ips // []) | length > 0))' /etc/scutarius/config.json 2>/dev/null || echo false)
 if [[ "$GUI_EXTERNAL" == "true" ]]; then

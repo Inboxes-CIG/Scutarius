@@ -8,9 +8,6 @@
   {% if status and status.services and status.services.suricata == 'active' %}{{ ui.status('ok', 'Suricata aktiv', 'check-circle') }}
   {% elif not status %}{{ ui.status('unknown', 'Status unbekannt', 'help-circle') }}
   {% else %}{{ ui.status('down', 'Suricata ' ~ status.services.suricata, 'x-circle') }}{% endif %}
-  {% if sur_cfg.mode == 'ips' %}{{ ui.status('info', 'IPS (inline)', 'shield-check') }}{% else %}{{ ui.status('warn', 'IDS (nur Alerts)', 'ids') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('list', 12) }} <span>Custom-Regeln:</span> {{ sur_cfg.rules|length }}</span>
-  <span class="ds-badge">{{ ui.icon('alert-circle', 12) }} <span>Alerts:</span> {{ alerts_total }}</span>
 </div>
 {% endblock %}
 {% block actions %}
@@ -22,18 +19,52 @@
 {% block content %}
 {% for e in sur_errors %}{{ ui.feedback('err', 'Suricata-State: ' ~ e, False) }}{% endfor %}
 
+<div class="ds-stat-strip">
+  <div class="ds-stat {{ 'ds-stat--info' if sur_cfg.mode == 'ips' else 'ds-stat--warn' }}">
+    <span class="ds-stat-icon">{{ ui.icon('shield-check' if sur_cfg.mode == 'ips' else 'ids', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Modus</span>
+      <span class="ds-stat-value">{{ 'IPS' if sur_cfg.mode == 'ips' else 'IDS' }}</span>
+      <span class="ds-stat-sub">{{ 'Inline (NFQUEUE)' if sur_cfg.mode == 'ips' else 'AF_PACKET' }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Basisregeln</span>
+      <span class="ds-stat-value">{{ status.suricata.rules if status and status.suricata else 'unbekannt' }}</span>
+      <span class="ds-stat-sub">ET Open / suricata.rules</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('scripts', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Custom-Regeln</span>
+      <span class="ds-stat-value">{{ sur_cfg.rules|selectattr('enabled')|list|length }} / {{ sur_cfg.rules|length }}</span>
+      <span class="ds-stat-sub">aktiv / gesamt</span>
+    </span>
+  </div>
+  <div class="ds-stat {{ 'ds-stat--danger' if alerts_total else 'ds-stat--ok' }}">
+    <span class="ds-stat-icon">{{ ui.icon('alert-circle' if alerts_total else 'check-circle', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Alerts</span>
+      <span class="ds-stat-value">{{ alerts_total }}</span>
+    </span>
+  </div>
+</div>
+
 <nav class="tabs ds-tabs" data-ids-tabs data-initial-tab="{{ active_tab or 'status' }}" aria-label="IDS/IPS-Bereiche">
-  <a class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" href="/ids?tab=status" data-ids-tab="status">Status &amp; Modus</a>
-  <a class="tab {{ 'active' if active_tab == 'rules' }}" href="/ids?tab=rules" data-ids-tab="rules">Custom-Regeln ({{ sur_cfg.rules|length }})</a>
-  <a class="tab {{ 'active' if active_tab == 'categories' }}" href="/ids?tab=categories" data-ids-tab="categories">Regelkategorien ({{ selected_drop_count }})</a>
-  <a class="tab {{ 'active' if active_tab == 'sids' }}" href="/ids?tab=sids" data-ids-tab="sids">SID-Deaktivierung</a>
-  <a class="tab {{ 'active' if active_tab == 'alerts' }}" href="/ids?tab=alerts" data-ids-tab="alerts">Alerts</a>
-  <a class="tab {{ 'active' if active_tab == 'eve' }}" href="/ids?tab=eve" data-ids-tab="eve">EVE-Log</a>
+  <a class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" href="/ids?tab=status" data-ids-tab="status">{{ ui.icon('shield-check', 14) }} Status &amp; Modus</a>
+  <a class="tab {{ 'active' if active_tab == 'rules' }}" href="/ids?tab=rules" data-ids-tab="rules">{{ ui.icon('scripts', 14) }} Custom-Regeln <span class="ds-tab-count">{{ sur_cfg.rules|length }}</span></a>
+  <a class="tab {{ 'active' if active_tab == 'categories' }}" href="/ids?tab=categories" data-ids-tab="categories">{{ ui.icon('list', 14) }} Regelkategorien <span class="ds-tab-count">{{ selected_drop_count }}</span></a>
+  <a class="tab {{ 'active' if active_tab == 'sids' }}" href="/ids?tab=sids" data-ids-tab="sids">{{ ui.icon('minus-circle', 14) }} SID-Deaktivierung</a>
+  <a class="tab {{ 'active' if active_tab == 'alerts' }}" href="/ids?tab=alerts" data-ids-tab="alerts">{{ ui.icon('alert-triangle', 14) }} Alerts</a>
+  <a class="tab {{ 'active' if active_tab == 'eve' }}" href="/ids?tab=eve" data-ids-tab="eve">{{ ui.icon('logs', 14) }} EVE-Log</a>
 </nav>
 
 <div data-ids-panel="status" {{ 'hidden' if active_tab and active_tab != 'status' }}>
 <div class="grid two">
-  <section class="card">
+  <section class="card ds-card">
     <h2>IDS/IPS-Status</h2>
     {% if status %}
       <dl class="kv">
@@ -73,7 +104,7 @@
     </details>
   </section>
 
-  <section class="card">
+  <section class="card ds-card">
     <h2>Betriebsmodus &amp; Capture</h2>
     <form method="post" action="/ids/mode" class="stack" data-confirm="Suricata-Modus wechseln? Der Dienst wird neu gestartet (ca. 10–15 s Regel-Ladezeit).">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -112,7 +143,7 @@
     <h2>Custom-Regeln ({{ sur_cfg.rules|length }})</h2>
     <a class="ds-btn ds-btn--primary ds-btn--sm" href="/ids?tab=rules&amp;dialog=rule-add#rule-add" data-dialog-open="rule-add">{{ ui.icon('plus', 14) }} Regel hinzufügen</a>
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu Custom-Regeln, Prüfung und Rollback</summary>
     <p class="muted small">
       Eigene Suricata-Regeln im lokalen SID-Bereich <code>1000000–1999999</code>. Felder werden zu
@@ -278,7 +309,7 @@
 <div data-ids-panel="categories" {{ 'hidden' if active_tab != 'categories' }}>
 <section class="card" id="ids-categories">
   <h2>Regelkategorien &amp; Drop-Overrides</h2>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu Drop-Kategorien und Neustart</summary>
     <p class="muted small">
       Wählt Basis-Regelkategorien aus, deren Regeln per <code>suricata-update --drop-conf</code> von
@@ -312,7 +343,7 @@
       </tbody>
     </table>
     </div>
-    <div class="inline-row" style="margin-top: 12px;">
+    <div class="inline-row ds-mt-3">
       <button class="ds-btn ds-btn--primary" type="submit">Drop-Kategorien speichern &amp; anwenden</button>
       <span class="muted small">Ausgewählt: {{ selected_drop_count }} Kategorie(n)</span>
     </div>
@@ -326,7 +357,7 @@
 <div data-ids-panel="sids" {{ 'hidden' if active_tab != 'sids' }}>
 <section class="card" id="sid-disable">
   <h2>SID-Deaktivierung (Basissatz)</h2>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu SID-Deaktivierung und Neustart</summary>
     <p class="muted small">
       Deaktiviert einzelne Regeln des Basissatzes (<code>/var/lib/suricata/rules/suricata.rules</code>) über
@@ -392,14 +423,14 @@
   <form method="get" action="/ids" class="inline-row">
     <input type="hidden" name="tab" value="sids">
     <label class="check">SID oder Text in der Signatur
-      <input name="sid_q" value="{{ sid_q }}" placeholder="z. B. 2260000 oder Applayer Mismatch" style="min-width: 280px;">
+      <input name="sid_q" value="{{ sid_q }}" placeholder="z. B. 2260000 oder Applayer Mismatch" class="ds-min-w-280">
     </label>
     <button class="ds-btn" type="submit">Suchen</button>
     {% if sid_q %}<a class="ds-btn" href="/ids?tab=sids#sid-disable">Zurücksetzen</a>{% endif %}
   </form>
   {% if sid_search_error %}<div class="flash err">Basissatz-Suche: {{ sid_search_error }}</div>{% endif %}
   {% if sid_q %}
-    <p class="muted small" style="margin-top: 8px;">{{ sid_results|length }} Treffer (max. 50) für <code>{{ sid_q }}</code> in {{ '/var/lib/suricata/rules/suricata.rules' }}.</p>
+    <p class="muted small ds-mt-2">{{ sid_results|length }} Treffer (max. 50) für <code>{{ sid_q }}</code> in {{ '/var/lib/suricata/rules/suricata.rules' }}.</p>
     {% if sid_results %}
     <div class="table-scroll">
     <table class="table">
@@ -549,7 +580,7 @@
     </div>
   </form>
   {% if eve_events %}
-  <div class="table-scroll" style="max-height: 680px; overflow: auto;">
+  <div class="table-scroll ds-table-scroll-680">
   <table class="table alerts">
     <thead><tr><th>Zeit</th><th>Typ</th><th>Quelle</th><th>Ziel</th><th>Proto/App</th><th>Interface</th><th>Zusammenfassung</th></tr></thead>
     <tbody>

@@ -8,8 +8,6 @@
   {% elif wg_health.stopped %}{{ ui.status('degraded', wg_health.stopped ~ ' Interface(s) nicht aktiv', 'alert-triangle') }}
   {% elif wg_health.running %}{{ ui.status('ok', wg_health.running ~ ' Interface(s) aktiv', 'check-circle') }}
   {% else %}{{ ui.status('disabled', 'Kein Interface aktiv', 'minus-circle') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('wireguard', 12) }} <span>Interfaces:</span> {{ interfaces|length }}</span>
-  <span class="ds-badge">{{ ui.icon('network', 12) }} <span>Peers:</span> {{ peers|length }}</span>
   {% if not can_manage %}{{ ui.status('info', 'Nur Lesen', 'lock') }}{% endif %}
 </div>
 {% endblock %}
@@ -33,10 +31,33 @@
   </div>
 {% endif %}
 
+<div class="ds-stat-strip">
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('wireguard', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Interfaces</span>
+      <span class="ds-stat-value">{{ interfaces|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('network', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Peers</span>
+      <span class="ds-stat-value">{{ peers|length }}</span>
+    </span>
+  </div>
+  <div class="ds-stat {{ 'ds-stat--warn' if wg_health.stopped else 'ds-stat--neutral' }}">
+    <span class="ds-stat-icon">{{ ui.icon('alert-triangle' if wg_health.stopped else 'minus-circle', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Nicht aktiv</span>
+      <span class="ds-stat-value">{{ wg_health.stopped }}</span>
+    </span>
+  </div>
+</div>
 <nav class="tabs ds-tabs" data-fw-tabs data-initial-tab="{{ active_tab }}" aria-label="WireGuard-Bereiche">
-  <a class="tab {{ 'active' if active_tab == 'interfaces' }}" href="/wireguard?tab=interfaces" data-fw-tab="interfaces">Interfaces</a>
-  <a class="tab {{ 'active' if active_tab == 'peers' }}" href="/wireguard?tab=peers" data-fw-tab="peers">Peers</a>
-  <a class="tab {{ 'active' if active_tab == 'log' }}" href="/wireguard?tab=log" data-fw-tab="log">Verbindungsprotokoll</a>
+  <a class="tab {{ 'active' if active_tab == 'interfaces' }}" href="/wireguard?tab=interfaces" data-fw-tab="interfaces">{{ ui.icon('wireguard', 14) }} Interfaces</a>
+  <a class="tab {{ 'active' if active_tab == 'peers' }}" href="/wireguard?tab=peers" data-fw-tab="peers">{{ ui.icon('network', 14) }} Peers</a>
+  <a class="tab {{ 'active' if active_tab == 'log' }}" href="/wireguard?tab=log" data-fw-tab="log">{{ ui.icon('logs', 14) }} Verbindungsprotokoll</a>
 </nav>
 
 <div data-fw-panel="interfaces" {% if active_tab != 'interfaces' %}hidden{% endif %}>
@@ -45,7 +66,7 @@
       <h2>WireGuard-Interfaces</h2>
       <span class="muted small">Mehrere Interfaces (<code>wg0</code>…<code>wg999</code>), je eigenes Netz/Port/Endpoint</span>
     </div>
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Hinweise zu Interfaces, Diensten und Firewall</summary>
       <p class="muted small">Jedes Interface läuft als eigener Dienst <code>wg-quick@&lt;Name&gt;</code> mit eigenem Schlüssel unter <code>/etc/wireguard/</code>. Firewall/NAT werden automatisch für alle Interfaces erzeugt.</p>
     </details>
@@ -285,7 +306,7 @@
     <h2>Verbindungsprotokoll</h2>
     <span class="muted small">Anmeldungen, Abmeldungen, Quell-IP und Verbindungsdauer</span>
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zur Erfassung des WireGuard-Protokolls</summary>
     <p class="muted small">
       Der Root-Helfer prüft alle 15 Sekunden die WireGuard-Handshakes (<code>wg show &lt;Interface&gt; dump</code>) und speichert
@@ -354,10 +375,10 @@
       <input name="endpoint" value="{{ edit_interface.endpoint }}" maxlength="120" required>
     </label>
     <label>Public Key (Base64, 44 Zeichen; muss zum Private Key passen)
-      <input name="public_key" value="{{ edit_interface.public_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="public_key" value="{{ edit_interface.public_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <label>Private Key (Base64, 44 Zeichen)
-      <input name="private_key" value="{{ edit_interface.private_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="private_key" value="{{ edit_interface.private_key or '' }}" maxlength="44" placeholder="leer = bestehenden Schluessel behalten" autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <p class="muted small span2">Beide Schlüssel leer lassen behält die aktuellen Dateien bei. Nur Private Key ändern leitet den Public Key automatisch ab; Public und Private Key müssen zusammenpassen.</p>
     <label class="check"><input type="checkbox" name="enabled" {% if edit_interface.enabled %}checked{% endif %}> Interface aktiv</label>
@@ -390,10 +411,10 @@
       <input name="endpoint" value="{{ suggested_interface.endpoint }}" maxlength="120" required>
     </label>
     <label>Public Key (optional; Base64, 44 Zeichen)
-      <input name="public_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="public_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <label>Private Key (optional; Base64, 44 Zeichen)
-      <input name="private_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="private_key" maxlength="44" placeholder="leer = automatisch erzeugen" autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <label class="check"><input type="checkbox" name="enabled" checked> Interface aktiv</label>
     <p class="muted small span2">Das VPN-Netz darf weder LAN-/IPsec-Netz noch andere WireGuard-Netze überlappen. Ports müssen eindeutig sein, da alle Interfaces auf UDP lauschen. MTU optional (576-65535; leer = automatisch). Beide Schlüssel leer = neues Schlüsselpaar automatisch; Private Key ohne Public Key leitet den Public Key ab, beide müssen zusammenpassen.</p>
@@ -471,13 +492,13 @@
       <p class="muted small">Manuelle Netze und DNS gelten nur im Split-Tunnel (Full Tunnel deaktiviert). Default-Routen (<code>0.0.0.0/0</code>/<code>::/0</code>) sind hier nicht erlaubt.</p>
     </div>
     <label>Public Key (Base64, 44 Zeichen)
-      <input name="pubkey" value="{{ edit_peer.pubkey }}" maxlength="44" required autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="pubkey" value="{{ edit_peer.pubkey }}" maxlength="44" required autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <label>Private Key (Base64, 44 Zeichen)
-      <input name="private" value="{{ edit_peer.private }}" maxlength="44" required autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="private" value="{{ edit_peer.private }}" maxlength="44" required autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <label class="span2">Preshared Key (optional; leer = entfernen)
-      <input name="preshared" value="{{ edit_peer.preshared or '' }}" maxlength="44" autocomplete="off" spellcheck="false" style="font-family: var(--ds-font-mono); font-size: 12px;">
+      <input name="preshared" value="{{ edit_peer.preshared or '' }}" maxlength="44" autocomplete="off" spellcheck="false" class="ds-input-mono">
     </label>
     <p class="muted small span2">Private Key ändern und Public Key leer lassen leitet den Public Key automatisch ab; Public und Private Key müssen zusammenpassen. Ein neues Interface setzt die Peer-Adresse im Netz des gewählten Interfaces voraus.</p>
     <div class="ds-form-foot span2">

@@ -8,7 +8,6 @@
   {% elif runtime and runtime.service == 'active' %}{{ ui.status('ok', 'QoS-Dienst aktiv', 'check-circle') }}
   {% elif runtime %}{{ ui.status('degraded', 'QoS-Dienst ' ~ runtime.service, 'alert-triangle') }}
   {% else %}{{ ui.status('unknown', 'QoS-Dienst unbekannt', 'help-circle') }}{% endif %}
-  <span class="ds-badge">{{ ui.icon('qos', 12) }} <span>Konfiguriert:</span> {{ qos.interfaces|length }}</span>
 </div>
 {% endblock %}
 {% block actions %}
@@ -22,6 +21,31 @@
 {% block content %}
 {% if qos_error %}{{ ui.feedback('err', 'QoS-State ungültig: ' ~ qos_error, False) }}{% endif %}
 {% if runtime_error %}{{ ui.feedback('err', runtime_error, False) }}{% endif %}
+
+{% if not edit_item %}
+{% set qos_counts = namespace(classes=0, enabled=0) %}
+{% for item in qos.interfaces %}
+  {% set qos_counts.classes = qos_counts.classes + (item.classes|length) %}
+  {% if item.enabled %}{% set qos_counts.enabled = qos_counts.enabled + 1 %}{% endif %}
+{% endfor %}
+<div class="ds-stat-strip">
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('qos', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">QoS-Interfaces</span>
+      <span class="ds-stat-value">{{ qos.interfaces|length }}</span>
+      <span class="ds-stat-sub">{{ qos_counts.enabled }} aktiv</span>
+    </span>
+  </div>
+  <div class="ds-stat">
+    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
+    <span class="ds-stat-body">
+      <span class="ds-stat-label">Klassen</span>
+      <span class="ds-stat-value">{{ qos_counts.classes }}</span>
+    </span>
+  </div>
+</div>
+{% endif %}
 
 {% if edit_item %}
 <section class="card ds-card" id="edit-qos">
@@ -58,7 +82,7 @@
     <h3 class="subhead">Klassen (HTB)</h3>
     <a class="ds-btn ds-btn--sm" href="/qos?edit={{ edit_item.id|urlencode }}&amp;dialog=class-add#class-add" data-drawer-open="class-add">{{ ui.icon('plus', 14) }} Klasse hinzufügen</a>
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu Klassen, Raten und Flower-Filtern</summary>
     <p class="muted small">
       Ohne Klassen wird eine einzelne Standardklasse mit der Egress-Rate erzeugt. Bei Klassen muss genau eine
@@ -199,7 +223,7 @@
     {% else %}{{ ui.status('unknown', 'Laufzeitstatus unbekannt', 'help-circle') }}{% endif %}
   </div>
   {% if runtime %}
-    <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+    <details class="ds-help">
       <summary>Qdiscs anzeigen</summary>
       <pre class="code">{{ runtime.qdiscs or '(keine Ausgabe)' }}</pre>
     </details>

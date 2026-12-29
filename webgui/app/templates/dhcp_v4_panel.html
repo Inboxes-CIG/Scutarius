@@ -8,7 +8,7 @@
     {% if dnsmasq_state == 'active' %}{{ ui.status('ok', 'dnsmasq aktiv', 'check-circle') }}
     {% else %}{{ ui.status('unknown', 'dnsmasq ' ~ dnsmasq_state, 'help-circle') }}{% endif %}
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu DHCPv4, Pool und Apply</summary>
     <p class="muted small">
       DHCPv4 wird über <code>dnsmasq</code> bereitgestellt. Konfigurierbar sind Interfaces mit

@@ -9,7 +9,7 @@
       {% else %}{{ ui.status('unknown', 'NDP-Proxy (ndppd) ' ~ (leases_status.services.ndppd or 'unbekannt'), 'help-circle') }}{% endif %}
     {% else %}{{ ui.status('unknown', 'NDP-Proxy-Status unbekannt', 'help-circle') }}{% endif %}
   </div>
-  <details class="ds-help" style="margin-top:0;border-top:0;padding-top:0;">
+  <details class="ds-help">
     <summary>Hinweise zu SLAAC, DHCPv6, NDP-Proxy und Apply</summary>
     <p class="muted small">
       Router-Advertisements (<code>radvd</code>) und zustandsbehaftetes DHCPv6 (<code>kea-dhcp6-server</code>) je Interface mit statischer

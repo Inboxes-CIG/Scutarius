@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
 {% block page_description %}
-<p class="ds-page-desc">Operativer Zustand von WAN, Verwaltung, VPN-Diensten, IDS/IPS, kritischen Alerts und Systemressourcen.</p>
+<p class="ds-page-desc">Status, Traffic und Systemressourcen.</p>
+{% endblock %}
+{% block page_status %}
+<div class="ds-page-meta">
+  {% if status %}<span class="ds-badge">{{ ui.icon('system', 12) }} <span>Host:</span> <code>{{ status.hostname }}</code></span>{% endif %}
+  <span class="ds-badge">{{ ui.icon('clock', 12) }} <span>Stand:</span> {{ status.time if status else 'unbekannt' }}</span>
+</div>
 {% endblock %}
 {% block content %}
 {% if status_error %}{{ ui.feedback('err', 'Status nicht verfügbar: ' ~ status_error, False) }}{% endif %}
@@ -21,125 +27,160 @@
 {% set oc_clients = status.openconnect.clients if status and status.openconnect and status.openconnect.clients is defined else none %}
 {% set ovpn_clients = status.openvpn.clients if status and status.openvpn and status.openvpn.clients is defined else none %}
 
-<div data-dashboard-live>
+<div class="dashboard" data-dashboard-live>
   <section aria-labelledby="dash-ops-title">
-    <div class="ds-section-head"><h2 id="dash-ops-title">Operativer Zustand</h2></div>
-    <div class="grid three">
-      <section class="card ds-card metric">
-        <div class="metric-head"><h2>{{ ui.icon('network', 15) }} WAN</h2>
+    <div class="ds-section-head">
+      <h2 id="dash-ops-title">Operativer Zustand</h2>
+    </div>
+    <div class="grid three dash-ops-grid">
+      <section class="card ds-card metric dash-card">
+        <div class="metric-head">
+          <h2>{{ ui.icon('network', 15) }} WAN</h2>
           {% if not status %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
           {% elif wan_if and wan_if.state == 'up' and status.default_route %}{{ ui.status('ok', 'Verbunden', 'check-circle') }}
           {% elif wan_if and wan_if.state == 'up' %}{{ ui.status('degraded', 'Link up, keine Default-Route', 'alert-triangle') }}
           {% elif wan_if and wan_if.state == 'down' %}{{ ui.status('down', 'Link down', 'x-circle') }}
           {% else %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% endif %}
         </div>
-        <div class="kv small">
-          <span class="muted">Schnittstelle</span><span><code>{{ cfg_wan }}</code></span>
-          <span class="muted">Adresse</span><span><code>{{ wan_if.addr if wan_if else 'unbekannt' }}</code></span>
-          <span class="muted">Default-Route</span><span><code>{{ status.default_route if status and status.default_route else 'unbekannt' }}</code></span>
+        <div class="dash-card-body">
+          <div class="kv small dash-kv">
+            <span class="muted">Schnittstelle</span><span><code>{{ cfg_wan }}</code></span>
+            <span class="muted">Adresse</span><span><code>{{ wan_if.addr if wan_if else 'unbekannt' }}</code></span>
+            <span class="muted">Default-Route</span><span><code>{{ status.default_route if status and status.default_route else 'unbekannt' }}</code></span>
+          </div>
+          <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/interfaces">{{ ui.icon('interfaces', 13) }} Interfaces öffnen</a></div>
         </div>
-        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/interfaces">Interfaces öffnen</a></div>
       </section>
 
-      <section class="card ds-card metric">
-        <div class="metric-head"><h2>{{ ui.icon('lock', 15) }} Management-Zugriff</h2>
+      <section class="card ds-card metric dash-card">
+        <div class="metric-head">
+          <h2>{{ ui.icon('lock', 15) }} Management-Zugriff</h2>
           {% if gui_access.enabled and gui_access.ips %}{{ ui.status('warn', 'Extern freigegeben', 'alert-triangle') }}
           {% else %}{{ ui.status('disabled', 'Externer Zugriff aus', 'minus-circle') }}{% endif %}
         </div>
-        <div class="kv small">
-          <span class="muted">WebGUI</span><span><code>{{ cfg.lan_ip }}:{{ cfg.gui_port or 8443 }}</code></span>
-          <span class="muted">WAN-Freigabe</span><span>{% if gui_access.enabled and gui_access.ips %}{{ gui_access.ips|length }} Quelle(n){% else %}nur LAN/VPN{% endif %}</span>
-          <span class="muted">SSH</span><span>LAN/VPN</span>
+        <div class="dash-card-body">
+          <div class="kv small dash-kv">
+            <span class="muted">WebGUI</span><span><code>{{ cfg.lan_ip }}:{{ cfg.gui_port or 8443 }}</code></span>
+            <span class="muted">WAN-Freigabe</span><span>{% if gui_access.enabled and gui_access.ips %}{{ gui_access.ips|length }} Quelle(n){% else %}nur LAN/VPN{% endif %}</span>
+            <span class="muted">SSH</span><span>LAN/VPN</span>
+          </div>
+          <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/system?tab=gui">{{ ui.icon('shield', 13) }} GUI-Zugriff öffnen</a></div>
         </div>
-        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/system?tab=gui">GUI-Zugriff öffnen</a></div>
       </section>
 
-      <section class="card ds-card metric">
-        <div class="metric-head"><h2>{{ ui.icon('shield-check', 15) }} IDS / IPS</h2>
+      <section class="card ds-card metric dash-card">
+        <div class="metric-head">
+          <h2>{{ ui.icon('shield-check', 15) }} IDS / IPS</h2>
           {% if not status %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
           {% elif sur_state == 'active' and sur_data.mode == 'ips' %}{{ ui.status('ok', 'IPS aktiv', 'shield-check') }}
           {% elif sur_state == 'active' %}{{ ui.status('info', 'IDS aktiv', 'ids') }}
           {% elif sur_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
           {% else %}{{ ui.status('down', sur_state, 'x-circle') }}{% endif %}
         </div>
-        <div class="kv small">
-          <span class="muted">Modus</span><span>{{ 'IPS (inline, NFQUEUE)' if sur_data.mode == 'ips' else ('IDS (AF_PACKET)' if sur_data.mode == 'ids' else 'unbekannt') }}</span>
-          <span class="muted">Interface</span><span><code>{{ sur_data.ids_interface or 'unbekannt' }}</code></span>
-          <span class="muted">Regeln</span><span>{{ sur_data.rules if sur_data.rules is defined else 'unbekannt' }}</span>
-        </div>
-        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">IDS / IPS öffnen</a></div>
-      </section>
-
-      <section class="card ds-card metric" id="dash-vpn-services">
-        <div class="metric-head"><h2>{{ ui.icon('openconnect', 15) }} VPN-Dienste</h2></div>
-        <div class="ds-stack">
-          <div class="ds-inline" style="justify-content:space-between;">
-            <span><a href="/wireguard">WireGuard</a> <span class="muted small">Peers: {{ wg_peers if wg_peers is not none else 'unbekannt' }}</span></span>
-            {% if wg_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif wg_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', wg_state, 'x-circle') }}{% endif %}
+        <div class="dash-card-body">
+          <div class="kv small dash-kv">
+            <span class="muted">Modus</span><span>{{ 'IPS (inline, NFQUEUE)' if sur_data.mode == 'ips' else ('IDS (AF_PACKET)' if sur_data.mode == 'ids' else 'unbekannt') }}</span>
+            <span class="muted">Interface</span><span><code>{{ sur_data.ids_interface or 'unbekannt' }}</code></span>
+            <span class="muted">Regeln</span><span>{{ sur_data.rules if sur_data.rules is defined else 'unbekannt' }}</span>
           </div>
-          <div class="ds-inline" style="justify-content:space-between;">
-            <a href="/ipsec">IPsec</a>
-            {% if ipsec_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ipsec_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ipsec_state, 'x-circle') }}{% endif %}
-          </div>
-          <div class="ds-inline" style="justify-content:space-between;">
-            <span><a href="/openconnect">OpenConnect</a> <span class="muted small">Clients: {{ oc_clients if oc_clients is not none else 'unbekannt' }}</span></span>
-            {% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}
-          </div>
-          <div class="ds-inline" style="justify-content:space-between;">
-            <span><a href="/openvpn">OpenVPN</a> <span class="muted small">Clients: {{ ovpn_clients if ovpn_clients is not none else 'unbekannt' }}{% if ovpn_s2s_state == 'active' %} · S2S aktiv{% endif %}</span></span>
-            {% if ovpn_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ovpn_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ovpn_state, 'x-circle') }}{% endif %}
-          </div>
+          <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">{{ ui.icon('ids', 13) }} IDS / IPS öffnen</a></div>
         </div>
       </section>
 
-      <section class="card ds-card metric">
-        <div class="metric-head"><h2>{{ ui.icon('alert-triangle', 15) }} Kritische Alerts</h2>
+      <section class="card ds-card metric dash-card" id="dash-vpn-services">
+        <div class="metric-head">
+          <h2>{{ ui.icon('openconnect', 15) }} VPN-Dienste</h2>
+          {% set vpn_active_count = [wg_state, ipsec_state, oc_state, ovpn_state]|select('equalto', 'active')|list|length %}
+          {{ ui.status('ok' if vpn_active_count else 'neutral', vpn_active_count ~ ' ' ~ ('aktiv'|tr), 'shield-check' if vpn_active_count else 'circle') }}
+        </div>
+        <div class="dash-card-body">
+          <div class="dash-service-list">
+            <div class="ds-inline ds-inline--between dash-service-row">
+              <span><a href="/wireguard">WireGuard</a> <span class="muted small">Peers: {{ wg_peers if wg_peers is not none else 'unbekannt' }}</span></span>
+              {% if wg_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif wg_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', wg_state, 'x-circle') }}{% endif %}
+            </div>
+            <div class="ds-inline ds-inline--between dash-service-row">
+              <a href="/ipsec">IPsec</a>
+              {% if ipsec_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ipsec_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ipsec_state, 'x-circle') }}{% endif %}
+            </div>
+            <div class="ds-inline ds-inline--between dash-service-row">
+              <span><a href="/openconnect">OpenConnect</a> <span class="muted small">Clients: {{ oc_clients if oc_clients is not none else 'unbekannt' }}</span></span>
+              {% if oc_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif oc_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', oc_state, 'x-circle') }}{% endif %}
+            </div>
+            <div class="ds-inline ds-inline--between dash-service-row">
+              <span><a href="/openvpn">OpenVPN</a> <span class="muted small">Clients: {{ ovpn_clients if ovpn_clients is not none else 'unbekannt' }}{% if ovpn_s2s_state == 'active' %} · S2S aktiv{% endif %}</span></span>
+              {% if ovpn_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif ovpn_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', ovpn_state, 'x-circle') }}{% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card ds-card metric dash-card">
+        <div class="metric-head">
+          <h2>{{ ui.icon('alert-triangle', 15) }} Kritische Alerts</h2>
           {% if alerts_error %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}
           {% elif critical_alerts %}{{ ui.status('danger', critical_alerts|length ~ ' kritisch', 'alert-circle') }}
           {% else %}{{ ui.status('ok', 'Keine kritischen Alerts', 'check-circle') }}{% endif %}
         </div>
-        {% if alerts_error %}
-          <p class="muted small">Alert-Status derzeit nicht verfügbar.</p>
-        {% elif critical_alerts %}
-          <div class="ds-stack">
-            {% for a in critical_alerts[:3] %}
-            <div class="small">
-              <span class="muted">{{ a.time or 'unbekannt' }}</span>
-              <strong>{{ a.signature or a.msg or 'Alert' }}</strong>
-              <span class="muted mono">{{ a.src_ip or a.src or '?' }} → {{ a.dst_ip or a.dst or '?' }}</span>
+        <div class="dash-card-body">
+          {% if alerts_error %}
+            <p class="muted small">Alert-Status derzeit nicht verfügbar.</p>
+          {% elif critical_alerts %}
+            <div class="dash-alert-list">
+              {% for a in critical_alerts[:3] %}
+              <div class="dash-alert-item">
+                <span class="muted">{{ a.time or 'unbekannt' }}</span>
+                <strong>{{ a.signature or a.msg or 'Alert' }}</strong>
+                <span class="mono">{{ a.src_ip or a.src or '?' }} → {{ a.dst_ip or a.dst or '?' }}</span>
+              </div>
+              {% endfor %}
             </div>
-            {% endfor %}
-          </div>
-        {% else %}
-          <p class="muted small">Keine kritischen Alerts in den letzten {{ alerts_total }} Events.</p>
-        {% endif %}
-        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids?tab=alerts">Alerts öffnen</a></div>
+          {% else %}
+            <div class="dash-empty-inline">
+              {{ ui.icon('check-circle', 16) }}
+              <span>Keine kritischen Alerts in den letzten {{ alerts_total }} Events.</span>
+            </div>
+          {% endif %}
+          <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids?tab=alerts">{{ ui.icon('ids', 13) }} Alerts öffnen</a></div>
+        </div>
       </section>
 
-      <section class="card ds-card metric">
-        <div class="metric-head"><h2>{{ ui.icon('clock', 15) }} Netzwerkbestätigung</h2>
+      <section class="card ds-card metric dash-card">
+        <div class="metric-head">
+          <h2>{{ ui.icon('clock', 15) }} Netzwerkbestätigung</h2>
           {% if pending and not pending.expired %}{{ ui.status('pending', 'ausstehend', 'clock') }}
           {% elif pending and pending.expired %}{{ ui.status('danger', 'abgelaufen', 'alert-circle') }}
           {% else %}{{ ui.status('ok', 'keine ausstehende Änderung', 'check-circle') }}{% endif %}
         </div>
-        {% if pending %}
-          <p class="small">Token <code>{{ pending.token }}</code><br>Ablauf: {{ pending.expires|ts }}</p>
-        {% else %}
-          <p class="muted small">Keine Netzwerkänderung wartet auf Bestätigung oder Rollback.</p>
-        {% endif %}
-        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/interfaces">Interfaces / Bestätigung</a></div>
+        <div class="dash-card-body">
+          {% if pending %}
+            <div class="kv small">
+              <span class="muted">Token</span><span><code>{{ pending.token }}</code></span>
+              <span class="muted">Ablauf</span><span>{{ pending.expires|ts }}</span>
+            </div>
+          {% else %}
+            <div class="dash-empty-inline">
+              {{ ui.icon('check-circle', 16) }}
+              <span>Keine Netzwerkänderung wartet auf Bestätigung oder Rollback.</span>
+            </div>
+          {% endif %}
+          <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/interfaces">{{ ui.icon('interfaces', 13) }} Interfaces / Bestätigung</a></div>
+        </div>
       </section>
     </div>
   </section>
 
-  <section class="card ds-card">
+  <section class="card ds-card dash-panel">
     <div class="ds-section-head">
       <h2>Interfaces und Traffic</h2>
-      <a class="ds-btn ds-btn--sm" href="/interfaces">Interfaces öffnen</a>
+      <div class="ds-inline">
+        {% if status and status.interfaces %}<span class="ds-badge">{{ (status.interfaces|rejectattr('name', 'equalto', 'lo')|list|length) }} Interfaces</span>{% endif %}
+        <a class="ds-btn ds-btn--sm" href="/interfaces">{{ ui.icon('interfaces', 13) }} Interfaces öffnen</a>
+      </div>
     </div>
     {% if status and status.interfaces %}
     <div class="ds-table-wrap">
-      <table class="ds-table">
+      <table class="ds-table dash-iface-table">
         <thead>
           <tr>
             <th>Interface</th><th>Status</th><th>RX Rate</th><th>TX Rate</th><th>RX / TX gesamt</th><th>Pakete/s</th><th>Verlauf</th>
@@ -181,8 +222,11 @@
   <section aria-labelledby="dash-vpn-sec-title">
     <div class="ds-section-head"><h2 id="dash-vpn-sec-title">VPN- und Sicherheitsübersicht</h2></div>
     <div class="grid two">
-      <section class="card ds-card">
-        <div class="card-head"><h2>IDS / IPS</h2>{% if sur_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif sur_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', sur_state, 'x-circle') }}{% endif %}</div>
+      <section class="card ds-card dash-card">
+        <div class="card-head">
+          <h2>{{ ui.icon('ids', 15) }} IDS / IPS</h2>
+          {% if sur_state == 'active' %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% elif sur_state == 'unknown' %}{{ ui.status('unknown', 'unbekannt', 'help-circle') }}{% else %}{{ ui.status('down', sur_state, 'x-circle') }}{% endif %}
+        </div>
         <dl class="kv">
           <dt>Modus</dt><dd>{{ 'IPS — Inline (NFQUEUE 0)' if sur_data.mode == 'ips' else ('IDS — AF_PACKET' if sur_data.mode == 'ids' else 'unbekannt') }}</dd>
           <dt>Basisregeln</dt><dd>{{ sur_data.rules if sur_data.rules is defined else 'unbekannt' }}</dd>
@@ -190,11 +234,14 @@
           <dt>Deaktivierte SIDs</dt><dd>{{ sur_data.disabled_sids if sur_data.disabled_sids is defined else 'unbekannt' }}</dd>
           <dt>Letzte kritische Alerts</dt><dd>{{ critical_alerts|length if not alerts_error else 'unbekannt' }}</dd>
         </dl>
-        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">IDS / IPS öffnen</a></div>
+        <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/ids">{{ ui.icon('ids', 13) }} IDS / IPS öffnen</a></div>
       </section>
 
-      <section class="card ds-card" id="dash-vpn-events">
-        <div class="card-head"><h2>Letzte VPN-Verbindungen</h2><span class="muted small">{{ vpn_active.wireguard }} WG · {{ vpn_active.openconnect }} OC · {{ vpn_active.openvpn_user + vpn_active.openvpn_s2s + vpn_active.openvpn_client }} OpenVPN · {{ vpn_active.ipsec }} IPsec aktiv</span></div>
+      <section class="card ds-card dash-card" id="dash-vpn-events">
+        <div class="card-head">
+          <h2>{{ ui.icon('logs', 15) }} Letzte VPN-Verbindungen</h2>
+          <span class="muted small">{{ vpn_active.wireguard }} WG · {{ vpn_active.openconnect }} OC · {{ vpn_active.openvpn_user + vpn_active.openvpn_s2s + vpn_active.openvpn_client }} OpenVPN · {{ vpn_active.ipsec }} IPsec aktiv</span>
+        </div>
         {% if vpn_events %}
         <div class="ds-table-wrap">
           <table class="ds-table">
@@ -214,7 +261,10 @@
           </table>
         </div>
         {% else %}
-        <p class="muted small">Noch keine VPN-Verbindungsereignisse protokolliert.</p>
+        <div class="dash-empty-inline">
+          {{ ui.icon('circle', 15) }}
+          <span>Noch keine VPN-Verbindungsereignisse protokolliert.</span>
+        </div>
         {% endif %}
         <div class="ds-form-foot">
           <a class="ds-btn ds-btn--sm" href="/logs?tab=vpn">VPN-Log</a>
@@ -228,9 +278,9 @@
 
   <section aria-labelledby="dash-res-title">
     <div class="ds-section-head"><h2 id="dash-res-title">Systemressourcen</h2></div>
-    <div class="grid kpi-grid">
+    <div class="grid kpi-grid dash-resource-grid">
       <section class="card ds-card metric">
-        <div class="metric-head"><h2>CPU</h2><span class="live-pill"><span class="live-dot"></span>live</span></div>
+        <div class="metric-head"><h2>{{ ui.icon('system', 15) }} CPU</h2><span class="live-pill"><span class="live-dot"></span>live</span></div>
         <div class="metric-value"><span data-dash="cpu-pct">{{ telemetry.cpu_pct if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
         <div class="bar"><span data-bar="cpu" style="width: {{ telemetry.cpu_pct if telemetry else 0 }}%"></span></div>
         <div class="metric-foot">{{ telemetry.cpu_count if telemetry else 'unbekannt' }} Kerne · Load <span data-dash="load-small">{{ telemetry.load|join(' / ') if telemetry else 'unbekannt' }}</span></div>
@@ -239,7 +289,7 @@
       </section>
 
       <section class="card ds-card metric">
-        <h2>Arbeitsspeicher</h2>
+        <div class="metric-head"><h2>{{ ui.icon('qos', 15) }} Arbeitsspeicher</h2></div>
         <div class="metric-value"><span data-dash="mem-pct">{{ telemetry.mem.percent if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
         <div class="bar"><span data-bar="mem" style="width: {{ telemetry.mem.percent if telemetry else 0 }}%"></span></div>
         <div class="metric-foot"><span data-dash="mem-used">{{ telemetry.mem.used|bytes if telemetry else 'unbekannt' }}</span> / {{ telemetry.mem.total|bytes if telemetry else 'unbekannt' }}</div>
@@ -247,14 +297,14 @@
       </section>
 
       <section class="card ds-card metric">
-        <h2>Disk (/)</h2>
+        <div class="metric-head"><h2>{{ ui.icon('logs', 15) }} Disk (/)</h2></div>
         <div class="metric-value"><span data-dash="disk-pct">{{ telemetry.disk.percent if telemetry else 'unbekannt' }}</span>{% if telemetry %}<small>%</small>{% endif %}</div>
         <div class="bar"><span data-bar="disk" style="width: {{ telemetry.disk.percent if telemetry else 0 }}%"></span></div>
         <div class="metric-foot"><span data-dash="disk-used">{{ telemetry.disk.used|bytes if telemetry else 'unbekannt' }}</span> / {{ telemetry.disk.total|bytes if telemetry else 'unbekannt' }}</div>
       </section>
 
       <section class="card ds-card metric">
-        <h2>System</h2>
+        <div class="metric-head"><h2>{{ ui.icon('system', 15) }} System</h2></div>
         <dl class="kv small">
           <dt>Hostname</dt><dd>{{ status.hostname if status else 'unbekannt' }}</dd>
           <dt>FQDN</dt><dd>{{ cfg.fqdn if cfg.fqdn else 'unbekannt' }}</dd>
@@ -270,10 +320,10 @@
 
   <details class="card ds-card" id="dashboard-details">
     <summary>Prozesse und weitere Dienstdetails anzeigen</summary>
-    <div class="grid two" style="margin-top:12px;">
+    <div class="grid two dash-drilldown-grid">
       <section class="card ds-card">
         <div class="card-head">
-          <h2>Prozesse <span class="muted small">(top <span data-dash="proc-count">{{ telemetry.process_count if telemetry else 0 }}</span>, nach CPU/RAM)</span></h2>
+          <h2>{{ ui.icon('scripts', 15) }} Prozesse <span class="muted small">(top <span data-dash="proc-count">{{ telemetry.process_count if telemetry else 0 }}</span>, nach CPU/RAM)</span></h2>
           <span class="muted small">read-only</span>
         </div>
         <div class="ds-table-wrap">
@@ -301,7 +351,7 @@
 
       <section class="card ds-card">
         <div class="card-head">
-          <h2>Dienste</h2>
+          <h2>{{ ui.icon('system', 15) }} Dienste</h2>
           <span class="muted small">Status &amp; Neustart</span>
         </div>
         <div class="ds-table-wrap">
@@ -322,7 +372,7 @@
                   <input type="hidden" name="unit" value="{{ unit }}">
                   <input type="hidden" name="action" value="restart">
                   <input type="hidden" name="next" value="/">
-                  <button class="ds-btn ds-btn--sm" type="submit">Neustart</button>
+                  <button class="ds-btn ds-btn--sm" type="submit">{{ ui.icon('refresh', 12) }} Neustart</button>
                 </form>
                 {% else %}<span class="muted small">-</span>{% endif %}
               </td>
@@ -331,7 +381,7 @@
           </tbody>
         </table>
         </div>
-        <p class="muted small" style="margin-bottom:0">Suricata: {{ status.suricata.version if status else 'unbekannt' }} · {{ status.suricata.rules if status else 'unbekannt' }} Regeln.</p>
+        <p class="muted small ds-mb-0">Suricata: {{ status.suricata.version if status else 'unbekannt' }} · {{ status.suricata.rules if status else 'unbekannt' }} Regeln.</p>
       </section>
     </div>
   </details>
