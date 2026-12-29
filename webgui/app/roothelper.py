@@ -66,6 +66,7 @@ import openconnect_hashes as ochash  # noqa: E402
 import qos  # noqa: E402
 import routing  # noqa: E402
 import rules  # noqa: E402  (local module next to this file)
+import sshconfig as sshmod  # noqa: E402
 import suricata as surmod  # noqa: E402
 import sysinfo  # noqa: E402
 import systemconf  # noqa: E402  (local module next to this file)
@@ -278,6 +279,8 @@ RADIUS_FILE = STATE / "openconnect-radius.json"
 TOTP_FILE = STATE / "openconnect-totp.json"
 OPENCONNECT_HASH_FILE = STATE / ochash.HASH_FILE_NAME
 NTP_FILE = STATE / systemconf.NTP_FILE
+SSH_FILE = STATE / sshmod.STATE_FILE
+SSHD_CONFIG = Path(sshmod.CONFIG_FILE)
 ROUTING_FILE = STATE / "routing.json"
 QOS_FILE = STATE / "qos.json"
 FRR_DIR = Path("/etc/frr")
@@ -5026,6 +5029,201 @@ def ntp_apply() -> dict:
         "client_enabled": bool(state["client_enabled"]),
         "server_enabled": bool(state["server_enabled"]),
         "allow": state["allow"],
+    }
+
+
+# --------------------------------------------------------------------------
+# SSH login policy (Phase 76)
+# --------------------------------------------------------------------------
+def _ssh_service_states() -> dict:
+    return {
+        "ssh": service_state("ssh.service"),
+        "sshd": service_state("sshd.service"),
+        "ssh_socket": service_state("ssh.socket"),
+    }
+
+
+def _sshd_command(args: list[str]) -> subprocess.CompletedProcess | None:
+    try:
+        return run(["sshd", *args], timeout=20)
+    except OSError:
+        return None
+
+
+def _load_ssh_state() -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    raw = read_json(SSH_FILE, None)
+    if raw is None:
+        return sshmod.default_state(), errors
+    try:
+        return sshmod.normalize_state(raw), errors
+    except sshmod.SshConfigError as exc:
+        errors.append(str(exc))
+        return sshmod.default_state(), errors
+
+
+def ssh_status() -> dict:
+    state, errors = _load_ssh_state()
+    expected = sshmod.render_sshd_config(state)
+    current = ""
+    exists = SSHD_CONFIG.is_file()
+    if exists:
+        try:
+            current = SSHD_CONFIG.read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f"{SSHD_CONFIG} nicht lesbar: {exc}")
+    in_sync = bool(exists and current == expected)
+    check = _sshd_command(["-t"])
+    check_ok = bool(check is not None and check.returncode == 0)
+    check_error = ""
+    if check is None:
+        check_error = "sshd nicht gefunden"
+    elif check.returncode != 0:
+        lines = (check.stderr or check.stdout or "").strip().splitlines()
+        check_error = " | ".join(lines[-3:]) or "sshd -t fehlgeschlagen"
+    effective: dict[str, str] = {}
+    if check_ok:
+        dump = _sshd_command(["-T"])
+        if dump is not None and dump.returncode == 0:
+            for line in dump.stdout.splitlines():
+                parts = line.strip().split(None, 1)
+                if len(parts) == 2 and parts[0].lower() in (
+                    "passwordauthentication",
+                    "kbdinteractiveauthentication",
+                    "pubkeyauthentication",
+                    "permitrootlogin",
+                    "maxauthtries",
+                ):
+                    effective[parts[0].lower()] = parts[1].strip().lower()
+    services = _ssh_service_states()
+    return {
+        "ok": True,
+        "state": state,
+        "auth_mode": sshmod.auth_mode(state),
+        "password_auth": bool(state["password_auth"]),
+        "label": sshmod.AUTH_MODE_LABELS[sshmod.auth_mode(state)],
+        "config_file": str(SSHD_CONFIG),
+        "config_present": exists,
+        "config_in_sync": in_sync,
+        "service": {
+            **services,
+            "active": any(value == "active" for value in services.values()),
+        },
+        "effective": effective,
+        "check_ok": check_ok,
+        "check_error": check_error,
+        "errors": errors,
+    }
+
+
+def _ssh_reload_config(changed: bool) -> tuple[bool, str, str]:
+    """Return (ok, method, error) after applying the SSH daemon config."""
+    if not changed:
+        return True, "unchanged", ""
+    if service_state("ssh.service") == "active":
+        proc = run(["systemctl", "reload", "ssh.service"], timeout=20)
+        if proc.returncode != 0:
+            proc = run(["systemctl", "try-restart", "ssh.service"], timeout=20)
+        if proc.returncode != 0:
+            return (
+                False,
+                "ssh.service",
+                proc.stderr.strip() or proc.stdout.strip() or "ssh.service reload fehlgeschlagen",
+            )
+        return True, "ssh.service", ""
+    if service_state("sshd.service") == "active":
+        proc = run(["systemctl", "reload", "sshd.service"], timeout=20)
+        if proc.returncode != 0:
+            proc = run(["systemctl", "try-restart", "sshd.service"], timeout=20)
+        if proc.returncode != 0:
+            return (
+                False,
+                "sshd.service",
+                proc.stderr.strip() or proc.stdout.strip() or "sshd.service reload fehlgeschlagen",
+            )
+        return True, "sshd.service", ""
+    if service_state("ssh.socket") == "active":
+        # Socket activation: the next SSH connection reads the new config.
+        return True, "ssh.socket", ""
+    proc = run(["systemctl", "enable", "--now", "ssh.socket"], timeout=30)
+    if proc.returncode == 0:
+        return True, "ssh.socket-started", ""
+    proc = run(["systemctl", "enable", "--now", "ssh.service"], timeout=30)
+    if proc.returncode == 0:
+        return True, "ssh.service-started", ""
+    return (
+        False,
+        "inactive",
+        proc.stderr.strip()
+        or proc.stdout.strip()
+        or "weder ssh.service noch ssh.socket aktiv",
+    )
+
+
+def ssh_apply() -> dict:
+    raw = read_json(SSH_FILE, None)
+    if raw is None:
+        state = sshmod.default_state()
+        try:
+            write_file(
+                SSH_FILE,
+                json.dumps(state, indent=2, ensure_ascii=False) + "\n",
+                0o600,
+            )
+            _chown_scutarius(SSH_FILE)
+        except OSError as exc:
+            return {"ok": False, "error": f"ssh.json nicht schreibbar: {exc}"}
+    else:
+        try:
+            state = sshmod.normalize_state(raw)
+        except sshmod.SshConfigError as exc:
+            return {"ok": False, "error": str(exc)}
+    text = sshmod.render_sshd_config(state)
+    snap = _snapshot_paths([SSHD_CONFIG])
+    changed = True
+    try:
+        if SSHD_CONFIG.is_file() and SSHD_CONFIG.read_text(encoding="utf-8") == text:
+            changed = False
+        else:
+            SSHD_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+            _write_root_bytes(SSHD_CONFIG, text.encode("utf-8"), 0o644)
+    except OSError as exc:
+        _restore_paths(snap)
+        return {"ok": False, "error": f"SSH-Konfiguration nicht schreibbar: {exc}"}
+
+    check = _sshd_command(["-t"])
+    if check is None:
+        _restore_paths(snap)
+        return {"ok": False, "error": "sshd nicht gefunden"}
+    if check.returncode != 0:
+        lines = (check.stderr or check.stdout or "").strip().splitlines()
+        _restore_paths(snap)
+        return {
+            "ok": False,
+            "error": "sshd -t: " + (" | ".join(lines[-3:]) or "Konfiguration ungueltig"),
+        }
+
+    reloaded, method, error = _ssh_reload_config(changed)
+    if not reloaded:
+        _restore_paths(snap)
+        if service_state("ssh.service") == "active":
+            run(["systemctl", "reload", "ssh.service"], timeout=20)
+        elif service_state("sshd.service") == "active":
+            run(["systemctl", "reload", "sshd.service"], timeout=20)
+        return {
+            "ok": False,
+            "error": f"SSH-Konfiguration geschrieben, aber Neuladen fehlgeschlagen: {error}",
+        }
+    return {
+        "ok": True,
+        "state": state,
+        "auth_mode": sshmod.auth_mode(state),
+        "password_auth": bool(state["password_auth"]),
+        "label": sshmod.AUTH_MODE_LABELS[sshmod.auth_mode(state)],
+        "config_file": str(SSHD_CONFIG),
+        "changed": changed,
+        "reload": method,
+        "service": _ssh_service_states(),
     }
 
 
@@ -12426,6 +12624,10 @@ def main(argv: list[str]) -> int:
             result = ntp_status()
         elif action == "ntp-apply":
             result = ntp_apply()
+        elif action == "ssh-status":
+            result = ssh_status()
+        elif action == "ssh-apply":
+            result = ssh_apply()
         elif action == "routing-apply":
             result = routing_apply()
         elif action == "routing-status":

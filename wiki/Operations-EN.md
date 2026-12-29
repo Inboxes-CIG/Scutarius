@@ -78,41 +78,41 @@ the corresponding VPN port rules are absent.
   with multiple targets and per-target source selection, and Scripts & Cron
   with three tabs.
 
-- **OpenConnect protection & log (0.8.36)**: **OpenConnect → Server** lets
+- **OpenConnect protection & log (0.8.37)**: **OpenConnect → Server** lets
   you configure brute-force protection (default: enabled, 5 failed attempts,
   15 minute IP lock per source IP); the PAM helper keeps state in
   `/etc/scutarius/vpn-auth-state.json`. Failed logins appear in the
   **Connection log** with the attempted username, source IP, reason and lock
   time; active IP locks can be lifted there. Each row in **Active sessions**
   has a **Disconnect** button.
-- **Mobile menu (0.8.36)**: Below 900 px a menu button in the top bar opens
+- **Mobile menu (0.8.37)**: Below 900 px a menu button in the top bar opens
   the navigation as a drawer (close via X, scrim, Escape or after selection);
   menu items are no longer expanded at the top.
 
-- **TOTP QR code (0.8.36)**: In the **TOTP** table the **QR code** button
+- **TOTP QR code (0.8.37)**: In the **TOTP** table the **QR code** button
   opens a dialog per entry with a large QR code, username, description and
   otpauth URI; the table stays compact.
 
-- **Ubuntu system updates (0.8.36)**: Under **System → Update** the WebGUI
+- **Ubuntu system updates (0.8.37)**: Under **System → Update** the WebGUI
   shows available Ubuntu and security updates, `unattended-upgrades` state and
   a reboot hint. **Check for Ubuntu updates** runs `apt-get update` and
   `apt list --upgradable`; **Install Ubuntu updates** runs
   `apt-get dist-upgrade` non-interactively in the background (log/status, auto
   refresh, mutual exclusion with Scutarius updates).
 
-- **Password hashes (0.8.36)**: When creating/editing local OpenConnect
+- **Password hashes (0.8.37)**: When creating/editing local OpenConnect
   users, an existing hash can be stored instead of a password (`pbkdf2`,
   `nt-encrypted`, `encrypted`; optionally with a binding username for
   `encrypted`). Hashes are kept separately as root-only data and never shown;
   setting a password, renaming and deleting keep the entry in sync.
 
-- **IPsec & TOTP & large DNS lists (0.8.36)**: IKE/ESP proposals are
+- **IPsec & TOTP & large DNS lists (0.8.37)**: IKE/ESP proposals are
   separate lists; the proposal dialog builds combinations with a builder and
   keeps them ordered. Start actions are labelled Auto/Always-On/Receiver,
   MOBIKE/Mobility. An OpenConnect TOTP secret enforces 2FA automatically.
   Very large DNS sources are streamed and processed as files.
 
-- **OpenVPN, background DNS and IPsec UI (0.8.36)**: New **OpenVPN** menu
+- **OpenVPN, background DNS and IPsec UI (0.8.37)**: New **OpenVPN** menu
   with **user VPN** (IPv4 + IPv6, no client certificates, username + password,
   optional TOTP, separate user management with static IPs, `.ovpn` download) and
   **site-to-site** (server with peer certificates and peer `.ovpn`, outgoing
@@ -121,18 +121,18 @@ the corresponding VPN port rules are absent.
   automatically on HTTP 429/5xx. The IPsec builder shows real action icons;
   **Add ESP** selects ESP and resets the dialog.
 
-- **Per-connection IPsec PSK & OpenVPN off by default (0.8.36)**: A dedicated
+- **Per-connection IPsec PSK & OpenVPN off by default (0.8.37)**: A dedicated
   PSK per site-to-site connection is now bound to both peer IDs and reliably
   preferred over the global shared PSK; editing keeps it (checkbox to remove).
   OpenVPN is disabled by default and the UI shows **User VPN off**;
   installer/updater include OpenVPN in the final status.
 
-- **CPU temperature on the dashboard (0.8.36)**: The dashboard reads the
+- **CPU temperature on the dashboard (0.8.37)**: The dashboard reads the
   CPU temperature from sysfs (hwmon/thermal, e.g. coretemp, k10temp or
   x86_pkg_temp) and shows it in the CPU card with the sensor name; without a
   sensor the row stays hidden. Live refresh every 2 seconds.
 
-- **IPsec active tab & unified VPN log (0.8.36)**: Under **IPsec**, the tab
+- **IPsec active tab & unified VPN log (0.8.37)**: Under **IPsec**, the tab
   **Active connections & SAs** shows active IKE SAs and child SAs with traffic
   selectors, counters, lifetimes and mode/VTI. The **VPN log**
   (`/logs?tab=vpn`, file `/var/log/scutarius/vpn.log`) combines setup and
@@ -140,6 +140,14 @@ the corresponding VPN port rules are absent.
   OpenVPN site-to-site/clients, IPsec) including reason and duration in one
   dedicated log. rsyslog forwarding can be selected under **System → Monitoring**
   with the source **VPN connection log**.
+
+- **Configurable SSH login (0.8.37)**: Under **System → SSH** you can choose
+  between **SSH key only** (default) and **password login in addition to SSH
+  keys**; root login stays disabled. The selection is stored in
+  `/etc/scutarius/ssh.json`, generates `/etc/ssh/sshd_config.d/00-fw01.conf`,
+  is validated with `sshd -t` and reloads `ssh.service`/`sshd.service` (with
+  `ssh.socket` it applies to the next connection). Installer/update keep the
+  GUI selection.
 
 ## DHCP, DNS and current leases
 
@@ -303,8 +311,8 @@ Under **System → Update** the web GUI can check GitHub (`Inboxes-CIG/Scutarius
 - **Virtual NICs (Proxmox/KVM/virtio)**: the L2 helper checks whether the NIC
   supports autonegotiation before calling `ethtool -s ... autoneg on` and
   skips the call on `virtio_net` (e.g. `ens18`).
-- **Version**: currently **0.8.36**; until further notice only the last digit is
-  incremented (`0.8.7` → `0.8.36` ...).
+- **Version**: currently **0.8.37**; until further notice only the last digit is
+  incremented (`0.8.7` → `0.8.37` ...).
 
 ## Update an existing installation
 
@@ -393,8 +401,9 @@ the GUI (System → Users); the IPsec PSK is set in the GUI under **IPsec**.
 
 - No default passwords; store generated secrets safely and change them in
   the GUI.
-- After provisioning SSH is key-only (`PasswordAuthentication no`,
-  `PermitRootLogin no`).
+- After provisioning SSH is key-only by default (`PasswordAuthentication no`,
+  `PermitRootLogin no`); **System → SSH** optionally allows password + key
+  (root login stays disabled).
 - The web GUI never binds to the WAN.
 - Before productive use replace TLS, change the admin password, check VPN
   access, and create a configuration backup (see

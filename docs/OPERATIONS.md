@@ -2311,6 +2311,30 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `tests/phase23_unit.py`, `tests/phase33_unit.py`, `tests/app_smoke.py`;
   Live-Prüfung auf VM (Routen, Formulare, Lease-Parser, State-Restore).
 
+## Phase 76 - Konfigurierbare SSH-Anmeldung
+
+- **GUI**: **System -> SSH** (`/system?tab=ssh`) bietet **Nur SSH-Schluessel**
+  (Standard) oder **Passwort-Anmeldung zusaetzlich zu SSH-Schluesseln**.
+  Root-Anmeldung bleibt in beiden Modi deaktiviert. Statuskarte zeigt
+  konfigurierten und effektiven Modus (`sshd -T`), Drop-in-Synchronitaet,
+  Dienststatus und `sshd -t`-Pruefung.
+- **Zustand**: `/etc/scutarius/ssh.json` (`{"version":1,"password_auth":false}`
+  als Default), in Konfigurationsbackups enthalten. POST `/system/ssh` prueft
+  CSRF, speichert, ruft `ssh-apply` mit Rollback auf und schreibt
+  `system.ssh.apply` ins Audit-Log.
+- **Root-Helfer** (`sshconfig.py`, `ssh_apply()`/`ssh_status()`): rendert
+  `/etc/ssh/sshd_config.d/00-fw01.conf` (`PasswordAuthentication yes|no`,
+  `KbdInteractiveAuthentication no`, `PubkeyAuthentication yes`,
+  `PermitRootLogin no`, `MaxAuthTries 4`), validiert mit `sshd -t`, laedt
+  `ssh.service`/`sshd.service` neu (`reload`, dann `try-restart`) oder laesst
+  `ssh.socket` die Datei bei der naechsten Verbindung lesen. Fehler stellen
+  den vorherigen Stand wieder her.
+- **Installer/Verify**: `write_if_missing("ssh.json", ...)` erhaelt eine
+  bestehende GUI-Auswahl; der Installer wendet sie per `scutarius-root
+  ssh-apply` an. `verify.sh` vergleicht `PasswordAuthentication` aus
+  `sshd -T` mit `ssh.json` und prueft `PermitRootLogin no` sowie das Drop-in.
+- **Version**: 0.8.37. **Tests**: `tests/phase76_unit.py`; VM-Live-Test.
+
 ## Phase 75 - IPsec-Aktivtab und einheitliches VPN-Log
 
 - **IPsec-Aktivtab**: `/ipsec?tab=active` zeigt ueber den Root-Helfer
@@ -2339,7 +2363,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Gruppe `adm`, damit der als `syslog` (Mitglied von `adm`) laufende rsyslog
   die Dateien lesen kann; `verify.sh` prueft `sudo -u syslog cat` auf das
   VPN-Log.
-- **Version**: 0.8.36. **Tests**: `tests/phase75_unit.py`; bestehende
+- **Version**: 0.8.37. **Tests**: `tests/phase75_unit.py`; bestehende
   Phase-Tests; VM-Pruefung von Installer, `verify.sh`, rsyslog-Konfiguration,
   API/Dashboard und VPN-Log.
 
@@ -2360,7 +2384,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`data-cpu-temp-row`); `app.js` aktualisiert sie alle 2 s und blendet sie
   aus, wenn kein Sensorwert kommt. Ohne Sensor (VirtualBox-Test-VM) bleibt die
   Zeile verborgen. i18n DE/EN ergänzt.
-- **Version**: 0.8.36. **Tests**: `tests/phase74_unit.py` mit synthetischen
+- **Version**: 0.8.37. **Tests**: `tests/phase74_unit.py` mit synthetischen
   Sysfs-Bäumen; bestehende Phase-Tests; VM-/Browser-Prüfung mit
   `cpu_temp: null`.
 - **Hinweis**: Auf der VirtualBox-Test-VM gibt es keinen CPU-Temperatursensor;
@@ -2403,7 +2427,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   - Abschlusspruefungen und `verify.sh` pruefen bei deaktiviertem Zustand,
     dass `scutarius-openvpn-user.service`/`-s2s-server.service` nicht aktiv
     sind; `/etc/motd` nennt OpenVPN ebenfalls bei den Standard-aus-Diensten.
-- **Version**: 0.8.36. **Tests**: `tests/phase73_unit.py`, bestehende
+- **Version**: 0.8.37. **Tests**: `tests/phase73_unit.py`, bestehende
   Phase-Tests, VM-Live-Test.
 
 ## Phase 72 - OpenVPN, Hintergrund-DNS-Update und IPsec-UI-Fixes
@@ -2470,7 +2494,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `arrow-up`, `arrow-down`, `trash` (die JS-Liste zeigte zuvor den
   Info-Fallback). `data-proposal-kind` an den IKE-/ESP-Hinzufuegen-Links setzt
   im Dialog den Proposal-Typ und setzt Formular/Liste zurueck.
-- **Version**: 0.8.36. **Tests**: `tests/phase72_unit.py`, bestehende
+- **Version**: 0.8.37. **Tests**: `tests/phase72_unit.py`, bestehende
   Phase-Tests, VM-Live-Tests (User-VPN mit TOTP/statischen IPs, IPv4+IPv6;
   S2S-Peer und ausgehender Client; DNS-Hintergrund-Job mit 429-Retry und
   260.000 Domains; Browser-Pruefung IPsec/OpenVPN/DNS-Job-Status).
@@ -2501,7 +2525,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Copy, gestreamtem Vergleich und Aufraeumen unbenutzter Dateien. Main-Route
   Timeout 1800 s, Merge von `domains_file`/`domain_count`, Template zeigt
   `s.domain_count`.
-- **Version**: 0.8.36. **Tests**: `tests/phase71_unit.py`; VM-Test mit
+- **Version**: 0.8.37. **Tests**: `tests/phase71_unit.py`; VM-Test mit
   svendns-Liste (10.827.719 Domains, 280 MB): Fetch 205 s, Render 4-7 s,
   `dnsmasq --test` OK (Peak ca. 0.68 GB nxdomain / 1.6 GB nullip).
 
@@ -2539,7 +2563,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
 - **Web-Routen**: `POST /openconnect/users` und `/openconnect/users/update`
   validieren `credential_mode`/`hash_type`/`hash_value`/`binding_username`,
   rufen `ocserv-user-set-hash` auf und schreiben Audit ohne Hashwert.
-- **Version**: 0.8.36. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.37. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 69 - Ubuntu-Systemupdates unter System -> Update
 
@@ -2576,7 +2600,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   .os-update-packages`), Log, Neustart-Hinweis mit Link zur Steuerung und
   Auto-Refresh (`[data-update-running], [data-os-update-running]` in
   `app.js`).
-- **Version**: 0.8.36. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.37. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 68 - TOTP-QR-Code im Dialog
 
@@ -2594,7 +2618,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   `max-width: 100%`; `.totp-enroll` entfernt.
 - **i18n**: `Schließen → Close` in `TEXT_EN`, `TOTP-QR-Code → TOTP QR code`
   in `RUNTIME_EN`.
-- **Version**: 0.8.36. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+- **Version**: 0.8.37. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
 
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -2624,7 +2648,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   (`mobile-topbar`) mit Menü-Button; `ui.js initMobileNav()` schaltet
   `body.nav-open`, zeigt die Sidebar als Drawer (`transform`, `visibility`)
   und den Scrim. Schließen per X, Scrim, Escape, Link oder Resize >900 px.
-- **Version**: 0.8.36. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.37. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog
@@ -2672,7 +2696,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Normalisieren migriert.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll inkl.
   tababhängiger Kopf-Aktionen und Job-Redirects.
-- **Version**: 0.8.36. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.37. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-4/8/9/22/38/41/51/57/60/63/64/65-Tests; lokale/VM-Unit-Suites,
   Browser- und Live-Checks inkl. HaGeZi-Liste, rsyslog-Apply und
   `verify.sh`.
@@ -2731,7 +2755,7 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   Fehler-Redirects führen in den passenden Tab bzw. öffnen das Formular erneut.
   Bestätigungen liegen nicht verschachtelt in Dialogen/Drawern. Tabellen sind
   für horizontales Scrollen auf kleinen Displays gekapselt.
-- **Version**: 0.8.36. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.37. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py` sowie angepasste Phase-16/23/24/27/28/
   58/64/65-Tests; lokal 59 bestanden (5 optionale Abhängigkeiten übersprungen),
   VM 64 bestanden. Browser-Prüfung (Headless Chrome, 66 Routen/Tabs, Desktop

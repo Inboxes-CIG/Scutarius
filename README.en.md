@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 - **Product:** Scutarius by Inboxes
-- **Version:** `0.8.36` (patch versioning: only the last digit is incremented)
+- **Version:** `0.8.37` (patch versioning: only the last digit is incremented)
 - **Target system:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
 
@@ -43,7 +43,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 | **Monitoring** | Read-only SNMP agent (v2c, allowed networks, automatic firewall allowance), remote syslog (UDP/TCP), webhook alerts with optional secret header on Netwatch and script events |
 | **Certificates / PKI** | Certificate store, internal CA for issuing/revoking certificates (including CSR and CRL), assignment to WebGUI/OpenConnect, ACME/Let's Encrypt via certbot (HTTP-01, staging/production, automatic renewal; active port-80 DNAT rules are briefly suspended during issuance/renewal and restored afterwards) |
 | **System / administration** | **Light/dark mode** as sun/moon icon; **GUI update** (System → Update: check against GitHub `main`, background installation with status/log and pre-installation backup); **External GUI access** for individual source IPs/CIDRs via WAN (nftables permits WAN interfaces only; listener binds all interfaces only while enabled); disables/masks `systemd-resolved` and writes a static `/etc/resolv.conf` from the configured DNS upstreams; **console installer** asks for hostname/FQDN, WAN/management/LAN topology (optional dedicated MGMT, optional bridge), IPv4/IPv6, **DHCPv4 server** and **DNS**, and writes the adopted network state; no GUI first-run wizard is needed; **bilingual German/English web GUI** (DE/EN switch, German default), roles (`admin`, `operator`, `readonly`), audit log, account/password changes, NTP client/server (chrony), reboot/shutdown, configuration backups as validated `.tar.gz` archives with manifest/SHA-256 including restore and automatic pre-restore backup, optional scheduled backups via a systemd timer with retention policy, hostname/version in the header |
-| **Security / operation** | SSH hardening (key-only, no root login), fail2ban for SSH and the web GUI, unattended upgrades, log rotation, hardened system services, root helper with a fixed allowlist and sudoers restriction |
+| **Security / operation** | SSH hardening (key-only by default, switchable to password + key in the GUI; no root login), fail2ban for SSH and the web GUI, unattended upgrades, log rotation, hardened system services, root helper with a fixed allowlist and sudoers restriction |
 
 Open items and planned extensions are listed in [AGENDA.md](AGENDA.md) (German).
 The full feature reference is available in
@@ -63,8 +63,9 @@ Requirements:
 - Freshly installed **Ubuntu Server 26.04 LTS** (amd64) with a `sudo` user
 - At least **two network cards**: WAN (internet) and LAN/management
 - Internet access during installation (package repositories)
-- An **SSH public key** must be present for the Linux user, because the
-  installer disables SSH password login at the end
+- An **SSH public key** must be present for the Linux user; the installer
+  disables SSH password login by default (switchable to password + key in the
+  WebGUI under **System → SSH**)
 - Adapt the example values below (`wan0`/`lan0`, `192.168.10.10/24`) to your
   own environment
 
@@ -263,7 +264,8 @@ sudo tail -f /var/log/scutarius/audit.log
 - There are no hardcoded default passwords; generated secrets are printed only
   on first generation and should be stored safely and changed in the GUI.
 - SSH password login is disabled after provisioning (`PasswordAuthentication no`,
-  `PermitRootLogin no`).
+  `PermitRootLogin no`). The mode **Key only** or **Password + key** can be
+  configured in the WebGUI under **System → SSH**; root login stays disabled.
 - The web GUI binds exclusively to the management/LAN address, never to the
   WAN interface.
 - Before productive use: replace the TLS certificate, change the admin

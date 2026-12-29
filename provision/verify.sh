@@ -1435,8 +1435,18 @@ fi
 
 section "SSH-Haertung"
 SSHD_CFG=$(sshd -T 2>/dev/null || true)
-if grep -qi '^passwordauthentication no' <<<"$SSHD_CFG"; then pass "Passwort-Login deaktiviert"; else fail "Passwort-Login noch aktiv"; fi
+SSH_PASSWORD_AUTH=$(jq -r 'if .password_auth == true then "yes" else "no" end' /etc/scutarius/ssh.json 2>/dev/null || echo no)
+if grep -qi "^passwordauthentication ${SSH_PASSWORD_AUTH}" <<<"$SSHD_CFG"; then
+    if [[ "$SSH_PASSWORD_AUTH" = "yes" ]]; then
+        pass "Passwort-Login aktiv (in der WebGUI erlaubt)"
+    else
+        pass "Passwort-Login deaktiviert (nur Schluessel)"
+    fi
+else
+    fail "SSH-Passwort-Login weicht von ssh.json ab (erwartet: ${SSH_PASSWORD_AUTH})"
+fi
 if grep -qi '^permitrootlogin no' <<<"$SSHD_CFG"; then pass "Root-Login deaktiviert"; else fail "Root-Login erlaubt"; fi
+if [[ -f /etc/ssh/sshd_config.d/00-fw01.conf ]]; then pass "SSH-Drop-in 00-fw01.conf vorhanden"; else fail "SSH-Drop-in 00-fw01.conf fehlt"; fi
 
 section "Zusammenfassung"
 printf '  Fehler: %s   Warnungen: %s\n' "$FAILED" "$WARNED"

@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 
 - **Produkt:** Scutarius by Inboxes
-- **Version:** `0.8.36` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
+- **Version:** `0.8.37` (Patch-Versionierung: nur die letzte Stelle wird erhöht)
 - **Zielsystem:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** nur im LAN bzw. Management-Netz erreichbar, nie direkt am WAN
 
@@ -44,7 +44,7 @@ chrony, fail2ban und die Weboberfläche als gemeinsam verwaltete Appliance ein.
 | **Überwachung** | Read-only SNMP-Agent (v2c, erlaubte Netze, automatische Firewall-Freigabe), Remote-Syslog (UDP/TCP), Webhook-Alarme mit optionalem Secret-Header auf Netwatch- und Skript-Ereignisse |
 | **Zertifikate / PKI** | Zertifikatsspeicher, interne CA zum Ausstellen/Widerrufen von Zertifikaten (inkl. CSR und CRL), Zuordnung zu WebGUI/OpenConnect, ACME/Let's Encrypt per certbot (HTTP-01, Staging/Production, automatische Erneuerung; aktive Port-80-DNAT-Regeln werden während Ausstellung/Erneuerung automatisch kurz pausiert und danach wiederhergestellt) |
 | **System / Verwaltung** | **Hell-/Dunkelmodus** als Sonne/Mond-Symbol; **GUI-Update** (System → Update: Prüfung gegen GitHub `main`, Hintergrundinstallation mit Status/Log und Pre-Installationsbackup); **Externer GUI-Zugriff** für einzelne Quell-IPs/CIDRs über WAN (nftables-Freigabe nur auf WAN-Interfaces, Listener bindet nur bei aktiviertem Zugriff auf alle Interfaces); Deaktiviert/maskiert `systemd-resolved` und schreibt `/etc/resolv.conf` statisch aus den konfigurierten DNS-Upstreams; **Konsolen-Installer** fragt Hostname/FQDN, WAN-/Management-/LAN-Topologie (optional dediziertes MGMT, optionale Bridge), IPv4/IPv6, **DHCPv4-Server** und **DNS** ab und schreibt den übernommenen Network-State; ein GUI-Ersteinrichtungsassistent ist nicht mehr nötig; **WebGUI zweisprachig Deutsch/Englisch** (DE/EN-Umschalter, Standard Deutsch), Rollen (`admin`, `operator`, `readonly`), Audit-Log, Konto-/Passwortwechsel, NTP-Client/-Server (chrony), Reboot/Shutdown, Konfigurationsbackups als validierte `.tar.gz`-Archive mit Manifest/SHA-256 inkl. Restore und automatischem Pre-Restore-Backup, optional zeitgesteuerte Backups per Systemd-Timer mit Aufbewahrungsregel, Hostname/Version im Kopfbereich |
-| **Sicherheit / Betrieb** | SSH-Härtung (nur Schlüssel, kein Root-Login), fail2ban für SSH und WebGUI, Unattended-Upgrades, Logrotation, gehärtete Systemdienste, Root-Helfer mit fester Allowlist und sudoers-Einschränkung |
+| **Sicherheit / Betrieb** | SSH-Härtung (Standard nur Schlüssel, in der GUI auf Passwort + Schlüssel umschaltbar; kein Root-Login), fail2ban für SSH und WebGUI, Unattended-Upgrades, Logrotation, gehärtete Systemdienste, Root-Helfer mit fester Allowlist und sudoers-Einschränkung |
 
 Offene Punkte und geplante Erweiterungen stehen in [AGENDA.md](AGENDA.md).
 Die vollständige Funktionsreferenz findet sich in
@@ -62,8 +62,9 @@ Voraussetzungen:
 - Frisch installiertes **Ubuntu Server 26.04 LTS** (amd64) mit `sudo`-Benutzer
 - Mindestens **zwei Netzwerkkarten**: WAN (Internet) und LAN/Management
 - Internetzugang während der Installation (Paketquellen)
-- Für den Linux-Benutzer muss ein **SSH-Public-Key** hinterlegt sein, denn der
-  Installer deaktiviert am Ende den SSH-Passwort-Login
+- Für den Linux-Benutzer muss ein **SSH-Public-Key** hinterlegt sein; der
+  Installer deaktiviert am Ende standardmäßig den SSH-Passwort-Login (in der
+  WebGUI unter **System → SSH** auf Passwort + Schlüssel umschaltbar)
 - Die Beispielwerte unten (`wan0`/`lan0`, `192.168.10.10/24`) an die eigene
   Umgebung anpassen
 
@@ -267,7 +268,9 @@ sudo tail -f /var/log/scutarius/audit.log
   werden nur bei der erstmaligen Erzeugung ausgegeben und sollten sicher
   verwahrt und in der GUI geändert werden.
 - SSH-Passwortanmeldung ist nach dem Provisioning deaktiviert
-  (`PasswordAuthentication no`, `PermitRootLogin no`).
+  (`PasswordAuthentication no`, `PermitRootLogin no`). Der Modus **Nur
+  Schlüssel** oder **Passwort + Schlüssel** ist in der WebGUI unter
+  **System → SSH** konfigurierbar; Root-Login bleibt deaktiviert.
 - Die WebGUI bindet ausschließlich an die Management-/LAN-Adresse, nicht an das
   WAN-Interface.
 - Vor produktivem Einsatz: TLS-Zertifikat ersetzen, Admin-Passwort ändern,

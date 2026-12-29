@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.37 - 2026-12-29
+
+### Konfigurierbare SSH-Anmeldung (Phase 76)
+
+- **System -> SSH**: Neuer Tab zur Auswahl zwischen **Nur SSH-Schluessel**
+  (Standard, `PasswordAuthentication no`) und **Passwort-Anmeldung zusaetzlich
+  zu SSH-Schluesseln** (`PasswordAuthentication yes`). `PermitRootLogin no`,
+  `PubkeyAuthentication yes`, `KbdInteractiveAuthentication no` und
+  `MaxAuthTries 4` bleiben in beiden Modi erhalten.
+- **Zustand und Anwendung**: Die Auswahl liegt in `/etc/scutarius/ssh.json`
+  (Version 1, `password_auth`). Der Root-Helfer (`ssh-status`/`ssh-apply`,
+  Modul `sshconfig.py`) rendert `/etc/ssh/sshd_config.d/00-fw01.conf`,
+  validiert mit `sshd -t` und laedt `ssh.service`/`sshd.service` neu (bei
+  `ssh.socket`-Aktivierung gilt die Datei ab der naechsten Verbindung).
+  Fehler rollen die Konfiguration zurueck; Aenderungen werden im Audit-Log
+  (`system.ssh.apply`) protokolliert und sind Teil der Konfigurationsbackups.
+- **Installer/Verify**: Der Installer legt `ssh.json` nur an, wenn sie fehlt,
+  und wendet die gespeicherte Richtlinie per `ssh-apply` an - eine in der
+  WebGUI gewaehlte Passwort-Anmeldung bleibt bei Updates erhalten. `verify.sh`
+  vergleicht das effektive `PasswordAuthentication` aus `sshd -T` mit
+  `ssh.json` und prueft Root-Login sowie das Drop-in `00-fw01.conf`.
+- **Version**: 0.8.37. **Tests**: `tests/phase76_unit.py`, bestehende
+  Phase-Tests, VM-Live-Test (Umschalten ueber die GUI, `sshd -T`, Update,
+  `verify.sh`, Browser DE/EN).
+
 ## 0.8.36 - 2026-12-29
 
 ### IPsec-Aktivtab und einheitliches VPN-Log (Phase 75)

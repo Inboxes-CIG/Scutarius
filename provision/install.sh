@@ -625,6 +625,7 @@ import pbr as _pbr
 import ipsecprofiles as _ipsecprofiles
 import ddns as _ddns
 import kernelroutes as _kernelroutes
+import sshconfig as _sshconfig
 import wireguard as _wireguard
 import configbackup as _configbackup
 import blocklists as _blocklists
@@ -688,6 +689,7 @@ write_if_missing("pbr.json", json.dumps(_pbr.default_state(), indent=2) + "\n")
 write_if_missing("ipsec-profiles.json", json.dumps(_ipsecprofiles.default_state(), indent=2) + "\n")
 write_if_missing("ddns.json", json.dumps(_ddns.default_state(), indent=2) + "\n")
 write_if_missing("kernel-routes.json", json.dumps(_kernelroutes.default_state(), indent=2) + "\n")
+write_if_missing("ssh.json", json.dumps(_sshconfig.default_state(), indent=2) + "\n")
 write_if_missing("ipsec.json", json.dumps({"psk": os.environ["IPSEC_PSK"]}) + "\n")
 write_if_missing(
     "openconnect.json",
@@ -1369,48 +1371,20 @@ wait_active scutarius 40 || {
 ok "$(t "WebGUI laeuft auf https://${GUI_IP}:${GUI_PORT}" "WebGUI is running at https://${GUI_IP}:${GUI_PORT}")"
 
 # ---------------------------------------------------------------------------
-step "$(t "SSH haerten, fail2ban, Logs und Updates" "Harden SSH, configure fail2ban, logs and updates")"
-# 00- prefix is important: sshd uses the FIRST value it sees, and cloud-init
-# may drop a 50-cloud-init.conf with "PasswordAuthentication yes".
-cat >/etc/ssh/sshd_config.d/00-fw01.conf <<'EOF'
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PermitRootLogin no
-MaxAuthTries 4
-EOF
-sshd -t
-# Ubuntu 26.04 uses ssh.socket activation: without an active SSH connection
-# ssh.service is inactive and "systemctl reload ssh" fails. Reload only a
-# running daemon; with ssh.socket active the next connection reads the new
-# configuration automatically.
-if systemctl is-active --quiet ssh.service; then
-    if systemctl reload ssh.service >/dev/null 2>&1; then
-        :
-    elif systemctl try-restart ssh.service >/dev/null 2>&1; then
-        :
-    else
-        warn "$(t "SSH-Konfiguration geschrieben, aber ssh.service konnte nicht neu geladen werden" "SSH configuration written, but ssh.service could not be reloaded")"
-    fi
-    ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.service neu geladen)" "SSH: key-only authentication (ssh.service reloaded)")"
-elif systemctl is-active --quiet sshd.service; then
-    if systemctl reload sshd.service >/dev/null 2>&1; then
-        :
-    elif systemctl try-restart sshd.service >/dev/null 2>&1; then
-        :
-    else
-        warn "$(t "SSH-Konfiguration geschrieben, aber sshd.service konnte nicht neu geladen werden" "SSH configuration written, but sshd.service could not be reloaded")"
-    fi
-    ok "$(t "SSH: nur noch Schluessel-Authentifizierung (sshd.service neu geladen)" "SSH: key-only authentication (sshd.service reloaded)")"
-elif systemctl is-active --quiet ssh.socket; then
-    ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiv; neue Konfiguration gilt ab der naechsten Verbindung)" "SSH: key-only authentication (ssh.socket active; new configuration applies to the next connection)")"
+step "$(t "SSH konfigurieren, fail2ban, Logs und Updates" "Configure SSH, fail2ban, logs and updates")"
+# SSH access policy is managed in the WebGUI (System -> SSH) and persisted in
+# /etc/scutarius/ssh.json. The root helper renders 00-fw01.conf (first match
+# wins over cloud-init drop-ins), validates with `sshd -t`, reloads a running
+# ssh.service/sshd.service or leaves ssh.socket activation to the next login.
+if ! /usr/local/sbin/scutarius-root ssh-apply | tee /tmp/ssh-apply.json | jq -e '.ok == true' >/dev/null; then
+    cat /tmp/ssh-apply.json
+    die "$(t "SSH-Konfiguration konnte nicht angewendet werden" "SSH configuration could not be applied")"
+fi
+SSH_AUTH_MODE=$(jq -r '.auth_mode // "key"' /tmp/ssh-apply.json)
+if [[ "$SSH_AUTH_MODE" = "password" ]]; then
+    ok "$(t "SSH: Passwort- und Schluessel-Authentifizierung aktiv (in der WebGUI konfiguriert)" "SSH: password and key authentication active (configured in the WebGUI)")"
 else
-    if systemctl enable --now ssh.socket >/dev/null 2>&1; then
-        ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.socket aktiviert)" "SSH: key-only authentication (ssh.socket enabled)")"
-    elif systemctl enable --now ssh.service >/dev/null 2>&1; then
-        ok "$(t "SSH: nur noch Schluessel-Authentifizierung (ssh.service aktiviert)" "SSH: key-only authentication (ssh.service enabled)")"
-    else
-        warn "$(t "SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv" "SSH configuration written (sshd -t ok), but neither ssh.service nor ssh.socket is active")"
-    fi
+    ok "$(t "SSH: nur Schluessel-Authentifizierung aktiv (Standard)" "SSH: key-only authentication active (default)")"
 fi
 
 install -m 0644 "$SRC/provision/fail2ban/scutarius.conf" /etc/fail2ban/filter.d/scutarius.conf

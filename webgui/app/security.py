@@ -343,6 +343,7 @@ _AUDIT_ACTION_LABELS = {
     "system.user.delete": "Benutzer geloescht",
     "system.password.change": "Eigenes Passwort geaendert",
     "system.power": "Reboot/Shutdown",
+    "system.ssh.apply": "SSH-Anmeldung geaendert",
     "firewall.defaults": "Standardregeln wiederhergestellt",
 }
 

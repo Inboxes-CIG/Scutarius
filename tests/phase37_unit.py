@@ -18,16 +18,21 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 install_text = (repo / "provision" / "install.sh").read_text(encoding="utf-8")
 verify_text = (repo / "provision" / "verify.sh").read_text(encoding="utf-8")
+root_text = (repo / "webgui" / "app" / "roothelper.py").read_text(encoding="utf-8")
+ssh_text = (repo / "webgui" / "app" / "sshconfig.py").read_text(encoding="utf-8")
 readme = (repo / "README.md").read_text(encoding="utf-8")
 ops = (repo / "docs" / "OPERATIONS.md").read_text(encoding="utf-8")
 changelog = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
 
 check(
     "SSH hardening still validates sshd config before any reload/activation",
-    "sshd -t\n" in install_text
-    and "/etc/ssh/sshd_config.d/00-fw01.conf" in install_text
-    and "PasswordAuthentication no" in install_text
-    and "PermitRootLogin no" in install_text,
+    'run(["sshd", *args], timeout=20)' in root_text
+    and 'SSHD_CONFIG = Path(sshmod.CONFIG_FILE)' in root_text
+    and 'check = _sshd_command(["-t"])' in root_text
+    and "/etc/ssh/sshd_config.d/00-fw01.conf" in ssh_text
+    and "PasswordAuthentication {password_auth}" in ssh_text
+    and "PermitRootLogin no" in ssh_text
+    and "scutarius-root ssh-apply" in install_text,
 )
 check(
     "installer no longer unconditionally calls systemctl reload ssh",
@@ -37,23 +42,24 @@ check(
     ),
 )
 check(
-    "installer handles active ssh.service by reload with safe fallback",
-    'if systemctl is-active --quiet ssh.service; then' in install_text
-    and "systemctl reload ssh.service" in install_text
-    and "systemctl try-restart ssh.service" in install_text,
+    "helper handles active ssh.service by reload with safe fallback",
+    'service_state("ssh.service") == "active"' in root_text
+    and 'run(["systemctl", "reload", "ssh.service"], timeout=20)' in root_text
+    and 'run(["systemctl", "try-restart", "ssh.service"], timeout=20)' in root_text,
 )
 check(
-    "installer handles socket-activated SSH without reloading inactive service",
-    'elif systemctl is-active --quiet ssh.socket; then' in install_text
-    and "ssh.socket aktiv; neue Konfiguration gilt ab der naechsten Verbindung" in install_text
-    and 'systemctl enable --now ssh.socket' in install_text,
+    "helper handles socket-activated SSH without reloading inactive service",
+    'service_state("ssh.socket") == "active"' in root_text
+    and "Socket activation: the next SSH connection reads the new config." in root_text
+    and 'run(["systemctl", "enable", "--now", "ssh.socket"], timeout=30)' in root_text,
 )
 check(
-    "installer also supports sshd.service alias and warns instead of aborting",
-    'elif systemctl is-active --quiet sshd.service; then' in install_text
-    and "systemctl reload sshd.service" in install_text
-    and 'SSH-Konfiguration geschrieben (sshd -t ok), aber weder ssh.service noch ssh.socket ist aktiv' in install_text
-    and 'SSH configuration written (sshd -t ok), but neither ssh.service nor ssh.socket is active' in install_text,
+    "helper also supports sshd.service alias and warns instead of aborting",
+    'service_state("sshd.service") == "active"' in root_text
+    and 'run(["systemctl", "reload", "sshd.service"], timeout=20)' in root_text
+    and 'run(["systemctl", "try-restart", "sshd.service"], timeout=20)' in root_text
+    and 'SSH-Konfiguration konnte nicht angewendet werden' in install_text
+    and 'SSH configuration could not be applied' in install_text,
 )
 check(
     "verify.sh accepts ssh.service or ssh.socket as active SSH",

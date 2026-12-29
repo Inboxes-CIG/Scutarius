@@ -23,6 +23,7 @@
 <nav class="tabs ds-tabs" data-sys-tabs data-initial-tab="{{ active_tab }}" aria-label="System-Bereiche">
   <a class="tab {{ 'active' if active_tab == 'users' }}" href="/system?tab=users" data-sys-tab="users">Benutzer &amp; Rollen</a>
   <a class="tab {{ 'active' if active_tab == 'gui' }}" href="/system?tab=gui" data-sys-tab="gui">GUI-Zugriff</a>
+  <a class="tab {{ 'active' if active_tab == 'ssh' }}" href="/system?tab=ssh" data-sys-tab="ssh">SSH</a>
   <a class="tab {{ 'active' if active_tab == 'update' }}" href="/system?tab=update" data-sys-tab="update">Update</a>
   <a class="tab {{ 'active' if active_tab == 'ntp' }}" href="/system?tab=ntp" data-sys-tab="ntp">NTP</a>
   <a class="tab {{ 'active' if active_tab == 'monitoring' }}" href="/system?tab=monitoring" data-sys-tab="monitoring">Überwachung</a>
@@ -181,6 +182,41 @@
         erreichbar; Login-Fehlversuche werden begrenzt. Für externe Zugriffe ein passendes
         TLS-Zertifikat (PKI oder ACME) verwenden.
       </p>
+    </section>
+  </div>
+</div>
+
+<div data-sys-panel="ssh" {% if active_tab != 'ssh' %}hidden{% endif %}>
+  {% for e in ssh_errors %}<div class="flash err">SSH-Konfiguration: {{ e }}</div>{% endfor %}
+  {% if ssh_status_error %}<div class="flash err">SSH-Status nicht verfügbar: {{ ssh_status_error }}</div>{% endif %}
+  <div class="grid two">
+    <section class="card ds-card">
+      <h2>SSH-Anmeldung</h2>
+      <p class="muted small">Legt fest, ob sich Linux-/SSH-Konten (z. B. <code>fwadmin</code>) per SSH nur mit Schlüssel oder zusätzlich mit Passwort anmelden dürfen. Root-Anmeldung bleibt in beiden Modi deaktiviert.</p>
+      <form method="post" action="/system/ssh" class="stack" data-confirm="SSH-Anmeldemethode speichern und sshd neu laden? Bestehende SSH-Sitzungen bleiben erhalten.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="check"><input type="radio" name="auth_mode" value="key" {% if not ssh_state.password_auth %}checked{% endif %}> Nur SSH-Schlüssel (empfohlen, Standard)</label>
+        <label class="check"><input type="radio" name="auth_mode" value="password" {% if ssh_state.password_auth %}checked{% endif %}> Passwort-Anmeldung zusätzlich zu SSH-Schlüsseln erlauben</label>
+        <button class="ds-btn ds-btn--primary" type="submit">SSH-Einstellungen speichern und anwenden</button>
+        <p class="muted small">Gespeichert in <code>/etc/scutarius/ssh.json</code>; erzeugt <code>/etc/ssh/sshd_config.d/00-fw01.conf</code> (Validierung mit <code>sshd -t</code>, Rollback bei Fehlern). Bei aktivierter Passwort-Anmeldung ein starkes Linux-Passwort setzen (<code>passwd</code>). Die WebGUI-Konten sind davon unabhängig.</p>
+      </form>
+    </section>
+    <section class="card ds-card">
+      <h2>Status</h2>
+      {% if ssh_status %}
+      <dl class="kv">
+        <dt>Konfiguriert</dt><dd>{% if ssh_status.password_auth %}<span class="badge warn">Passwort + Schlüssel</span>{% else %}<span class="badge ok">Nur Schlüssel</span>{% endif %}</dd>
+        <dt>Effektiv (sshd -T)</dt>
+        <dd>{% if ssh_status.effective.get('passwordauthentication') == 'yes' %}Passwort erlaubt{% elif ssh_status.effective.get('passwordauthentication') == 'no' %}Nur Schlüssel{% else %}unbekannt{% endif %}{% if ssh_status.effective.get('permitrootlogin') %} · Root: {{ ssh_status.effective.get('permitrootlogin') }}{% endif %}</dd>
+        <dt>Konfigurationsdatei</dt><dd>{% if ssh_status.config_present and ssh_status.config_in_sync %}<span class="badge ok">synchron</span>{% elif ssh_status.config_present %}<span class="badge warn">abweichend</span>{% else %}<span class="badge bad">fehlt</span>{% endif %} <code class="small">{{ ssh_status.config_file }}</code></dd>
+        <dt>SSH-Dienst</dt>
+        <dd>{% if ssh_status.service.ssh == 'active' %}<span class="badge ok">ssh.service</span>{% elif ssh_status.service.sshd == 'active' %}<span class="badge ok">sshd.service</span>{% elif ssh_status.service.ssh_socket == 'active' %}<span class="badge ok">ssh.socket</span>{% else %}<span class="badge bad">inaktiv</span>{% endif %}</dd>
+        <dt>Konfigurationsprüfung</dt><dd>{% if ssh_status.check_ok %}<span class="badge ok">sshd -t ok</span>{% else %}<span class="badge bad">Fehler</span> <span class="muted small">{{ ssh_status.check_error }}</span>{% endif %}</dd>
+      </dl>
+      <p class="muted small">Die Datei <code>00-fw01.conf</code> hat Vorrang vor Cloud-Init-/Paket-Drop-ins. Bei <code>ssh.socket</code>-Aktivierung gilt die Änderung ab der nächsten SSH-Verbindung.</p>
+      {% else %}
+      <p class="muted small">Status nicht verfügbar.</p>
+      {% endif %}
     </section>
   </div>
 </div>

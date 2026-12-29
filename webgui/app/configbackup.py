@@ -38,6 +38,7 @@ STATE_FILES = (
     "config.json",
     "users.json",
     "ntp.json",
+    "ssh.json",
     "interfaces.json",
     "interfaces.applied.json",
     "filter-chains.json",

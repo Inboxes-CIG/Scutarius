@@ -8,7 +8,7 @@
 - At least **two network cards**: WAN (internet) and LAN/management
 - Internet access during installation
 - An **SSH public key** for the Linux user, because the installer disables
-  SSH password login at the end
+  SSH password login by default (switchable in the web GUI under **System → SSH**)
 - Knowledge of the MAC addresses and IP addresses of the intended interfaces
 
 > **No default passwords and no default VPN users.** The admin password is
@@ -36,7 +36,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Current version: **0.8.36** (from now on only the last digit is incremented).
+Current version: **0.8.37** (from now on only the last digit is incremented).
 Alternatively, download and extract the repository archive from the
 [GitHub releases page](https://github.com/Inboxes-CIG/Scutarius/releases).
 

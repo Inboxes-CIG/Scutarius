@@ -60,6 +60,7 @@ import qos as qosmod
 import routing as routingmod
 import rules as fwrules
 import s2s as s2smod
+import sshconfig as sshmod
 import suricata as surmod
 import vpnlog as vpnlogmod
 import wireguard as wgmod
@@ -6412,7 +6413,7 @@ def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
     if tab == "audit":
         return RedirectResponse("/logs?tab=audit", status_code=303)
-    if tab not in ("users", "gui", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+    if tab not in ("users", "gui", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
     open_dialog = request.query_params.get("dialog", "").strip()
     if open_dialog not in (
@@ -6520,6 +6521,20 @@ def system_page(request: Request):
     except HelperError as exc:
         acme_status = {"summary": acmemod.summary(acmemod.default_state()), "cert_info": {}, "timer": ""}
         acme_error = str(exc)
+    ssh_errors: list[str] = []
+    try:
+        raw_ssh = store.load(sshmod.STATE_FILE, sshmod.default_state())
+        ssh_state = sshmod.normalize_state(copy.deepcopy(raw_ssh))
+    except (store.StateError, sshmod.SshConfigError) as exc:
+        ssh_errors.append(str(exc))
+        ssh_state = sshmod.default_state()
+    ssh_status_res = None
+    ssh_status_error = ""
+    if tab == "ssh":
+        try:
+            ssh_status_res = json_call("ssh-status", timeout=30)
+        except HelperError as exc:
+            ssh_status_error = str(exc)
     return page(
         request,
         "system.html",
@@ -6529,6 +6544,10 @@ def system_page(request: Request):
         users=security.public_users(),
         roles=security.ROLES,
         gui_access=giamod.load_settings(),
+        ssh_state=ssh_state,
+        ssh_errors=ssh_errors,
+        ssh_status=ssh_status_res,
+        ssh_status_error=ssh_status_error,
         update_info=update_info,
         update_error=update_error,
         os_update_info=os_update_info,
@@ -6919,6 +6938,49 @@ async def system_ntp_apply(request: Request):
         ip=request.client.host if request.client else "",
     )
     return back("/system?tab=ntp", ok="NTP-Konfiguration gespeichert und angewendet")
+
+
+@app.post("/system/ssh")
+async def system_ssh_apply(request: Request):
+    form = await request.form()
+    session = request.state.session
+    if not check_csrf(session, form):
+        return back("/system?tab=ssh", err="CSRF-Token ungueltig")
+    mode = str(form.get("auth_mode") or "key").strip().lower()
+    try:
+        candidate = sshmod.normalize_state({"auth_mode": mode})
+    except sshmod.SshConfigError as exc:
+        return back("/system?tab=ssh", err=str(exc))
+    try:
+        before = store.load(sshmod.STATE_FILE, sshmod.default_state())
+    except store.StateError:
+        before = sshmod.default_state()
+    store.save(sshmod.STATE_FILE, candidate)
+    try:
+        result = await run_in_threadpool(json_call, "ssh-apply", timeout=60)
+        if not isinstance(result, dict) or not result.get("ok", True):
+            raise HelperError(str((result or {}).get("error") or "SSH-Apply fehlgeschlagen"))
+    except HelperError as exc:
+        store.save(sshmod.STATE_FILE, before)
+        try:
+            await run_in_threadpool(json_call, "ssh-apply", timeout=60)
+        except HelperError:
+            pass
+        return back("/system?tab=ssh", err=f"SSH-Konfiguration: {exc}")
+    _audit_action(
+        request,
+        "system.ssh.apply",
+        f"auth_mode={sshmod.auth_mode(candidate)} password_auth={int(candidate['password_auth'])}",
+    )
+    if candidate["password_auth"]:
+        return back(
+            "/system?tab=ssh",
+            ok="SSH-Anmeldung gespeichert und angewendet: Passwort und Schlüssel erlaubt",
+        )
+    return back(
+        "/system?tab=ssh",
+        ok="SSH-Anmeldung gespeichert und angewendet: nur Schlüssel (Standard)",
+    )
 
 
 @app.post("/system/certificates/generate")

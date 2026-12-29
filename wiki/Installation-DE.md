@@ -8,7 +8,8 @@
 - Mindestens **zwei Netzwerkkarten**: WAN (Internet) und LAN/Management
 - Internetzugang während der Installation
 - Ein **SSH-Public-Key** für den Linux-Benutzer, weil der Installer am Ende
-  die SSH-Passwort-Anmeldung deaktiviert
+  standardmäßig die SSH-Passwort-Anmeldung deaktiviert (in der WebGUI unter
+  **System → SSH** umschaltbar)
 - Kenntnisse über MAC-Adressen und IP-Adressen der gewünschten Interfaces
 
 > **Keine Standardpasswörter und keine Standard-VPN-Benutzer.** Das
@@ -36,7 +37,7 @@ cd /opt/scutarius-src
 sudo bash provision/install.sh
 ```
 
-Aktuelle Version: **0.8.36** (künftig wird nur die letzte Stelle erhöht).
+Aktuelle Version: **0.8.37** (künftig wird nur die letzte Stelle erhöht).
 Alternativ kann das Repository als Archiv über die
 [GitHub-Release-Seite](https://github.com/Inboxes-CIG/Scutarius/releases)
 heruntergeladen und entpackt werden.
