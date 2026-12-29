@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.37** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.38** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1273,6 +1273,15 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
 
+## Phase 77 - Firewall-Filterregeln mit Quell- und Ziel-Zone (umgesetzt)
+
+- **Quell-/Ziel-Zone** in Filterregeln, dynamisch auf L3-Interfaces der Zone
+  abgebildet (`iifname`/`oifname`-Sets), mit Validierung gegen unbekannte,
+  leere oder mit Interface-Feldern kollidierende Angaben.
+- **Anzeige/JS/i18n**: Zonen-Badges in der Regel-Tabelle, gegenseitiges
+  Deaktivieren von Zone/Interface, DE/EN-Uebersetzungen.
+- **Version**: 0.8.38. **Tests**: `tests/phase77_unit.py`, VM-Pruefung.
+
 ## Phase 76 - Konfigurierbare SSH-Anmeldung (umgesetzt)
 
 - **System -> SSH**: Umschaltung zwischen **Nur Schluessel** (Standard) und
@@ -1280,7 +1289,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Anwendung**: `/etc/scutarius/ssh.json` + `00-fw01.conf`, `sshd -t`-
   Validierung, Reload/Rollback, Audit und Backup; Installer/Update erhalten
   die Auswahl, `verify.sh` prueft die effektive Richtlinie.
-- **Version**: 0.8.37. **Tests**: `tests/phase76_unit.py`, VM-Pruefung.
+- **Version**: 0.8.38. **Tests**: `tests/phase76_unit.py`, VM-Pruefung.
 
 ## Phase 75 - IPsec-Aktivtab und einheitliches VPN-Log (umgesetzt)
 
@@ -1290,14 +1299,14 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   User/S2S/Client, IPsec) mit Aufbau, Ende, Grund und Dauer in einer separaten
   Datei `/var/log/scutarius/vpn.log` und im WebGUI-Tab **Logs -> VPN-Log**;
   Weitergabe per rsyslog als Quelle **VPN-Verbindungsprotokoll**.
-- **Version**: 0.8.37. **Tests**: `tests/phase75_unit.py`, VM-Pruefung.
+- **Version**: 0.8.38. **Tests**: `tests/phase75_unit.py`, VM-Pruefung.
 
 ## Phase 74 - Optionale CPU-Temperatur im Dashboard (umgesetzt)
 
 - Dashboard zeigt die CPU-Temperatur aus Linux-Sysfs (hwmon/thermal) mit
   Sensorname an, sofern das System einen Sensor liefert; ohne Sensor bleibt die
   Zeile ausgeblendet. Live-Aktualisierung alle 2 Sekunden.
-- **Version**: 0.8.37. **Tests**: `tests/phase74_unit.py`, VM-/Browser-Prüfung.
+- **Version**: 0.8.38. **Tests**: `tests/phase74_unit.py`, VM-/Browser-Prüfung.
 
 ## Phase 73 - IPsec-PSK pro Verbindung und OpenVPN-Standard aus (umgesetzt)
 
@@ -1309,7 +1318,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   **User-VPN aus**; unberuehrte 0.8.33-Defaults werden beim Update deaktiviert.
 - **Installer/Updater**: OpenVPN-Statuszeile in der Abschlussausgabe,
   Abschlusspruefungen und `verify.sh` fuer den ausgeschalteten Standard.
-- **Version**: 0.8.37. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
+- **Version**: 0.8.38. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
 
 ## Phase 72 - OpenVPN, Hintergrund-DNS-Update und IPsec-UI-Fixes (umgesetzt)
 
@@ -1328,7 +1337,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Dateibereinigung und UI-Polling; funktioniert ohne geoeffnete WebGUI.
 - **IPsec-UI**: echte Aktions-Icons (Bearbeiten/Hoch/Runter/Entfernen/Drag)
   und korrektes Vorauswaehlen von ESP bzw. IKE beim Hinzufuegen.
-- **Version**: 0.8.37. **Tests**: `tests/phase72_unit.py`, VM-Live- und
+- **Version**: 0.8.38. **Tests**: `tests/phase72_unit.py`, VM-Live- und
   Browser-Pruefung.
 
 ## Phase 71 - IPsec-Baukasten, TOTP-Auto-Pflicht und grosse DNS-Listen (umgesetzt)
@@ -1338,7 +1347,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **OpenConnect**: TOTP-Secret erzwingt 2FA automatisch je Benutzer.
 - **DNS-Filter**: sehr grosse Quellen werden gestreamt und dateibasiert
   gespeichert/gerendert; getestet mit 10,8 Mio. Domains.
-- **Version**: 0.8.37. **Tests**: `tests/phase71_unit.py`.
+- **Version**: 0.8.38. **Tests**: `tests/phase71_unit.py`.
 
 ## Phase 70 - Passwort-Hashes fuer lokale OpenConnect-Benutzer (umgesetzt)
 
@@ -1347,7 +1356,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   hinterlegt werden; Verifikation im PAM-Helfer, Hash nie in UI/Audit/Log,
   getrennte root-only Speicherung inkl. Backup, Synchronisation bei
   Passwortwechsel/Umbenennen/Loeschen.
-- **Version**: 0.8.37. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.38. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 69 - Ubuntu-Systemupdates unter System -> Update (umgesetzt)
 
@@ -1356,14 +1365,14 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Neustart-Hinweis; Suche (`apt-get update`, `apt list --upgradable`) und
   Installation (`apt-get dist-upgrade` im Hintergrund mit Log, Status,
   Auto-Refresh, Konflikt-Schutz) direkt aus der WebGUI.
-- **Version**: 0.8.37. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.38. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 68 - TOTP-QR-Code im Dialog (umgesetzt)
 
 - **TOTP**: Button **QR-Code** je Eintrag öffnet einen Dialog mit großem
   QR-Code, Benutzername/Beschreibung und otpauth-URI; Tabelle bleibt kompakt,
   Schließen per Button, X, Escape oder Klick außerhalb.
-- **Version**: 0.8.37. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+- **Version**: 0.8.38. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
 
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue (umgesetzt)
 
@@ -1375,7 +1384,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Sitzungen.
 - **WebGUI mobil**: Aufklappmenü als Drawer mit Kopfleiste und Menü-Button
   unter 900 px; Desktop-Sidebar unverändert.
-- **Version**: 0.8.37. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.38. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog (umgesetzt)
@@ -1402,7 +1411,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   (Alles/Audit/Auth/Firewall/IDS/Skripte-Monitoring), rsyslog-Drop-in mit
   `imfile`, UI-Tabelle + Dialog/Drawer.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll.
-- **Version**: 0.8.37. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.38. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-Tests, Browser-/VM-Live und `verify.sh`.
 
 ## Phase 65 - Konsolidiertes Designsystem und vollständig migrierte WebGUI (umgesetzt)
@@ -1429,7 +1438,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Drawern verschachtelt), Toasts, Pending-/Rollback-Banner mit Countdown.
 - **Offene Punkte**: keine aus der Designsystem-Migration; alle Seiten sind
   migriert.
-- **Version**: 0.8.37. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.38. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py`; lokal 59 Tests bestanden (5 optionale
   Abhängigkeiten übersprungen), VM 64 Tests bestanden; Browser-Checks (Headless
   Chrome, 66 Routen/Tabs, Desktop/Mobil, Light/Dark, DE/EN) ohne Überlauf oder

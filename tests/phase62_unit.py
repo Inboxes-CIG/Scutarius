@@ -221,7 +221,7 @@ def main() -> int:
             str(seeded)[:500],
         )
 
-    check("product version is 0.8.37", config.PRODUCT_VERSION == "0.8.37", config.PRODUCT_VERSION)
+    check("product version is 0.8.38", config.PRODUCT_VERSION == "0.8.38", config.PRODUCT_VERSION)
     print()
     if FAILURES:
         print(f"FAILURES ({len(FAILURES)}): " + "; ".join(FAILURES))

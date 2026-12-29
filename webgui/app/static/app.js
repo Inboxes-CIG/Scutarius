@@ -97,6 +97,28 @@
     sync();
   });
 
+  // Firewall filter rules: zone and explicit interface are mutually exclusive per side.
+  document.querySelectorAll('form[action="/firewall/filter/add"], form[action="/firewall/filter/update"]').forEach(function (form) {
+    [["source_zone", "iif"], ["dest_zone", "oif"]].forEach(function (pair) {
+      var zone = form.querySelector('[name="' + pair[0] + '"]');
+      var iface = form.querySelector('[name="' + pair[1] + '"]');
+      if (!zone || !iface) return;
+      var sync = function (changed) {
+        if (changed === zone) {
+          if (zone.value) iface.value = "";
+          iface.disabled = !!zone.value;
+        } else {
+          if (iface.value) zone.value = "";
+          zone.disabled = !!iface.value;
+        }
+      };
+      zone.addEventListener("change", function () { sync(zone); });
+      iface.addEventListener("change", function () { sync(iface); });
+      if (zone.value) iface.disabled = true;
+      else if (iface.value) zone.disabled = true;
+    });
+  });
+
   // Reusable tab controller for all legacy tab groups (and firewall link tabs).
   if (window.ScutariusUI) {
     ScutariusUI.initLegacyTabs([

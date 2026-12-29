@@ -834,8 +834,71 @@ def normalize_chain_name(value: object) -> str:
     return name
 
 
+ZONE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,15}$")
+
+
+def zone_interface_map(state: object) -> dict[str, list[str]]:
+    """Return {zone_id: [interface names]} for zone-based filter rules.
+
+    Only L3 interfaces are included (bridge members and bond slaves are
+    skipped, matching the zone firewall renderer).  Zone keys come from the
+    configured zones plus any zone referenced by an interface.
+    """
+    if not isinstance(state, dict):
+        return {}
+    zones = state.get("zones") if isinstance(state.get("zones"), dict) else {}
+    interfaces = [item for item in (state.get("interfaces") or []) if isinstance(item, dict)]
+    enslaved: set[str] = set()
+    for item in interfaces:
+        kind = str(item.get("kind") or "").strip().lower()
+        if kind == "bridge":
+            for member in item.get("members") or []:
+                enslaved.add(str(member or "").strip().lower())
+        elif kind == "bond":
+            for slave in item.get("slaves") or []:
+                enslaved.add(str(slave or "").strip().lower())
+    mapping: dict[str, list[str]] = {}
+    for zid in zones:
+        key = str(zid or "").strip().lower()
+        if key:
+            mapping.setdefault(key, [])
+    for item in interfaces:
+        name = str(item.get("name") or "").strip().lower()
+        zone = str(item.get("zone") or "").strip().lower()
+        if not name or not zone or name in enslaved:
+            continue
+        mapping.setdefault(zone, [])
+        if name not in mapping[zone]:
+            mapping[zone].append(name)
+    for names in mapping.values():
+        names.sort()
+    return mapping
+
+
+def _zone_iface_names(
+    zone_ifaces: dict[str, list[str]] | None,
+    zone: str,
+    what: str = "Zone",
+) -> list[str]:
+    mapping = zone_ifaces or {}
+    names = mapping.get(str(zone or "").strip().lower(), [])
+    if not names:
+        raise RuleError(f"{what} {zone!r} hat keine Interfaces")
+    return [str(name) for name in names]
+
+
+def _ifname_match(prefix: str, names: list[str]) -> str:
+    if len(names) == 1:
+        return f'{prefix} "{names[0]}"'
+    quoted = ", ".join(f'"{name}"' for name in names)
+    return f"{prefix} {{ {quoted} }}"
+
+
 def normalize_filter_rule(
-    rule: dict, chains: list[str], address_lists: object = None
+    rule: dict,
+    chains: list[str],
+    address_lists: object = None,
+    zone_ifaces: dict[str, list[str]] | None = None,
 ) -> dict:
     list_index = _ensure_list_index(address_lists)
     chain = str(rule.get("chain", "input")).lower()
@@ -924,6 +987,30 @@ def normalize_filter_rule(
         if value and not IF_MATCH_RE.fullmatch(value):
             raise RuleError(f"Ungueltiges {label} {value!r}")
 
+    source_zone = str(rule.get("source_zone") or rule.get("src_zone") or "").strip().lower()
+    dest_zone = str(rule.get("dest_zone") or rule.get("dst_zone") or "").strip().lower()
+    for label, value in (("Quell-Zone", source_zone), ("Ziel-Zone", dest_zone)):
+        if value and not ZONE_ID_RE.fullmatch(value):
+            raise RuleError(f"Ungueltige {label} {value!r}")
+    if source_zone and iif:
+        raise RuleError("Quelle: entweder Quell-Zone oder Eingangsinterface angeben, nicht beides")
+    if dest_zone and oif:
+        raise RuleError("Ziel: entweder Ziel-Zone oder Ausgangsinterface angeben, nicht beides")
+    if zone_ifaces is not None:
+        zone_map = {
+            str(key or "").strip().lower(): [
+                str(name or "").strip().lower() for name in (names or []) if str(name or "").strip()
+            ]
+            for key, names in zone_ifaces.items()
+        }
+        for label, value in (("Quell-Zone", source_zone), ("Ziel-Zone", dest_zone)):
+            if not value:
+                continue
+            if value not in zone_map:
+                raise RuleError(f"{label} {value!r} existiert nicht")
+            if not zone_map[value]:
+                raise RuleError(f"{label} {value!r} hat keine Interfaces")
+
     raw_ct = rule.get("ct_state")
     if raw_ct is None:
         ct_tokens: list[object] = []
@@ -1003,6 +1090,8 @@ def normalize_filter_rule(
         "dport": dport,
         "iif": iif,
         "oif": oif,
+        "source_zone": source_zone,
+        "dest_zone": dest_zone,
         "ct_state": ct_states,
         "icmp_types": ", ".join(icmp_types),
         "hoplimit": hoplimit,
@@ -1193,7 +1282,9 @@ def normalize_nat_state(nat_rules: dict, wan: str, address_lists: object = None)
 
 
 def _filter_conditions(
-    rule: dict, list_index: dict[str, dict] | None = None
+    rule: dict,
+    list_index: dict[str, dict] | None = None,
+    zone_ifaces: dict[str, list[str]] | None = None,
 ) -> list[str]:
     list_index = list_index or {}
     parts: list[str] = []
@@ -1202,9 +1293,15 @@ def _filter_conditions(
         parts.append("meta nfproto ipv4")
     elif rule_family == "ipv6":
         parts.append("meta nfproto ipv6")
-    if rule.get("iif"):
+    if rule.get("source_zone"):
+        names = _zone_iface_names(zone_ifaces, str(rule["source_zone"]), "Quell-Zone")
+        parts.append(_ifname_match("iifname", names))
+    elif rule.get("iif"):
         parts.append(f'iifname "{rule["iif"]}"')
-    if rule.get("oif"):
+    if rule.get("dest_zone"):
+        names = _zone_iface_names(zone_ifaces, str(rule["dest_zone"]), "Ziel-Zone")
+        parts.append(_ifname_match("oifname", names))
+    elif rule.get("oif"):
         parts.append(f'oifname "{rule["oif"]}"')
     if rule.get("hoplimit") is not None:
         parts.append(f'ip6 hoplimit {int(rule["hoplimit"])}')
@@ -1260,8 +1357,12 @@ def _filter_conditions(
     return parts
 
 
-def _filter_line(rule: dict, list_index: dict[str, dict] | None = None) -> str:
-    parts = _filter_conditions(rule, list_index)
+def _filter_line(
+    rule: dict,
+    list_index: dict[str, dict] | None = None,
+    zone_ifaces: dict[str, list[str]] | None = None,
+) -> str:
+    parts = _filter_conditions(rule, list_index, zone_ifaces)
     if rule.get("log"):
         label = rule.get("desc") or rule.get("action", "rule")
         label = label.replace('"', "")
@@ -1682,7 +1783,9 @@ def merge_default_filter_rules(existing: object, wan_ifaces: object = None) -> t
 
 
 def _default_rule_blocks(
-    rules: list[dict], list_index: dict[str, dict] | None = None
+    rules: list[dict],
+    list_index: dict[str, dict] | None = None,
+    zone_ifaces: dict[str, list[str]] | None = None,
 ) -> tuple[str, str, str, str, str]:
     grouped: dict[str, list[str]] = {hook: [] for hook in DEFAULT_RULE_HOOKS}
     for rule in rules:
@@ -1691,15 +1794,18 @@ def _default_rule_blocks(
         hook = rule.get("hook")
         if hook in grouped:
             if rule.get("action") in ("drop", "reject") and not rule.get("log"):
-                conditions = " ".join(_filter_conditions(rule, list_index))
+                conditions = " ".join(_filter_conditions(rule, list_index, zone_ifaces))
                 token = "default-" + str(rule.get("id") or "rule")
                 grouped[hook].append(_block_log_rule(conditions, token))
-            grouped[hook].append("        " + _filter_line(rule, list_index))
+            grouped[hook].append("        " + _filter_line(rule, list_index, zone_ifaces))
     return tuple("\n".join(grouped[hook]) for hook in DEFAULT_RULE_HOOKS)  # type: ignore[return-value]
 
 
 def render_filter_rules(
-    rules: list[dict], chains: list[str], list_index: dict[str, dict] | None = None
+    rules: list[dict],
+    chains: list[str],
+    list_index: dict[str, dict] | None = None,
+    zone_ifaces: dict[str, list[str]] | None = None,
 ) -> dict:
     list_index = list_index or {}
     input_lines: list[str] = []
@@ -1709,7 +1815,7 @@ def render_filter_rules(
     for rule in rules:
         if not rule.get("enabled", True):
             continue
-        line = _filter_line(rule, list_index)
+        line = _filter_line(rule, list_index, zone_ifaces)
         if rule["chain"] == "input":
             input_lines.append(line)
         elif rule["chain"] == "output":
@@ -2550,10 +2656,14 @@ def render_firewall(
     nat_set_lines = _address_set_lines(norm_lists, only_family="ipv4")
     blocklist_fragments = _blocklist_fragments(blocklists)
     geoip_fragments = _geoip_fragments(geoip)
-    rules = [normalize_filter_rule(r, chains, list_index) for r in (filter_rules or [])]
-    default_rule_blocks = _default_rule_blocks(rules, list_index)
+    zone_ifaces = zone_interface_map(state)
+    rules = [
+        normalize_filter_rule(r, chains, list_index, zone_ifaces=zone_ifaces)
+        for r in (filter_rules or [])
+    ]
+    default_rule_blocks = _default_rule_blocks(rules, list_index, zone_ifaces)
     user_rules = [rule for rule in rules if not rule.get("default")]
-    user = render_filter_rules(user_rules, chains, list_index)
+    user = render_filter_rules(user_rules, chains, list_index, zone_ifaces)
 
     wan = cfg.get("wan_if", "wan0")
     if state and state.get("adopted"):

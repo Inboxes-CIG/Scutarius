@@ -108,7 +108,7 @@
     <div class="ds-filter-bar" data-fw-filterbar>
       <div class="ds-field ds-field--search">
         <label for="fw-filter-search">Suche</label>
-        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="fw-filter-search" type="search" placeholder="Chain, Adresse, Port, Beschreibung…" data-ds-table-search="fw-filter"></div>
+        <div class="ds-search-wrap">{{ ui.icon('search', 15) }}<input id="fw-filter-search" type="search" placeholder="Chain, Zone, Adresse, Port, Beschreibung…" data-ds-table-search="fw-filter"></div>
       </div>
       <div class="ds-field">
         <label for="fw-filter-chain">Chain</label>
@@ -194,12 +194,14 @@
           </td>
           <td class="small" data-col="port" data-sort-port="{{ r.get('dport') or '' }}"><code>{{ r.get('dport') or '-' }}</code></td>
           <td class="small">
+            {% if r.get('source_zone') %}<span class="ds-badge" title="{{ r.source_zone }}">in Zone {{ zone_labels.get(r.source_zone, r.source_zone) }}</span>{% endif %}
+            {% if r.get('dest_zone') %}<span class="ds-badge" title="{{ r.dest_zone }}">out Zone {{ zone_labels.get(r.dest_zone, r.dest_zone) }}</span>{% endif %}
             {% if r.get('iif') %}<span class="ds-badge" title="{{ r.iif }}">in {{ interface_labels.get(r.iif, r.iif) }}</span>{% endif %}
             {% if r.get('oif') %}<span class="ds-badge" title="{{ r.oif }}">out {{ interface_labels.get(r.oif, r.oif) }}</span>{% endif %}
             {% if cts %}<span class="ds-badge">ct: {{ cts|join(', ') }}</span>{% endif %}
             {% if r.get('icmp_types') %}<span class="ds-badge">ICMP: {{ r.icmp_types }}</span>{% endif %}
             {% if r.get('hoplimit') is not none %}<span class="ds-badge">hoplimit {{ r.hoplimit }}</span>{% endif %}
-            {% if not (r.get('iif') or r.get('oif') or cts or r.get('icmp_types') or r.get('hoplimit') is not none) %}<span class="muted">-</span>{% endif %}
+            {% if not (r.get('source_zone') or r.get('dest_zone') or r.get('iif') or r.get('oif') or cts or r.get('icmp_types') or r.get('hoplimit') is not none) %}<span class="muted">-</span>{% endif %}
           </td>
           <td data-col="desc" data-sort-desc="{{ r.get('desc', '') }}">{{ r.get('desc', '') }}</td>
           <td class="ds-col-actions">
@@ -525,6 +527,13 @@
         </select>
       </div>
       <div class="ds-field">
+        <label for="filter-add-source-zone">Quell-Zone (optional, statt Eingangsinterface)</label>
+        <select id="filter-add-source-zone" name="source_zone">
+          <option value="">any / keine Zone</option>
+          {% for z in zone_options %}<option value="{{ z.id }}" {{ 'disabled' if not z.interfaces }}>{{ z.display }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
         <label for="filter-add-dest">Ziel (CIDR/@bad_ipv6, optional)</label>
         <input id="filter-add-dest" name="dest" list="wan-address-options" placeholder="{{ dest_placeholder }}">
       </div>
@@ -533,6 +542,13 @@
         <select id="filter-add-dest-list" name="dest_list">
           <option value="">- keine -</option>
           {% for lst in address_lists %}<option value="{{ lst.name }}">{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-dest-zone">Ziel-Zone (optional, statt Ausgangsinterface)</label>
+        <select id="filter-add-dest-zone" name="dest_zone">
+          <option value="">any / keine Zone</option>
+          {% for z in zone_options %}<option value="{{ z.id }}" {{ 'disabled' if not z.interfaces }}>{{ z.display }}</option>{% endfor %}
         </select>
       </div>
       <div class="ds-field">
@@ -549,6 +565,7 @@
           {% for opt in interface_options %}<option value="{{ opt.name }}">{{ opt.display }}</option>{% endfor %}
         </select>
       </div>
+      <p class="muted small ds-field--wide">Zonen werden auf die Interfaces der Zone abgebildet: Quell-Zone → <code>iifname</code>, Ziel-Zone → <code>oifname</code>. Zone und Interface auf derselben Seite nicht kombinieren; besonders für Forward-Regeln (z. B. LAN → DMZ/WAN).</p>
     </div>
 
     <div class="ds-form-grid" data-rule-panel="proto" hidden>
@@ -665,6 +682,13 @@
         </select>
       </div>
       <div class="ds-field">
+        <label for="filter-edit-source-zone">Quell-Zone (optional, statt Eingangsinterface)</label>
+        <select id="filter-edit-source-zone" name="source_zone">
+          <option value="">any / keine Zone</option>
+          {% for z in zone_options %}<option value="{{ z.id }}" {{ 'selected' if edit_rule.get('source_zone') == z.id }} {{ 'disabled' if not z.interfaces and edit_rule.get('source_zone') != z.id }}>{{ z.display }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
         <label for="filter-edit-dest">Ziel (CIDR/@bad_ipv6, optional)</label>
         <input id="filter-edit-dest" name="dest" list="wan-address-options" value="{{ edit_rule.get('dest', '') }}" placeholder="{{ dest_placeholder }}">
       </div>
@@ -673,6 +697,13 @@
         <select id="filter-edit-dest-list" name="dest_list">
           <option value="">- keine -</option>
           {% for lst in address_lists %}<option value="{{ lst.name }}" {{ 'selected' if edit_rule.get('dest_list') == lst.name }}>{{ lst.name }} ({{ lst.family }}, {{ lst.entries|length }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-dest-zone">Ziel-Zone (optional, statt Ausgangsinterface)</label>
+        <select id="filter-edit-dest-zone" name="dest_zone">
+          <option value="">any / keine Zone</option>
+          {% for z in zone_options %}<option value="{{ z.id }}" {{ 'selected' if edit_rule.get('dest_zone') == z.id }} {{ 'disabled' if not z.interfaces and edit_rule.get('dest_zone') != z.id }}>{{ z.display }}</option>{% endfor %}
         </select>
       </div>
       <div class="ds-field">
@@ -689,6 +720,7 @@
           {% for opt in interface_options %}<option value="{{ opt.name }}" {{ 'selected' if edit_rule.get('oif') == opt.name }}>{{ opt.display }}</option>{% endfor %}
         </select>
       </div>
+      <p class="muted small ds-field--wide">Zonen werden auf die Interfaces der Zone abgebildet: Quell-Zone → <code>iifname</code>, Ziel-Zone → <code>oifname</code>. Zone und Interface auf derselben Seite nicht kombinieren; besonders für Forward-Regeln (z. B. LAN → DMZ/WAN).</p>
     </div>
 
     <div class="ds-form-grid" data-rule-panel="proto" hidden>

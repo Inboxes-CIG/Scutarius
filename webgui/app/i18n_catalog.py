@@ -3761,6 +3761,17 @@ TEXT_EN: dict[str, str] = {
   "00-fw01.conf": "00-fw01.conf",
   "hat Vorrang vor Cloud-Init-/Paket-Drop-ins. Bei": "takes precedence over cloud-init/package drop-ins. With",
   "-Aktivierung gilt die Änderung ab der nächsten SSH-Verbindung.": "activation the change applies to the next SSH connection.",
+  "Chain, Zone, Adresse, Port, Beschreibung…": "Chain, zone, address, port, description…",
+  "in Zone §0§": "in zone {0}",
+  "out Zone §0§": "out zone {0}",
+  "Quell-Zone (optional, statt Eingangsinterface)": "Source zone (optional, instead of ingress interface)",
+  "Ziel-Zone (optional, statt Ausgangsinterface)": "Destination zone (optional, instead of egress interface)",
+  "any / keine Zone": "any / no zone",
+  "Zonen werden auf die Interfaces der Zone abgebildet: Quell-Zone →": "Zones are mapped to the zone's interfaces: source zone →",
+  "iifname": "iifname",
+  ", Ziel-Zone →": ", destination zone →",
+  "oifname": "oifname",
+  ". Zone und Interface auf derselben Seite nicht kombinieren; besonders für Forward-Regeln (z. B. LAN → DMZ/WAN).": ". Do not combine zone and interface on the same side; especially useful for forward rules (e.g. LAN → DMZ/WAN).",
 }
 
 RUNTIME_EN: dict[str, str] = {
@@ -4220,6 +4231,10 @@ RUNTIME_EN: dict[str, str] = {
   "SSH-Anmeldung geaendert": "SSH login changed",
   "SSH-Konfiguration ist korrupt": "SSH configuration is corrupt",
   "Unbekannter SSH-Anmeldemodus": "Unknown SSH login mode",
+  "Quelle: entweder Quell-Zone oder Eingangsinterface angeben, nicht beides": "Source: specify either source zone or ingress interface, not both",
+  "Ziel: entweder Ziel-Zone oder Ausgangsinterface angeben, nicht beides": "Destination: specify either destination zone or egress interface, not both",
+  "Ungueltige Quell-Zone": "Invalid source zone",
+  "Ungueltige Ziel-Zone": "Invalid destination zone",
 }
 
 # Conservative phrase replacements for dynamic flash messages. Applied after
@@ -4650,4 +4665,10 @@ PATTERNS_EN: list[tuple[str, str]] = [
     ("^OpenVPN-Benutzer (.+) bearbeiten$", "Edit OpenVPN user \\1"),
     ("^OpenVPN-Peer (.+) bearbeiten$", "Edit OpenVPN peer \\1"),
     ("^OpenVPN-Client (.+) bearbeiten$", "Edit OpenVPN client \\1"),
+    ('^Ungueltige Quell-Zone (.+)$', 'Invalid source zone \\1'),
+    ('^Ungueltige Ziel-Zone (.+)$', 'Invalid destination zone \\1'),
+    ('^Quell-Zone (.+) existiert nicht$', 'Source zone \\1 does not exist'),
+    ('^Ziel-Zone (.+) existiert nicht$', 'Destination zone \\1 does not exist'),
+    ('^Quell-Zone (.+) hat keine Interfaces$', 'Source zone \\1 has no interfaces'),
+    ('^Ziel-Zone (.+) hat keine Interfaces$', 'Destination zone \\1 has no interfaces'),
 ]

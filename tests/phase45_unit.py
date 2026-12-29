@@ -168,7 +168,7 @@ def main() -> int:
         and '"/etc/systemd/system/suricata.service"' in backup_py
         and "etc/systemd/system/suricata.service" in wizard_sh,
     )
-    check("product version is 0.8.37", config.PRODUCT_VERSION == "0.8.37", config.PRODUCT_VERSION)
+    check("product version is 0.8.38", config.PRODUCT_VERSION == "0.8.38", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

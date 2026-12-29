@@ -1061,6 +1061,57 @@ def firewall_interfaces() -> list[str]:
     return sorted(set(names))
 
 
+def firewall_zone_ifaces() -> dict[str, list[str]]:
+    try:
+        raw = store.load("interfaces.json", {})
+    except store.StateError:
+        return {}
+    return fwrules.zone_interface_map(raw)
+
+
+def firewall_zone_options() -> list[dict]:
+    try:
+        raw = store.load("interfaces.json", {})
+    except store.StateError:
+        raw = {}
+    zones = (
+        raw.get("zones")
+        if isinstance(raw, dict) and isinstance(raw.get("zones"), dict)
+        else {}
+    )
+    mapping = fwrules.zone_interface_map(raw if isinstance(raw, dict) else {})
+    options: list[dict] = []
+    seen: set[str] = set()
+    for zid, info in zones.items():
+        key = str(zid or "").strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        label = str((info or {}).get("label") or key.upper()) if isinstance(info, dict) else key.upper()
+        members = mapping.get(key, [])
+        detail = ", ".join(members) if members else "keine Interfaces"
+        options.append(
+            {
+                "id": key,
+                "label": label,
+                "interfaces": members,
+                "display": f"{label} ({key}: {detail})",
+            }
+        )
+    for key in sorted(set(mapping) - seen):
+        members = mapping.get(key, [])
+        detail = ", ".join(members) if members else "keine Interfaces"
+        options.append(
+            {
+                "id": key,
+                "label": key.upper(),
+                "interfaces": members,
+                "display": f"{key.upper()} ({key}: {detail})",
+            }
+        )
+    return options
+
+
 INTERFACE_KIND_LABELS = {
     "physical": "Ethernet",
     "vlan": "VLAN",
@@ -1172,6 +1223,8 @@ def filter_rule_from_form(form, existing: dict | None = None) -> dict:
         "dport": str(form.get("dport", "")).strip(),
         "iif": str(form.get("iif", "")).strip(),
         "oif": str(form.get("oif", "")).strip(),
+        "source_zone": str(form.get("source_zone", "")).strip(),
+        "dest_zone": str(form.get("dest_zone", "")).strip(),
         "ct_state": [str(value) for value in form.getlist("ct_state")],
         "icmp_types": str(form.get("icmp_types", "")).strip(),
         "hoplimit": str(form.get("hoplimit", "")).strip(),
@@ -1353,6 +1406,7 @@ def firewall(request: Request):
         edit_dstnat = None
     fw_ifaces = firewall_interfaces()
     iface_options = interface_choices(fw_ifaces)
+    zone_options = firewall_zone_options()
     wan_opts = [
         entry
         for entry in wan_address_options()
@@ -1375,6 +1429,8 @@ def firewall(request: Request):
         address_lists=address_lists,
         bridge_interfaces=fw_ifaces,
         interface_options=iface_options,
+        zone_options=zone_options,
+        zone_labels={entry["id"]: entry["label"] for entry in zone_options},
         wan_address_options=wan_opts,
         interface_labels={entry["name"]: entry["label"] for entry in iface_options},
         interface_display={entry["name"]: entry["display"] for entry in iface_options},
@@ -1407,9 +1463,10 @@ async def firewall_filter_add(request: Request):
     chains = store.load("filter-chains.json", [])
     candidate = filter_rule_from_form(form)
     lists_index = firewall_lists_index()
+    zone_ifaces = firewall_zone_ifaces()
     try:
         candidate = fwrules.normalize_filter_rule(
-            candidate, chains, lists_index
+            candidate, chains, lists_index, zone_ifaces=zone_ifaces
         )
     except fwrules.RuleError as exc:
         return back(form_target, err=str(exc))
@@ -1447,9 +1504,10 @@ async def firewall_filter_update(request: Request):
     candidate = filter_rule_from_form(form, existing)
     candidate["id"] = rule_id
     lists_index = firewall_lists_index()
+    zone_ifaces = firewall_zone_ifaces()
     try:
         candidate = fwrules.normalize_filter_rule(
-            candidate, chains, lists_index
+            candidate, chains, lists_index, zone_ifaces=zone_ifaces
         )
     except fwrules.RuleError as exc:
         return back(edit_target, err=str(exc))

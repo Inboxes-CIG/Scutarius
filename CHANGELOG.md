@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.38 - 2026-12-29
+
+### Firewall-Filterregeln mit Quell- und Ziel-Zone (Phase 77)
+
+- **Zonen in Filterregeln**: Im Dialog **Regel hinzufuegen** und **Regel
+  bearbeiten** (Tab **Quelle & Ziel**) stehen jetzt **Quell-Zone** und
+  **Ziel-Zone** zur Auswahl. Die Zonen werden dynamisch aus
+  `/etc/scutarius/interfaces.json` gelesen und auf die L3-Interfaces der Zone
+  abgebildet (Bridge-/Bond-Slaves ausgenommen): Quell-Zone erzeugt
+  `iifname { ... }`, Ziel-Zone `oifname { ... }`. Regeln ohne Zonen bleiben
+  unveraendert.
+- **Validierung**: Unbekannte oder leere Zonen werden abgelehnt; Quell-Zone
+  und Eingangsinterface bzw. Ziel-Zone und Ausgangsinterface sind auf
+  derselben Seite nicht kombinierbar (Backend und JS-Hinweis). Bei leeren
+  Zonen wird niemals eine alles-treffende Regel erzeugt.
+- **Anzeige**: Die Filterregel-Tabelle zeigt Zonen-Badges in der
+  Match-Spalte; die Suche findet auch Zonennamen. Erklaerungstext im
+  Formular beschreibt die Abbildung auf `iifname`/`oifname`.
+- **Version**: 0.8.38. **Tests**: `tests/phase77_unit.py` (Zonen-Mapping,
+  Validierung, nftables-Ausgabe, Template/JS/i18n), bestehende Phase-Tests,
+  VM-Live-Test (Regel mit Quell-/Ziel-Zone in der GUI anlegen, anwenden,
+  nftables-Regelsatz pruefen, aufraeumen).
+
 ## 0.8.37 - 2026-12-29
 
 ### Konfigurierbare SSH-Anmeldung (Phase 76)
