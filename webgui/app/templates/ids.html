@@ -19,39 +19,6 @@
 {% block content %}
 {% for e in sur_errors %}{{ ui.feedback('err', 'Suricata-State: ' ~ e, False) }}{% endfor %}
 
-<div class="ds-stat-strip">
-  <div class="ds-stat {{ 'ds-stat--info' if sur_cfg.mode == 'ips' else 'ds-stat--warn' }}">
-    <span class="ds-stat-icon">{{ ui.icon('shield-check' if sur_cfg.mode == 'ips' else 'ids', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Modus</span>
-      <span class="ds-stat-value">{{ 'IPS' if sur_cfg.mode == 'ips' else 'IDS' }}</span>
-      <span class="ds-stat-sub">{{ 'Inline (NFQUEUE)' if sur_cfg.mode == 'ips' else 'AF_PACKET' }}</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Basisregeln</span>
-      <span class="ds-stat-value">{{ status.suricata.rules if status and status.suricata else 'unbekannt' }}</span>
-      <span class="ds-stat-sub">ET Open / suricata.rules</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('scripts', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Custom-Regeln</span>
-      <span class="ds-stat-value">{{ sur_cfg.rules|selectattr('enabled')|list|length }} / {{ sur_cfg.rules|length }}</span>
-      <span class="ds-stat-sub">aktiv / gesamt</span>
-    </span>
-  </div>
-  <div class="ds-stat {{ 'ds-stat--danger' if alerts_total else 'ds-stat--ok' }}">
-    <span class="ds-stat-icon">{{ ui.icon('alert-circle' if alerts_total else 'check-circle', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Alerts</span>
-      <span class="ds-stat-value">{{ alerts_total }}</span>
-    </span>
-  </div>
-</div>
 
 <nav class="tabs ds-tabs" data-ids-tabs data-initial-tab="{{ active_tab or 'status' }}" aria-label="IDS/IPS-Bereiche">
   <a class="tab {{ 'active' if (active_tab or 'status') == 'status' }}" href="/ids?tab=status" data-ids-tab="status">{{ ui.icon('shield-check', 14) }} Status &amp; Modus</a>

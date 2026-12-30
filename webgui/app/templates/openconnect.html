@@ -27,29 +27,6 @@
 {% if status.errors %}{% for e in status.errors %}<div class="flash err">{{ e }}</div>{% endfor %}{% endif %}
 {% if state_errors %}{% for e in state_errors %}<div class="flash err">{{ e }}</div>{% endfor %}{% endif %}
 
-<div class="ds-stat-strip">
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('network', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Gruppen</span>
-      <span class="ds-stat-value">{{ groups|length }}</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('system', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Lokale Benutzer</span>
-      <span class="ds-stat-value">{{ status.users|length if status and status.users else 0 }}</span>
-    </span>
-  </div>
-  <div class="ds-stat {{ 'ds-stat--info' if status and status.sessions else 'ds-stat--neutral' }}">
-    <span class="ds-stat-icon">{{ ui.icon('diagnose', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Sitzungen</span>
-      <span class="ds-stat-value">{{ status.sessions|length if status and status.sessions else 0 }}</span>
-    </span>
-  </div>
-</div>
 <nav class="tabs ds-tabs" data-oc-tabs aria-label="OpenConnect-Bereiche">
   <a class="tab {{ 'active' if active_tab == 'server' }}" href="/openconnect?tab=server" data-oc-tab="server">{{ ui.icon('openconnect', 14) }} Server</a>
   <a class="tab {{ 'active' if active_tab == 'groups' }}" href="/openconnect?tab=groups" data-oc-tab="groups">{{ ui.icon('network', 14) }} Gruppen</a>

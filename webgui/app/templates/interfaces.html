@@ -77,45 +77,6 @@
       {% for s in i.slaves or [] %}{% set _ = ns.bond_of.update({s: i.name}) %}{% endfor %}
     {% endif %}
   {% endfor %}
-  {% set counts = namespace(up=0, dhcp=0, dns=0) %}
-  {% for i in status.interfaces %}
-    {% set link = inv_map.get(i.name) %}
-    {% if link and link.state == 'up' %}{% set counts.up = counts.up + 1 %}{% endif %}
-    {% if (i.dhcp_server or {}).enabled %}{% set counts.dhcp = counts.dhcp + 1 %}{% endif %}
-    {% if (i.dns or {}).enabled %}{% set counts.dns = counts.dns + 1 %}{% endif %}
-  {% endfor %}
-  <div class="ds-stat-strip">
-    <div class="ds-stat">
-      <span class="ds-stat-icon">{{ ui.icon('interfaces', 16) }}</span>
-      <span class="ds-stat-body">
-        <span class="ds-stat-label">Interfaces</span>
-        <span class="ds-stat-value">{{ status.interfaces|length }}</span>
-        <span class="ds-stat-sub">{{ counts.up }} Link up</span>
-      </span>
-    </div>
-    <div class="ds-stat">
-      <span class="ds-stat-icon">{{ ui.icon('shield', 16) }}</span>
-      <span class="ds-stat-body">
-        <span class="ds-stat-label">Zonen</span>
-        <span class="ds-stat-value">{{ status.zones|length }}</span>
-      </span>
-    </div>
-    <div class="ds-stat {{ 'ds-stat--ok' if status.keepalived_active else 'ds-stat--neutral' }}">
-      <span class="ds-stat-icon">{{ ui.icon('multiwan', 16) }}</span>
-      <span class="ds-stat-body">
-        <span class="ds-stat-label">VRRP</span>
-        <span class="ds-stat-value">{{ (status.vrrp or [])|length }}</span>
-        <span class="ds-stat-sub">keepalived {{ 'aktiv' if status.keepalived_active else 'inaktiv' }}</span>
-      </span>
-    </div>
-    <div class="ds-stat">
-      <span class="ds-stat-icon">{{ ui.icon('dhcp', 16) }}</span>
-      <span class="ds-stat-body">
-        <span class="ds-stat-label">DHCP / DNS</span>
-        <span class="ds-stat-value">{{ counts.dhcp }} / {{ counts.dns }}</span>
-      </span>
-    </div>
-  </div>
   <nav class="tabs ds-tabs" data-net-tabs data-initial-tab="{{ active_tab or 'ifaces' }}" aria-label="Netzwerkbereiche">
     <a class="tab {{ 'active' if (active_tab or 'ifaces') == 'ifaces' }}" href="/interfaces?tab=ifaces" data-net-tab="ifaces">{{ ui.icon('interfaces', 14) }} Schnittstellen</a>
     <a class="tab {{ 'active' if active_tab == 'vrrp' }}" href="/interfaces?tab=vrrp" data-net-tab="vrrp">{{ ui.icon('multiwan', 14) }} VRRP</a>

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.45 - 2026-12-30
+
+### Release 0.8.45 - UI-Feinschliff: Kennzahlenleisten entfernt, Tabs oben (Phase 84)
+
+- **Stat-Strips entfernt**: Die Kennzahlenleisten (`.ds-stat-strip`) unter dem
+  Seitenkopf wurden auf allen Unterseiten entfernt; die zugehoerigen
+  CSS-Regeln und nur dafuer berechneten Template-Variablen wurden bereinigt.
+- **Tabs wieder oben**: Die Tab-Schalter (Firewall, Interfaces, IDS/IPS,
+  Routing, System, Diagnose, OpenConnect, OpenVPN, WireGuard, IPsec, DHCP,
+  DNS, Skripte, Logs) stehen wieder direkt unter dem Seitenkopf bzw. den
+  Feedback-Meldungen und vor den Inhalten.
+- **Unveraendert**: Dashboard, Login, Designsystem, lokale Fira-Schriften und
+  Flat-Design-Regeln bleiben bestehen.
+- **Produktversion**: `0.8.45` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase84_unit.py`, bestehende Phase-Tests, Browser-Checks
+  (Tabs oben, keine Stat-Strips mehr).
+
 ## 0.8.44 - 2026-12-29
 
 ### Release 0.8.44 - Refined Flat Ops UI mit lokalen Fira-Schriften (Phase 83)

@@ -22,38 +22,6 @@
 {% for e in geo_errors %}{{ ui.feedback('err', 'Geo-IP-State: ' ~ e, False) }}{% endfor %}
 {% for w in geo_warnings %}{{ ui.feedback('err', w, False) }}{% endfor %}
 
-<div class="ds-stat-strip">
-  <div class="ds-stat {{ 'ds-stat--warn' if geo_state.mode == 'allow' else 'ds-stat--info' }}">
-    <span class="ds-stat-icon">{{ ui.icon('shield', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Modus</span>
-      <span class="ds-stat-value">{{ 'Allowlist' if geo_state.mode == 'allow' else 'Blocklist' }}</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('geoip', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Länder</span>
-      <span class="ds-stat-value">{{ geo_summary.countries }}</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Wirksame Netze</span>
-      <span class="ds-stat-value">{{ geo_summary.entries_ipv4 + geo_summary.entries_ipv6 }}</span>
-      <span class="ds-stat-sub">{{ geo_summary.entries_ipv4 }} IPv4 / {{ geo_summary.entries_ipv6 }} IPv6</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('check-circle', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Whitelist</span>
-      <span class="ds-stat-value">{{ geo_state.whitelist|length }}</span>
-      <span class="ds-stat-sub">IP / CIDR</span>
-    </span>
-  </div>
-</div>
 
 <section class="card ds-card">
   <div class="ds-section-head">

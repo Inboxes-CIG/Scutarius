@@ -22,37 +22,6 @@
 {% endif %}
 {% endblock %}
 {% block content %}
-<div class="ds-stat-strip">
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('ipsec', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Verbindungen</span>
-      <span class="ds-stat-value">{{ s2s_state.connections|length }}</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('list', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Proposals</span>
-      <span class="ds-stat-value">{{ proposals_view|length }}</span>
-    </span>
-  </div>
-  <div class="ds-stat">
-    <span class="ds-stat-icon">{{ ui.icon('filter', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Profile</span>
-      <span class="ds-stat-value">{{ profiles_view|length }}</span>
-    </span>
-  </div>
-  <div class="ds-stat {{ 'ds-stat--ok' if ipsec_active.summary.sas else 'ds-stat--neutral' }}">
-    <span class="ds-stat-icon">{{ ui.icon('shield-check', 16) }}</span>
-    <span class="ds-stat-body">
-      <span class="ds-stat-label">Aktive Child-SAs</span>
-      <span class="ds-stat-value">{{ ipsec_active.summary.sas }}</span>
-      <span class="ds-stat-sub">{{ ipsec_active.summary.ikes }} IKE-SA</span>
-    </span>
-  </div>
-</div>
 <nav class="tabs ds-tabs" data-ipsec-tabs data-initial-tab="{{ active_tab }}" aria-label="IPsec-Bereiche">
   <a class="tab {{ 'active' if active_tab == 's2s' }}" href="/ipsec?tab=s2s" data-ipsec-tab="s2s">{{ ui.icon('ipsec', 14) }} Site-to-Site</a>
   <a class="tab {{ 'active' if active_tab == 'profiles' }}" href="/ipsec?tab=profiles" data-ipsec-tab="profiles">{{ ui.icon('list', 14) }} Proposals &amp; Profile</a>
