@@ -3976,6 +3976,17 @@ TEXT_EN: dict[str, str] = {
   "Linux/SSH: separat: fwadmin mit SSH-Key": "Linux/SSH: separate fwadmin account with SSH key",
   "§0§§1§ §2§§3§ §4§§5§ §6§§7§§8§ §9§§10§§11§": "{0}{1} {2}{3} {4}{5} {6}{7}{8} {9}{10}{11}",
 
+  "Daylight": "Daylight",
+  "Dunkel": "Dark",
+  "Hell": "Light",
+  "Ironclad": "Ironclad",
+  "Nightwatch": "Nightwatch",
+  "Refined Flat Ops": "Refined Flat Ops",
+  "Terra": "Terra",
+  "Theme": "Theme",
+  "Theme auswählen": "Select theme",
+  "Wird in diesem Browser gespeichert.": "Stored in this browser.",
+  "§0§ Darstellung": "{0} Appearance",
 }
 
 RUNTIME_EN: dict[str, str] = {

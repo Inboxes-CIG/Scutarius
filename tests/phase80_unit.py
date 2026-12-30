@@ -408,8 +408,8 @@ check(
 )
 
 check(
-    "product version is 0.8.45",
-    config.PRODUCT_VERSION == "0.8.45",
+    "product version is 0.8.46",
+    config.PRODUCT_VERSION == "0.8.46",
     config.PRODUCT_VERSION,
 )
 

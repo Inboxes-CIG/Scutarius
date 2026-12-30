@@ -122,7 +122,7 @@ check(
     and 'store.save(sshmod.STATE_FILE, before)' in main_py
     and '"system.ssh.apply"' in main_py
     and '"ssh"' in main_py
-    and 'if tab not in ("users", "gui", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):' in main_py
+    and 'if tab not in ("users", "gui", "design", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):' in main_py
     and 'ssh_state=ssh_state' in main_py
     and 'ssh_status=ssh_status_res' in main_py
     and 'ssh_status_error=ssh_status_error' in main_py,
@@ -191,7 +191,7 @@ check(
     str(missing_i18n[:5]),
 )
 
-check("product version is 0.8.45", config.PRODUCT_VERSION == "0.8.45", config.PRODUCT_VERSION)
+check("product version is 0.8.46", config.PRODUCT_VERSION == "0.8.46", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

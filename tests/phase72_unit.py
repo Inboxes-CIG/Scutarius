@@ -495,7 +495,7 @@ check(
     and "kindSel.value = wanted;" in app_js,
 )
 
-check("product version is 0.8.45", config.PRODUCT_VERSION == "0.8.45", config.PRODUCT_VERSION)
+check("product version is 0.8.46", config.PRODUCT_VERSION == "0.8.46", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

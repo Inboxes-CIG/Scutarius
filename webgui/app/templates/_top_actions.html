@@ -5,6 +5,13 @@
     <a class="ds-btn ds-btn--sm {{ 'ds-btn--primary' if (lang or 'de') == 'de' else '' }}" href="/language/de?next={{ next_url|urlencode }}">DE</a>
     <a class="ds-btn ds-btn--sm {{ 'ds-btn--primary' if lang == 'en' else '' }}" href="/language/en?next={{ next_url|urlencode }}">EN</a>
   </span>
+  <select class="theme-select" data-design-select aria-label="Theme auswählen" title="Theme auswählen">
+    <option value="ops">Refined Flat Ops</option>
+    <option value="nightwatch">Nightwatch</option>
+    <option value="daylight">Daylight</option>
+    <option value="ironclad">Ironclad</option>
+    <option value="terra">Terra</option>
+  </select>
   <button class="ds-icon-btn theme-toggle" type="button" data-theme-toggle aria-label="Farbschema wechseln" title="Farbschema wechseln">
     <span class="theme-icon theme-icon-sun">{{ ui.icon('sun', 16) }}</span>
     <span class="theme-icon theme-icon-moon">{{ ui.icon('moon', 16) }}</span>

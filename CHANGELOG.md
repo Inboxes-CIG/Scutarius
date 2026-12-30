@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.46 - 2026-12-30
+
+### Release 0.8.46 - Theme-System mit fuenf Designs und Hell/Dunkel-Varianten (Phase 85)
+
+- **Fuenf Themes**: Refined Flat Ops (Standard), Nightwatch, Daylight,
+  Ironclad und Terra sind als echte Themes im gemeinsamen Stylesheet
+  implementiert; jedes Theme bietet eine Hell- und eine Dunkel-Variante
+  (10 Varianten) mit eigenen Farb-, Radius-, Schatten-, Fokus- und
+  Schriftwerten.
+- **Auswahl unter System -> Darstellung**: Neuer Tab **Darstellung** mit fuenf
+  Theme-Karten (Vorschau beider Paletten) und Dunkel/Hell-Buttons; der
+  Kopfbereich bietet eine Schnellwahl (Theme-Select) neben dem bestehenden
+  Sonne/Mond-Schalter.
+- **Speicherung**: Browser-lokal in `localStorage` (`scutarius-design` und
+  `scutarius-theme`), Anwendung vor dem ersten Paint ohne Server-Aenderung.
+- **Designs**: Nightwatch (dunkles Cyan-/Slate-NOC mit heller Variante),
+  Daylight (helles Enterprise-Blau mit dunkler Variante, unterstrichene Tabs),
+  Ironclad (Oliv/Phosphor-Lime, Fira Code, kantige Tabs) und Terra
+  (Papier/Terrakotta, Serif-Titel, unterstrichene Tabs).
+- **Kompatibilitaet**: Bestehende `data-theme`-Tokens, die lokalen
+  Fira-Schriften und die Flat-Design-Regeln (keine Gradienten, Glows,
+  Backdrop-Blur oder Keyframes) bleiben erhalten.
+- **Produktversion**: `0.8.46` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase85_unit.py`, bestehende Phase-Tests, Browser-Pruefung
+  aller zehn Varianten (Settings, Dashboard, Firewall, Persistenz).
+
 ## 0.8.45 - 2026-12-30
 
 ### Release 0.8.45 - UI-Feinschliff: Kennzahlenleisten entfernt, Tabs oben (Phase 84)

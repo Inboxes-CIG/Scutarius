@@ -6471,7 +6471,7 @@ def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
     if tab == "audit":
         return RedirectResponse("/logs?tab=audit", status_code=303)
-    if tab not in ("users", "gui", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+    if tab not in ("users", "gui", "design", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
     open_dialog = request.query_params.get("dialog", "").strip()
     if open_dialog not in (

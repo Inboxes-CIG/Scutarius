@@ -44,7 +44,7 @@ def main() -> int:
     install_sh = (REPO / "provision" / "install.sh").read_text(encoding="utf-8")
     verify_sh = (REPO / "provision" / "verify.sh").read_text(encoding="utf-8")
 
-    check("product version is 0.8.45", config.PRODUCT_VERSION == "0.8.45", config.PRODUCT_VERSION)
+    check("product version is 0.8.46", config.PRODUCT_VERSION == "0.8.46", config.PRODUCT_VERSION)
 
     # ------------------------------------------------------------ fonts
     woff2 = sorted(p.name for p in fonts_dir.glob("*.woff2"))
@@ -281,20 +281,20 @@ def main() -> int:
     readme_en = (REPO / "README.en.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda and docs record Phase 83 / 0.8.45",
-        "## 0.8.45" in changelog
+        "changelog, READMEs, agenda and docs record Phase 83 / 0.8.46",
+        "## 0.8.46" in changelog
         and "Phase 83" in changelog
         and "Refined Flat Ops" in changelog
-        and "`0.8.45`" in readme
-        and "`0.8.45`" in readme_en
+        and "`0.8.46`" in readme
+        and "`0.8.46`" in readme_en
         and "Phase 83" in agenda
-        and "0.8.45" in agenda
+        and "0.8.46" in agenda
         and all(
             "Phase 83" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")
         )
         and all(
-            "0.8.45" in (REPO / "wiki" / name).read_text(encoding="utf-8")
+            "0.8.46" in (REPO / "wiki" / name).read_text(encoding="utf-8")
             for name in ("Betrieb-DE.md", "Operations-EN.md", "Home.md")
         ),
     )

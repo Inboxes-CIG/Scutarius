@@ -20,6 +20,7 @@
 <nav class="tabs ds-tabs" data-sys-tabs data-initial-tab="{{ active_tab }}" aria-label="System-Bereiche">
   <a class="tab {{ 'active' if active_tab == 'users' }}" href="/system?tab=users" data-sys-tab="users">{{ ui.icon('system', 14) }} Benutzer &amp; Rollen</a>
   <a class="tab {{ 'active' if active_tab == 'gui' }}" href="/system?tab=gui" data-sys-tab="gui">{{ ui.icon('lock', 14) }} GUI-Zugriff</a>
+  <a class="tab {{ 'active' if active_tab == 'design' }}" href="/system?tab=design" data-sys-tab="design">{{ ui.icon('sun', 14) }} Darstellung</a>
   <a class="tab {{ 'active' if active_tab == 'ssh' }}" href="/system?tab=ssh" data-sys-tab="ssh">{{ ui.icon('scripts', 14) }} SSH</a>
   <a class="tab {{ 'active' if active_tab == 'update' }}" href="/system?tab=update" data-sys-tab="update">{{ ui.icon('refresh', 14) }} Update</a>
   <a class="tab {{ 'active' if active_tab == 'ntp' }}" href="/system?tab=ntp" data-sys-tab="ntp">{{ ui.icon('clock', 14) }} NTP</a>
@@ -1242,6 +1243,37 @@
       </form>
     </div>
     <p class="muted small">Alternativ auf der VirtualBox-Konsole/Snapshot verwalten.</p>
+  </section>
+</div>
+
+<div data-sys-panel="design" {% if active_tab != 'design' %}hidden{% endif %}>
+  <section class="card ds-card">
+    <div class="ds-section-head">
+      <h2>Theme</h2>
+      <span class="muted small">Wird in diesem Browser gespeichert.</span>
+    </div>
+    <div class="theme-grid">
+      {% set themes = [
+        ('ops', 'Refined Flat Ops', '#0a1020', '#111b2e', '#2563eb', '#f2f5fa', '#ffffff', '#1d4ed8'),
+        ('nightwatch', 'Nightwatch', '#040a13', '#091524', '#2bd9fe', '#eaf2f8', '#ffffff', '#0e7490'),
+        ('daylight', 'Daylight', '#f3f6fb', '#ffffff', '#2563eb', '#0c1320', '#111c2c', '#60a5fa'),
+        ('ironclad', 'Ironclad', '#11130e', '#171a13', '#b5ef4b', '#eef0e4', '#f8f9f0', '#4d7c0f'),
+        ('terra', 'Terra', '#f3eee4', '#faf7f0', '#b23a26', '#171310', '#221c17', '#e0836b')
+      ] %}
+      {% for tid, tname, bgd, surfd, accd, bgl, surfl, accl in themes %}
+      <article class="theme-card" data-theme-card="{{ tid }}" data-active="{{ 'true' if tid == 'ops' else 'false' }}">
+        <div class="theme-preview" aria-hidden="true">
+          <span class="theme-preview-half" style="background: {{ bgd }}"><i style="background: {{ surfd }}"></i><i style="background: {{ accd }}"></i></span>
+          <span class="theme-preview-half" style="background: {{ bgl }}"><i style="background: {{ surfl }}"></i><i style="background: {{ accl }}"></i></span>
+        </div>
+        <h3>{{ tname }}</h3>
+        <div class="theme-pick">
+          <button type="button" class="ds-btn ds-btn--sm" data-theme-pick data-design="{{ tid }}" data-mode="dark" aria-pressed="false">Dunkel</button>
+          <button type="button" class="ds-btn ds-btn--sm" data-theme-pick data-design="{{ tid }}" data-mode="light" aria-pressed="false">Hell</button>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
   </section>
 </div>
 {% endblock %}
