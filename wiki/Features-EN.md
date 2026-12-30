@@ -12,17 +12,17 @@ LAN/management network, never directly from the WAN.
 
 | Area | Brief overview |
 |---|---|
-| Firewall / NAT | nftables, zones, filter chains/rules, address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), **IPv4/IPv6-separated menu (Firewall → IPv4/IPv6 → Filter/NAT/Address lists)**, source/destination NAT (IPv4, optionally WAN-IP-bound; no NAT66), **built-in baseline default rules as individual editable rows in the filter table**, IPv4/IPv6 |
+| Firewall / NAT | nftables, zones, filter chains/rules (incl. extended protocols such as SCTP/GRE/ESP/AH/IGMP/PIM/VRRP/HIP and custom IP protocol number, TCP flags set/not set, rate limit with optional burst), address lists, **IP blocklists** and **Geo-IP country filter** with automatic drop and daily update timer (common feeds preconfigured but disabled), **IPv4/IPv6-separated menu (Firewall → IPv4/IPv6 → Filter/NAT/Address lists)**, source/destination NAT (IPv4, optionally WAN-IP-bound; no NAT66), **built-in baseline default rules as individual editable rows in the filter table (no blanket `untracked` accept)**, IPv4/IPv6 |
 | Interfaces / L2 | Physical interfaces, VLANs, bridges, bonds/LACP, VXLAN, VRRP, MTU, MAC override, **multiple IPv4/IPv6 addresses per interface** (e.g. several WAN IPs) |
 | IP addresses / DHCP / services | Static addresses, DHCPv4/v6, SLAAC; dedicated **DHCP** menu (DHCPv4 server, IPv6/SLAAC incl. optional NDP proxy for shared /64, static and current leases via dnsmasq/Kea), **DNS** with DNS server per interface |
-| Routing | FRR with BGP (prefix lists inbound/outbound per neighbor), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes incl. read-only live view of current main-table routes (also dynamic/DHCP/RA/BGP/OSPF) |
+| Routing | FRR with BGP (prefix lists inbound/outbound per neighbor, **BGP filters via route maps** with inline prefix/`ge`/`le`, prefix/community lists and OR via sequences, **next-hop-self**), OSPF/OSPFv3 (area filters in/out), static routes, policy routing, kernel routes incl. read-only live view of current main-table routes (also dynamic/DHCP/RA/BGP/OSPF) |
 | Multi-WAN / QoS | Up to eight providers, failover/balance, health checks, HTB QoS |
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |
 | OpenVPN (disabled by default) | User VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate users, `.ovpn` download) and site-to-site (server + outgoing clients with certificates) |
 | OpenConnect | TLS/DTLS VPN, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP), groups with IPv4/optional IPv6 pools, IPv6 routes/DNS/filters, NAT66, LDAP/AD, RADIUS, TOTP, no default users |
 | IDS/IPS & PKI | Suricata with custom rules, alerts tab, **EVE log tab** (prepared events from eve.json incl. raw JSON) and **rule category drop overrides**; internal CA, certificates, ACME/Let's Encrypt (automatically suspends active port-80 DNAT rules and restores them afterwards) |
-| System | Roles (`admin`/`operator`/`readonly`), audit log, NTP, backups with timer/retention, **bilingual German/English web GUI**; `systemd-resolved` disabled, `/etc/resolv.conf` written statically from DNS upstreams |
+| System | Roles (`admin`/`operator`/`readonly`), audit log, NTP, backups with timer/retention, **five themes** (Refined Flat Ops, Nightwatch, Daylight, Ironclad, Terra) with light/dark mode under **System → Appearance**, **bilingual German/English web GUI**; `systemd-resolved` disabled, `/etc/resolv.conf` written statically from DNS upstreams |
 
 ## Important defaults on a fresh installation
 
@@ -30,7 +30,11 @@ LAN/management network, never directly from the WAN.
 - **The installer is English by default**, with `--de` for German; the web GUI
   is German by default and can be switched to **EN** at the top right.
 - **WireGuard, IPsec and OpenVPN are disabled** until configured in the web GUI. The
-  installer does not ask for their settings.
+  installer does not ask for their settings. **OpenConnect** is active on TCP/UDP 443
+  but has no default user.
+- The built-in firewall baseline contains **no blanket `untracked` accept**; system
+  masquerade only exempts `remote_ts` networks of enabled policy-based IPsec
+  connections (no legacy `ipsec_pool`).
 - A **pre-installation backup** is created under `/var/backups/scutarius/`
   before every installation.
 - Common IP blocklists (FireHOL Level 1, Spamhaus DROP/DROPv6, abuse.ch

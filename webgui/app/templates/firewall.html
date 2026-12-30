@@ -272,7 +272,7 @@
           <td><code>any</code></td>
           <td>{% if nat_exempt_nets %}<code>!= {{ nat_exempt_nets|join(', ') }}</code>{% else %}<code>any</code>{% endif %}</td>
           <td>-</td>
-          <td>Outbound-NAT fuer LAN/WG/IPsec</td>
+          <td>Outbound-NAT fuer LAN/WG/VPN-Clients; IPsec-Policy-Netze ausgenommen</td>
           <td class="ds-col-actions"><span class="muted small">{{ ui.icon('lock', 13) }} System</span></td>
         </tr>
         {% for r in nat.srcnat %}

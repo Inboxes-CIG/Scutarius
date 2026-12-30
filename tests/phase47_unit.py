@@ -104,12 +104,12 @@ def main() -> int:
     )
     check(
         "verify.sh checks static resolv.conf, inactive/masked resolved and tmpfiles override",
-        'section "Resolver (Phase 47)"' in verify_sh
+        'section "Resolver"' in verify_sh
         and "systemd-resolved.service/.socket inaktiv" in verify_sh
         and "systemd-resolved.service maskiert + tmpfiles-Override vorhanden" in verify_sh
         and "/etc/tmpfiles.d/systemd-resolve.conf" in verify_sh,
     )
-    check("product version is 0.8.50", config.PRODUCT_VERSION == "0.8.50", config.PRODUCT_VERSION)
+    check("product version is 0.8.51", config.PRODUCT_VERSION == "0.8.51", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

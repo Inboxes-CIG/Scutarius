@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.51 - 2026-12-30
+
+### Release 0.8.51 - Wiki-, Installer- und WebGUI-Texte aktualisiert (Phase 90)
+
+- **Wiki/README**: Funktionsuebersichten (DE/EN), Installation, Home, IPsec,
+  Backup, Routing sowie Betrieb/Operations auf den Stand 0.8.51 gebracht:
+  BGP-Filter ueber Route-Maps inkl. next-hop-self, fuenf Themes mit Hell/Dunkel,
+  erweiterte Firewall-Protokolle/TCP-Flags/Rate-Limits, kein pauschales
+  `untracked`-Accept, kein Legacy-`ipsec_pool`, OpenConnect-Defaults,
+  OpenVPN-Standard aus und aktualisierter Installer-Ablauf. Veraltete
+  Kennzahlenleisten-/Stat-Strip-Texte entfernt.
+- **Installer/Verify**: `install.sh`, `console_wizard.sh` und `verify.sh`
+  nennen keine Entwicklungs-Phasen mehr; NAT-Text passt zu VPN-Clients und
+  ausgenommenen IPsec-Policy-Netzen, Wizard/Summary nennen OpenVPN sowie
+  OpenConnect (TCP/UDP 443, kein Standardbenutzer), Schema-Pruefung auf >= 28.
+- **WebGUI**: NAT-Systemzeile, Routing-Hinweise (Route-Maps als BGP-Filter),
+  WireGuard-Standardwerte und i18n DE/EN bereinigt.
+- **Produktversion**: `0.8.51` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase90_unit.py`, bestehende Phase-Tests, VM- und
+  Browser-Pruefung.
+
 ## 0.8.50 - 2026-12-30
 
 ### Release 0.8.50 - BGP-Filter (Route-Maps) und next-hop-self (Phase 89)

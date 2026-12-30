@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # ============================================================================
 # Scutarius provisioning - runs as root on Ubuntu 26.04 LTS.
-# Installs and configures: nftables, Suricata IPS, WireGuard, strongSwan,
-# OpenConnect (ocserv), the Scutarius WebGUI, SSH hardening, fail2ban,
+# Installs and configures: nftables, Suricata IDS/IPS, FRR (BGP/OSPF/OSPFv3,
+# static routes), WireGuard, strongSwan, OpenConnect (ocserv), OpenVPN,
+# Kea/dnsmasq, chrony, QoS, fail2ban, the Scutarius WebGUI, SSH hardening,
 # logging and updates.
 #
 # There are NO built-in default passwords or default VPN users. ADMIN_PASS may
 # be supplied via environment; otherwise a strong random value is generated for
-# a first installation and printed once at the end. WireGuard and IPsec are
-# disabled by default until configured in the WebGUI (IPSEC_PSK optionally
-# supplied via environment for automation).
+# a first installation and printed once at the end. WireGuard, IPsec and
+# OpenVPN are disabled by default until configured in the WebGUI (IPSEC_PSK
+# optionally supplied via environment for automation).
 # ============================================================================
 set -Eeuo pipefail
 
@@ -970,7 +971,7 @@ fi
 systemctl enable nftables >/dev/null 2>&1
 systemctl restart nftables
 wait_active nftables 20 || die "$(t "nftables.service startet nicht" "nftables.service does not start")"
-ok "$(t "Regelsatz aktiv (Policy: INPUT/FORWARD DROP, NAT fuer LAN/WG/IPsec)" "Ruleset active (policy: INPUT/FORWARD DROP, NAT for LAN/WG/IPsec)")"
+ok "$(t "Regelsatz aktiv (Policy: INPUT/FORWARD DROP, NAT fuer LAN/WG/VPN-Clients; IPsec-Policy-Netze ausgenommen)" "Ruleset active (policy: INPUT/FORWARD DROP, NAT for LAN/WG/VPN clients; IPsec policy nets excluded)")"
 
 # --- dnsmasq is installed but disabled until DHCP/DNS is enabled in the GUI --
 install -d -m 0755 /etc/dnsmasq.d
@@ -1251,7 +1252,7 @@ wait_active chrony 20 || die "$(t "chrony startet nicht" "chrony does not start"
 ok "$(t "NTP aktiv (chrony, Quellen aus /etc/scutarius/ntp.json)" "NTP active (chrony, sources from /etc/scutarius/ntp.json)")"
 
 # ---------------------------------------------------------------------------
-step "$(t "DNS-Filter (Phase 8)" "DNS filter (Phase 8)")"
+step "$(t "DNS-Filter einrichten" "Configure DNS filter")"
 install -d -m 0755 /etc/systemd/system/dnsmasq.service.d
 install -m 0644 -o root -g root "$SRC/provision/systemd/dnsmasq-startlimit.conf" \
     /etc/systemd/system/dnsmasq.service.d/10-scutarius-startlimit.conf
@@ -1263,7 +1264,7 @@ fi
 ok "$(t "DNS-Filter bereit (enabled=$(jq -r '.enabled' /tmp/dnsfilter-apply.json), mode=$(jq -r '.mode' /tmp/dnsfilter-apply.json), Sperrdomains=$(jq -r '.effective_blocked' /tmp/dnsfilter-apply.json))" "DNS filter ready (enabled=$(jq -r '.enabled' /tmp/dnsfilter-apply.json), mode=$(jq -r '.mode' /tmp/dnsfilter-apply.json), blocked domains=$(jq -r '.effective_blocked' /tmp/dnsfilter-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Ueberwachung (Phase 9)" "Monitoring (Phase 9)")"
+step "$(t "Ueberwachung einrichten" "Configure monitoring")"
 if ! printf '{}' | /usr/local/sbin/scutarius-root monitoring-apply | tee /tmp/monitoring-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/monitoring-apply.json
     die "$(t "Ueberwachung konnte nicht angewendet werden" "Monitoring could not be applied")"
@@ -1271,7 +1272,7 @@ fi
 ok "$(t "Ueberwachung bereit (SNMP=$(jq -r '.summary.snmp_enabled' /tmp/monitoring-apply.json), Remote-Syslog=$(jq -r '.summary.syslog_enabled' /tmp/monitoring-apply.json), Webhook=$(jq -r '.summary.webhook_enabled' /tmp/monitoring-apply.json))" "Monitoring ready (SNMP=$(jq -r '.summary.snmp_enabled' /tmp/monitoring-apply.json), remote syslog=$(jq -r '.summary.syslog_enabled' /tmp/monitoring-apply.json), webhook=$(jq -r '.summary.webhook_enabled' /tmp/monitoring-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Multi-WAN (Phase 11)" "Multi-WAN (Phase 11)")"
+step "$(t "Multi-WAN einrichten" "Configure Multi-WAN")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-multiwan.service" \
     /etc/systemd/system/scutarius-multiwan.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-multiwan.timer" \
@@ -1284,7 +1285,7 @@ fi
 ok "$(t "Multi-WAN bereit (Modus $(jq -r '.mode' /tmp/multiwan-apply.json), Provider aktiv: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))" "Multi-WAN ready (mode $(jq -r '.mode' /tmp/multiwan-apply.json), active providers: $(jq -r '.active | join(",")' /tmp/multiwan-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Geo-IP-Filter (Phase 43)" "Geo-IP filter (Phase 43)")"
+step "$(t "Geo-IP-Filter einrichten" "Configure Geo-IP filter")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-geoip.service" \
     /etc/systemd/system/scutarius-geoip.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-geoip.timer" \
@@ -1297,7 +1298,7 @@ if [[ -f /etc/scutarius/geoip.json ]]; then
 fi
 ok "$(t "Geo-IP-State bereit, taeglicher Update-Timer scutarius-geoip.timer aktiv" "Geo-IP state ready, daily update timer scutarius-geoip.timer active")"
 
-step "$(t "IP-Blocklisten (Phase 40)" "IP blocklists (Phase 40)")"
+step "$(t "IP-Blocklisten einrichten" "Configure IP blocklists")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.service" \
     /etc/systemd/system/scutarius-blocklists.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-blocklists.timer" \
@@ -1311,7 +1312,7 @@ fi
 ok "$(t "Blocklisten-State bereit, taeglicher Update-Timer scutarius-blocklists.timer aktiv" "Blocklist state ready, daily update timer scutarius-blocklists.timer active")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Lets Encrypt / ACME (Phase 14)" "Let's Encrypt / ACME (Phase 14)")"
+step "$(t "Let's Encrypt / ACME einrichten" "Configure Let's Encrypt / ACME")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-acme-renew.service" \
     /etc/systemd/system/scutarius-acme-renew.service
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-acme-renew.timer" \
@@ -1324,7 +1325,7 @@ fi
 ok "$(t "ACME-Renewal-Timer aktiv (Zertifikat: $(jq -r '.summary.cert_exists' /tmp/acme-apply.json))" "ACME renewal timer active (certificate: $(jq -r '.summary.cert_exists' /tmp/acme-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Policy-Routing (Phase 15)" "Policy routing (Phase 15)")"
+step "$(t "Policy-Routing einrichten" "Configure policy routing")"
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-pbr.service" \
     /etc/systemd/system/scutarius-pbr.service
 systemctl daemon-reload
@@ -1335,7 +1336,7 @@ fi
 ok "$(t "Policy-Routing bereit ($(jq -r '.summary.rules' /tmp/pbr-apply.json) Regeln, $(jq -r '.summary.enabled' /tmp/pbr-apply.json) aktiv)" "Policy routing ready ($(jq -r '.summary.rules' /tmp/pbr-apply.json) rules, $(jq -r '.summary.enabled' /tmp/pbr-apply.json) active)")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Dynamic DNS (Phase 18)" "Dynamic DNS (Phase 18)")"
+step "$(t "Dynamic DNS einrichten" "Configure Dynamic DNS")"
 if ! /usr/local/sbin/scutarius-root ddns-apply | tee /tmp/ddns-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/ddns-apply.json
     die "$(t "Dynamic DNS konnte nicht angewendet werden" "Dynamic DNS could not be applied")"
@@ -1343,7 +1344,7 @@ fi
 ok "$(t "Dynamic DNS bereit ($(jq -r '.summary.entries' /tmp/ddns-apply.json) Eintraege, Timer $(jq -r '.timer' /tmp/ddns-apply.json))" "Dynamic DNS ready ($(jq -r '.summary.entries' /tmp/ddns-apply.json) entries, timer $(jq -r '.timer' /tmp/ddns-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Kernel-Routen (Phase 20)" "Kernel routes (Phase 20)")"
+step "$(t "Kernel-Routen einrichten" "Configure kernel routes")"
 if ! /usr/local/sbin/scutarius-root kernel-routes-apply | tee /tmp/kernel-routes-apply.json | jq -e '.ok == true' >/dev/null; then
     cat /tmp/kernel-routes-apply.json
     die "$(t "Kernel-Routen konnten nicht angewendet werden" "Kernel routes could not be applied")"
@@ -1351,7 +1352,7 @@ fi
 ok "$(t "Kernel-Routen bereit ($(jq -r '.applied' /tmp/kernel-routes-apply.json) aktiv, Dienst $(jq -r '.service' /tmp/kernel-routes-apply.json))" "Kernel routes ready ($(jq -r '.applied' /tmp/kernel-routes-apply.json) active, service $(jq -r '.service' /tmp/kernel-routes-apply.json))")"
 
 # ---------------------------------------------------------------------------
-step "$(t "Skripte/Cron und Netwatch (Phase 7)" "Scripts/cron and Netwatch (Phase 7)")"
+step "$(t "Skripte/Cron und Netwatch einrichten" "Configure scripts/cron and Netwatch")"
 install -d -o root -g scutarius -m 0751 /var/log/scutarius
 install -m 0644 -o root -g root "$SRC/provision/systemd/scutarius-netwatch.service" \
     /etc/systemd/system/scutarius-netwatch.service
@@ -1487,7 +1488,7 @@ else
     check "$(t "OpenVPN Site-to-Site deaktiviert (Standard)" "OpenVPN Site-to-Site disabled (default)")" bash -c '! systemctl is-active --quiet scutarius-openvpn-s2s-server.service'
 fi
 check "$(t "NTP/chrony aktiv" "NTP/chrony active")"        systemctl is-active --quiet chrony
-check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 24' /etc/scutarius/schema.json"
+check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 28' /etc/scutarius/schema.json"
 check "$(t "DNS-Filter-State" "DNS filter state")"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json
 check "$(t "DNS-Filter-Drop-in" "DNS filter drop-in")"       bash -c "test -f /etc/dnsmasq.d/scutarius-filter.conf && dnsmasq --test -C /etc/dnsmasq.d/scutarius-filter.conf"
 check "$(t "Blocklisten-State" "Blocklist state")"        jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json

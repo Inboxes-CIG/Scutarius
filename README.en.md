@@ -8,7 +8,7 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 - **Product:** Scutarius by Inboxes
-- **Version:** `0.8.50` (patch versioning: only the last digit is incremented)
+- **Version:** `0.8.51` (patch versioning: only the last digit is incremented)
 - **Target system:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
 
@@ -28,7 +28,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 | Area | Scope |
 |---|---|
-| **Firewall / NAT** | nftables with zones (`wan`, `lan`, `dmz`, `mgmt`, and custom zones), filter chains and rules (interface, source/destination network, protocol, port, connection state, logging, address lists), custom chains with jump targets, address lists (IPv4/IPv6), **IP blocklists** from HTTP/HTTPS sources (automatic drop rules in `input`/`forward`/`output`, daily update timer, FireHOL/Spamhaus/Feodo templates; common feeds preconfigured but disabled), **Geo-IP country filter** (ipdeny.com, nftables sets, daily timer; **blocklist** to block or **allowlist** to permit only selected countries while excluding private/LAN/VPN networks; applies only to **new incoming connections** (source country), outgoing connections remain unaffected; **IP whitelist** for always-allowed individual source IPs/CIDRs in both modes; missing feeds are loaded automatically when saving, country search by German/English name and ISO code), **block log** (`/logs?tab=blocks`, nftables drops with reason/source/destination/ports from the kernel journal, search, rate limiting), **Firewall family switch inside the page** (one flat Firewall entry in the sidebar; IPv4/IPv6 as a segmented control and Filter/NAT/Address lists as tabs; filter rules/address lists of the selected family, NAT IPv4-only with a note on IPv6); source NAT/masquerade and destination NAT/port forwards (optionally bound to a specific WAN IP), IPv4 and IPv6, **built-in baseline default rules** (`bad_ipv6`, invalid/established/untracked, ICMP/ICMPv6/traceroute/DHCPv6, HIP, WAN drop without DSTNAT) as individual editable rows in the filter table (including a restore button); source/destination/NAT fields offer the configured WAN addresses as `name: IP` suggestions |
+| **Firewall / NAT** | nftables with zones (`wan`, `lan`, `dmz`, `mgmt`, and custom zones), filter chains and rules (interface, source/destination network, protocol incl. SCTP/GRE/ESP/AH/IGMP/PIM/VRRP/HIP and custom IP protocol number, port/range, connection state, TCP flags set/not set, rate limit with optional burst, logging, address lists), custom chains with jump targets, address lists (IPv4/IPv6), **IP blocklists** from HTTP/HTTPS sources (automatic drop rules in `input`/`forward`/`output`, daily update timer, FireHOL/Spamhaus/Feodo templates; common feeds preconfigured but disabled), **Geo-IP country filter** (ipdeny.com, nftables sets, daily timer; **blocklist** to block or **allowlist** to permit only selected countries while excluding private/LAN/VPN networks; applies only to **new incoming connections** (source country), outgoing connections remain unaffected; **IP whitelist** for always-allowed individual source IPs/CIDRs in both modes; missing feeds are loaded automatically when saving, country search by German/English name and ISO code), **block log** (`/logs?tab=blocks`, nftables drops with reason/source/destination/ports from the kernel journal, search, rate limiting), **Firewall family switch inside the page** (one flat Firewall entry in the sidebar; IPv4/IPv6 as a segmented control and Filter/NAT/Address lists as tabs; filter rules/address lists of the selected family, NAT IPv4-only with a note on IPv6); source NAT/masquerade and destination NAT/port forwards (optionally bound to a specific WAN IP), IPv4 and IPv6, **built-in baseline default rules** (`bad_ipv6`, invalid/established, ICMP/ICMPv6/traceroute/DHCPv6, HIP, WAN drop without DSTNAT; no blanket `untracked` accept) as individual editable rows in the filter table (including a restore button); source/destination/NAT fields offer the configured WAN addresses as `name: IP` suggestions |
 | **Interfaces / L2** | Physical interfaces, VLANs, bridges (STP/RSTP, priority, VLAN filtering, PVID/Ethertype), bonds (LACP, monitoring, hash policy), VXLAN, VRRP (keepalived), **multiple IPv4/IPv6 addresses per interface** (e.g. several WAN IPs), speed/duplex/autonegotiation, pause, MTU, MAC override, ARP modes, loop protection, optional display name/alias per interface (e.g. `wan0`/`lan0`) |
 | **IP addresses / DHCP / services** | Static IPv4/IPv6 addresses, DHCPv4 client, DHCPv6, SLAAC, gateways and DNS per interface, dedicated **DHCP** menu with tabs for DHCPv4 server per interface, IPv6 server (SLAAC/DHCPv6, radvd/Kea, optional **NDP proxy** for a shared `/64` from WAN), static DHCP leases and current leases (dnsmasq/Kea), DNS forwarding and DNS server per interface under **DNS**, static DNS records (A/AAAA/CNAME) |
 | **Routing** | FRR with BGP (IPv4/IPv6, neighbors, networks, redistribution, prefix lists applied directly inbound/outbound per neighbor, BGP filters via route maps incl. inline prefix/ge/le and next-hop-self), OSPFv2/OSPFv3 (incl. per-area prefix-list filters in/out), static routes, prefix and community lists, route maps, policy-based routing (rules by interface/source/destination/port to provider or gateway tables), kernel routes in the `main` table including default routes plus **live view of current kernel routes** (including dynamic routes such as DHCP/RA/BGP/OSPF, read-only) |
@@ -42,7 +42,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 | **Diagnostics / automation** | Allowlist-based diagnostic terminal (ping, MTR, DNS, routes, interfaces, nftables, WireGuard, conntrack, journalctl), nmap scans, packet capture, Torch/conntrack flows, managed scripts, cron jobs, and Netwatch monitors with up/down triggers |
 | **Monitoring** | Read-only SNMP agent (v2c, allowed networks, automatic firewall allowance), remote syslog (UDP/TCP), webhook alerts with optional secret header on Netwatch and script events |
 | **Certificates / PKI** | Certificate store, internal CA for issuing/revoking certificates (including CSR and CRL), assignment to WebGUI/OpenConnect, ACME/Let's Encrypt via certbot (HTTP-01, staging/production, automatic renewal; active port-80 DNAT rules are briefly suspended during issuance/renewal and restored afterwards) |
-| **System / administration** | **Light/dark mode** as sun/moon icon; **GUI update** (System → Update: check against GitHub `main`, background installation with status/log and pre-installation backup); **External GUI access** for individual source IPs/CIDRs via WAN (nftables permits WAN interfaces only; listener binds all interfaces only while enabled); disables/masks `systemd-resolved` and writes a static `/etc/resolv.conf` from the configured DNS upstreams; **console installer** asks for hostname/FQDN, WAN/management/LAN topology (optional dedicated MGMT, optional bridge), IPv4/IPv6, **DHCPv4 server** and **DNS**, and writes the adopted network state; no GUI first-run wizard is needed; **bilingual German/English web GUI** (DE/EN switch, German default), roles (`admin`, `operator`, `readonly`), audit log, account/password changes, NTP client/server (chrony), reboot/shutdown, configuration backups as validated `.tar.gz` archives with manifest/SHA-256 including restore and automatic pre-restore backup, optional scheduled backups via a systemd timer with retention policy, hostname/version in the header |
+| **System / administration** | **Five themes** (Refined Flat Ops, Nightwatch, Daylight, Ironclad, Terra) with **light/dark mode** under **System → Appearance** plus header quick picker; **GUI update** (System → Update: check against GitHub `main`, background installation with status/log and pre-installation backup); **External GUI access** for individual source IPs/CIDRs via WAN (nftables permits WAN interfaces only; listener binds all interfaces only while enabled); disables/masks `systemd-resolved` and writes a static `/etc/resolv.conf` from the configured DNS upstreams; **console installer** asks for hostname/FQDN, WAN/management/LAN topology (optional dedicated MGMT, optional bridge), IPv4/IPv6, **DHCPv4 server** and **DNS**, and writes the adopted network state; no GUI first-run wizard is needed; **bilingual German/English web GUI** (DE/EN switch, German default), roles (`admin`, `operator`, `readonly`), audit log, account/password changes, NTP client/server (chrony), reboot/shutdown, configuration backups as validated `.tar.gz` archives with manifest/SHA-256 including restore and automatic pre-restore backup, optional scheduled backups via a systemd timer with retention policy, hostname/version in the header |
 | **Security / operation** | SSH hardening (key-only by default, switchable to password + key in the GUI; no root login), fail2ban for SSH and the web GUI, unattended upgrades, log rotation, hardened system services, root helper with a fixed allowlist and sudoers restriction |
 
 Open items and planned extensions are listed in [AGENDA.md](AGENDA.md) (German).
@@ -130,14 +130,15 @@ netplan files are backed up first; default is No over SSH, Yes on the local
 console). After installation Scutarius adopts these settings as
 `interfaces.json` and applies netplan, firewall and dnsmasq (DHCP/DNS).
 
-**WireGuard and IPsec are not asked about in the installer** and are
+**WireGuard, IPsec and OpenVPN are not asked about in the installer** and are
 **disabled by default** after a fresh installation until configured in the
 web GUI. WireGuard uses prepared default values (`10.10.0.0/24`, UDP `51820`),
 but is only started when enabled/configured in the GUI. IPsec stays disabled
 (no strongSwan service, no firewall allowance for 500/4500/ESP/AH) until a
 global PSK or a site-to-site connection is configured in the GUI; an IPsec PSK
-is no longer generated automatically. Existing configurations are preserved on
-re-provisioning.
+is no longer generated automatically. OpenVPN stays disabled (user VPN and
+site-to-site) until configured in the GUI. Existing configurations are preserved
+on re-provisioning.
 
 The installer then shows a summary and asks before starting. Before every
 installation it automatically creates a **pre-installation backup** of the
@@ -180,9 +181,9 @@ installation `--update` stops with a clear message.
 
 Provisioning takes about 5–15 minutes, installs all packages, and configures
 services, firewall, VPNs, the web GUI, SSH hardening, fail2ban, and updates. No
-default OpenConnect user is created; WireGuard and IPsec are disabled by
-default and configured in the web GUI first; IPsec is set up exclusively for
-site-to-site/LAN-to-LAN.
+default OpenConnect user is created; OpenConnect is active on TCP/UDP 443.
+WireGuard, IPsec and OpenVPN are disabled by default and configured in the web
+GUI first; IPsec is set up exclusively for site-to-site/LAN-to-LAN.
 
 ### 3. Non-interactive invocation (automation)
 

@@ -198,11 +198,12 @@ check(
     and '"6/7 WebGUI-Port"' in wizard_text,
 )
 check(
-    "README documents WireGuard/IPsec default off until WebGUI configuration",
-    "**WireGuard und IPsec werden im Installer nicht abgefragt**" in readme
+    "README documents WireGuard/IPsec/OpenVPN default off until WebGUI configuration",
+    "**WireGuard, IPsec und OpenVPN werden im Installer nicht abgefragt**" in readme
     and "standardmäßig **deaktiviert**" in readme
     and "IPsec-PSK wird nicht mehr" in readme
-    and "kein strongSwan-Dienst" in readme,
+    and "kein strongSwan-Dienst" in readme
+    and "OpenVPN bleibt deaktiviert" in readme,
 )
 
 print()

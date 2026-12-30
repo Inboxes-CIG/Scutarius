@@ -64,5 +64,6 @@ Under **System → Backup & Restore**:
   them on unprotected.
 - There is no archive encryption and no offsite shipping; logs and runtime
   data are not part of the backups.
-- WireGuard/IPsec stay disabled after a fresh installation until configured in
-  the GUI; restoring an active configuration restores the saved state.
+- WireGuard, IPsec and OpenVPN stay disabled after a fresh installation until
+  configured in the GUI; restoring an active configuration restores the saved
+  state.

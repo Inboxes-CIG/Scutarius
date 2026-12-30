@@ -46,7 +46,7 @@
       </label>
       <div class="span2 right"><button class="ds-btn" type="submit">BGP-Einstellungen speichern</button></div>
     </form>
-    <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert. Prefix-Listen werden direkt pro Neighbor als <strong>Prefix-Liste eingehend/ausgehend</strong> angewendet (eingehend filtert empfangene Routen, ausgehend filtert an den Peer annoncierte Routen). Alternativ oder zusaetzlich koennen Route-Maps mit Match-Prefix-Liste verwendet werden, um Attribute wie local-pref, MED, Community oder Next-Hop zu setzen. Die Prefix-Liste muss zur Adressfamilie des Neighbors passen.</p>
+    <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert. Prefix-Listen werden direkt pro Neighbor als <strong>Prefix-Liste eingehend/ausgehend</strong> angewendet (eingehend filtert empfangene Routen, ausgehend filtert an den Peer annoncierte Routen). Alternativ oder zusaetzlich koennen Route-Maps als BGP-Filter (z. B. Inline-Prefix, Prefix-/Community-Listen) oder zum Setzen von Attributen wie local-pref, MED, Community oder Next-Hop verwendet werden. Die Prefix-Liste muss zur Adressfamilie des Neighbors passen.</p>
     <p class="muted small">Route-Maps wirken als BGP-Filterketten: Sequenzen werden aufsteigend ausgewertet, nicht passende Routen werden am Ende implizit verworfen. Match-Prefix (CIDR mit optional <code>ge</code>/<code>le</code>), Prefix-Listen und Community-Listen sind kombinierbar; ODER ueber mehrere Permit-Sequenzen. Fuer eine maximale Prefix-Laenge z. B. <code>0.0.0.0/0</code> mit <code>le 24</code> (IPv6 <code>::/0</code> mit <code>le 64</code>). <strong>next-hop-self</strong> annonciert die eigene Adresse als Next-Hop (typisch fuer iBGP).</p>
   </section>
 
@@ -55,7 +55,7 @@
     {% if routing.bgp.neighbors %}
     <div class="ds-table-wrap">
     <table class="ds-table">
-      <thead><tr><th>Adresse</th><th>Remote-AS</th><th>Beschreibung</th><th>Update-Source</th><th>eBGP-Multihop</th><th>Filter in/out</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Adresse</th><th>Remote-AS</th><th>Beschreibung</th><th>Update-Source</th><th>eBGP-Multihop</th><th>BGP-Filter in/out</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for n in routing.bgp.neighbors %}
         <tr>
@@ -597,7 +597,7 @@
 <section data-fw-panel="policies" {{ 'hidden' if active_tab != 'policies' }}>
   <section class="card ds-card">
     <h2>Prefix-Listen</h2>
-    <p class="muted small">Prefix-Listen anwenden: bei <strong>BGP-Neighbors</strong> als Prefix-Liste eingehend/ausgehend, in <strong>Route-Maps</strong> als Match-Prefix-Liste (fuer Attribute/Redistribution) sowie in <strong>OSPF-/OSPFv3-Area-Filtern</strong> (Richtung in/out) zur Steuerung der zwischen Areas annoncierten Netze.</p>
+    <p class="muted small">Prefix-Listen anwenden: bei <strong>BGP-Neighbors</strong> als Prefix-Liste eingehend/ausgehend, in <strong>Route-Maps</strong> als Match-Prefix-Liste (fuer BGP-Filter, Attribute/Redistribution) sowie in <strong>OSPF-/OSPFv3-Area-Filtern</strong> (Richtung in/out) zur Steuerung der zwischen Areas annoncierten Netze.</p>
     {% if routing.prefix_lists %}
     <div class="ds-table-wrap">
     <table class="ds-table">

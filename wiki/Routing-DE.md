@@ -37,11 +37,11 @@ Beispiel "nur ein öffentliches Netz erlauben":
 - Sequenzen werden aufsteigend ausgewertet; nicht passende Routen werden am
   Ende implizit verworfen.
 - **Match**: Prefix-Liste oder Inline-Prefix (CIDR, optional `ge`/`le`);
-  Prefix-Laenge z. B. `0.0.0.0/0` mit `le 24` (IPv6 `::/0` mit `le 64`).
-  Community-Liste ist kombinierbar (AND in einer Sequenz); ODER ueber mehrere
+  Prefix-Länge z. B. `0.0.0.0/0` mit `le 24` (IPv6 `::/0` mit `le 64`).
+  Community-Liste ist kombinierbar (AND in einer Sequenz); ODER über mehrere
   Permit-Sequenzen (z. B. mehrere Prefixe oder Prefix + Community).
 - Sequenzen lassen sich bearbeiten und per Hoch/Runter verschieben. Die
-  Familie (`ipv4`/`ipv6`) wird geprueft; Route-Maps ohne Prefix-Match sind fuer
+  Familie (`ipv4`/`ipv6`) wird geprüft; Route-Maps ohne Prefix-Match sind für
   beide Familien nutzbar.
 - Anwendung am Neighbor als **BGP-Filter (Route-Map) eingehend/ausgehend**;
   **next-hop-self** annonciert die eigene Adresse als Next-Hop (typisch iBGP,

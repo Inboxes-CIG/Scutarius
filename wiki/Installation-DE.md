@@ -67,23 +67,27 @@ erkannten Interfaces (Status, MAC, IPv4, Default-Route) und fragt ab:
    LAN-Interface sowie LAN-IPv4/IPv6
 4. DHCPv4-Server im LAN (aktiv/aus, Start-/End-IP, Lease)
 5. DNS-Server im LAN (aktiv/aus, Upstream-Server)
-6. Falls die LAN-IP noch nicht aktiv ist: optional einen Bootstrap-Netzplan
-   schreiben und anwenden (WAN, Management, Bridge, LAN). Bestehende
-   Netplan-Dateien werden vorher gesichert. Auf SSH ist die Vorgabe Nein, auf
-   lokaler Konsole Ja.
-7. WebGUI-Port (Standard 8443)
-8. Admin-Benutzer und optionales Admin-Passwort (verdeckt; leer = zufällig
+6. WebGUI-Port (Standard 8443)
+7. Admin-Benutzer und optionales Admin-Passwort (verdeckt; leer = zufällig
    erzeugen)
+
+Falls die LAN-IP noch nicht aktiv ist, kann der Installer optional einen
+Bootstrap-Netzplan schreiben und anwenden (WAN, Management, Bridge, LAN).
+Bestehende Netplan-Dateien werden vorher gesichert; auf SSH ist die Vorgabe
+Nein, auf lokaler Konsole Ja.
 
 Nach der Installation übernimmt Scutarius die Angaben als `interfaces.json`
 und wendet Netplan, Firewall sowie dnsmasq (DHCP/DNS) an. Der frühere
 GUI-Ersteinrichtungsassistent entfällt; `/installer` leitet auf **Interfaces**
 um.
 
-**WireGuard und IPsec werden nicht abgefragt.** WireGuard wird mit den
+**WireGuard, IPsec und OpenVPN werden nicht abgefragt.** WireGuard wird mit den
 Standardwerten (`10.10.0.0/24`, UDP `51820`) angelegt, bleibt aber
 **deaktiviert**. IPsec bleibt ebenfalls **deaktiviert**; es wird kein PSK
-automatisch erzeugt. Beide Dienste werden erst in der WebGUI konfiguriert.
+automatisch erzeugt. OpenVPN bleibt deaktiviert (User-VPN und Site-to-Site).
+Alle drei Dienste werden erst in der WebGUI konfiguriert. **OpenConnect** ist
+auf TCP/UDP 443 aktiv, hat aber keinen Standardbenutzer (Konten in der
+WebGUI anlegen).
 
 Nach den Abfragen zeigt der Installer eine Zusammenfassung und eine
 Bestätigung. Er warnt außerdem, falls kein SSH-Public-Key gefunden wurde.
@@ -172,3 +176,5 @@ bestehende Benutzer, Konfigurationen und Geheimnisse erhalten.
   anlegen – siehe [WireGuard](WireGuard-DE).
 - **IPsec:** Site-to-Site-Verbindung in der GUI anlegen und pro Verbindung
   **VTI** oder **Policy-based** wählen – siehe [IPsec](IPsec-DE).
+- **OpenVPN:** User-VPN oder Site-to-Site in der GUI aktivieren und
+  konfigurieren (Standard deaktiviert).

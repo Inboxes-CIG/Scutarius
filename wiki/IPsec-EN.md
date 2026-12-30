@@ -11,7 +11,9 @@ configuration, no prefabricated connections, and no automatically generated
 PSK. Without a global PSK and without site-to-site connections, strongSwan
 stays stopped/disabled; the firewall does not open ports 500/4500, ESP, or AH
 and creates no VTI/policy rules. Existing configurations remain active on
-re-provisioning.
+re-provisioning. There is no legacy `ipsec_pool` (formerly `10.20.0.0/24`)
+anymore; masquerade only exempts `remote_ts` networks of enabled policy
+connections.
 
 ## Site-to-site / LAN-to-LAN only
 

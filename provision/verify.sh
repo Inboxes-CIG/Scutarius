@@ -88,7 +88,7 @@ else
     fail "nft list ruleset fehlgeschlagen"
 fi
 
-section "Firewall (Phase 3)"
+section "Firewall"
 if [[ -f /etc/scutarius/address-lists.json ]] && jq -e '.lists | type == "array"' /etc/scutarius/address-lists.json >/dev/null 2>&1; then
     pass "Adresslisten-State vorhanden ($(jq -r '.lists | length' /etc/scutarius/address-lists.json) Listen)"
 else
@@ -131,7 +131,7 @@ if jq -e '[.lists[]? | select(.family == "ipv4")] | length > 0' /etc/scutarius/a
     fi
 fi
 
-section "Suricata IDS/IPS (Phase 6)"
+section "Suricata IDS/IPS"
 SUR_STATE=/etc/scutarius/suricata.json
 SUR_MODE=$(jq -r '.mode // "ips"' "$SUR_STATE" 2>/dev/null || echo ips)
 SUR_IFACE=$(jq -r '.ids_interface // "wan0"' "$SUR_STATE" 2>/dev/null || echo wan0)
@@ -496,7 +496,7 @@ else
     fi
 fi
 
-section "OpenConnect Auth (Phase 5)"
+section "OpenConnect Auth"
 if [[ -f /etc/scutarius/openconnect-radius.json ]] && jq -e '(.enabled | type == "boolean") and (.server | type == "string") and (.port >= 1 and .port <= 65535) and (.user_groups | type == "object")' /etc/scutarius/openconnect-radius.json >/dev/null 2>&1; then
     pass "RADIUS-State gueltig (enabled=$(jq -r '.enabled // false' /etc/scutarius/openconnect-radius.json 2>/dev/null || echo false))"
 else
@@ -536,7 +536,7 @@ else
     pass "RADIUS deaktiviert (lokale/LDAP Auth via PAM)"
 fi
 
-section "OpenVPN (Phase 72)"
+section "OpenVPN"
 OVPN_STATE=/etc/scutarius/openvpn.json
 if [[ -f $OVPN_STATE ]] && jq -e '.version == 1 and (.user_vpn | type == "object") and (.s2s | type == "object")' "$OVPN_STATE" >/dev/null 2>&1; then
     pass "OpenVPN-State gueltig"
@@ -659,7 +659,7 @@ else
     warn "Netzwerk noch nicht uebernommen (Interfaces-Wizard offen)"
 fi
 
-section "Interfaces / L2 (Phase 2)"
+section "Interfaces / L2"
 if command -v keepalived >/dev/null 2>&1; then
     pass "keepalived installiert (VRRP)"
 else
@@ -675,10 +675,10 @@ if command -v ethtool >/dev/null 2>&1; then
 else
     fail "ethtool fehlt"
 fi
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 24' /etc/scutarius/schema.json >/dev/null 2>&1; then
-    pass "State-Schema Phase 43 (version $(jq -r '.version' /etc/scutarius/schema.json))"
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 28' /etc/scutarius/schema.json >/dev/null 2>&1; then
+    pass "State-Schema (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
-    fail "State-Schema-Migration Phase 43 fehlt"
+    fail "State-Schema-Migration fehlt"
 fi
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     if jq -e '.version >= 4 and (.vrrp | type == "array") and (.dhcp_static | type == "array") and (.dns_static | type == "array")' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
@@ -743,7 +743,7 @@ else
     warn "Netzwerk noch nicht uebernommen - L2-Laufzeitpruefung uebersprungen"
 fi
 
-section "Routing / QoS (Phase 4)"
+section "Routing / QoS"
 if [[ -f /etc/scutarius/routing.json ]] && jq -e '.version == 1 and (.static_routes|type=="array") and (.prefix_lists|type=="array") and (.community_lists|type=="array") and (.route_maps|type=="array") and (.bgp|type=="object") and (.ospf|type=="object") and (.ospf6|type=="object")' /etc/scutarius/routing.json >/dev/null 2>&1; then
     pass "Routing-State gueltig (FRR)"
 else
@@ -837,7 +837,7 @@ else
     fail "scutarius-qos.service nicht aktiv"
 fi
 
-section "IPv6-Server (Phase 12)"
+section "IPv6-Server"
 if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.version >= 5' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     pass "Interfaces-State Version 5 (IPv6-Server $(jq -r '[.interfaces[]? | select(.ipv6_server.enabled == true)] | length' /etc/scutarius/interfaces.json) aktiv)"
 else
@@ -889,7 +889,7 @@ else
     pass "kein stateful DHCPv6 konfiguriert"
 fi
 
-section "Policy-Routing (Phase 15)"
+section "Policy-Routing"
 PBR_STATE=/etc/scutarius/pbr.json
 if [[ -f $PBR_STATE ]] && jq -e '.version == 1 and (.rules | type == "array")' "$PBR_STATE" >/dev/null 2>&1; then
     pass "PBR-State gueltig ($(jq -r '.rules|length' "$PBR_STATE") Regeln)"
@@ -913,7 +913,7 @@ else
     fail "PBR-Status ueber Root-Helfer fehlerhaft"
 fi
 
-section "Lets Encrypt / ACME (Phase 14)"
+section "Lets Encrypt / ACME"
 ACME_STATE=/etc/scutarius/acme.json
 if [[ -f $ACME_STATE ]] && jq -e '.version == 1 and (.domains | type == "array") and (.targets | type == "object")' "$ACME_STATE" >/dev/null 2>&1; then
     pass "ACME-State gueltig ($(jq -r '.domains|length' "$ACME_STATE") Domain(s), Server $(jq -r '.server' "$ACME_STATE"))"
@@ -957,7 +957,7 @@ else
     pass "kein ACME-Zertifikat vorhanden (optional)"
 fi
 
-section "PKI / Site-to-Site (Phase 13)"
+section "PKI / Site-to-Site"
 PKI_STATE=/etc/scutarius/pki.json
 if [[ -f $PKI_STATE ]] && jq -e '.version == 1 and (.certificates | type == "array")' "$PKI_STATE" >/dev/null 2>&1; then
     pass "PKI-State gueltig ($(jq -r '.certificates|length' "$PKI_STATE") Zertifikate, CA $(if [[ -n "$(jq -r '.ca // empty' "$PKI_STATE")" ]]; then echo vorhanden; else echo fehlt; fi))"
@@ -1037,7 +1037,7 @@ else
     pass "keine aktiven S2S-Verbindungen konfiguriert"
 fi
 
-section "Dynamic DNS (Phase 18)"
+section "Dynamic DNS"
 DDNS_STATE=/etc/scutarius/ddns.json
 if [[ -f $DDNS_STATE ]] && /opt/scutarius/venv/bin/python - "$DDNS_STATE" <<'PY'
 import json, sys
@@ -1081,7 +1081,7 @@ else
     fail "curl fehlt"
 fi
 
-section "Konfigurations-Backups (Phase 10)"
+section "Konfigurations-Backups"
 if [[ -d /etc/scutarius/backups ]] && [[ $(stat -c '%a %U' /etc/scutarius/backups 2>/dev/null) = "700 root" ]]; then
     pass "Backup-Verzeichnis /etc/scutarius/backups vorhanden (0700 root)"
 else
@@ -1114,7 +1114,7 @@ else
     fail "Backup-Download akzeptiert Traversal-ID"
 fi
 
-section "Multi-WAN (Phase 11)"
+section "Multi-WAN"
 MW_STATE=/etc/scutarius/multiwan.json
 if [[ -f $MW_STATE ]] && jq -e '.version == 1 and (.mode == "failover" or .mode == "balance") and (.providers | type == "array")' "$MW_STATE" >/dev/null 2>&1; then
     pass "Multi-WAN-State gueltig (Modus $(jq -r '.mode' "$MW_STATE"), $(jq -r '.providers|length' "$MW_STATE") Provider)"
@@ -1161,7 +1161,7 @@ if [[ ${MW_PROVIDERS:-0} -gt 0 ]]; then
     fi
 fi
 
-section "Ueberwachung (Phase 9)"
+section "Ueberwachung"
 MON_STATE=/etc/scutarius/monitoring.json
 if [[ -f $MON_STATE ]] && jq -e '.version == 1 and (.snmp | type == "object") and (.syslog | type == "object") and (.webhook | type == "object")' "$MON_STATE" >/dev/null 2>&1; then
     pass "Monitoring-State gueltig (SNMP=$(jq -r '.snmp.enabled' "$MON_STATE"), Syslog-Ziele=$(jq -r '(.syslog.targets // []) | length' "$MON_STATE"), Webhook=$(jq -r '.webhook.enabled' "$MON_STATE"))"
@@ -1239,7 +1239,7 @@ else
     fail "SNMP-Werkzeuge fehlen (snmpd/snmp)"
 fi
 
-section "DNS-Filter (Phase 8)"
+section "DNS-Filter"
 DNSF_STATE=/etc/scutarius/dns-filter.json
 DNSF_CONF=/etc/dnsmasq.d/scutarius-filter.conf
 if [[ -f $DNSF_STATE ]] && jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' "$DNSF_STATE" >/dev/null 2>&1; then
@@ -1292,7 +1292,7 @@ else
     fail "dnsmasq Start-Limit Drop-in fehlt"
 fi
 
-section "IP-Blocklisten (Phase 40)"
+section "IP-Blocklisten"
 BL_STATE=/etc/scutarius/blocklists.json
 if [[ -f $BL_STATE ]] && jq -e '.version == 1 and (.lists | type == "array")' "$BL_STATE" >/dev/null 2>&1; then
     pass "Blocklisten-State gueltig ($(jq -r '.lists | length' "$BL_STATE") Listen, $(jq -r '.lists | map(.enabled) | map(select(. == true)) | length' "$BL_STATE") aktiv)"
@@ -1317,7 +1317,7 @@ if jq -e '[.lists[]? | select(.enabled == true) | .entries[]?] | length > 0' "$B
     fi
 fi
 
-section "Geo-IP-Filter (Phase 43)"
+section "Geo-IP-Filter"
 GEO_STATE=/etc/scutarius/geoip.json
 if [[ -f $GEO_STATE ]] && jq -e '.version == 1 and (.countries | type == "array") and (.feeds | type == "object")' "$GEO_STATE" >/dev/null 2>&1; then
     pass "Geo-IP-State gueltig ($(jq -r '.countries | length' "$GEO_STATE") Laender, $(jq -r '.enabled' "$GEO_STATE") aktiv)"
@@ -1342,7 +1342,7 @@ if jq -e '.enabled == true and ([.countries[]?] | length) > 0' "$GEO_STATE" >/de
     fi
 fi
 
-section "Sprachumschaltung und Version (Phase 41)"
+section "Sprachumschaltung und Version"
 if [[ -f /opt/scutarius/app/i18n.py ]] && [[ -f /opt/scutarius/app/i18n_catalog.py ]] \
     && grep -q 'templates_for' /opt/scutarius/app/main.py 2>/dev/null \
     && grep -q 'LANGUAGE_COOKIE' /opt/scutarius/app/i18n.py 2>/dev/null; then
@@ -1360,7 +1360,7 @@ if jq -e '.version == 1 and (.lists | length) >= 4 and ([.lists[] | select(.enab
     pass "Standard-Blocklisten deaktiviert vorkonfiguriert ($(jq -r '.lists | length' "$BL_STATE") Vorlagen)"
 fi
 
-section "Diagnose / Skripte / Netwatch (Phase 7)"
+section "Diagnose / Skripte / Netwatch"
 for tool in nmap conntrack tcpdump mtr dig ping journalctl; do
     if command -v "$tool" >/dev/null 2>&1; then
         pass "Tool ${tool} installiert"
@@ -1461,8 +1461,8 @@ else
     fail "VPN-Log fuer rsyslog nicht lesbar"
 fi
 
-section "System (Phase 1)"
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 24' /etc/scutarius/schema.json >/dev/null 2>&1; then
+section "System"
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 28' /etc/scutarius/schema.json >/dev/null 2>&1; then
     pass "State-Schema migriert (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
     fail "State-Schema-Migration fehlt"
@@ -1503,7 +1503,7 @@ else
     fail "Dashboard-Telemetrie fehlerhaft"
 fi
 
-section "Resolver (Phase 47)"
+section "Resolver"
 if [[ -f /etc/resolv.conf && ! -L /etc/resolv.conf ]] && grep -qE '^nameserver[[:space:]]+' /etc/resolv.conf; then
     pass "Resolver: /etc/resolv.conf ist statisch ($(grep -cE '^nameserver' /etc/resolv.conf) Nameserver, kein systemd-resolved-Stub)"
 else

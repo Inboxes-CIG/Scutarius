@@ -129,7 +129,8 @@ check(
     and '$(t "WireGuard             " "WireGuard             ")' in wizard_text
     and "Standard deaktiviert (bestehende Konfiguration bleibt erhalten)" in wizard_text
     and "Standard deaktiviert bis Konfiguration in der WebGUI" in wizard_text
-    and "WireGuard und IPsec sind standardmaessig deaktiviert" in wizard_text,
+    and "WireGuard, IPsec und OpenVPN sind standardmaessig deaktiviert" in wizard_text
+    and "TCP/UDP 443 aktiv, kein Standardbenutzer" in wizard_text,
 )
 check(
     "pre-install backup collects state, PKI, VPN, network and system configs",

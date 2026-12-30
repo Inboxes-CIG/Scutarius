@@ -643,7 +643,8 @@ wiz_print_summary() {
     else
         printf '  %s: %s\n' "$(t "IPsec                 " "IPsec                 ")" "$(t "Standard deaktiviert bis Konfiguration in der WebGUI (nur Site-to-Site/LAN-to-LAN)" "disabled by default until configured in the WebGUI (site-to-site/LAN-to-LAN only)")"
     fi
-    printf '  %s: %s\n' "$(t "OpenConnect           " "OpenConnect           ")" "$(t "kein Standardbenutzer (Konten in der WebGUI anlegen)" "no default user (create accounts in the WebGUI)")"
+    printf '  %s: %s\n' "$(t "OpenVPN               " "OpenVPN               ")" "$(t "Standard deaktiviert bis Konfiguration in der WebGUI (User-VPN/Site-to-Site)" "disabled by default until configured in the WebGUI (user VPN/site-to-site)")"
+    printf '  %s: %s\n' "$(t "OpenConnect           " "OpenConnect           ")" "$(t "TCP/UDP 443 aktiv, kein Standardbenutzer (Konten in der WebGUI anlegen)" "TCP/UDP 443 active, no default user (create accounts in the WebGUI)")"
     printf '  %s: %s\n' "$(t "Pre-Installations-Backup" "Pre-install backup    ")" "$backup_note"
     if [[ "$BOOTSTRAP_NETPLAN" -eq 1 ]]; then
         printf '  %s: %s\n' "$(t "Netzwerk-Bootstrap    " "Network bootstrap     ")" "$(t "LAN $LAN_IF $LAN_IP/$(wiz_lan_prefix "$LAN_NET"), WAN $WAN_IF $wan_mode" "LAN $LAN_IF $LAN_IP/$(wiz_lan_prefix "$LAN_NET"), WAN $WAN_IF $wan_mode")"
@@ -920,8 +921,8 @@ wizard_run() {
     done
     wiz_ask_secret "$(t "Admin-Passwort fuer ${ADMIN_USER} (leer = automatisch erzeugen): " "Admin password for ${ADMIN_USER} (empty = generate automatically): ")"
     ADMIN_PASS="$WIZ_RESULT"
-    printf '    %s\n' "$(t "WireGuard und IPsec sind standardmaessig deaktiviert und werden erst in der WebGUI konfiguriert." "WireGuard and IPsec are disabled by default and are configured in the WebGUI.")"
-    printf '    %s\n' "$(t "IPsec ist ausschliesslich fuer Site-to-Site/LAN-to-LAN (VTI oder Policy pro Verbindung); OpenConnect ohne Standardbenutzer." "IPsec is only for site-to-site/LAN-to-LAN (VTI or policy per connection); OpenConnect has no default user.")"
+    printf '    %s\n' "$(t "WireGuard, IPsec und OpenVPN sind standardmaessig deaktiviert und werden erst in der WebGUI konfiguriert." "WireGuard, IPsec and OpenVPN are disabled by default and are configured in the WebGUI.")"
+    printf '    %s\n' "$(t "IPsec ist ausschliesslich fuer Site-to-Site/LAN-to-LAN (VTI oder Policy pro Verbindung); OpenConnect ist auf TCP/UDP 443 aktiv, ohne Standardbenutzer (Konten in der WebGUI anlegen)." "IPsec is only for site-to-site/LAN-to-LAN (VTI or policy per connection); OpenConnect is active on TCP/UDP 443 with no default user (create accounts in the WebGUI).")"
     if ! wiz_validate_all; then
         die "$(t "Konfiguration ungueltig (Details oben)." "Invalid configuration (details above).")"
     fi

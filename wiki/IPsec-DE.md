@@ -11,7 +11,9 @@ Roadwarrior-Konfiguration, keine vorgefertigten Verbindungen und keinen
 automatisch erzeugten PSK. Ohne globalen PSK und ohne Site-to-Site-Verbindung
 bleibt strongSwan gestoppt/deaktiviert; die Firewall öffnet keine Ports
 500/4500, ESP oder AH und legt keine VTI-/Policy-Regeln an. Bestehende
-Konfigurationen bleiben beim Re-Provisioning aktiv.
+Konfigurationen bleiben beim Re-Provisioning aktiv. Einen Legacy-`ipsec_pool`
+(früher `10.20.0.0/24`) gibt es nicht mehr; die Masquerade nimmt nur noch
+`remote_ts`-Netze aktivierter Policy-Verbindungen aus.
 
 ## Ausschließlich Site-to-Site / LAN-to-LAN
 

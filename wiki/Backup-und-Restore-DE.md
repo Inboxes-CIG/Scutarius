@@ -67,6 +67,6 @@ Unter **System → Backup & Restore**:
   niemals ungeschützt weitergeben.
 - Es gibt keine Archiv-Verschlüsselung und keinen Offsite-Versand; Logs und
   Laufzeitdaten sind nicht Teil der Backups.
-- WireGuard/IPsec bleiben nach Neuinstallation deaktiviert, bis sie in der
-  GUI konfiguriert werden; ein Restore aktiver Konfigurationen stellt den
-  gespeicherten Zustand wieder her.
+- WireGuard, IPsec und OpenVPN bleiben nach Neuinstallation deaktiviert, bis
+  sie in der GUI konfiguriert werden; ein Restore aktiver Konfigurationen
+  stellt den gespeicherten Zustand wieder her.

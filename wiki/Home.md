@@ -14,25 +14,25 @@ und Betriebsanleitungen in Deutsch und Englisch.
 - [IPsec (Site-to-Site)](IPsec-DE)
 - [OpenConnect](OpenConnect-DE)
 - **OpenVPN** (User-VPN + Site-to-Site): siehe [Betrieb](Betrieb-DE)
-- [Routing: Prefix-Listen, BGP-/OSPF-Filter](Routing-DE)
+- [Routing: BGP-/OSPF-Filter, Prefix-Listen & Route-Maps](Routing-DE)
 - [Backup und Wiederherstellung](Backup-und-Restore-DE)
 - [Betrieb und Fehlerbehebung](Betrieb-DE)
 
 ### Wichtig auf einen Blick
 
-- **Version 0.8.50** (künftig nur Patch-Stelle erhöhen); Installer
+- **Version 0.8.51** (künftig nur Patch-Stelle erhöhen); Installer
   standardmäßig englisch (`--de` = Deutsch), WebGUI umschaltbar **DE/EN**.
 - **Keine Standardpasswörter, keine Standard-VPN-Benutzer.**
 - **WireGuard, IPsec und OpenVPN sind nach einer Neuinstallation deaktiviert** und
-  werden erst in der WebGUI konfiguriert.
-- Der Installer fragt **keine WireGuard- oder IPsec-Einstellungen** ab.
+  werden erst in der WebGUI konfiguriert; **OpenConnect** ist auf TCP/UDP 443
+  aktiv, aber ohne Standardbenutzer.
+- Der Installer fragt **keine VPN-Einstellungen** ab (WireGuard, IPsec, OpenVPN).
 - Vor jeder Installation wird ein **Pre-Installations-Backup** unter
   `/var/backups/scutarius/` erstellt.
 - IPsec wird ausschließlich für **Site-to-Site/LAN-to-LAN** verwendet – pro
   Verbindung **VTI (route-based)** oder **Policy-based**.
 
-Die folgenden Screenshots stammen von der Entwicklungs-VM (dort sind
-WireGuard/IPsec bereits konfiguriert) und zeigen die typischen Ansichten:
+Die folgenden Screenshots zeigen Beispielansichten der Entwicklungs-VM:
 
 ![Scutarius Dashboard](assets/dashboard.png)
 
@@ -56,18 +56,19 @@ configuration, and operation guides in German and English.
 - [IPsec (site-to-site)](IPsec-EN)
 - [OpenConnect](OpenConnect-EN)
 - **OpenVPN** (user VPN + site-to-site): see [Operations](Operations-EN)
-- [Routing: prefix lists, BGP/OSPF filters](Routing-EN)
+- [Routing: BGP/OSPF filters, prefix lists & route maps](Routing-EN)
 - [Backup and Restore](Backup-and-Restore-EN)
 - [Operations and Troubleshooting](Operations-EN)
 
 ### Key points
 
-- **Version 0.8.50** (patch increments only from now on); installer English
+- **Version 0.8.51** (patch increments only from now on); installer English
   by default (`--de` = German), web GUI switchable **DE/EN**.
 - **No default passwords, no default VPN users.**
 - **WireGuard, IPsec and OpenVPN are disabled after a fresh installation** and are
-  configured in the web GUI first.
-- The installer does **not ask for WireGuard or IPsec settings**.
+  configured in the web GUI first; **OpenConnect** is active on TCP/UDP 443 but
+  has no default user.
+- The installer does **not ask for VPN settings** (WireGuard, IPsec, OpenVPN).
 - A **pre-installation backup** is created under `/var/backups/scutarius/`
   before every installation.
 - IPsec is used exclusively for **site-to-site/LAN-to-LAN** – per connection
@@ -78,4 +79,4 @@ configuration, and operation guides in German and English.
 - [Repository](https://github.com/Inboxes-CIG/Scutarius)
 - [German README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.md)
 - [English README](https://github.com/Inboxes-CIG/Scutarius/blob/main/README.en.md)
-- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.50**
+- [Releases](https://github.com/Inboxes-CIG/Scutarius/releases) · current version **0.8.51**

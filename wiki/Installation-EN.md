@@ -66,21 +66,24 @@ detected interfaces (state, MAC, IPv4, default route) and asks for:
    LAN IPv4/IPv6
 4. DHCPv4 server on LAN (enabled/disabled, start/end IP, lease)
 5. DNS server on LAN (enabled/disabled, upstream servers)
-6. If the LAN IP is not active yet: optionally write and apply a bootstrap
-   netplan (WAN, management, bridge, LAN). Existing netplan files are backed
-   up first. The default is No over SSH and Yes on the local console.
-7. WebGUI port (default 8443)
-8. Admin user and optional admin password (hidden input; empty = generate
+6. WebGUI port (default 8443)
+7. Admin user and optional admin password (hidden input; empty = generate
    randomly)
+
+If the LAN IP is not active yet, the installer can optionally write and apply
+a bootstrap netplan (WAN, management, bridge, LAN). Existing netplan files are
+backed up first; the default is No over SSH and Yes on the local console.
 
 After installation Scutarius adopts these settings as `interfaces.json` and
 applies netplan, firewall and dnsmasq (DHCP/DNS). The former GUI first-run
 wizard has been removed; `/installer` redirects to **Interfaces**.
 
-**WireGuard and IPsec are not asked about.** WireGuard is created with the
-default values (`10.10.0.0/24`, UDP `51820`) but stays **disabled**. IPsec
-also stays **disabled**; no PSK is generated automatically. Both services are
-configured in the web GUI first.
+**WireGuard, IPsec and OpenVPN are not asked about.** WireGuard is created with
+the default values (`10.10.0.0/24`, UDP `51820`) but stays **disabled**. IPsec
+also stays **disabled**; no PSK is generated automatically. OpenVPN stays
+disabled (user VPN and site-to-site). All three services are configured in the
+web GUI first. **OpenConnect** is active on TCP/UDP 443 but has no default user
+(create accounts in the web GUI).
 
 After the questions, the installer shows a summary and asks for confirmation.
 It also warns if no SSH public key was found.
@@ -169,3 +172,5 @@ configurations, and secrets are preserved.
   see [WireGuard](WireGuard-EN).
 - **IPsec:** create a site-to-site connection in the GUI and choose per
   connection **VTI** or **policy-based** – see [IPsec](IPsec-EN).
+- **OpenVPN:** enable and configure user VPN or site-to-site in the GUI
+  (disabled by default).
