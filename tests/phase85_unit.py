@@ -43,7 +43,7 @@ def main() -> int:
     system_html = (APP / "templates" / "system.html").read_text(encoding="utf-8")
     main_py = (APP / "main.py").read_text(encoding="utf-8")
 
-    check("product version is 0.8.49", config.PRODUCT_VERSION == "0.8.49", config.PRODUCT_VERSION)
+    check("product version is 0.8.50", config.PRODUCT_VERSION == "0.8.50", config.PRODUCT_VERSION)
 
     # ------------------------------------------------------------- token sets
     check(
@@ -192,19 +192,19 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 85 / 0.8.49",
-        "## 0.8.49" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 85 / 0.8.50",
+        "## 0.8.50" in changelog
         and "Phase 85" in changelog
-        and "`0.8.49`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.49`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.50`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.50`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 85" in agenda
-        and "0.8.49" in agenda
+        and "0.8.50" in agenda
         and all(
             "Phase 85" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")
         )
-        and "Theme-Auswahl (0.8.49)" in (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
-        and "Theme selection (0.8.49)" in (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8"),
+        and "Theme-Auswahl (0.8.50)" in (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
+        and "Theme selection (0.8.50)" in (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8"),
     )
 
     print()

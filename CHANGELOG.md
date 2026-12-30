@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.50 - 2026-12-30
+
+### Release 0.8.50 - BGP-Filter (Route-Maps) und next-hop-self (Phase 89)
+
+- **BGP-Filter ueber Route-Maps**: Route-Map-Sequenzen unterstuetzen
+  zusaetzlich Inline-Prefix-Match (`match_prefix` CIDR mit optional
+  `match_ge`/`match_le`, z. B. `0.0.0.0/0 le 24` fuer `dst-len <= 24`).
+  Kombination mit Prefix- und Community-Listen bleibt moeglich; Match-Kriterien
+  einer Sequenz wirken als AND, mehrere Permit-Sequenzen als OR, am Ende
+  verwirft FRR nicht passende Routen implizit. Inline-Prefixe werden als
+  deterministische interne Prefix-Listen (`scutrm_<hash>_<seq>`) gerendert.
+- **Familienpruefung**: Route-Maps leiten ihre Familie (`ipv4`/`ipv6`/beliebig)
+  aus Prefix-Listen oder Inline-Prefixen ab; gemischte Familien werden
+  abgelehnt. Referenzen in BGP-Neighbors, BGP-Networks/-Redistribution sowie
+  OSPFv2-/OSPFv3-Redistribution pruefen die Familienpassung.
+- **GUI**: Route-Map-Sequenzen lassen sich jetzt bearbeiten und per
+  Hoch/Runter verschieben; Match-Anzeige, Familien-Badges und Hinweise zu
+  implizitem Deny/OR sind ergaenzt. Neighbor-Formulare beschriften Route-Maps
+  als **BGP-Filter (Route-Map) eingehend/ausgehend**.
+- **next-hop-self**: Neuer Schalter pro BGP-Neighbor; Rendering als
+  `neighbor <adresse> next-hop-self` in der jeweiligen Address-Family.
+- **Produktversion**: `0.8.50` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase89_unit.py`, bestehende Phase-Tests, VM-`vtysh -C`-
+  und Browser-Pruefung.
+
 ## 0.8.49 - 2026-12-30
 
 ### Release 0.8.49 - Default-Regeln fuer ungetrackten Traffic entfernt (Phase 88)

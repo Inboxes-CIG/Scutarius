@@ -31,6 +31,22 @@ Example "allow only one public prefix":
 - Route maps remain combinable when attributes such as local preference,
   MED/metric, community, or next hop must also be set.
 
+## BGP filters with route maps (Phase 89)
+
+**Routing → Lists & Route-Maps → Route-Maps**:
+
+- Sequences are evaluated in ascending order; unmatched routes are implicitly
+  discarded at the end.
+- **Match**: prefix list or inline prefix (CIDR, optional `ge`/`le`); prefix
+  length e.g. `0.0.0.0/0` with `le 24` (IPv6 `::/0` with `le 64`). A community
+  list can be combined (AND within one sequence); use multiple permit sequences
+  for OR (e.g. several prefixes or prefix + community).
+- Sequences can be edited and moved up/down. The family (`ipv4`/`ipv6`) is
+  validated; route maps without a prefix match can be used for both families.
+- Apply at the neighbor as **BGP filter (route map) inbound/outbound**;
+  **next-hop-self** announces the local address as next hop (typical for iBGP,
+  `neighbor <peer> next-hop-self`).
+
 ## OSPF/OSPFv3: area filters
 
 Area filters apply on an **ABR** (router with multiple areas) to Type-3 summary

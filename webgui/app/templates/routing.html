@@ -47,6 +47,7 @@
       <div class="span2 right"><button class="ds-btn" type="submit">BGP-Einstellungen speichern</button></div>
     </form>
     <p class="muted small">FRR laeuft mit <code>no bgp ebgp-requires-policy</code>; Nachbarn werden in ihrer jeweiligen Adressfamilie (IPv4/IPv6 unicast) aktiviert. Prefix-Listen werden direkt pro Neighbor als <strong>Prefix-Liste eingehend/ausgehend</strong> angewendet (eingehend filtert empfangene Routen, ausgehend filtert an den Peer annoncierte Routen). Alternativ oder zusaetzlich koennen Route-Maps mit Match-Prefix-Liste verwendet werden, um Attribute wie local-pref, MED, Community oder Next-Hop zu setzen. Die Prefix-Liste muss zur Adressfamilie des Neighbors passen.</p>
+    <p class="muted small">Route-Maps wirken als BGP-Filterketten: Sequenzen werden aufsteigend ausgewertet, nicht passende Routen werden am Ende implizit verworfen. Match-Prefix (CIDR mit optional <code>ge</code>/<code>le</code>), Prefix-Listen und Community-Listen sind kombinierbar; ODER ueber mehrere Permit-Sequenzen. Fuer eine maximale Prefix-Laenge z. B. <code>0.0.0.0/0</code> mit <code>le 24</code> (IPv6 <code>::/0</code> mit <code>le 64</code>). <strong>next-hop-self</strong> annonciert die eigene Adresse als Next-Hop (typisch fuer iBGP).</p>
   </section>
 
   <section class="card ds-card">
@@ -60,7 +61,7 @@
         <tr>
           <td><code>{{ n.address }}</code></td>
           <td>{{ n.remote_as }}</td>
-          <td>{{ n.description }}</td>
+          <td>{{ n.description }}{% if n.next_hop_self %} <span class="badge">next-hop-self</span>{% endif %}</td>
           <td><code>{{ n.update_source or 'auto' }}</code></td>
           <td>{{ n.ebgp_multihop }}</td>
           <td class="small">
@@ -107,6 +108,7 @@
       <label>Passwort (leer = unveraendert) <input name="password" type="password" autocomplete="new-password" placeholder="{{ 'gesetzt' if edit_neighbor.password else 'keins' }}"></label>
       <label class="check"><input type="checkbox" name="clear_password"> Passwort entfernen</label>
       <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="{{ edit_neighbor.ebgp_multihop }}"></label>
+      <label class="check"><input type="checkbox" name="next_hop_self" {{ 'checked' if edit_neighbor.next_hop_self }}> next-hop-self (eigene Adresse als Next-Hop annoncieren)</label>
       <label>Prefix-Liste eingehend (empfangene Routen filtern)
         <select name="prefix_list_in">
           <option value="">- keine -</option>
@@ -119,16 +121,16 @@
           {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}" {{ 'selected' if edit_neighbor.prefix_list_out == pl.name }}>{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
         </select>
       </label>
-      <label>Route-Map eingehend
+      <label>BGP-Filter (Route-Map) eingehend
         <select name="route_map_in">
           <option value="">- keine -</option>
-          {% for rm in routing.route_maps %}<option value="{{ rm.name }}" {{ 'selected' if edit_neighbor.route_map_in == rm.name }}>{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          {% for rm in routing.route_maps %}<option value="{{ rm.name }}" {{ 'selected' if edit_neighbor.route_map_in == rm.name }}>{{ rm.name }}{% if rm.family %} ({{ rm.family }}){% endif %}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
         </select>
       </label>
-      <label>Route-Map ausgehend
+      <label>BGP-Filter (Route-Map) ausgehend
         <select name="route_map_out">
           <option value="">- keine -</option>
-          {% for rm in routing.route_maps %}<option value="{{ rm.name }}" {{ 'selected' if edit_neighbor.route_map_out == rm.name }}>{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+          {% for rm in routing.route_maps %}<option value="{{ rm.name }}" {{ 'selected' if edit_neighbor.route_map_out == rm.name }}>{{ rm.name }}{% if rm.family %} ({{ rm.family }}){% endif %}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
         </select>
       </label>
       <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if edit_neighbor.enabled }}> aktiv</label>
@@ -688,6 +690,7 @@
 
   <section class="card ds-card">
     <h2>Route-Maps</h2>
+    <p class="muted small">Route-Maps wirken als geordnete Filterketten (auch fuer BGP in/out): Sequenzen werden aufsteigend ausgewertet, nicht passende Routen werden am Ende implizit verworfen. Eine Permit-Sequenz ohne Match erlaubt alles; ODER erreicht man ueber mehrere Permit-Sequenzen.</p>
     {% if routing.route_maps %}
     <div class="ds-table-wrap">
     <table class="ds-table">
@@ -695,7 +698,7 @@
       <tbody>
       {% for rm in routing.route_maps %}
         <tr>
-          <td><strong>{{ rm.name }}</strong></td>
+          <td><strong>{{ rm.name }}</strong>{% if rm.family %} <span class="badge">{{ rm.family }}</span>{% endif %}</td>
           <td>{{ rm.desc }}</td>
           <td>
             {% if rm.entries %}
@@ -720,6 +723,7 @@
   </section>
 
   {% if edit_route_map %}
+  {% set rm_seq = edit_route_map_seq %}
   {% call ui.drawer('edit-route-map', 'Route-Map {{ edit_route_map.name }} bearbeiten', open=True, wide=True, close_href='/routing?tab=policies') %}
 <form method="post" action="/routing/route-map/update" class="form-grid">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -741,8 +745,9 @@
           <td><span class="badge {{ 'ok' if e.action == 'permit' else 'bad' }}">{{ e.action }}</span></td>
           <td class="small">
             {% if e.match_prefix_list %}Prefix-Liste <code>{{ e.match_prefix_list }}</code>{% endif %}
-            {% if e.match_community_list %}<br>Community <code>{{ e.match_community_list }}</code>{% endif %}
-            {% if not e.match_prefix_list and not e.match_community_list %}<span class="muted">any</span>{% endif %}
+            {% if e.match_prefix %}{% if e.match_prefix_list %}<br>{% endif %}Prefix <code>{{ e.match_prefix }}</code>{% if e.match_ge is not none %} ge {{ e.match_ge }}{% endif %}{% if e.match_le is not none %} le {{ e.match_le }}{% endif %}{% endif %}
+            {% if e.match_community_list %}{% if e.match_prefix_list or e.match_prefix %}<br>{% endif %}Community <code>{{ e.match_community_list }}</code>{% endif %}
+            {% if not e.match_prefix_list and not e.match_prefix and not e.match_community_list %}<span class="muted">any</span>{% endif %}
           </td>
           <td class="small">
             {% if e.set_local_pref is not none %}local-pref {{ e.set_local_pref }}{% endif %}
@@ -751,7 +756,22 @@
             {% if e.set_next_hop %}<br>next-hop {{ e.set_next_hop }}{% endif %}
             {% if e.set_local_pref is none and e.set_metric is none and not e.set_community and not e.set_next_hop %}<span class="muted">-</span>{% endif %}
           </td>
-          <td class="right">
+          <td class="right nowrap">
+            <a class="ds-btn ds-btn--sm" href="/routing?tab=policies&amp;edit_route_map={{ edit_route_map.name|urlencode }}&amp;edit_seq={{ e.seq }}#edit-route-map">Bearbeiten</a>
+            <form method="post" action="/routing/route-map/seq/move" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
+              <input type="hidden" name="seq" value="{{ e.seq }}">
+              <input type="hidden" name="direction" value="up">
+              <button class="ds-btn ds-btn--sm" type="submit" title="Nach oben" aria-label="Sequenz nach oben">{{ ui.icon('chevron-up', 12) }}</button>
+            </form>
+            <form method="post" action="/routing/route-map/seq/move" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
+              <input type="hidden" name="seq" value="{{ e.seq }}">
+              <input type="hidden" name="direction" value="down">
+              <button class="ds-btn ds-btn--sm" type="submit" title="Nach unten" aria-label="Sequenz nach unten">{{ ui.icon('chevron-down', 12) }}</button>
+            </form>
             <form method="post" action="/routing/route-map/seq/delete" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
@@ -767,30 +787,44 @@
     {% else %}<p class="muted">Diese Route-Map hat noch keine Sequenzen und wird nicht gerendert, bis eine Sequenz existiert.</p>{% endif %}
 
     <div class="ds-form-block">
-<h3 class="subhead">Sequenz hinzufügen</h3>
-      <form method="post" action="/routing/route-map/seq/add" class="form-grid">
+<h3 class="subhead">{{ 'Sequenz bearbeiten' if rm_seq else 'Sequenz hinzufügen' }}</h3>
+      <form method="post" action="{{ '/routing/route-map/seq/update' if rm_seq else '/routing/route-map/seq/add' }}" class="form-grid">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="map_name" value="{{ edit_route_map.name }}">
-        <label>Sequenz (1-65535) <input name="seq" type="number" min="1" max="65535" value="10" required></label>
-        <label>Aktion <select name="action"><option value="permit">permit</option><option value="deny">deny</option></select></label>
+        {% if rm_seq %}<input type="hidden" name="original_seq" value="{{ rm_seq.seq }}">{% endif %}
+        <label>Sequenz (1-65535) <input name="seq" type="number" min="1" max="65535" value="{{ rm_seq.seq if rm_seq else 10 }}" required></label>
+        <label>Aktion <select name="action"><option value="permit" {{ 'selected' if rm_seq and rm_seq.action == 'permit' }}>permit</option><option value="deny" {{ 'selected' if rm_seq and rm_seq.action == 'deny' }}>deny</option></select></label>
         <label>Match Prefix-Liste
           <select name="match_prefix_list">
             <option value="">- keine -</option>
-            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
+            {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}" {{ 'selected' if rm_seq and rm_seq.match_prefix_list == pl.name }}>{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
           </select>
+        </label>
+        <label>Match Prefix (CIDR, optional; nicht mit Prefix-Liste kombinieren)
+          <input name="match_prefix" value="{{ rm_seq.match_prefix if rm_seq else '' }}" placeholder="0.0.0.0/0 oder 2a04:6c0::/29">
+        </label>
+        <label>Prefix-Laenge ge (optional)
+          <input name="match_ge" type="number" min="1" max="128" value="{{ '' if not rm_seq or rm_seq.match_ge is none else rm_seq.match_ge }}">
+        </label>
+        <label>Prefix-Laenge le (optional)
+          <input name="match_le" type="number" min="1" max="128" value="{{ '' if not rm_seq or rm_seq.match_le is none else rm_seq.match_le }}">
         </label>
         <label>Match Community-Liste
           <select name="match_community_list">
             <option value="">- keine -</option>
-            {% for cl in routing.community_lists %}<option value="{{ cl.name }}">{{ cl.name }} ({{ cl.type }})</option>{% endfor %}
+            {% for cl in routing.community_lists %}<option value="{{ cl.name }}" {{ 'selected' if rm_seq and rm_seq.match_community_list == cl.name }}>{{ cl.name }} ({{ cl.type }})</option>{% endfor %}
           </select>
         </label>
-        <label>Set local-preference (optional) <input name="set_local_pref" type="number" min="0" max="4294967295"></label>
-        <label>Set Metric/MED (optional) <input name="set_metric" type="number" min="0" max="4294967295"></label>
-        <label>Set Community (Komma/Leerzeichen, optional) <input name="set_community" placeholder="65001:200, 65001:300"></label>
-        <label>Set Next-Hop (optional) <input name="set_next_hop" placeholder="192.168.56.1 / fd00:56::1"></label>
-        <label class="check"><input type="checkbox" name="set_community_additive"> Community additive</label>
-        <div class="span2 right"><button class="ds-btn ds-btn--primary" type="submit">Sequenz speichern</button></div>
+        <p class="muted small span2">Prefix-Match mit <code>0.0.0.0/0</code> und <code>le 24</code> entspricht <code>dst-len &lt;= 24</code>; mehrere Permit-Sequenzen wirken als ODER, der Rest wird implizit verworfen.</p>
+        <label>Set local-preference (optional) <input name="set_local_pref" type="number" min="0" max="4294967295" value="{{ '' if not rm_seq or rm_seq.set_local_pref is none else rm_seq.set_local_pref }}"></label>
+        <label>Set Metric/MED (optional) <input name="set_metric" type="number" min="0" max="4294967295" value="{{ '' if not rm_seq or rm_seq.set_metric is none else rm_seq.set_metric }}"></label>
+        <label>Set Community (Komma/Leerzeichen, optional) <input name="set_community" value="{{ rm_seq.set_community|join(', ') if rm_seq else '' }}" placeholder="65001:200, 65001:300"></label>
+        <label>Set Next-Hop (optional) <input name="set_next_hop" value="{{ rm_seq.set_next_hop if rm_seq else '' }}" placeholder="192.168.56.1 / fd00:56::1"></label>
+        <label class="check"><input type="checkbox" name="set_community_additive" {{ 'checked' if rm_seq and rm_seq.set_community_additive }}> Community additive</label>
+        <div class="span2 right">
+          {% if rm_seq %}<a class="ds-btn" href="/routing?tab=policies&amp;edit_route_map={{ edit_route_map.name|urlencode }}#edit-route-map">Abbrechen</a>{% endif %}
+          <button class="ds-btn ds-btn--primary" type="submit">Sequenz speichern</button>
+        </div>
       </form>
 </div>
   {% endcall %}
@@ -910,6 +944,7 @@
         </label>
         <label>Passwort (TCP-MD5, optional) <input name="password" type="password" autocomplete="new-password"></label>
         <label>eBGP-Multihop (0 = aus) <input name="ebgp_multihop" type="number" min="0" max="255" value="0"></label>
+        <label class="check"><input type="checkbox" name="next_hop_self"> next-hop-self (eigene Adresse als Next-Hop annoncieren)</label>
         <label>Prefix-Liste eingehend (empfangene Routen filtern)
           <select name="prefix_list_in">
             <option value="">- keine -</option>
@@ -922,16 +957,16 @@
             {% for pl in routing.prefix_lists %}<option value="{{ pl.name }}">{{ pl.name }} ({{ pl.family }})</option>{% endfor %}
           </select>
         </label>
-        <label>Route-Map eingehend
+        <label>BGP-Filter (Route-Map) eingehend
           <select name="route_map_in">
             <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if rm.family %} ({{ rm.family }}){% endif %}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
           </select>
         </label>
-        <label>Route-Map ausgehend
+        <label>BGP-Filter (Route-Map) ausgehend
           <select name="route_map_out">
             <option value="">- keine -</option>
-            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
+            {% for rm in routing.route_maps %}<option value="{{ rm.name }}">{{ rm.name }}{% if rm.family %} ({{ rm.family }}){% endif %}{% if not rm.entries %} (leer){% endif %}</option>{% endfor %}
           </select>
         </label>
         <label class="check"><input type="checkbox" name="enabled" checked> aktiv</label>

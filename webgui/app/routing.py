@@ -7,6 +7,7 @@ rendered configuration with ``vtysh -C -f`` before applying it.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 import uuid
@@ -408,6 +409,11 @@ def _normalize_community_lists(raw: object) -> list[dict]:
     return result
 
 
+def _inline_prefix_list_name(map_name: str, seq: object) -> str:
+    digest = hashlib.sha1(f"{map_name}:{seq}".encode("utf-8")).hexdigest()[:8]
+    return f"scutrm_{digest}_{seq}"
+
+
 def _normalize_route_maps(
     raw: object,
     prefix_lists: dict[str, dict],
@@ -431,6 +437,7 @@ def _normalize_route_maps(
             raise RoutingError(f"Route-Map {name}: Sequenzen muessen eine Liste sein")
         entries: list[dict] = []
         seqs: set[int] = set()
+        families: set[str] = set()
         for entry in raw_entries:
             if not isinstance(entry, dict):
                 raise RoutingError(f"Route-Map {name}: Sequenz ist ungueltig")
@@ -453,6 +460,59 @@ def _normalize_route_maps(
                     raise RoutingError(
                         f"Route-Map {name} Sequenz {seq}: Community-Liste {match_community_list!r} existiert nicht"
                     )
+            raw_match_prefix = str(entry.get("match_prefix") or "").strip()
+            match_prefix = ""
+            match_ge: int | None = None
+            match_le: int | None = None
+            seq_family = ""
+            if raw_match_prefix:
+                if match_prefix_list:
+                    raise RoutingError(
+                        f"Route-Map {name} Sequenz {seq}: entweder Match-Prefix oder Prefix-Liste angeben"
+                    )
+                match_prefix, seq_family = _network(
+                    raw_match_prefix, f"Route-Map {name} Sequenz {seq} Match-Prefix"
+                )
+                max_prefix = 32 if seq_family == "ipv4" else 128
+                network = ipaddress.ip_network(match_prefix)
+                ge_raw = entry.get("match_ge")
+                le_raw = entry.get("match_le")
+                match_ge = (
+                    None
+                    if ge_raw in (None, "")
+                    else _int(ge_raw, "Prefix-Laenge ge", minimum=1, maximum=max_prefix)
+                )
+                match_le = (
+                    None
+                    if le_raw in (None, "")
+                    else _int(le_raw, "Prefix-Laenge le", minimum=1, maximum=max_prefix)
+                )
+                if match_ge is not None and match_ge < network.prefixlen:
+                    raise RoutingError(
+                        f"Route-Map {name} Sequenz {seq}: ge ({match_ge}) muss >= Prefix-Laenge ({network.prefixlen}) sein"
+                    )
+                if match_le is not None and match_le < network.prefixlen:
+                    raise RoutingError(
+                        f"Route-Map {name} Sequenz {seq}: le ({match_le}) muss >= Prefix-Laenge ({network.prefixlen}) sein"
+                    )
+                if match_ge is not None and match_le is not None and match_ge > match_le:
+                    raise RoutingError(
+                        f"Route-Map {name} Sequenz {seq}: ge ({match_ge}) darf nicht groesser als le ({match_le}) sein"
+                    )
+                generated = _inline_prefix_list_name(name, seq)
+                if generated in prefix_lists:
+                    raise RoutingError(
+                        f"Route-Map {name} Sequenz {seq}: generierter Prefix-Listen-Name {generated!r} ist bereits vergeben"
+                    )
+            elif entry.get("match_ge") not in (None, "") or entry.get("match_le") not in (None, ""):
+                raise RoutingError(
+                    f"Route-Map {name} Sequenz {seq}: Prefix-Laenge ge/le benoetigt Match-Prefix"
+                )
+            elif match_prefix_list:
+                seq_family = str(prefix_lists[match_prefix_list]["family"])
+            if seq_family:
+                families.add(seq_family)
+
             def _opt_int(key: str, what: str) -> int | None:
                 value = entry.get(key)
                 if value in (None, ""):
@@ -470,10 +530,9 @@ def _normalize_route_maps(
             next_hop = str(entry.get("set_next_hop") or "").strip()
             if next_hop:
                 next_hop = _ip(next_hop, "set next-hop")
-                if match_prefix_list:
-                    pl_family = prefix_lists[match_prefix_list]["family"]
+                if seq_family:
                     nh_family = "ipv4" if ":" not in next_hop else "ipv6"
-                    if nh_family != pl_family:
+                    if nh_family != seq_family:
                         raise RoutingError(
                             f"Route-Map {name} Sequenz {seq}: Next-Hop-Familie passt nicht zur Prefix-Liste"
                         )
@@ -482,6 +541,9 @@ def _normalize_route_maps(
                     "seq": seq,
                     "action": action,
                     "match_prefix_list": match_prefix_list,
+                    "match_prefix": match_prefix,
+                    "match_ge": match_ge,
+                    "match_le": match_le,
                     "match_community_list": match_community_list,
                     "set_local_pref": set_local_pref,
                     "set_metric": set_metric,
@@ -490,11 +552,16 @@ def _normalize_route_maps(
                     "set_next_hop": next_hop,
                 }
             )
+        if len(families) > 1:
+            raise RoutingError(
+                f"Route-Map {name}: IPv4- und IPv6-Prefix-Matches duerfen nicht gemischt werden"
+            )
         entries.sort(key=lambda entry: entry["seq"])
         result.append(
             {
                 "name": name,
                 "desc": _desc(item.get("desc")),
+                "family": next(iter(families), ""),
                 "entries": entries,
             }
         )
@@ -576,7 +643,9 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
             raise RoutingError(f"{what}-Interface {name!r} ist nicht konfiguriert")
         return name
 
-    def _route_map_ref(value: object, what: str, require_entries: bool = True) -> str:
+    def _route_map_ref(
+        value: object, what: str, family: str = "", require_entries: bool = True
+    ) -> str:
         name = str(value or "").strip()
         if not name:
             return ""
@@ -585,6 +654,11 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
             raise RoutingError(f"{what}: Route-Map {name!r} existiert nicht")
         if require_entries and not route_map["entries"]:
             raise RoutingError(f"{what}: Route-Map {name!r} hat noch keine Sequenzen")
+        map_family = str(route_map.get("family") or "")
+        if family and map_family and map_family != family:
+            raise RoutingError(
+                f"{what}: Route-Map {name!r} ist fuer {map_family} definiert, nicht fuer {family}"
+            )
         return name
 
     def _prefix_list_ref(value: object, what: str, family: str) -> str:
@@ -644,11 +718,12 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
                     f"BGP-Passwort fuer {address}: 1-80 druckbare ASCII-Zeichen ohne Leerzeichen"
                 )
         ebgp_multihop = _int(raw.get("ebgp_multihop"), "eBGP-Multihop", 0, 0, 255)
+        next_hop_self = _bool(raw.get("next_hop_self"), False)
         route_map_in = _route_map_ref(
-            raw.get("route_map_in"), f"BGP-Neighbor {address} route-map in"
+            raw.get("route_map_in"), f"BGP-Neighbor {address} route-map in", family
         )
         route_map_out = _route_map_ref(
-            raw.get("route_map_out"), f"BGP-Neighbor {address} route-map out"
+            raw.get("route_map_out"), f"BGP-Neighbor {address} route-map out", family
         )
         prefix_list_in = _prefix_list_ref(
             raw.get("prefix_list_in"),
@@ -670,6 +745,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
                 "update_source": update_source,
                 "password": password,
                 "ebgp_multihop": ebgp_multihop,
+                "next_hop_self": next_hop_self,
                 "route_map_in": route_map_in,
                 "route_map_out": route_map_out,
                 "prefix_list_in": prefix_list_in,
@@ -689,7 +765,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         prefix, family = _network(raw.get("prefix"), "BGP-Network")
         if raw.get("family") and str(raw.get("family")).lower() != family:
             raise RoutingError(f"BGP-Network {prefix}: Familie passt nicht")
-        route_map = _route_map_ref(raw.get("route_map"), f"BGP-Network {prefix}")
+        route_map = _route_map_ref(raw.get("route_map"), f"BGP-Network {prefix}", family)
         key = (family, prefix)
         if key in network_keys:
             raise RoutingError(f"BGP-Network {prefix} ist doppelt")
@@ -720,7 +796,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
             raise RoutingError(
                 f"BGP-Redistribution ({family}): Quelle muss {', '.join(BGP_REDISTRIBUTE_SOURCES[family])} sein"
             )
-        route_map = _route_map_ref(raw.get("route_map"), f"BGP-Redistribution {source}")
+        route_map = _route_map_ref(raw.get("route_map"), f"BGP-Redistribution {source}", family)
         key = (family, source)
         if key in redist_seen:
             raise RoutingError(f"BGP-Redistribution {source} ({family}) ist doppelt")
@@ -786,7 +862,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         source = str(raw.get("source") or "").strip().lower()
         if source not in OSPF_REDISTRIBUTE_SOURCES:
             raise RoutingError("OSPF-Redistribution: Quelle muss connected, static oder bgp sein")
-        route_map = _route_map_ref(raw.get("route_map"), f"OSPF-Redistribution {source}")
+        route_map = _route_map_ref(raw.get("route_map"), f"OSPF-Redistribution {source}", "ipv4")
         if source in ospf_redist_seen:
             raise RoutingError(f"OSPF-Redistribution {source} ist doppelt")
         ospf_redist_seen.add(source)
@@ -848,7 +924,7 @@ def normalize_routing(data: object, interface_names: list[str] | None = None) ->
         source = str(raw.get("source") or "").strip().lower()
         if source not in OSPF_REDISTRIBUTE_SOURCES:
             raise RoutingError("OSPFv3-Redistribution: Quelle muss connected, static oder bgp sein")
-        route_map = _route_map_ref(raw.get("route_map"), f"OSPFv3-Redistribution {source}")
+        route_map = _route_map_ref(raw.get("route_map"), f"OSPFv3-Redistribution {source}", "ipv6")
         if source in ospf6_redist_seen:
             raise RoutingError(f"OSPFv3-Redistribution {source} ist doppelt")
         ospf6_redist_seen.add(source)
@@ -904,6 +980,27 @@ def render_frr(state: dict) -> str:
     if state.get("prefix_lists"):
         lines.append("!")
 
+    inline_prefix_lines: list[str] = []
+    for item in state.get("route_maps") or []:
+        for entry in item.get("entries") or []:
+            inline_prefix = entry.get("match_prefix")
+            if not inline_prefix:
+                continue
+            inline_family = "ipv6" if ":" in str(inline_prefix) else "ipv4"
+            inline_command = "ipv6 prefix-list" if inline_family == "ipv6" else "ip prefix-list"
+            generated = _inline_prefix_list_name(item["name"], entry["seq"])
+            suffix = ""
+            if entry.get("match_ge") is not None:
+                suffix += f" ge {entry['match_ge']}"
+            if entry.get("match_le") is not None:
+                suffix += f" le {entry['match_le']}"
+            inline_prefix_lines.append(
+                f"{inline_command} {generated} seq 10 permit {inline_prefix}{suffix}"
+            )
+    if inline_prefix_lines:
+        lines.extend(inline_prefix_lines)
+        lines.append("!")
+
     for item in state.get("community_lists") or []:
         if item.get("desc"):
             lines.append(f"! community-list {item['name']}: {item['desc']}")
@@ -924,6 +1021,10 @@ def render_frr(state: dict) -> str:
             match_prefix = entry.get("match_prefix_list")
             if match_prefix:
                 fam = prefix_family.get(match_prefix, "ipv4")
+            elif entry.get("match_prefix"):
+                match_prefix = _inline_prefix_list_name(item["name"], entry["seq"])
+                fam = "ipv6" if ":" in str(entry["match_prefix"]) else "ipv4"
+            if match_prefix:
                 keyword = "ipv6 address" if fam == "ipv6" else "ip address"
                 lines.append(f" match {keyword} prefix-list {match_prefix}")
             if entry.get("match_community_list"):
@@ -998,6 +1099,8 @@ def render_frr(state: dict) -> str:
             for neighbor in family_neighbors:
                 addr = neighbor["address"]
                 lines.append(f"  neighbor {addr} activate")
+                if neighbor.get("next_hop_self"):
+                    lines.append(f"  neighbor {addr} next-hop-self")
                 if neighbor.get("prefix_list_in"):
                     lines.append(
                         f"  neighbor {addr} prefix-list {neighbor['prefix_list_in']} in"

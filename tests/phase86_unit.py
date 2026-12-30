@@ -52,7 +52,7 @@ def render_line(raw: dict, **kwargs) -> str:
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.49", config.PRODUCT_VERSION == "0.8.49", config.PRODUCT_VERSION)
+    check("product version is 0.8.50", config.PRODUCT_VERSION == "0.8.50", config.PRODUCT_VERSION)
 
     # ------------------------------------------------- extended IP protocols
     expected_numbers = {
@@ -448,13 +448,13 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 86 / 0.8.49",
-        "## 0.8.49" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 86 / 0.8.50",
+        "## 0.8.50" in changelog
         and "Phase 86" in changelog
-        and "`0.8.49`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.49`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.50`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.50`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 86" in agenda
-        and "0.8.49" in agenda
+        and "0.8.50" in agenda
         and all(
             "Phase 86" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

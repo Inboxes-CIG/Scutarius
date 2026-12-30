@@ -2178,6 +2178,13 @@ def routing_page(request: Request):
     edit_prefix = next((e for e in state["prefix_lists"] if e.get("name") == edit_prefix_name), None)
     edit_community = next((e for e in state["community_lists"] if e.get("name") == edit_community_name), None)
     edit_route_map = next((e for e in state["route_maps"] if e.get("name") == edit_route_map_name), None)
+    edit_route_map_seq = None
+    edit_seq_raw = request.query_params.get("edit_seq", "").strip()
+    if edit_route_map and edit_seq_raw:
+        edit_route_map_seq = next(
+            (e for e in edit_route_map.get("entries") or [] if str(e.get("seq")) == edit_seq_raw),
+            None,
+        )
     edit_neighbor = next((e for e in state["bgp"]["neighbors"] if e.get("id") == edit_neighbor_id), None)
 
     try:
@@ -2249,6 +2256,7 @@ def routing_page(request: Request):
         edit_prefix_text=prefix_text,
         edit_community=edit_community,
         edit_route_map=edit_route_map,
+        edit_route_map_seq=edit_route_map_seq,
         edit_neighbor=edit_neighbor,
         live=live,
         live_error=live_error,
@@ -2662,32 +2670,90 @@ async def routing_rm_delete(request: Request):
     return _routing_finish(before, state, names, "policies", "Route-Map entfernt")
 
 
+def _route_map_seq_from_form(form) -> dict:
+    return {
+        "seq": str(form.get("seq", "")),
+        "action": str(form.get("action", "permit")),
+        "match_prefix_list": str(form.get("match_prefix_list", "")),
+        "match_prefix": str(form.get("match_prefix", "")).strip(),
+        "match_ge": str(form.get("match_ge", "")).strip(),
+        "match_le": str(form.get("match_le", "")).strip(),
+        "match_community_list": str(form.get("match_community_list", "")),
+        "set_local_pref": str(form.get("set_local_pref", "")).strip(),
+        "set_metric": str(form.get("set_metric", "")).strip(),
+        "set_community": str(form.get("set_community", "")),
+        "set_community_additive": form.get("set_community_additive") == "on",
+        "set_next_hop": str(form.get("set_next_hop", "")).strip(),
+    }
+
+
 @app.post("/routing/route-map/seq/add")
 async def routing_rm_seq_add(request: Request):
     form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="map_name", edit_param="edit_route_map", edit_anchor="edit-route-map")
     if form is None:
         return redirect
     before, names = extra
-    edit_url = _routing_edit_url("policies", "edit_route_map", str(form.get("map_name", "")).strip(), "edit-route-map")
-    map_name = str(form.get("map_name", ""))
+    map_name = str(form.get("map_name", "")).strip()
+    edit_url = _routing_edit_url("policies", "edit_route_map", map_name, "edit-route-map")
     route_map = next((e for e in state["route_maps"] if e.get("name") == map_name), None)
     if route_map is None:
         return back(edit_url, err="Route-Map nicht gefunden")
-    route_map.setdefault("entries", []).append(
-        {
-            "seq": str(form.get("seq", "")),
-            "action": str(form.get("action", "permit")),
-            "match_prefix_list": str(form.get("match_prefix_list", "")),
-            "match_community_list": str(form.get("match_community_list", "")),
-            "set_local_pref": str(form.get("set_local_pref", "")).strip(),
-            "set_metric": str(form.get("set_metric", "")).strip(),
-            "set_community": str(form.get("set_community", "")),
-            "set_community_additive": form.get("set_community_additive") == "on",
-            "set_next_hop": str(form.get("set_next_hop", "")).strip(),
-        }
-    )
+    route_map.setdefault("entries", []).append(_route_map_seq_from_form(form))
     return _routing_finish(
         before, state, names, "policies", f"Sequenz fuer Route-Map {map_name} gespeichert", error_url=edit_url)
+
+
+@app.post("/routing/route-map/seq/update")
+async def routing_rm_seq_update(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="map_name", edit_param="edit_route_map", edit_anchor="edit-route-map")
+    if form is None:
+        return redirect
+    before, names = extra
+    map_name = str(form.get("map_name", "")).strip()
+    original_seq = str(form.get("original_seq", "")).strip()
+    edit_url = _routing_edit_url("policies", "edit_route_map", map_name, "edit-route-map")
+    if original_seq:
+        edit_url = (
+            f"/routing?tab=policies&edit_route_map={urllib.parse.quote(map_name, safe='')}"
+            f"&edit_seq={urllib.parse.quote(original_seq, safe='')}#edit-route-map"
+        )
+    route_map = next((e for e in state["route_maps"] if e.get("name") == map_name), None)
+    if route_map is None:
+        return back(edit_url, err="Route-Map nicht gefunden")
+    entries = route_map.setdefault("entries", [])
+    existing = next(
+        (index for index, entry in enumerate(entries) if str(entry.get("seq")) == original_seq),
+        None,
+    )
+    if existing is None:
+        return back(edit_url, err="Route-Map-Sequenz nicht gefunden")
+    entries[existing] = _route_map_seq_from_form(form)
+    return _routing_finish(
+        before, state, names, "policies", f"Sequenz fuer Route-Map {map_name} gespeichert", error_url=edit_url)
+
+
+@app.post("/routing/route-map/seq/move")
+async def routing_rm_seq_move(request: Request):
+    form, state, extra, redirect = await _routing_prepare(request, "policies", edit_field="map_name", edit_param="edit_route_map", edit_anchor="edit-route-map")
+    if form is None:
+        return redirect
+    before, names = extra
+    map_name = str(form.get("map_name", "")).strip()
+    seq = str(form.get("seq", "")).strip()
+    direction = str(form.get("direction", "")).strip().lower()
+    edit_url = _routing_edit_url("policies", "edit_route_map", map_name, "edit-route-map")
+    route_map = next((e for e in state["route_maps"] if e.get("name") == map_name), None)
+    if route_map is None:
+        return back(edit_url, err="Route-Map nicht gefunden")
+    entries = route_map.setdefault("entries", [])
+    index = next((i for i, entry in enumerate(entries) if str(entry.get("seq")) == seq), None)
+    if index is None:
+        return back(edit_url, err="Route-Map-Sequenz nicht gefunden")
+    target = index - 1 if direction == "up" else index + 1 if direction == "down" else None
+    if target is not None and 0 <= target < len(entries):
+        entries[index]["seq"], entries[target]["seq"] = entries[target]["seq"], entries[index]["seq"]
+    return _routing_finish(
+        before, state, names, "policies", f"Sequenz fuer Route-Map {map_name} verschoben", error_url=edit_url)
 
 
 @app.post("/routing/route-map/seq/delete")
@@ -2732,6 +2798,7 @@ async def routing_bgp_neighbor_add(request: Request):
             "update_source": str(form.get("update_source", "")),
             "password": str(form.get("password", "")),
             "ebgp_multihop": str(form.get("ebgp_multihop", "0") or "0"),
+            "next_hop_self": form.get("next_hop_self") == "on",
             "route_map_in": str(form.get("route_map_in", "")),
             "route_map_out": str(form.get("route_map_out", "")),
             "prefix_list_in": str(form.get("prefix_list_in", "")),
@@ -2766,6 +2833,7 @@ async def routing_bgp_neighbor_update(request: Request):
             "update_source": str(form.get("update_source", "")),
             "password": password,
             "ebgp_multihop": str(form.get("ebgp_multihop", "0") or "0"),
+            "next_hop_self": form.get("next_hop_self") == "on",
             "route_map_in": str(form.get("route_map_in", "")),
             "route_map_out": str(form.get("route_map_out", "")),
             "prefix_list_in": str(form.get("prefix_list_in", "")),
