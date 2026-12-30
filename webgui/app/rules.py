@@ -1571,13 +1571,11 @@ DEFAULT_RULE_DESCRIPTIONS = {
     "defconf-input-traceroute": "Allow UDP traceroute probes",
     "defconf-input-dhcpv6-client": "Allow DHCPv6 client replies",
     "defconf-input-established": "Allow established and related input",
-    "defconf-input-untracked": "Allow untracked input traffic",
     "defconf-forward-invalid": "Drop invalid forward connection state",
     "defconf-forward-bad-ipv6-src": "Drop reserved or invalid IPv6 sources",
     "defconf-forward-bad-ipv6-dst": "Drop reserved or invalid IPv6 destinations",
     "defconf-forward-hoplimit1": "Drop ICMPv6 with hop limit 1",
     "defconf-forward-established": "Allow established and related forward",
-    "defconf-forward-untracked": "Allow untracked forwarded traffic",
     "defconf-forward-icmpv6": "Allow ICMPv6 forwarding",
     "defconf-forward-hip": "Allow HIP protocol 139",
 }
@@ -1770,18 +1768,6 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "stage": "post",
         },
         {
-            "id": "defconf-input-untracked",
-            "family": "both",
-            "chain": "input",
-            "action": "accept",
-            "proto": "any",
-            "ct_state": ["untracked"],
-            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-input-untracked"],
-            "default": True,
-            "hook": "input_post",
-            "stage": "post",
-        },
-        {
             "id": "defconf-forward-invalid",
             "family": "both",
             "chain": "forward",
@@ -1842,18 +1828,6 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "stage": "post",
         },
         {
-            "id": "defconf-forward-untracked",
-            "family": "both",
-            "chain": "forward",
-            "action": "accept",
-            "proto": "any",
-            "ct_state": ["untracked"],
-            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-untracked"],
-            "default": True,
-            "hook": "forward_auth",
-            "stage": "post",
-        },
-        {
             "id": "defconf-forward-icmpv6",
             "family": "ipv6",
             "chain": "forward",
@@ -1906,6 +1880,68 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
                 }
             )
     return [normalize_filter_rule(rule, []) for rule in raw_rules]
+
+
+LEGACY_UNTRACKED_RULE_IDS = ("defconf-input-untracked", "defconf-forward-untracked")
+
+
+def remove_legacy_untracked_default_rules(raw: object) -> tuple[list, int]:
+    """Remove old built-in accept-untracked rules while keeping user rules.
+
+    Only untouched default rules (accept, proto any, ct_state untracked, no
+    other match constraints) with the legacy default ids are removed; custom
+    rules that explicitly allow untracked traffic are preserved.
+    """
+    if not isinstance(raw, list):
+        return raw, 0  # type: ignore[return-value]
+    result: list = []
+    removed = 0
+    for entry in raw:
+        if isinstance(entry, dict) and entry.get("default") is True:
+            rid = str(entry.get("id") or "")
+            base = rid[:-3] if rid.endswith("-v6") else rid
+            ct_raw = entry.get("ct_state")
+            if isinstance(ct_raw, str):
+                ct_tokens = sorted(
+                    {part.strip().lower() for part in re.split(r"[,\s]+", ct_raw) if part.strip()}
+                )
+            elif isinstance(ct_raw, (list, tuple, set)):
+                ct_tokens = sorted(
+                    {str(part).strip().lower() for part in ct_raw if str(part).strip()}
+                )
+            else:
+                ct_tokens = []
+            constraints = any(
+                entry.get(key)
+                for key in (
+                    "source",
+                    "source_list",
+                    "dest",
+                    "dest_list",
+                    "dport",
+                    "iif",
+                    "oif",
+                    "source_zone",
+                    "dest_zone",
+                    "icmp_types",
+                    "tcp_flags",
+                    "tcp_flags_clear",
+                    "rate_limit",
+                    "rate_burst",
+                    "log",
+                )
+            ) or entry.get("hoplimit") is not None or entry.get("ip_proto") is not None
+            if (
+                base in LEGACY_UNTRACKED_RULE_IDS
+                and str(entry.get("action") or "accept").lower() == "accept"
+                and str(entry.get("proto") or "any").lower() == "any"
+                and ct_tokens == ["untracked"]
+                and not constraints
+            ):
+                removed += 1
+                continue
+        result.append(entry)
+    return result, removed
 
 
 def merge_default_filter_rules(existing: object, wan_ifaces: object = None) -> tuple[list[dict], int]:

@@ -70,13 +70,15 @@ def log(level: int, message: str) -> None:
 
 
 def _load_hash_module():
-    candidates = [Path("/opt/scutarius/app")]
+    candidates = []
     try:
         repo_candidate = Path(__file__).resolve().parents[2] / "webgui" / "app"
-        if repo_candidate not in candidates:
-            candidates.append(repo_candidate)
+        candidates.append(repo_candidate)
     except (IndexError, OSError):
         pass
+    installed_candidate = Path("/opt/scutarius/app")
+    if installed_candidate not in candidates:
+        candidates.append(installed_candidate)
     for candidate in candidates:
         if (candidate / "openconnect_hashes.py").is_file():
             if str(candidate) not in sys.path:

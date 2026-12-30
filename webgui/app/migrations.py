@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 27
+CURRENT_SCHEMA = 28
 SCHEMA_FILE = "schema.json"
 
 
@@ -543,6 +543,19 @@ def _migrate_v27(state: Path) -> None:
         _write_json(path, updated)
 
 
+def _migrate_v28(state: Path) -> None:
+    """Phase 88: remove legacy default accept-untracked input/forward rules."""
+    import rules as rulemod
+
+    path = state / "filter-rules.json"
+    existing = _read_json(path, None)
+    if not isinstance(existing, list):
+        return
+    updated, removed = rulemod.remove_legacy_untracked_default_rules(existing)
+    if removed:
+        _write_json(path, updated)
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -605,6 +618,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v26(state)
     if version < 27:
         _migrate_v27(state)
+    if version < 28:
+        _migrate_v28(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

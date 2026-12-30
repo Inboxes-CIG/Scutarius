@@ -45,7 +45,7 @@ def main() -> int:
     ids = [r["id"] for r in defaults]
     check(
         "default filter rules are fully split into IPv4 and IPv6 rules",
-        len(defaults) == 25
+        len(defaults) == 21
         and len(set(ids)) == len(ids)
         and all(r.get("family") in ("ipv4", "ipv6") for r in defaults)
         and "defconf-input-invalid" in ids
@@ -177,7 +177,7 @@ def main() -> int:
         backups = list((state_dir / "migration-backups").glob("schema-before-*"))
         check(
             "migration v27 splits existing rules into explicit family rules",
-            version == migrations.CURRENT_SCHEMA == 27
+            version == migrations.CURRENT_SCHEMA == 28
             and m_by_id["shared-1"]["family"] == "ipv4"
             and m_by_id["shared-1-v6"]["family"] == "ipv6"
             and m_by_id["v4-1"]["family"] == "ipv4"
@@ -348,7 +348,7 @@ def main() -> int:
             for key in i18n.extract_template_keys(page.read_text(encoding="utf-8"))
         ),
     )
-    check("product version is 0.8.48", config.PRODUCT_VERSION == "0.8.48", config.PRODUCT_VERSION)
+    check("product version is 0.8.49", config.PRODUCT_VERSION == "0.8.49", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

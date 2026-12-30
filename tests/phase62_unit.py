@@ -42,7 +42,7 @@ def main() -> int:
     descs = [rule["desc"] for rule in defaults]
     check(
         "default rules keep stable ids, count and explicit families",
-        len(defaults) == 25
+        len(defaults) == 21
         and [r["id"] for r in defaults][0] == "defconf-input-invalid"
         and [r["id"] for r in defaults][-1] == "defconf-forward-wan-drop-ens18-v6"
         and all(r.get("family") in ("ipv4", "ipv6") for r in defaults)
@@ -184,7 +184,7 @@ def main() -> int:
         backups = list((state_dir / "migration-backups").glob("schema-before-*"))
         check(
             "migration v26/v27 refreshes descriptions and splits shared rules into families",
-            version == migrations.CURRENT_SCHEMA == 27
+            version == migrations.CURRENT_SCHEMA == 28
             and m_by_id["defconf-input-invalid"]["desc"]
             == "Drop invalid input connection state"
             and m_by_id["defconf-input-invalid"]["family"] == "ipv4"
@@ -214,14 +214,14 @@ def main() -> int:
         seeded = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
         check(
             "fresh migration seeds family-specific defaults with new descriptions",
-            version == 27
-            and len(seeded) == 25
+            version == 28
+            and len(seeded) == 21
             and all("defconf:" not in str(r.get("desc", "")) for r in seeded)
             and all(r.get("family") in ("ipv4", "ipv6") for r in seeded),
             str(seeded)[:500],
         )
 
-    check("product version is 0.8.48", config.PRODUCT_VERSION == "0.8.48", config.PRODUCT_VERSION)
+    check("product version is 0.8.49", config.PRODUCT_VERSION == "0.8.49", config.PRODUCT_VERSION)
     print()
     if FAILURES:
         print(f"FAILURES ({len(FAILURES)}): " + "; ".join(FAILURES))

@@ -201,7 +201,7 @@ def main() -> int:
         "default firewall has built-in baseline rules with own descriptions",
         "ct state { invalid } drop" in geo_text
         and "ct state { established, related } accept" in geo_text
-        and "ct state { untracked } accept" in geo_text
+        and "ct state { untracked } accept" not in geo_text
         and 'ip6 saddr @bad_ipv6 drop comment "Drop reserved or invalid IPv6 sources"' in geo_text
         and 'ip6 daddr @bad_ipv6 drop comment "Drop reserved or invalid IPv6 destinations"' in geo_text
         and 'ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment "Drop ICMPv6 with hop limit 1"' in geo_text
@@ -494,16 +494,16 @@ def main() -> int:
         and "interfaces-apply-initial" in install_text,
     )
     mig = (APP / "migrations.py").read_text(encoding="utf-8")
-    check("schema 27 migration keeps geoip/default rules and refreshes descriptions", "CURRENT_SCHEMA = 27" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig and "_migrate_v27" in mig)
+    check("schema 28 migrations keep geoip/default rules and refresh descriptions", "CURRENT_SCHEMA = 28" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig and "_migrate_v27" in mig and "_migrate_v28" in mig)
     backup = (APP / "configbackup.py").read_text(encoding="utf-8")
     check(
         "config backup includes geoip state and systemd units",
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.48",
+        "version bumped to 0.8.49",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.48"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.49"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

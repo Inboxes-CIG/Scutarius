@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.49 - 2026-12-30
+
+### Release 0.8.49 - Default-Regeln fuer ungetrackten Traffic entfernt (Phase 88)
+
+- **Problem**: Die eingebauten Standardregeln `Allow untracked input traffic`
+  und `Allow untracked forwarded traffic` (`ct state untracked accept`)
+  stammten aus dem urspruenglichen Baseline, ohne Interface-/Quell-
+  beschraenkung. Die Appliance nutzt kein `notrack`; im Forward haette die
+  Regel ungetrackten Traffic sogar vor dem WAN-Drop akzeptiert.
+- **Fix**: Beide Default-Regeln und ihre Beschreibungen wurden entfernt
+  (`default_filter_rules()` liefert 21 statt 25 Einzelregeln). Ungetrackte
+  Pakete laufen ohne explizite Regel durch die normalen Pruefungen bis Policy-
+  bzw. WAN-Drop. `untracked` bleibt als Connection-State im Regel-Dialog
+  waehlbar, sodass eigene Regeln ungetrackten Traffic bewusst erlauben koennen.
+- **Migration Schema 28**: Entfernt die alten unveraenderten Default-Regeln
+  (`defconf-input-untracked`, `defconf-forward-untracked`, auch `-v6`) aus
+  bestehenden `filter-rules.json`; Benutzerregeln und individuell angepasste
+  Defaults bleiben erhalten. Migration ist idempotent.
+- **Produktversion**: `0.8.49` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase88_unit.py`, bestehende Phase-Tests, VM-`nft -c`-
+  und Browser-Pruefung.
+
 ## 0.8.48 - 2026-12-30
 
 ### Release 0.8.48 - Legacy-IPsec-Pool entfernt (Phase 87)

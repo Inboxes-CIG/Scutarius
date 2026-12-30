@@ -36,7 +36,7 @@ def load(name: str):
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.48", config.PRODUCT_VERSION == "0.8.48", config.PRODUCT_VERSION)
+    check("product version is 0.8.49", config.PRODUCT_VERSION == "0.8.49", config.PRODUCT_VERSION)
     check(
         "default config no longer seeds legacy ipsec_pool",
         "ipsec_pool" not in config.DEFAULT_CONFIG
@@ -252,13 +252,13 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 87 / 0.8.48",
-        "## 0.8.48" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 87 / 0.8.49",
+        "## 0.8.49" in changelog
         and "Phase 87" in changelog
-        and "`0.8.48`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.48`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.49`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.49`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 87" in agenda
-        and "0.8.48" in agenda
+        and "0.8.49" in agenda
         and all(
             "Phase 87" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

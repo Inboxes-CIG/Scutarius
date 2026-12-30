@@ -45,7 +45,7 @@ def main() -> int:
     ids = [rule["id"] for rule in defaults]
     check(
         "default rules are individual normalized rules",
-        len(defaults) == 25 and len(set(ids)) == len(ids)
+        len(defaults) == 21 and len(set(ids)) == len(ids)
         and all(rule["default"] is True and rule["enabled"] is True for rule in defaults)
         and all(rule.get("family") in ("ipv4", "ipv6") for rule in defaults),
         str(len(defaults)),
@@ -54,9 +54,9 @@ def main() -> int:
     check(
         "default rules cover all hooks with expected counts",
         len(hooks["input_pre"]) == 2
-        and len(hooks["input_post"]) == 9
+        and len(hooks["input_post"]) == 7
         and len(hooks["forward_pre"]) == 5
-        and len(hooks["forward_auth"]) == 7
+        and len(hooks["forward_auth"]) == 5
         and len(hooks["forward_wan_drop"]) == 2,
         str({k: len(v) for k, v in hooks.items()}),
     )
@@ -196,7 +196,7 @@ def main() -> int:
     merged, added = rules.merge_default_filter_rules(existing_user, ["wan0"])
     check(
         "merge seeds defaults before/after existing user rules",
-        added == 25
+        added == 21
         and merged[0]["id"] == "defconf-input-invalid"
         and any(r["id"] == "user-1" for r in merged)
         and merged[-1]["id"] == "defconf-forward-wan-drop-wan0-v6"
@@ -241,7 +241,7 @@ def main() -> int:
         ids = [r["id"] for r in seeded]
         check(
             "migration v25 seeds defaults with configured WAN interface and keeps user rules",
-            version == migrations.CURRENT_SCHEMA == 27
+            version == migrations.CURRENT_SCHEMA == 28
             and "defconf-forward-wan-drop-enp1s0" in ids
             and "defconf-forward-wan-drop-wan0" not in ids
             and "keep" in ids
