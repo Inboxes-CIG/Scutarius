@@ -232,7 +232,7 @@ def main() -> int:
     while port in used_ports and port < 65535:
         port += 1
     used_nets = [ipaddress.ip_network(i["network"]) for i in initial_wg["interfaces"]]
-    for key in ("lan_net", "ipsec_pool"):
+    for key in ("lan_net",):
         if cfg_raw.get(key):
             used_nets.append(ipaddress.ip_network(str(cfg_raw[key]), strict=False))
     network = None

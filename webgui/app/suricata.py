@@ -503,8 +503,7 @@ def collect_home_networks(
       * enabled WireGuard interface subnets,
       * enabled OpenConnect global/group pools,
       * enabled OpenVPN user-VPN/S2S pools and S2S local networks,
-      * enabled IPsec local traffic selectors (never remote_ts) and the
-        configured IPsec pool.
+      * enabled IPsec local traffic selectors (never remote_ts).
 
     Remote partner networks, wildcard routes and link-local/loopback ranges
     are never added to HOME_NET.
@@ -586,8 +585,6 @@ def collect_home_networks(
             if isinstance(conn, dict) and _bool(conn.get("enabled"), False):
                 for network in conn.get("local_ts") or []:
                     add(network)
-    if isinstance(cfg, dict):
-        add(cfg.get("ipsec_pool"))
 
     return normalize_home_networks(networks)
 

@@ -238,10 +238,11 @@ base_state = {
 }
 legacy_plain = rules.render_firewall(CFG, [], [], None, [], [], {})
 check(
-    "legacy firewall without policy S2S keeps VTI LAN rules and legacy NAT",
+    "legacy firewall without policy S2S keeps VTI LAN rules and plain NAT",
     'iifname "vti-*" oifname "lan0" accept' in legacy_plain
     and 'iifname "lan0" oifname "vti-*" accept' in legacy_plain
-    and 'oifname "wan0" ip saddr { 192.168.56.0/24, 10.10.0.0/24, 10.20.0.0/24 } ip daddr != 10.20.0.0/24 masquerade' in legacy_plain
+    and 'oifname "wan0" ip saddr { 192.168.56.0/24, 10.10.0.0/24 } masquerade' in legacy_plain
+    and "10.20.0.0/24" not in legacy_plain
     and 'iifname "wan0" ip saddr 10.20.0.0/24 accept' not in legacy_plain,
     legacy_plain[:2000],
 )
@@ -252,15 +253,17 @@ check(
     "legacy firewall allows policy S2S remote net only from IPsec and exempts it from NAT",
     'iifname "wan0" ipsec in ip saddr 192.168.78.0/24 accept' in legacy_policy
     and 'iifname "wan0" ip saddr 192.168.78.0/24 accept' not in legacy_policy
-    and 'ip daddr != { 10.20.0.0/24, 192.168.78.0/24 } masquerade' in legacy_policy,
+    and 'oifname "wan0" ip saddr { 192.168.56.0/24, 10.10.0.0/24 } ip daddr != 192.168.78.0/24 masquerade' in legacy_policy
+    and "10.20.0.0/24" not in legacy_policy,
     legacy_policy[:2000],
 )
 zone_plain = rules.render_firewall(CFG, [], [], copy.deepcopy(base_state), [], [], {})
 check(
-    "zones firewall without policy S2S uses VTI rules and single NAT exclusion",
+    "zones firewall without policy S2S uses VTI rules and plain NAT",
     'iifname "vti-*" oifname "lan0" accept' in zone_plain
     and 'iifname "lan0" oifname "vti-*" accept' in zone_plain
-    and 'oifname "wan0" ip daddr != 10.20.0.0/24 masquerade' in zone_plain
+    and 'oifname "wan0" masquerade' in zone_plain
+    and "10.20.0.0/24" not in zone_plain
     and 'iifname "wan0" ip saddr 10.20.0.0/24 accept' not in zone_plain,
     zone_plain[:2000],
 )
@@ -275,10 +278,11 @@ zone_policy = rules.render_firewall(
     ipsec_policy_nets=["192.168.78.0/24", "bad; rule", "0.0.0.0/0"],
 )
 check(
-    "zones firewall includes IPsec policy remote net in forward and NAT exemption set",
+    "zones firewall includes IPsec policy remote net in forward and NAT exemption",
     'iifname "wan0" ipsec in ip saddr 192.168.78.0/24 accept' in zone_policy
     and 'iifname "wan0" ip saddr 192.168.78.0/24 accept' not in zone_policy
-    and 'oifname "wan0" ip daddr != { 10.20.0.0/24, 192.168.78.0/24 } masquerade' in zone_policy
+    and 'oifname "wan0" ip daddr != 192.168.78.0/24 masquerade' in zone_policy
+    and "10.20.0.0/24" not in zone_policy
     and "bad; rule" not in zone_policy
     and "0.0.0.0/0" not in zone_policy,
     zone_policy[:2000],

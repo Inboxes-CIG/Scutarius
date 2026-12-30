@@ -82,7 +82,6 @@ values = [
     cfg.get("gui_port") or 8443,
     cfg.get("wg_net") or "10.10.0.0/24",
     cfg.get("wg_port") or 51820,
-    cfg.get("ipsec_pool") or "10.20.0.0/24",
     cfg.get("management_ip") or cfg.get("lan_ip") or "192.168.56.10",
 ]
 for value in values:
@@ -92,7 +91,7 @@ PY
         die "$(t "Bestehende Konfiguration /etc/scutarius/config.json konnte nicht gelesen werden" "Existing configuration /etc/scutarius/config.json could not be read")"
     fi
     mapfile -t values <<<"$output"
-    (( ${#values[@]} >= 11 )) || die "$(t "Bestehende Konfiguration /etc/scutarius/config.json ist unvollstaendig" "Existing configuration /etc/scutarius/config.json is incomplete")"
+    (( ${#values[@]} >= 10 )) || die "$(t "Bestehende Konfiguration /etc/scutarius/config.json ist unvollstaendig" "Existing configuration /etc/scutarius/config.json is incomplete")"
     WAN_IF="${values[0]}"
     LAN_IF="${values[1]}"
     LAN_IP="${values[2]}"
@@ -102,8 +101,7 @@ PY
     GUI_PORT="${values[6]}"
     WG_NET="${values[7]}"
     WG_PORT="${values[8]}"
-    IPSEC_POOL="${values[9]}"
-    MGMT_IP="${values[10]:-${values[2]}}"
+    MGMT_IP="${values[9]:-${values[2]}}"
 }
 
 wiz_iface_names() {

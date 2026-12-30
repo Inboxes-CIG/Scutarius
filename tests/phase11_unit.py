@@ -114,7 +114,7 @@ check("signature stable for same health", mw.selection_signature(state, both) ==
 check("summary counts", mw.summary(state) == {"mode": "failover", "providers": 2, "enabled": 2})
 
 # ---------------------------------------------------------------- script
-script_fail = mw.render_apply_script(state, both, ["lan0", "br0"], "10.20.0.0/24")
+script_fail = mw.render_apply_script(state, both, ["lan0", "br0"])
 check(
     "script failover: only primary routed/marked",
     "#!/bin/bash" in script_fail
@@ -126,20 +126,30 @@ check(
     and "meta mark set 101" in script_fail
     and "meta mark set 100" not in script_fail
     and "meta random" not in script_fail
-    and 'oifname wan0 ip daddr != 10.20.0.0/24 masquerade' in script_fail
-    and 'oifname wan1 ip daddr' not in script_fail
+    and "oifname wan0 masquerade" in script_fail
+    and "ip daddr !=" not in script_fail
+    and "10.20.0.0/24" not in script_fail
+    and "oifname wan1" not in script_fail
     and "iifname { lan0, br0 }" in script_fail,
     script_fail[:1200],
 )
-script_backup = mw.render_apply_script(state, {"wan2-backup"}, ["lan0"], "10.20.0.0/24")
+script_backup = mw.render_apply_script(state, {"wan2-backup"}, ["lan0"])
 check(
     "script failover to backup when primary down",
     "meta mark set 100" in script_backup
     and "meta mark set 101" not in script_backup
     and "dev wan1 table 100" in script_backup
-    and "oifname wan1 ip daddr != 10.20.0.0/24 masquerade" in script_backup,
+    and "oifname wan1 masquerade" in script_backup,
 )
-script_bal = mw.render_apply_script(bal, both, ["lan0"], "10.20.0.0/24")
+script_policy = mw.render_apply_script(
+    state, both, ["lan0"], extra_exempt_nets=["192.168.78.0/24", "192.168.79.0/24"]
+)
+check(
+    "script exempts policy S2S remote nets from masquerade",
+    "oifname wan0 ip daddr != { 192.168.78.0/24, 192.168.79.0/24 } masquerade" in script_policy,
+    script_policy[:1500],
+)
+script_bal = mw.render_apply_script(bal, both, ["lan0"])
 check(
     "script balance: weighted random thresholds (3:1)",
     "meta random '<=' " in script_bal
@@ -150,15 +160,15 @@ check(
     and "oifname wan0" in script_bal and "oifname wan1" in script_bal,
     script_bal[:1500],
 )
-script_empty = mw.render_apply_script(mw.default_state(), set(), [], "10.20.0.0/24")
+script_empty = mw.render_apply_script(mw.default_state(), set(), [])
 check(
     "script empty state only cleans up",
     "nft delete table inet fw_multiwan" in script_empty
     and "meta mark set" not in script_empty
     and "ip route add default" not in script_empty,
 )
-check("script is deterministic", mw.render_apply_script(state, both, ["lan0", "br0"], "10.20.0.0/24") == script_fail)
-check("script escapes iface (no injection)", "wan0;id" not in mw.render_apply_script(state, both, ["lan0;id"], "10.20.0.0/24") or "lan0;id" in mw.render_apply_script(state, both, ["lan0;id"], "10.20.0.0/24"))
+check("script is deterministic", mw.render_apply_script(state, both, ["lan0", "br0"]) == script_fail)
+check("script escapes iface (no injection)", "wan0;id" not in mw.render_apply_script(state, both, ["lan0;id"]) or "lan0;id" in mw.render_apply_script(state, both, ["lan0;id"]))
 
 # ------------------------------------------------------------- firewall
 cfg = {
@@ -189,8 +199,9 @@ check(
     "zones firewall: outbound + masquerade + vpn on both WANs",
     'iifname "lan0" oifname "wan0" accept' in fw
     and 'iifname "lan0" oifname "wan1" accept' in fw
-    and 'oifname "wan0" ip daddr != 10.20.0.0/24 masquerade' in fw
-    and 'oifname "wan1" ip daddr != 10.20.0.0/24 masquerade' in fw
+    and 'oifname "wan0" masquerade' in fw
+    and 'oifname "wan1" masquerade' in fw
+    and "10.20.0.0/24" not in fw
     and 'iifname "wan1" udp dport 51820 accept' in fw
     and 'iifname "wan1" udp dport { 500, 4500 } accept' in fw,
     fw[:800],

@@ -335,7 +335,6 @@ base = {
     "wg_port": cfg.get("wg_port", 51820),
     "wg_endpoint": cfg.get("wg_endpoint", "192.168.56.10"),
     "lan_net": cfg.get("lan_net", "192.168.56.0/24"),
-    "ipsec_pool": cfg.get("ipsec_pool", "10.20.0.0/24"),
 }
 try:
     state = wireguard.normalize_state(json.load(open(sys.argv[1], encoding="utf-8")), base)

@@ -1561,7 +1561,6 @@ def _wg_nat_sources(cfg: dict) -> str:
     return ", ".join(
         [str(cfg.get("lan_net", "192.168.56.0/24"))]
         + [item["network"] for item in wgs]
-        + [str(cfg.get("ipsec_pool", "10.20.0.0/24"))]
     )
 
 
@@ -2482,14 +2481,35 @@ def _ipsec_policy_accept_lines(
     return lines
 
 
-def _nat_exempt_expr(ipsec_net: str, policy_nets: list[str]) -> str:
-    targets = [ipsec_net]
+def ipsec_policy_nets_from_state(state: object) -> list[str]:
+    """Return IPv4 remote_ts networks of enabled policy-based IPsec connections."""
+    nets: list[str] = []
+    if not isinstance(state, dict):
+        return nets
+    for conn in state.get("connections") or []:
+        if not isinstance(conn, dict):
+            continue
+        if not conn.get("enabled") or str(conn.get("mode") or "vti") != "policy":
+            continue
+        remote4, _remote6, _rw4, _rw6 = _ipsec_ts_networks(
+            conn.get("remote_ts"), allow_zero=False
+        )
+        for net in remote4:
+            if net not in nets:
+                nets.append(net)
+    return nets
+
+
+def _nat_exempt_expr(policy_nets: list[str]) -> str:
+    targets: list[str] = []
     for net in policy_nets:
         if net not in targets:
             targets.append(net)
+    if not targets:
+        return ""
     if len(targets) == 1:
-        return f"ip daddr != {targets[0]}"
-    return "ip daddr != { " + ", ".join(targets) + " }"
+        return f" ip daddr != {targets[0]}"
+    return " ip daddr != { " + ", ".join(targets) + " }"
 
 
 def _render_legacy(
@@ -2522,7 +2542,6 @@ def _render_legacy(
     wg_ifaces = wg_interfaces(cfg)
     wg_names = [item["name"] for item in wg_ifaces]
     wg_ports = [item["port"] for item in wg_ifaces]
-    ipsec_net = cfg.get("ipsec_pool", "10.20.0.0/24")
     ipsec_active = bool(cfg.get("ipsec_configured", True))
     gui_port = int(cfg.get("gui_port", GUI_PORT))
     oc = _ocserv_params(ocserv)
@@ -2594,12 +2613,11 @@ def _render_legacy(
         nat_sources += f", {oc['network']}"
     if ov["uv_enabled"] and ov["uv_full_tunnel"] and ov["uv_network"]:
         nat_sources += f", {ov['uv_network']}"
-    exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
+    exempt_expr = _nat_exempt_expr(list(ipsec_policy_nets or []))
     nat_line = (
-        f'        # Internet access for LAN/WireGuard/IPsec/OpenConnect clients;\n'
-        f'        # policy-based S2S remote networks and the legacy IPsec pool stay un-NATed.\n'
-        f'        oifname "{wan}" ip saddr {{ {nat_sources} }} '
-        f'{exempt_expr} masquerade'
+        f'        # Internet access for LAN/WireGuard/OpenConnect clients;\n'
+        f'        # policy-based S2S remote networks stay un-NATed.\n'
+        f'        oifname "{wan}" ip saddr {{ {nat_sources} }}{exempt_expr} masquerade'
     )
     nat6_parts: list[str] = []
     if oc["enabled"] and oc["ipv6_network"]:
@@ -2704,7 +2722,6 @@ def _render_zones(
     wg_ifaces = wg_interfaces(cfg)
     wg_names = [item["name"] for item in wg_ifaces]
     wg_ports = [item["port"] for item in wg_ifaces]
-    ipsec_net = cfg.get("ipsec_pool", "10.20.0.0/24")
     gui_port = int(cfg.get("gui_port", GUI_PORT))
     oc = _ocserv_params(ocserv)
     ov = _openvpn_params(openvpn)
@@ -2825,13 +2842,13 @@ def _render_zones(
         ipsec_lines.append("        # IPsec deaktiviert oder keine LAN-Schnittstelle fuer VTI")
     openvpn_fwd = _openvpn_forward_lines(ov, wan_ifaces, lan_ifs)
 
-    exempt_expr = _nat_exempt_expr(ipsec_net, list(ipsec_policy_nets or []))
+    exempt_expr = _nat_exempt_expr(list(ipsec_policy_nets or []))
     nat_lines = [
         "        # Masquerade all outbound traffic (works for static and DHCP",
-        "        # interfaces); policy-based S2S remote nets and legacy IPsec pool stay un-NATed.",
+        "        # interfaces); policy-based S2S remote nets stay un-NATed.",
     ]
     nat_lines += [
-        f'        oifname "{_wan}" {exempt_expr} masquerade'
+        f'        oifname "{_wan}"{exempt_expr} masquerade'
         for _wan in wan_ifaces
     ]
     nat_line = "\n".join(nat_lines)

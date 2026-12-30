@@ -270,7 +270,7 @@
           <td>{{ ui.status('ok', 'masquerade', 'check') }} <span class="muted small">System</span></td>
           <td><code>{{ wan }}</code></td>
           <td><code>any</code></td>
-          <td><code>!= {{ cfg.ipsec_pool }}</code></td>
+          <td>{% if nat_exempt_nets %}<code>!= {{ nat_exempt_nets|join(', ') }}</code>{% else %}<code>any</code>{% endif %}</td>
           <td>-</td>
           <td>Outbound-NAT fuer LAN/WG/IPsec</td>
           <td class="ds-col-actions"><span class="muted small">{{ ui.icon('lock', 13) }} System</span></td>

@@ -112,8 +112,9 @@ for label, text in (("legacy", legacy), ("zones", zone)):
     )
     check(
         f"{label} IPv4 policy remote nets remain NAT-exempt",
-        "ip daddr != { 10.20.0.0/24, 192.168.78.0/24, 192.168.79.0/24 } masquerade"
-        in text,
+        "ip daddr != { 192.168.78.0/24, 192.168.79.0/24 } masquerade"
+        in text
+        and "10.20.0.0/24" not in text,
         text[:2500],
     )
 
@@ -431,8 +432,8 @@ check(
 )
 
 check(
-    "product version is 0.8.47",
-    config.PRODUCT_VERSION == "0.8.47",
+    "product version is 0.8.48",
+    config.PRODUCT_VERSION == "0.8.48",
     config.PRODUCT_VERSION,
 )
 

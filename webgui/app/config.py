@@ -11,7 +11,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 PRODUCT_NAME = "Scutarius"
 PRODUCT_VENDOR = "Inboxes"
-PRODUCT_VERSION = "0.8.47"
+PRODUCT_VERSION = "0.8.48"
 
 STATE_DIR = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
 ROOT_HELPER = "/usr/local/sbin/scutarius-root"
@@ -47,7 +47,6 @@ DEFAULT_CONFIG = {
     "wg_endpoint": "192.168.56.10",
     "wg_net": "10.10.0.0/24",
     "wg_port": 51820,
-    "ipsec_pool": "10.20.0.0/24",
 }
 
 SESSION_HOURS = 8

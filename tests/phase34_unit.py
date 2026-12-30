@@ -409,7 +409,8 @@ check(
     "legacy cfg without IPv6 fields renders unchanged IPv4 firewall",
     "table ip6 nat" not in legacy_no_v6
     and "ip6 saddr fd30" not in legacy_no_v6
-    and 'oifname "wan0" ip saddr { 192.168.56.0/24, 10.10.0.0/24, 10.20.0.0/24 } ip daddr != 10.20.0.0/24 masquerade' in legacy_no_v6,
+    and 'oifname "wan0" ip saddr { 192.168.56.0/24, 10.10.0.0/24 } masquerade' in legacy_no_v6
+    and "10.20.0.0/24" not in legacy_no_v6,
 )
 
 # --------------------------------------------------------- web/ui/provision

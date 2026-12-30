@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.48 - 2026-12-30
+
+### Release 0.8.48 - Legacy-IPsec-Pool entfernt (Phase 87)
+
+- **Hintergrund**: Der Default `ipsec_pool: 10.20.0.0/24` stammte aus der
+  fruehen IPsec-Roadwarrior-Konfiguration. Seit es keinen Roadwarrior mehr
+  gibt, wurde der Wert nur noch als NAT-Ausnahme, HOME_NET-/Reservierungs-
+  Eintrag und Multi-WAN-Ausnahme mitgeschleppt und erschien ohne aktives Netz
+  in der System-Masquerade.
+- **Firewall/NAT**: Die System-Masquerade nimmt nur noch IPv4-`remote_ts`-Netze
+  aktivierter policy-basierter IPsec-Verbindungen aus (`ipsec_policy_nets_from_state()`).
+  Ohne Policy-Netze wird schlicht `oifname "<wan>" masquerade` erzeugt; die
+  NAT-Systemzeile auf der Firewall-Seite zeigt die tatsaechlichen Ausnahmen
+  oder `any`.
+- **Weitere Pfade**: `multiwan.render_apply_script()` nimmt nur noch
+  `extra_exempt_nets`; Suricata-`HOME_NET`, WireGuard-Overlap/Netzvorschlag,
+  Interface-Reservierungen, `DEFAULT_CONFIG`, `install.sh` und
+  `console_wizard.sh` verwenden kein Legacy-`ipsec_pool` mehr. Vorhandene
+  `ipsec_pool`-Schluessel in alten `config.json` werden ignoriert.
+- **Produktversion**: `0.8.48` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase87_unit.py`, bestehende Phase-Tests, VM-`nft -c`-
+  und Browser-Pruefung.
+
 ## 0.8.47 - 2026-12-30
 
 ### Release 0.8.47 - Firewall-Regeln: erweiterte Protokolle, TCP-Flags und Rate-Limits (Phase 86)

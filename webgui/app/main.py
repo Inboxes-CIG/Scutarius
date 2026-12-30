@@ -1413,6 +1413,10 @@ def firewall(request: Request):
     fw_ifaces = firewall_interfaces()
     iface_options = interface_choices(fw_ifaces)
     zone_options = firewall_zone_options()
+    ipsec_state_raw = store.load("ipsec.json", {})
+    if not isinstance(ipsec_state_raw, dict):
+        ipsec_state_raw = {}
+    nat_exempt_nets = fwrules.ipsec_policy_nets_from_state(ipsec_state_raw)
     wan_opts = [
         entry
         for entry in wan_address_options()
@@ -1453,6 +1457,7 @@ def firewall(request: Request):
         active_tab=active_tab,
         ruleset=ruleset,
         ruleset_error=ruleset_error,
+        nat_exempt_nets=nat_exempt_nets,
     )
 
 

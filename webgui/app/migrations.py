@@ -425,7 +425,6 @@ def _migrate_v21(state: Path) -> None:
         "wg_port": cfg_raw.get("wg_port", 51820),
         "wg_endpoint": cfg_raw.get("wg_endpoint", "192.168.56.10"),
         "lan_net": cfg_raw.get("lan_net", "192.168.56.0/24"),
-        "ipsec_pool": cfg_raw.get("ipsec_pool", "10.20.0.0/24"),
     }
     try:
         normalized = wgmod.normalize_state(raw, cfg)

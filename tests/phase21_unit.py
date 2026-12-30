@@ -139,7 +139,12 @@ expect_error("duplicate interface name rejected", lambda: wg.normalize_state({"i
 expect_error("duplicate port rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.10.0.0/24", "endpoint": "x.example"}, {"name": "wg1", "port": 51820, "network": "10.11.0.0/24", "endpoint": "x.example"}]}, CFG))
 expect_error("overlapping wg networks rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.10.0.0/24", "endpoint": "x.example"}, {"name": "wg1", "port": 51821, "network": "10.10.0.128/25", "endpoint": "x.example"}]}, CFG))
 expect_error("overlap with LAN rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "192.168.56.0/25", "endpoint": "x.example"}]}, CFG))
-expect_error("overlap with IPsec rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.20.0.128/25", "endpoint": "x.example"}]}, CFG))
+legacy_pool_state = wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.20.0.128/25", "endpoint": "x.example"}]}, CFG)
+check(
+    "legacy ipsec_pool config no longer reserves WireGuard networks",
+    legacy_pool_state["interfaces"][0]["network"] == "10.20.0.128/25"
+    and wg.suggest_interface({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.20.0.0/24", "endpoint": "x.example"}]}, CFG)["network"] == "10.10.1.0/24",
+)
 expect_error("IPv6 interface network rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "fd00:1::/64", "endpoint": "x.example"}]}, CFG))
 expect_error("too small network rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.10.0.0/31", "endpoint": "x.example"}]}, CFG))
 expect_error("invalid endpoint rejected", lambda: wg.normalize_state({"interfaces": [{"name": "wg0", "port": 51820, "network": "10.10.0.0/24", "endpoint": "bad host!"}]}, CFG))
@@ -208,7 +213,7 @@ fw_cfg = {**CFG, "wg_interfaces": [{"name": "wg0", "network": "10.10.0.0/24", "p
 check(
     "firewall helper lists multiple WG interfaces",
     [i["name"] for i in rules.wg_interfaces(fw_cfg)] == ["wg0", "wg1"]
-    and rules._wg_nat_sources(fw_cfg) == "192.168.56.0/24, 10.10.0.0/24, 10.11.0.0/24, 10.20.0.0/24",
+    and rules._wg_nat_sources(fw_cfg) == "192.168.56.0/24, 10.10.0.0/24, 10.11.0.0/24",
 )
 
 # ----------------------------------------------------------------- migration

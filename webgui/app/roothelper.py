@@ -448,7 +448,6 @@ def config() -> dict:
         "wg_net": cfg.get("wg_net", "10.10.0.0/24"),
         "wg_port": int(cfg.get("wg_port", 51820)),
         "wg_endpoint": cfg.get("wg_endpoint", "192.168.56.10"),
-        "ipsec_pool": cfg.get("ipsec_pool", "10.20.0.0/24"),
         "gui_port": int(cfg.get("gui_port", 8443) or 8443),
         "gui_access_enabled": cfg.get("gui_access_enabled", False),
         "gui_access_ips": cfg.get("gui_access_ips") or [],
@@ -586,21 +585,7 @@ def _load_suricata_state() -> dict:
 
 
 def _ipsec_policy_nets_from_state(state: dict) -> list[str]:
-    nets: list[str] = []
-    for conn in state.get("connections") or []:
-        if not conn.get("enabled") or str(conn.get("mode") or "vti") != "policy":
-            continue
-        for net in conn.get("remote_ts") or []:
-            try:
-                network = ipaddress.ip_network(str(net), strict=False)
-            except ValueError:
-                continue
-            if network.version != 4 or network.prefixlen == 0:
-                continue
-            text = str(network)
-            if text not in nets:
-                nets.append(text)
-    return nets
+    return rules.ipsec_policy_nets_from_state(state)
 
 
 def _ipsec_policy_conns_from_state(state: dict) -> list[dict]:
@@ -1919,8 +1904,6 @@ def _reserved_networks(
     for wg_net in wg_nets:
         if wg_net:
             reserved.append(("WireGuard", str(wg_net)))
-    if cfg.get("ipsec_pool"):
-        reserved.append(("IPsec", str(cfg["ipsec_pool"])))
     raw = read_json(INTERFACES_FILE, None)
     if isinstance(raw, dict) and raw.get("adopted"):
         for item in raw.get("interfaces") or []:
@@ -11140,18 +11123,12 @@ def _mw_source_ifaces(state: dict) -> list[str]:
 
 def _mw_render_and_run(state: dict, healthy_ids: set[str] | None) -> dict:
     sources = _mw_source_ifaces(state)
-    cfg = {}
-    try:
-        cfg = read_json(CONFIG_FILE, {})
-    except HelperError:
-        cfg = {}
-    ipsec_pool = str(cfg.get("ipsec_pool") or "10.20.0.0/24")
     try:
         extra_exempt_nets = _ipsec_policy_nets_from_state(_load_ipsec_state())
     except HelperError:
         extra_exempt_nets = []
     text = mwmod.render_apply_script(
-        state, healthy_ids, sources, ipsec_pool, extra_exempt_nets=extra_exempt_nets
+        state, healthy_ids, sources, extra_exempt_nets=extra_exempt_nets
     )
     snap = _snapshot_paths([MULTIWAN_SCRIPT, MULTIWAN_UNIT, MULTIWAN_TIMER])
     try:

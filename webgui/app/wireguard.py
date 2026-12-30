@@ -252,7 +252,7 @@ def _normalize_interface(
         raise WireGuardError(f"{name}: Netzgroesse muss zwischen /8 und /30 liegen")
     if net.is_loopback or net.is_link_local or net.is_multicast or net.is_unspecified:
         raise WireGuardError(f"{name}: Netz {net} ist nicht verwendbar")
-    for label, other in [("LAN", cfg.get("lan_net")), ("IPsec", cfg.get("ipsec_pool"))]:
+    for label, other in [("LAN", cfg.get("lan_net"))]:
         if not other:
             continue
         try:
@@ -428,12 +428,11 @@ def suggest_interface(state: dict, cfg: dict) -> dict:
         port += 1
     base = ipaddress.ip_network(str(cfg.get("wg_net") or "10.10.0.0/24"), strict=False)
     existing_nets = [ipaddress.ip_network(i["network"]) for i in existing]
-    for label in ("lan_net", "ipsec_pool"):
-        if cfg.get(label):
-            try:
-                existing_nets.append(ipaddress.ip_network(str(cfg[label]), strict=False))
-            except ValueError:
-                pass
+    if cfg.get("lan_net"):
+        try:
+            existing_nets.append(ipaddress.ip_network(str(cfg["lan_net"]), strict=False))
+        except ValueError:
+            pass
     candidate = None
     for step in range(1, 255):
         raw_int = int(base.network_address) + step * base.num_addresses

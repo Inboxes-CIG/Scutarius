@@ -153,7 +153,7 @@ def main() -> int:
         port += 1
     used_nets = [ipaddress.ip_network(i["network"]) for i in initial["interfaces"]]
     cfg_raw = json.loads(sudo_read(CONFIG_FILE))
-    for key in ("lan_net", "ipsec_pool"):
+    for key in ("lan_net",):
         if cfg_raw.get(key):
             used_nets.append(ipaddress.ip_network(str(cfg_raw[key]), strict=False))
     network = None

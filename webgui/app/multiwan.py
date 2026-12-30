@@ -205,7 +205,6 @@ def render_apply_script(
     state: dict,
     healthier_ids: set[str] | None,
     source_ifaces: list[str],
-    ipsec_pool: str = "10.20.0.0/24",
     extra_exempt_nets: object = None,
 ) -> str:
     active = effective_providers(state, healthier_ids)
@@ -274,12 +273,7 @@ def render_apply_script(
             lines.append(f"nft add rule inet fw_multiwan prerouting iifname {{ {ifaces_quoted} }} ct state new meta mark set {int(last['table_id'])}")
         lines.append("nft add rule inet fw_multiwan prerouting ct mark != 0 meta mark set ct mark")
         lines.append("nft add rule inet fw_multiwan prerouting ct mark set meta mark")
-        pool = str(ipsec_pool or "10.20.0.0/24")
-        try:
-            pool_net = str(ipaddress.ip_network(pool, strict=False))
-        except ValueError:
-            pool_net = "10.20.0.0/24"
-        exempt_targets = [pool_net]
+        exempt_targets: list[str] = []
         if isinstance(extra_exempt_nets, (list, tuple)):
             for item in extra_exempt_nets:
                 try:
@@ -291,13 +285,14 @@ def render_apply_script(
                 text = str(net)
                 if text not in exempt_targets:
                     exempt_targets.append(text)
+        exempt_expr = ""
         if len(exempt_targets) == 1:
-            exempt_expr = f"ip daddr != {exempt_targets[0]}"
-        else:
-            exempt_expr = "ip daddr != { " + ", ".join(exempt_targets) + " }"
+            exempt_expr = f" ip daddr != {exempt_targets[0]}"
+        elif len(exempt_targets) > 1:
+            exempt_expr = " ip daddr != { " + ", ".join(exempt_targets) + " }"
         for provider in active:
             lines.append(
-                f"nft add rule inet fw_multiwan postrouting oifname {shlex.quote(provider['iface'])} {exempt_expr} masquerade"
+                f"nft add rule inet fw_multiwan postrouting oifname {shlex.quote(provider['iface'])}{exempt_expr} masquerade"
             )
     lines += ["", "exit 0", ""]
     return "\n".join(lines)

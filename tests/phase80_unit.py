@@ -187,7 +187,6 @@ merged = sur.collect_home_networks(
 expected_merged = [
     "10.0.0.0/24",
     "10.10.0.0/24",
-    "10.20.0.0/24",
     "10.30.0.0/24",
     "10.31.0.0/28",
     "10.40.0.0/24",
@@ -408,8 +407,8 @@ check(
 )
 
 check(
-    "product version is 0.8.47",
-    config.PRODUCT_VERSION == "0.8.47",
+    "product version is 0.8.48",
+    config.PRODUCT_VERSION == "0.8.48",
     config.PRODUCT_VERSION,
 )
 

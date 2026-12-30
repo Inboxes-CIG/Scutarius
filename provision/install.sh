@@ -27,7 +27,6 @@ LAN_IP="${LAN_IP:-192.168.56.10}"
 LAN_NET="${LAN_NET:-192.168.56.0/24}"
 WG_NET="${WG_NET:-10.10.0.0/24}"
 WG_PORT="${WG_PORT:-51820}"
-IPSEC_POOL="${IPSEC_POOL:-10.20.0.0/24}"
 IPSEC_PSK="${IPSEC_PSK:-}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASS="${ADMIN_PASS:-}"
@@ -528,7 +527,7 @@ fi
 
 # --- initial state (root, then chown) --------------------------------------
 LAN_IF="$LAN_IF" WAN_IF="$WAN_IF" LAN_IP="$LAN_IP" LAN_NET="$LAN_NET" \
-WG_NET="$WG_NET" WG_PORT="$WG_PORT" IPSEC_POOL="$IPSEC_POOL" IPSEC_PSK="$IPSEC_PSK" \
+WG_NET="$WG_NET" WG_PORT="$WG_PORT" IPSEC_PSK="$IPSEC_PSK" \
 SITE_HOSTNAME="$SITE_HOSTNAME" SITE_FQDN="$SITE_FQDN" GUI_PORT="$GUI_PORT" \
 SCUTARIUS_INSTALL_FORM="$(install_form_json)" \
 /opt/scutarius/venv/bin/python - <<'PY'
@@ -557,7 +556,6 @@ cfg = {
     "wg_endpoint": os.environ["LAN_IP"],
     "wg_net": os.environ["WG_NET"],
     "wg_port": int(os.environ["WG_PORT"]),
-    "ipsec_pool": os.environ["IPSEC_POOL"],
 }
 
 def write_if_missing(name, text):
