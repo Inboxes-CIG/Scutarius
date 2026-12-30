@@ -71,6 +71,41 @@ def _gui_access_lines(cfg: dict, wan_ifaces: list[str], gui_port: int) -> list[s
 ADDRESS_LIST_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 IF_MATCH_RE = re.compile(r"^[a-z0-9][a-z0-9_.*-]{0,14}$")
 CT_STATES = ("new", "established", "related", "invalid", "untracked")
+TCP_FLAGS = ("syn", "ack", "fin", "rst", "psh", "urg", "ecn", "cwr")
+RATE_UNITS = ("second", "minute", "hour", "day")
+MAX_RATE = 1_000_000
+FILTER_PROTOS = (
+    "any",
+    "tcp",
+    "udp",
+    "sctp",
+    "icmp",
+    "icmpv6",
+    "igmp",
+    "gre",
+    "esp",
+    "ah",
+    "ospf",
+    "pim",
+    "vrrp",
+    "hip",
+    "other",
+)
+IP_PROTOCOL_NUMBERS = {
+    "tcp": 6,
+    "udp": 17,
+    "icmp": 1,
+    "icmpv6": 58,
+    "igmp": 2,
+    "gre": 47,
+    "esp": 50,
+    "ah": 51,
+    "ospf": 89,
+    "pim": 103,
+    "vrrp": 112,
+    "sctp": 132,
+    "hip": 139,
+}
 DEFAULT_RULE_HOOKS = (
     "input_pre",
     "input_post",
@@ -103,6 +138,45 @@ def _flag(value: object, default: bool = True) -> bool:
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() not in ("0", "false", "off", "no", "")
+
+
+def _bounded_int(value: object, what: str, minimum: int, maximum: int) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise RuleError(f"{what} muss eine ganze Zahl zwischen {minimum} und {maximum} sein")
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        number = int(text)
+    except (TypeError, ValueError) as exc:
+        raise RuleError(
+            f"{what} muss eine ganze Zahl zwischen {minimum} und {maximum} sein"
+        ) from exc
+    if not minimum <= number <= maximum:
+        raise RuleError(f"{what} muss zwischen {minimum} und {maximum} liegen")
+    return number
+
+
+def _tcp_flag_list(value: object, what: str = "TCP-Flags") -> list[str]:
+    if value is None:
+        tokens: list[object] = []
+    elif isinstance(value, str):
+        tokens = [part for part in re.split(r"[,\s]+", value.strip()) if part]
+    elif isinstance(value, (list, tuple, set)):
+        tokens = list(value)
+    else:
+        raise RuleError(f"{what} ist ungueltig")
+    seen: set[str] = set()
+    for token in tokens:
+        flag = str(token).strip().lower()
+        if not flag:
+            continue
+        if flag not in TCP_FLAGS:
+            raise RuleError(f"Ungueltiger TCP-Flag {token!r}")
+        seen.add(flag)
+    return [flag for flag in TCP_FLAGS if flag in seen]
 
 
 def _fmt_network(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
@@ -916,8 +990,13 @@ def normalize_filter_rule(
             raise RuleError("Eine Chain kann nicht auf sich selbst springen")
 
     proto = str(rule.get("proto", "any")).lower()
-    if proto not in ("any", "tcp", "udp", "icmp", "icmpv6", "ospf", "hip"):
-        raise RuleError("Protokoll muss any, tcp, udp, icmp, icmpv6, ospf oder hip sein")
+    if proto not in FILTER_PROTOS:
+        raise RuleError(f"Unbekanntes Protokoll {proto!r}")
+    ip_proto: int | None = None
+    if proto == "other":
+        ip_proto = _bounded_int(rule.get("ip_proto"), "IP-Protokollnummer", 0, 255)
+        if ip_proto is None:
+            raise RuleError("IP-Protokollnummer ist bei Protokoll other erforderlich")
 
     source = str(rule.get("source", "")).strip()
     dest = str(rule.get("dest", "")).strip()
@@ -956,6 +1035,8 @@ def normalize_filter_rule(
         raise RuleError("ICMP-Regel passt nicht zu IPv6-Adressen")
     if proto == "icmpv6" and hinted_family == 4:
         raise RuleError("ICMPv6-Regel passt nicht zu IPv4-Adressen")
+    if proto == "igmp" and hinted_family == 6:
+        raise RuleError("IGMP-Regel passt nicht zu IPv6-Adressen")
     raw_family = str(rule.get("family", "") or "").strip().lower()
     if raw_family in ("auto", "automatisch"):
         raw_family = ""
@@ -971,6 +1052,8 @@ def normalize_filter_rule(
             raise RuleError("ICMP-Regel passt nicht zur Adressfamilie ipv6")
         if proto == "icmpv6" and raw_family != "ipv6":
             raise RuleError("ICMPv6-Regel passt nicht zur Adressfamilie ipv4")
+        if proto == "igmp" and raw_family != "ipv4":
+            raise RuleError("IGMP-Regel passt nicht zur Adressfamilie ipv6")
         family = raw_family
     else:
         family = "ipv6" if hinted_family == 6 else "ipv4"
@@ -1048,6 +1131,16 @@ def normalize_filter_rule(
     if icmp_types and proto not in ("icmp", "icmpv6"):
         raise RuleError("ICMP-Typen sind nur bei Protokoll icmp oder icmpv6 erlaubt")
 
+    tcp_flags = _tcp_flag_list(rule.get("tcp_flags"), "TCP-Flags")
+    tcp_flags_clear = _tcp_flag_list(rule.get("tcp_flags_clear"), "TCP-Flags (nicht gesetzt)")
+    if (tcp_flags or tcp_flags_clear) and proto != "tcp":
+        raise RuleError("TCP-Flags sind nur bei Protokoll tcp erlaubt")
+    overlap = [flag for flag in tcp_flags if flag in tcp_flags_clear]
+    if overlap:
+        raise RuleError(
+            f"TCP-Flag {overlap[0]!r} kann nicht gleichzeitig gesetzt und nicht gesetzt sein"
+        )
+
     hoplimit_raw = rule.get("hoplimit")
     hoplimit: int | None = None
     if hoplimit_raw is not None and str(hoplimit_raw).strip() != "":
@@ -1061,6 +1154,19 @@ def normalize_filter_rule(
             raise RuleError("IPv6-Hop-Limit muss zwischen 0 und 255 liegen")
     if hoplimit is not None and family != "ipv6":
         raise RuleError("IPv6-Hop-Limit ist nur bei Adressfamilie ipv6 erlaubt")
+
+    rate_limit = _bounded_int(rule.get("rate_limit"), "Rate-Limit", 1, MAX_RATE)
+    rate_burst = _bounded_int(rule.get("rate_burst"), "Burst", 1, MAX_RATE)
+    rate_unit = str(rule.get("rate_unit", "") or "").strip().lower()
+    if rate_limit is None:
+        if rate_burst is not None:
+            raise RuleError("Burst benoetigt ein Rate-Limit")
+        rate_unit = ""
+    else:
+        if not rate_unit:
+            rate_unit = "minute"
+        if rate_unit not in RATE_UNITS:
+            raise RuleError("Zeiteinheit muss second, minute, hour oder day sein")
 
     is_default = _flag(rule.get("default"), False)
     hook = str(rule.get("hook", "")).strip().lower()
@@ -1083,6 +1189,7 @@ def normalize_filter_rule(
         "target": target,
         "family": family,
         "proto": proto,
+        "ip_proto": ip_proto,
         "source": source,
         "source_list": source_list,
         "dest": dest,
@@ -1094,7 +1201,12 @@ def normalize_filter_rule(
         "dest_zone": dest_zone,
         "ct_state": ct_states,
         "icmp_types": ", ".join(icmp_types),
+        "tcp_flags": tcp_flags,
+        "tcp_flags_clear": tcp_flags_clear,
         "hoplimit": hoplimit,
+        "rate_limit": rate_limit,
+        "rate_unit": rate_unit,
+        "rate_burst": rate_burst,
         "log": _flag(rule.get("log"), False),
         "desc": clean_desc(rule.get("desc"), ""),
         "enabled": _flag(rule.get("enabled"), True),
@@ -1142,7 +1254,7 @@ def filter_rule_families(rule: object, address_lists: object = None) -> tuple[st
         if isinstance(info, dict) and info.get("family") in ("ipv4", "ipv6"):
             families.add(str(info["family"]))
     proto = str(rule.get("proto") or "any").strip().lower()
-    if proto == "icmp":
+    if proto in ("icmp", "igmp"):
         families.add("ipv4")
     elif proto == "icmpv6":
         families.add("ipv6")
@@ -1350,11 +1462,38 @@ def _filter_conditions(
                 parts.append(f"icmpv6 type {types}")
         else:
             parts.append("meta l4proto ipv6-icmp")
-    elif rule["proto"] == "ospf":
-        parts.append("meta l4proto 89")
-    elif rule["proto"] == "hip":
-        parts.append("meta l4proto 139")
+    elif rule["proto"] == "other":
+        parts.append(f"meta l4proto {int(rule['ip_proto'])}")
+    elif rule["proto"] in IP_PROTOCOL_NUMBERS:
+        parts.append(f"meta l4proto {IP_PROTOCOL_NUMBERS[rule['proto']]}")
+    flags_set = _tcp_flag_list(rule.get("tcp_flags"))
+    flags_clear = _tcp_flag_list(rule.get("tcp_flags_clear"))
+    if flags_set or flags_clear:
+        mask = flags_set + [flag for flag in flags_clear if flag not in flags_set]
+        mask_expr = " | ".join(mask)
+        if flags_set:
+            value_expr = " | ".join(flags_set)
+            if len(flags_set) > 1:
+                value_expr = f"({value_expr})"
+            parts.append(f"tcp flags & ({mask_expr}) == {value_expr}")
+        else:
+            parts.append(f"tcp flags & ({mask_expr}) == 0")
     return parts
+
+
+def _rate_limit_clause(rule: dict) -> str:
+    rate_raw = rule.get("rate_limit")
+    if rate_raw is None or str(rate_raw).strip() == "":
+        return ""
+    rate = int(str(rate_raw).strip())
+    unit = str(rule.get("rate_unit") or "").strip().lower() or "minute"
+    if unit not in RATE_UNITS:
+        raise RuleError("Zeiteinheit muss second, minute, hour oder day sein")
+    clause = f"limit rate {rate}/{unit}"
+    burst_raw = rule.get("rate_burst")
+    if burst_raw is not None and str(burst_raw).strip() != "":
+        clause += f" burst {int(str(burst_raw).strip())} packets"
+    return clause
 
 
 def _filter_line(
@@ -1363,6 +1502,9 @@ def _filter_line(
     zone_ifaces: dict[str, list[str]] | None = None,
 ) -> str:
     parts = _filter_conditions(rule, list_index, zone_ifaces)
+    limit_clause = _rate_limit_clause(rule)
+    if limit_clause:
+        parts.append(limit_clause)
     if rule.get("log"):
         label = rule.get("desc") or rule.get("action", "rule")
         label = label.replace('"', "")

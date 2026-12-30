@@ -1543,6 +1543,11 @@ label, .ds-label {
 }
 .ds-fieldset legend { color: var(--ds-text-muted); font-size: 11.5px; font-weight: 700; padding: 0 5px; }
 .ds-check-row { display: flex; flex-wrap: wrap; gap: var(--ds-space-2) var(--ds-space-4); }
+.ds-tcp-flag-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--ds-space-2) var(--ds-space-3); }
+.ds-tcp-flag-row + .ds-tcp-flag-row { margin-top: var(--ds-space-2); }
+.ds-tcp-flag-label { color: var(--ds-text-muted); font-size: 12px; min-width: 86px; padding-top: 2px; }
+.ds-fieldset .ds-form-grid { margin-top: var(--ds-space-1); }
+.ds-fieldset > .muted.small { margin: var(--ds-space-2) 0 0; }
 .ds-check, .check {
   display: inline-flex;
   align-items: center;

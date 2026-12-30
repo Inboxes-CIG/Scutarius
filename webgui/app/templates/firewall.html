@@ -2,6 +2,7 @@
 {% import "_ui.html" as ui %}
 {% set lists_v4 = address_lists|selectattr('family', 'equalto', 'ipv4')|list %}
 {% set ct_choices = [('new', 'new'), ('established', 'established'), ('related', 'related'), ('invalid', 'invalid'), ('untracked', 'untracked')] %}
+{% set tcp_flag_values = ['syn', 'ack', 'fin', 'rst', 'psh', 'urg', 'ecn', 'cwr'] %}
 {% set nat_count = nat.srcnat|length + nat.dstnat|length %}
 
 {% block page_header %}
@@ -162,6 +163,8 @@
       <tbody data-sortable="filter">
       {% for r in filter_rules %}
         {% set cts = r.get('ct_state') or [] %}
+        {% set tcp_flags = r.get('tcp_flags') or [] %}
+        {% set tcp_flags_clear = r.get('tcp_flags_clear') or [] %}
         <tr data-rule-id="{{ r.id }}" data-ds-row
             data-filter-chain="{{ r.chain }}" data-filter-action="{{ r.action }}"
             data-filter-enabled="{{ 'true' if r.get('enabled', True) else 'false' }}">
@@ -180,7 +183,7 @@
             {% if r.get('log') %}<span class="ds-badge ds-badge--info">log</span>{% endif %}
             {% if not r.get('enabled', True) %}{{ ui.status('disabled', 'aus', 'minus-circle') }}{% endif %}
           </td>
-          <td data-col="proto" data-sort-proto="{{ r.proto }}"><code>{{ r.proto }}</code></td>
+          <td data-col="proto" data-sort-proto="{{ r.proto }}"><code>{{ r.proto }}{% if r.proto == 'other' %} ({{ r.get('ip_proto') }}){% endif %}</code></td>
           <td class="small" data-col="source" data-sort-source="{{ r.get('source') or r.get('source_list') or 'any' }}">
             {% if r.get('source') %}<code>{{ r.source }}</code>
             {% elif r.get('source_list') %}<span class="ds-badge">Liste: {{ r.source_list }}</span>
@@ -199,8 +202,12 @@
             {% if r.get('oif') %}<span class="ds-badge" title="{{ r.oif }}">out {{ interface_labels.get(r.oif, r.oif) }}</span>{% endif %}
             {% if cts %}<span class="ds-badge">ct: {{ cts|join(', ') }}</span>{% endif %}
             {% if r.get('icmp_types') %}<span class="ds-badge">ICMP: {{ r.icmp_types }}</span>{% endif %}
+            {% if tcp_flags %}<span class="ds-badge">TCP-Flags: {{ tcp_flags|join(', ') }}</span>{% endif %}
+            {% if tcp_flags_clear %}<span class="ds-badge">TCP-Flags nicht: {{ tcp_flags_clear|join(', ') }}</span>{% endif %}
+            {% if r.get('rate_limit') %}<span class="ds-badge">Rate: {{ r.rate_limit }}/{{ r.get('rate_unit') }}</span>{% endif %}
+            {% if r.get('rate_burst') %}<span class="ds-badge">Burst: {{ r.rate_burst }}</span>{% endif %}
             {% if r.get('hoplimit') is not none %}<span class="ds-badge">hoplimit {{ r.hoplimit }}</span>{% endif %}
-            {% if not (r.get('source_zone') or r.get('dest_zone') or r.get('iif') or r.get('oif') or cts or r.get('icmp_types') or r.get('hoplimit') is not none) %}<span class="muted">-</span>{% endif %}
+            {% if not (r.get('source_zone') or r.get('dest_zone') or r.get('iif') or r.get('oif') or cts or r.get('icmp_types') or tcp_flags or tcp_flags_clear or r.get('rate_limit') or r.get('hoplimit') is not none) %}<span class="muted">-</span>{% endif %}
           </td>
           <td data-col="desc" data-sort-desc="{{ r.get('desc', '') }}">{{ r.get('desc', '') }}</td>
           <td class="ds-col-actions">
@@ -574,11 +581,23 @@
           <option value="any">any</option>
           <option value="tcp">TCP</option>
           <option value="udp">UDP</option>
+          <option value="sctp">SCTP (IP-Protokoll 132)</option>
           {% if family == 'ipv4' %}<option value="icmp">ICMP (v4)</option>{% endif %}
           {% if family == 'ipv6' %}<option value="icmpv6">ICMPv6</option>{% endif %}
+          {% if family == 'ipv4' %}<option value="igmp">IGMP (v4, IP-Protokoll 2)</option>{% endif %}
+          <option value="gre">GRE (IP-Protokoll 47)</option>
+          <option value="esp">ESP (IP-Protokoll 50)</option>
+          <option value="ah">AH (IP-Protokoll 51)</option>
           <option value="ospf">OSPF/OSPFv3 (IP-Protokoll 89)</option>
+          <option value="pim">PIM (IP-Protokoll 103)</option>
+          <option value="vrrp">VRRP (IP-Protokoll 112)</option>
           <option value="hip">HIP (IP-Protokoll 139)</option>
+          <option value="other">Sonstiges (IP-Protokoll 0–255)</option>
         </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-add-ip-proto">IP-Protokollnummer (nur bei Sonstiges, 0–255)</label>
+        <input id="filter-add-ip-proto" name="ip_proto" type="number" min="0" max="255" placeholder="115">
       </div>
       <div class="ds-field">
         <label for="filter-add-dport">Port/Range (nur TCP/UDP)</label>
@@ -588,6 +607,25 @@
         <label for="filter-add-icmp">ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)</label>
         <input id="filter-add-icmp" name="icmp_types" placeholder="echo-request, time-exceeded">
       </div>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>TCP-Flags (nur TCP, optional)</legend>
+        <div class="ds-tcp-flag-row">
+          <span class="ds-tcp-flag-label">gesetzt</span>
+          <div class="ds-check-row">
+            {% for flag in tcp_flag_values %}
+              <label class="ds-check"><input type="checkbox" name="tcp_flags" value="{{ flag }}"> {{ flag }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="ds-tcp-flag-row">
+          <span class="ds-tcp-flag-label">nicht gesetzt</span>
+          <div class="ds-check-row">
+            {% for flag in tcp_flag_values %}
+              <label class="ds-check"><input type="checkbox" name="tcp_flags_clear" value="{{ flag }}"> {{ flag }}</label>
+            {% endfor %}
+          </div>
+        </div>
+      </fieldset>
     </div>
 
     <div class="ds-form-grid" data-rule-panel="advanced" hidden>
@@ -605,6 +643,29 @@
           {% endfor %}
         </div>
       </fieldset>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Rate-Limit (optional)</legend>
+        <div class="ds-form-grid">
+          <div class="ds-field">
+            <label for="filter-add-rate">Rate (Pakete pro Zeiteinheit)</label>
+            <input id="filter-add-rate" name="rate_limit" type="number" min="1" max="1000000" placeholder="10">
+          </div>
+          <div class="ds-field">
+            <label for="filter-add-rate-unit">Zeiteinheit</label>
+            <select id="filter-add-rate-unit" name="rate_unit">
+              <option value="second">pro Sekunde</option>
+              <option value="minute" selected>pro Minute</option>
+              <option value="hour">pro Stunde</option>
+              <option value="day">pro Tag</option>
+            </select>
+          </div>
+          <div class="ds-field">
+            <label for="filter-add-rate-burst">Burst (Pakete, optional)</label>
+            <input id="filter-add-rate-burst" name="rate_burst" type="number" min="1" max="1000000" placeholder="20">
+          </div>
+        </div>
+        <p class="muted small">Regel greift nur bis zur angegebenen Rate; Überschuss wird von den Folgeregeln geprüft.</p>
+      </fieldset>
       <div class="ds-inline ds-field--wide">
         <label class="ds-check"><input type="checkbox" name="log"> Logging (nft log prefix)</label>
       </div>
@@ -619,6 +680,8 @@
 
 {% if edit_rule %}
 {% set e_cts = edit_rule.get('ct_state') or [] %}
+{% set e_tcp_flags = edit_rule.get('tcp_flags') or [] %}
+{% set e_tcp_flags_clear = edit_rule.get('tcp_flags_clear') or [] %}
 {% call ui.dialog('edit-rule', 'Filterregel bearbeiten', open=True, size='lg', close_href=filter_url, subtitle='Bestehende Regel in thematischen Abschnitten anpassen.') %}
   <form method="post" action="/firewall/filter/update" class="stack" data-dialog-form>
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -726,15 +789,26 @@
       <div class="ds-field">
         <label for="filter-edit-proto">Protokoll</label>
         <select id="filter-edit-proto" name="proto">
-          {% for p, label in [('any', 'any'), ('tcp', 'TCP'), ('udp', 'UDP')] %}
-            <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
-          {% endfor %}
+          <option value="any" {{ 'selected' if edit_rule.proto == 'any' }}>any</option>
+          <option value="tcp" {{ 'selected' if edit_rule.proto == 'tcp' }}>TCP</option>
+          <option value="udp" {{ 'selected' if edit_rule.proto == 'udp' }}>UDP</option>
+          <option value="sctp" {{ 'selected' if edit_rule.proto == 'sctp' }}>SCTP (IP-Protokoll 132)</option>
           {% if family == 'ipv4' %}<option value="icmp" {{ 'selected' if edit_rule.proto == 'icmp' }}>ICMP (v4)</option>{% endif %}
           {% if family == 'ipv6' %}<option value="icmpv6" {{ 'selected' if edit_rule.proto == 'icmpv6' }}>ICMPv6</option>{% endif %}
-          {% for p, label in [('ospf', 'OSPF/OSPFv3 (IP-Protokoll 89)'), ('hip', 'HIP (IP-Protokoll 139)')] %}
-            <option value="{{ p }}" {{ 'selected' if edit_rule.proto == p }}>{{ label }}</option>
-          {% endfor %}
+          {% if family == 'ipv4' %}<option value="igmp" {{ 'selected' if edit_rule.proto == 'igmp' }}>IGMP (v4, IP-Protokoll 2)</option>{% endif %}
+          <option value="gre" {{ 'selected' if edit_rule.proto == 'gre' }}>GRE (IP-Protokoll 47)</option>
+          <option value="esp" {{ 'selected' if edit_rule.proto == 'esp' }}>ESP (IP-Protokoll 50)</option>
+          <option value="ah" {{ 'selected' if edit_rule.proto == 'ah' }}>AH (IP-Protokoll 51)</option>
+          <option value="ospf" {{ 'selected' if edit_rule.proto == 'ospf' }}>OSPF/OSPFv3 (IP-Protokoll 89)</option>
+          <option value="pim" {{ 'selected' if edit_rule.proto == 'pim' }}>PIM (IP-Protokoll 103)</option>
+          <option value="vrrp" {{ 'selected' if edit_rule.proto == 'vrrp' }}>VRRP (IP-Protokoll 112)</option>
+          <option value="hip" {{ 'selected' if edit_rule.proto == 'hip' }}>HIP (IP-Protokoll 139)</option>
+          <option value="other" {{ 'selected' if edit_rule.proto == 'other' }}>Sonstiges (IP-Protokoll 0–255)</option>
         </select>
+      </div>
+      <div class="ds-field">
+        <label for="filter-edit-ip-proto">IP-Protokollnummer (nur bei Sonstiges, 0–255)</label>
+        <input id="filter-edit-ip-proto" name="ip_proto" type="number" min="0" max="255" value="{{ '' if edit_rule.get('ip_proto') is none else edit_rule.get('ip_proto') }}" placeholder="115">
       </div>
       <div class="ds-field">
         <label for="filter-edit-dport">Port/Range (nur TCP/UDP)</label>
@@ -744,6 +818,25 @@
         <label for="filter-edit-icmp">ICMP-Typen (nur ICMP/ICMPv6, kommagetrennt, optional)</label>
         <input id="filter-edit-icmp" name="icmp_types" value="{{ edit_rule.get('icmp_types', '') }}" placeholder="echo-request, time-exceeded">
       </div>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>TCP-Flags (nur TCP, optional)</legend>
+        <div class="ds-tcp-flag-row">
+          <span class="ds-tcp-flag-label">gesetzt</span>
+          <div class="ds-check-row">
+            {% for flag in tcp_flag_values %}
+              <label class="ds-check"><input type="checkbox" name="tcp_flags" value="{{ flag }}" {{ 'checked' if flag in e_tcp_flags }}> {{ flag }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="ds-tcp-flag-row">
+          <span class="ds-tcp-flag-label">nicht gesetzt</span>
+          <div class="ds-check-row">
+            {% for flag in tcp_flag_values %}
+              <label class="ds-check"><input type="checkbox" name="tcp_flags_clear" value="{{ flag }}" {{ 'checked' if flag in e_tcp_flags_clear }}> {{ flag }}</label>
+            {% endfor %}
+          </div>
+        </div>
+      </fieldset>
     </div>
 
     <div class="ds-form-grid" data-rule-panel="advanced" hidden>
@@ -760,6 +853,29 @@
             <label class="ds-check"><input type="checkbox" name="ct_state" value="{{ value }}" {{ 'checked' if value in e_cts }}> {{ label }}</label>
           {% endfor %}
         </div>
+      </fieldset>
+      <fieldset class="ds-fieldset ds-field--wide">
+        <legend>Rate-Limit (optional)</legend>
+        <div class="ds-form-grid">
+          <div class="ds-field">
+            <label for="filter-edit-rate">Rate (Pakete pro Zeiteinheit)</label>
+            <input id="filter-edit-rate" name="rate_limit" type="number" min="1" max="1000000" value="{{ '' if edit_rule.get('rate_limit') is none else edit_rule.get('rate_limit') }}" placeholder="10">
+          </div>
+          <div class="ds-field">
+            <label for="filter-edit-rate-unit">Zeiteinheit</label>
+            <select id="filter-edit-rate-unit" name="rate_unit">
+              <option value="second" {{ 'selected' if edit_rule.get('rate_unit') == 'second' }}>pro Sekunde</option>
+              <option value="minute" {{ 'selected' if (edit_rule.get('rate_unit') or 'minute') == 'minute' }}>pro Minute</option>
+              <option value="hour" {{ 'selected' if edit_rule.get('rate_unit') == 'hour' }}>pro Stunde</option>
+              <option value="day" {{ 'selected' if edit_rule.get('rate_unit') == 'day' }}>pro Tag</option>
+            </select>
+          </div>
+          <div class="ds-field">
+            <label for="filter-edit-rate-burst">Burst (Pakete, optional)</label>
+            <input id="filter-edit-rate-burst" name="rate_burst" type="number" min="1" max="1000000" value="{{ '' if edit_rule.get('rate_burst') is none else edit_rule.get('rate_burst') }}" placeholder="20">
+          </div>
+        </div>
+        <p class="muted small">Regel greift nur bis zur angegebenen Rate; Überschuss wird von den Folgeregeln geprüft.</p>
       </fieldset>
       <div class="ds-inline ds-field--wide">
         <label class="ds-check"><input type="checkbox" name="log" {{ 'checked' if edit_rule.get('log') }}> Logging (nft log prefix)</label>

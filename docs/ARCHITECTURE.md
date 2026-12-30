@@ -1207,6 +1207,30 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tests**: `tests/phase39_unit.py`, aktualisierte Phase-32/38-Tests; VM-Live:
   vollständiger `--update`-Lauf, State-Hashes unverändert, Dienste aktiv.
 
+## Phase 86: Firewall-Regeln - erweiterte Protokolle, TCP-Flags und Rate-Limits
+
+- **Protokolle** (`rules.py`, `main.py`, `templates/firewall.html`):
+  `normalize_filter_rule()` akzeptiert neben any/tcp/udp/icmp/icmpv6/ospf/hip
+  jetzt auch sctp (132), gre (47), esp (50), ah (51), igmp (2, nur IPv4),
+  pim (103), vrrp (112) und `other` mit `ip_proto` 0-255. Das Rendering
+  erzeugt `meta l4proto <nummer>`; IGMP wird wie ICMP der Familie IPv4
+  zugeordnet und mit IPv6-Adressen/Familie abgelehnt.
+- **TCP-Flags**: `tcp_flags` (gesetzt) und `tcp_flags_clear` (nicht gesetzt)
+  werden als geordnete Listen der Flags syn, ack, fin, rst, psh, urg, ecn,
+  cwr gespeichert (nur bei Protokoll tcp; ueberschneidungsfrei) und als
+  `tcp flags & (<maske>) == <wert>` bzw. `== 0` gerendert.
+- **Rate-Limit**: `rate_limit` (1..1000000), `rate_unit`
+  (second/minute/hour/day) und optional `rate_burst` (1..1000000) erzeugen
+  `limit rate N/<einheit> [burst M packets]` vor Log/Aktion. Die Regel greift
+  nur bis zur angegebenen Rate; Ueberschuss wird von den Folgeregeln geprueft.
+  Der automatische Block-Log der Standardregeln bleibt davon unberuehrt.
+- **GUI**: Anlegen-/Bearbeiten-Dialoge erhalten Protokollauswahl inkl.
+  Sonstiges/IP-Protokollnummer, TCP-Flag-Checkboxen (gesetzt/nicht gesetzt)
+  und Rate-Limit-Felder (Erweitert-Tab); die Filtertabelle zeigt
+  Protokollnummer, Flag- und Rate-Badges. Alle Labels sind DE/EN uebersetzt.
+- **Version**: 0.8.47. **Tests**: `tests/phase86_unit.py`, bestehende
+  Phase-Tests, VM-`nft -c`- und Browser-Pruefung.
+
 ## Phase 85: Theme-System mit fuenf Designs und Hell/Dunkel-Varianten
 
 - **Designs** (`webgui/app/static/style.css`): Zusaetzlich zum Standard
@@ -1229,7 +1253,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   fuer Dunkel/Hell (`data-theme-pick`). Die Auswahl wird browser-lokal in
   `localStorage` (`scutarius-design`, `scutarius-theme`) gespeichert und vor
   dem ersten Paint angewendet; `themechange` wird weiter dispatcht.
-- **Version**: 0.8.46. **Tests**: `tests/phase85_unit.py`, bestehende
+- **Version**: 0.8.47. **Tests**: `tests/phase85_unit.py`, bestehende
   Phase-Tests, Browser-Pruefung aller zehn Varianten.
 
 ## Phase 84: UI-Feinschliff - Kennzahlenleisten entfernt, Tabs oben
@@ -1242,7 +1266,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   Interfaces, IDS/IPS, Routing, System, Diagnose, OpenConnect, OpenVPN,
   WireGuard, IPsec, DHCP, DNS, Skripte, Logs) stehen wieder direkt unter dem
   Seitenkopf bzw. Feedback-Meldungen und vor den Inhalten.
-- **Version**: 0.8.46. **Tests**: `tests/phase84_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase84_unit.py`.
 
 ## Phase 83: Refined Flat Ops UI und lokale Fira-Schriften
 
@@ -1273,7 +1297,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   Template-Balance, i18n und die `verify.sh`-Pruefung; Browser-Checks in
   Dark/Light, 375/1440 px, Deutsch/Englisch, Dialog/Drawer und ohne
   horizontalen Ueberlauf.
-- **Version**: 0.8.46. **Tests**: `tests/phase83_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase83_unit.py`.
 
 ## Phase 82: IPsec-Policy-Spoofing-Schutz und FRR nur bei Bedarf
 
@@ -1296,7 +1320,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `routing_status()` liefert `needed`/`daemons` und ueberspringt `vtysh` bei
   inaktivem Dienst. Installer, `verify.sh` und die Routing-Statuskarte bilden
   Leerlauf und Bedarf ab.
-- **Version**: 0.8.46. **Tests**: `tests/phase82_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase82_unit.py`.
 
 ## Phase 81: Suricata lokaler Traffic und IDS auf allen Interfaces
 
@@ -1312,7 +1336,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `cluster-id`); Einzel-Interface-Auswahl bleibt `--af-packet=<iface>`.
 - `roothelper._sync_suricata_home_net()` und `suricata_apply()` aktualisieren
   HOME_NET und AF_PACKET-Liste; `install.sh`/`verify.sh` pruefen beide.
-- **Version**: 0.8.46. **Tests**: `tests/phase81_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase81_unit.py`.
 
 ## Phase 80: Dynamisches Suricata HOME_NET
 
@@ -1331,7 +1355,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `HOME_NET` ein und validiert die Kandidaten-YAML mit Kandidatenregeln.
   `install.sh` setzt keinen statischen Wert mehr; `verify.sh` prueft die
   Synchronitaet.
-- **Version**: 0.8.46. **Tests**: `tests/phase80_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase80_unit.py`.
 
 ## Phase 79: IPsec-Partner ohne feste IP (dynamisch / %any)
 
@@ -1344,7 +1368,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - `main.py` uebernimmt `dynamic_remote` aus dem Formular; `s2s_form.html` und
   `app.js` steuern die Felder; `ipsec.html` zeigt `dynamisch / %any` und die
   Remote-ID; aktive SAs zeigen die tatsaechliche Partner-IP.
-- **Version**: 0.8.46. **Tests**: `tests/phase79_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase79_unit.py`.
 
 ## Phase 78: Vereinfachter Installationsweg (get.sh)
 
@@ -1356,7 +1380,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - Bei vorhandener Installation (`/etc/scutarius/config.json` + `users.json`)
   und fehlendem Modus-Flag wird `--update` vorangestellt; Root-/sudo-Start,
   amd64-Pruefung und DE/EN-Meldungen sind eingebaut.
-- **Version**: 0.8.46. **Tests**: `tests/phase78_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase78_unit.py`.
 
 ## Phase 77: Firewall-Filterregeln mit Quell- und Ziel-Zone
 
@@ -1369,7 +1393,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - `main.py` baut `firewall_zone_ifaces()`/`firewall_zone_options()` aus
   `interfaces.json` und uebergibt sie an `firewall.html`; `app.js` haelt
   Zone und Interface pro Seite konsistent.
-- **Version**: 0.8.46. **Tests**: `tests/phase77_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase77_unit.py`.
 
 ## Phase 76: Konfigurierbare SSH-Anmeldung
 
@@ -1384,7 +1408,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   Tab **SSH**. Der Installer seedet `ssh.json` nur bei Bedarf und wendet die
   gespeicherte Richtlinie an; `verify.sh` prueft die effektive `sshd -T`-
   Einstellung gegen `ssh.json`.
-- **Version**: 0.8.46. **Tests**: `tests/phase76_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase76_unit.py`.
 
 ## Phase 75: IPsec-Aktivtab und einheitliches VPN-Log
 
@@ -1407,7 +1431,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   Der Installer setzt `/var/log/scutarius` auf `0751` und die Logdateien auf
   Gruppe `adm`, damit der als `syslog` (Gruppe `adm`) laufende rsyslog die
   Datei lesen kann.
-- **Version**: 0.8.46. **Tests**: `tests/phase75_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase75_unit.py`.
 
 ## Phase 74: Optionale CPU-Temperatur im Dashboard
 
@@ -1417,7 +1441,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `/api/dashboard`/`dashboard.html` als optionales Feld `cpu_temp`
   (`{celsius, label}` oder `null`); UI-Zeile nur bei Sensorwert sichtbar,
   Live-Update alle 2 s in `app.js`.
-- **Version**: 0.8.46. **Tests**: `tests/phase74_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase74_unit.py`.
 
 ## Phase 73: PSK-Spezifitaet und OpenVPN-Default
 
@@ -1428,7 +1452,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **OpenVPN**: Default `user_vpn.enabled=false`, `s2s.enabled=false`;
   Update-Migration in `provision/install.sh` fuer unberuehrte 0.8.33-Defaults;
   Installer-/Updater-Abschlussstatus und `verify.sh` beruecksichtigen OpenVPN.
-- **Version**: 0.8.46. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
+- **Version**: 0.8.47. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
 
 ## Phase 72: OpenVPN, Hintergrund-DNS-Job und IPsec-UI-Fixes
 
@@ -1452,7 +1476,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **IPsec-UI**: `ui.js` ergaenzt die fehlenden Builder-Icons; `ipsec.html`
   markiert die IKE-/ESP-Hinzufuegen-Links mit `data-proposal-kind`, `app.js`
   setzt Typ/Formular/Liste beim Oeffnen des Dialogs zurueck.
-- **Version**: 0.8.46. **Tests**: `tests/phase72_unit.py`, VM-Live- und
+- **Version**: 0.8.47. **Tests**: `tests/phase72_unit.py`, VM-Live- und
   Browser-Tests.
 
 ## Phase 71: IPsec-Baukasten, TOTP-Auto-Pflicht und grosse DNS-Quellen
@@ -1466,7 +1490,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `domain_count`, `iter_filter_lines`, `parse_blocklist_line`),
   `roothelper.py` (Streaming-Fetch, dateibasiertes Apply mit laengeren
   Timeouts und Quellenbereinigung), `main.py` (1800-s-Timeouts, Merge).
-- **Version**: 0.8.46. **Tests**: `tests/phase71_unit.py`, VM-Live-Test.
+- **Version**: 0.8.47. **Tests**: `tests/phase71_unit.py`, VM-Live-Test.
 
 ## Phase 70: Passwort-Hashes fuer lokale OpenConnect-Benutzer
 
@@ -1481,7 +1505,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Lebenszyklus**: Passwort setzen entfernt Hash, Umbenennen verschiebt
   Hash-Eintrag, Loeschen entfernt ihn; `encrypted` behaelt den urspruenglichen
   Bindungsbenutzernamen. Backups enthalten die Datei nur als sensiblen State.
-- **Version**: 0.8.46. **Tests**: `tests/phase70_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase70_unit.py`.
 
 ## Phase 69: Ubuntu-Systemupdates unter System -> Update
 
@@ -1502,7 +1526,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   in `main.py`; `system_page()` liefert `os_update_info`/`os_update_error`;
   Template `system.html` Update-Panel mit vier Karten; `app.js` Auto-Refresh
   fuer beide Update-Jobs.
-- **Version**: 0.8.46. **Tests**: `tests/phase69_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase69_unit.py`.
 
 ## Phase 68: TOTP-QR-Code im Dialog
 
@@ -1517,7 +1541,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **CSS**: `.totp-qr-view`, `.totp-qr-user`, `.totp-qr-uri`; QR 240 px mit
   responsivem `max-width`; alte `.totp-enroll`-Regel entfernt.
 - **i18n**: Laufzeit-/Template-Kataloge ergänzt; keine fehlenden Schlüssel.
-- **Version**: 0.8.46. **Tests**: `tests/phase68_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase68_unit.py`.
 
 ## Phase 67: OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue
 
@@ -1548,7 +1572,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Mobiles Menue** (`base.html`, `style.css`, `ui.js`): `mobile-topbar`,
   `data-nav-toggle`, `#app-sidebar`, Scrim und `initMobileNav()`; unter 900 px
   Sidebar als Drawer, Desktop unverändert.
-- **Version**: 0.8.46. **Tests**: `tests/phase67_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase67_unit.py`.
 
 ## Phase 66: Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Syslog
 
@@ -1591,7 +1615,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   `tab=kernel`); Skripte/Cron mit Tabs Skripte/Jobs/Log; WireGuard-Tabs
   Interfaces/Peers/Log; OpenConnect-Tab Log; Interfaces-Zonen als Tabelle;
   IPsec-S2S-Dropdowns mit Profil-Reset und Proposal-Vorlage.
-- **Version**: 0.8.46. **Tests**: `tests/phase66_unit.py` und angepasste
+- **Version**: 0.8.47. **Tests**: `tests/phase66_unit.py` und angepasste
   Phase-Tests; Browser-/VM-Live-Prüfungen.
 
 ## Konsolidiertes Designsystem und vollständig migrierte WebGUI (Phase 65)
@@ -1636,7 +1660,7 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
 - **Tabellen/Layout**: `ds-table`-Tabellen sind in `.ds-table-wrap` gekapselt
   (horizontales Scrollen auf kleinen Displays); Routing-Hinweis liegt unter den
   Link-Tabs; in Dialogen/Drawern keine `data-confirm`-Verschachtelung.
-- **Version**: `config.PRODUCT_VERSION = "0.8.46"`.
+- **Version**: `config.PRODUCT_VERSION = "0.8.47"`.
 - **Tests**: `tests/phase65_unit.py`, `tests/phase65_consolidation_unit.py`
   sowie Phase-16/23/24/27/28/58/64/65-Anpassungen; lokal 59 bestanden/5
   optionale Abhängigkeiten übersprungen, VM 64 bestanden; Browser-Prüfung

@@ -999,7 +999,7 @@ vor den Änderungen angelegt.
 
 ## Phase 23 - Scutarius 0.0.1_dev Branding, Umbenennung und Listen-Add-Panels (umgesetzt)
 
-- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.46** unter Logo und
+- **Produkt**: Anzeige **Scutarius by Inboxes** mit Version **0.8.47** unter Logo und
   Hostname in Sidebar und Login; zentrale Konstanten `PRODUCT_NAME`, `PRODUCT_VENDOR`,
   `PRODUCT_VERSION` in `config.py`, per Jinja-Globals in allen Templates verfügbar.
 - **Technische Umbenennung**: Alle bisherigen `scutarius`-Bezeichner stammen aus der
@@ -1273,20 +1273,30 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Tests**: `tests/phase39_unit.py`; vollständiger `--update`-Live-Lauf auf
   der VM mit unveränderten State-Hashes und aktiven Diensten.
 
+## Phase 86 - Firewall-Regeln: erweiterte Protokolle, TCP-Flags und Rate-Limits (umgesetzt)
+
+- **Protokolle**: any, tcp, udp, sctp, icmp, icmpv6, igmp (IPv4), gre, esp,
+  ah, ospf, pim, vrrp, hip sowie sonstige IP-Protokollnummern 0-255.
+- **TCP-Flags**: gesetzte und nicht gesetzte Flags (syn, ack, fin, rst, psh,
+  urg, ecn, cwr) mit nftables-Maske.
+- **Rate-Limit**: Paketrate pro Sekunde/Minute/Stunde/Tag mit optionalem
+  Burst; Ueberschuss faellt an Folgeregeln.
+- **Version**: 0.8.47. **Tests**: `tests/phase86_unit.py`, VM-/Browser-Pruefung.
+
 ## Phase 85 - Theme-System mit fuenf Designs und Hell/Dunkel-Varianten (umgesetzt)
 
 - **Fuenf Themes**: Refined Flat Ops (Standard), Nightwatch, Daylight,
   Ironclad und Terra, jeweils in Hell und Dunkel (10 Varianten).
 - **Auswahl**: Schnellwahl im Kopfbereich plus System-Tab **Darstellung** mit
   Vorschau-Karten und Dunkel/Hell-Buttons; Speicherung browser-lokal.
-- **Version**: 0.8.46. **Tests**: `tests/phase85_unit.py`, Browser-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase85_unit.py`, Browser-Pruefung.
 
 ## Phase 84 - UI-Feinschliff: Kennzahlenleisten entfernt, Tabs oben (umgesetzt)
 
 - **Aufgeraeumte Seiten**: Die Kennzahlenleisten unter dem Seitenkopf wurden
   auf allen Unterseiten entfernt; die Tab-Leisten stehen wieder direkt oben
   und fuehren die Inhalte an.
-- **Version**: 0.8.46. **Tests**: `tests/phase84_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase84_unit.py`.
 
 ## Phase 83 - Refined Flat Ops UI und lokale Fira-Schriften (umgesetzt)
 
@@ -1301,7 +1311,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Seiten**: Reduziertes Login ohne Zusatztexte; ueberarbeitetes Dashboard
   und alle Fachseiten mit konsistenten Kennzahlen, Tab-Icons und Terminal-
   Ausgaben; doppelte Kopf-Badges und redundante Untertitel entfernt.
-- **Version**: 0.8.46. **Tests**: `tests/phase83_unit.py`, Browser-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase83_unit.py`, Browser-Pruefung.
 
 ## Phase 82 - IPsec-Policy-Spoofing-Schutz und FRR nur bei Bedarf (umgesetzt)
 
@@ -1315,7 +1325,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Prefix-/Community-Listen und Route-Maps allein starten nicht. Deaktivieren
   stoppt/deaktiviert FRR; Routing-Statuskarte, Installer und `verify.sh`
   unterscheiden Bedarf/Leerlauf.
-- **Version**: 0.8.46. **Tests**: `tests/phase82_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase82_unit.py`, VM-Pruefung.
 
 ## Phase 81 - Suricata lokaler Traffic und IDS auf allen Interfaces (umgesetzt)
 
@@ -1327,7 +1337,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   `suricata.yaml` (ohne `lo`, Bridge-/Bond-Slaves, eindeutige `cluster-id`);
   Interface-/VPN-Aenderungen aktualisieren die Liste. Einzel-Interface-Modus
   bleibt unveraendert.
-- **Version**: 0.8.46. **Tests**: `tests/phase81_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase81_unit.py`, VM-Pruefung.
 
 ## Phase 80 - Dynamisches Suricata HOME_NET (umgesetzt)
 
@@ -1339,7 +1349,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   aktualisieren `/etc/suricata/suricata.yaml` nach `suricata -T`-Pruefung und
   Suricata-Neustart; Fehler/Rollback stellen das alte `HOME_NET` wieder her.
   Installer und `verify.sh` nutzen dieselbe Ableitung; kein statischer Wert.
-- **Version**: 0.8.46. **Tests**: `tests/phase80_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase80_unit.py`, VM-Pruefung.
 
 ## Phase 79 - IPsec-Partner ohne feste IP (dynamisch / %any, umgesetzt)
 
@@ -1349,7 +1359,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **GUI/Tabelle/Log**: Checkbox mit JS-Steuerung, Tabellen-Badge
   `dynamisch / %any`, tatsaechliche Partner-IP in Aktive SAs; PSK-Bindung an
   id1/id2. Sicherheitshinweis in Doku.
-- **Version**: 0.8.46. **Tests**: `tests/phase79_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase79_unit.py`, VM-Pruefung.
 
 ## Phase 78 - Vereinfachter Installationsweg (umgesetzt)
 
@@ -1359,7 +1369,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Modus-Flag automatisch mit `--update` aktualisiert.
 - **Doku/Tests**: README, Wiki, Betrieb/Architektur/CAPABILITIES,
   `tests/phase78_unit.py`, `bash -n` und VM-Live-Test.
-- **Version**: 0.8.46.
+- **Version**: 0.8.47.
 
 ## Phase 77 - Firewall-Filterregeln mit Quell- und Ziel-Zone (umgesetzt)
 
@@ -1368,7 +1378,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   leere oder mit Interface-Feldern kollidierende Angaben.
 - **Anzeige/JS/i18n**: Zonen-Badges in der Regel-Tabelle, gegenseitiges
   Deaktivieren von Zone/Interface, DE/EN-Uebersetzungen.
-- **Version**: 0.8.46. **Tests**: `tests/phase77_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase77_unit.py`, VM-Pruefung.
 
 ## Phase 76 - Konfigurierbare SSH-Anmeldung (umgesetzt)
 
@@ -1377,7 +1387,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **Anwendung**: `/etc/scutarius/ssh.json` + `00-fw01.conf`, `sshd -t`-
   Validierung, Reload/Rollback, Audit und Backup; Installer/Update erhalten
   die Auswahl, `verify.sh` prueft die effektive Richtlinie.
-- **Version**: 0.8.46. **Tests**: `tests/phase76_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase76_unit.py`, VM-Pruefung.
 
 ## Phase 75 - IPsec-Aktivtab und einheitliches VPN-Log (umgesetzt)
 
@@ -1387,14 +1397,14 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   User/S2S/Client, IPsec) mit Aufbau, Ende, Grund und Dauer in einer separaten
   Datei `/var/log/scutarius/vpn.log` und im WebGUI-Tab **Logs -> VPN-Log**;
   Weitergabe per rsyslog als Quelle **VPN-Verbindungsprotokoll**.
-- **Version**: 0.8.46. **Tests**: `tests/phase75_unit.py`, VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase75_unit.py`, VM-Pruefung.
 
 ## Phase 74 - Optionale CPU-Temperatur im Dashboard (umgesetzt)
 
 - Dashboard zeigt die CPU-Temperatur aus Linux-Sysfs (hwmon/thermal) mit
   Sensorname an, sofern das System einen Sensor liefert; ohne Sensor bleibt die
   Zeile ausgeblendet. Live-Aktualisierung alle 2 Sekunden.
-- **Version**: 0.8.46. **Tests**: `tests/phase74_unit.py`, VM-/Browser-Prüfung.
+- **Version**: 0.8.47. **Tests**: `tests/phase74_unit.py`, VM-/Browser-Prüfung.
 
 ## Phase 73 - IPsec-PSK pro Verbindung und OpenVPN-Standard aus (umgesetzt)
 
@@ -1406,7 +1416,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   **User-VPN aus**; unberuehrte 0.8.33-Defaults werden beim Update deaktiviert.
 - **Installer/Updater**: OpenVPN-Statuszeile in der Abschlussausgabe,
   Abschlusspruefungen und `verify.sh` fuer den ausgeschalteten Standard.
-- **Version**: 0.8.46. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
+- **Version**: 0.8.47. **Tests**: `tests/phase73_unit.py`, VM-Live-Test.
 
 ## Phase 72 - OpenVPN, Hintergrund-DNS-Update und IPsec-UI-Fixes (umgesetzt)
 
@@ -1425,7 +1435,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Dateibereinigung und UI-Polling; funktioniert ohne geoeffnete WebGUI.
 - **IPsec-UI**: echte Aktions-Icons (Bearbeiten/Hoch/Runter/Entfernen/Drag)
   und korrektes Vorauswaehlen von ESP bzw. IKE beim Hinzufuegen.
-- **Version**: 0.8.46. **Tests**: `tests/phase72_unit.py`, VM-Live- und
+- **Version**: 0.8.47. **Tests**: `tests/phase72_unit.py`, VM-Live- und
   Browser-Pruefung.
 
 ## Phase 71 - IPsec-Baukasten, TOTP-Auto-Pflicht und grosse DNS-Listen (umgesetzt)
@@ -1435,7 +1445,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **OpenConnect**: TOTP-Secret erzwingt 2FA automatisch je Benutzer.
 - **DNS-Filter**: sehr grosse Quellen werden gestreamt und dateibasiert
   gespeichert/gerendert; getestet mit 10,8 Mio. Domains.
-- **Version**: 0.8.46. **Tests**: `tests/phase71_unit.py`.
+- **Version**: 0.8.47. **Tests**: `tests/phase71_unit.py`.
 
 ## Phase 70 - Passwort-Hashes fuer lokale OpenConnect-Benutzer (umgesetzt)
 
@@ -1444,7 +1454,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   hinterlegt werden; Verifikation im PAM-Helfer, Hash nie in UI/Audit/Log,
   getrennte root-only Speicherung inkl. Backup, Synchronisation bei
   Passwortwechsel/Umbenennen/Loeschen.
-- **Version**: 0.8.46. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase70_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 69 - Ubuntu-Systemupdates unter System -> Update (umgesetzt)
 
@@ -1453,14 +1463,14 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Neustart-Hinweis; Suche (`apt-get update`, `apt list --upgradable`) und
   Installation (`apt-get dist-upgrade` im Hintergrund mit Log, Status,
   Auto-Refresh, Konflikt-Schutz) direkt aus der WebGUI.
-- **Version**: 0.8.46. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase69_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 68 - TOTP-QR-Code im Dialog (umgesetzt)
 
 - **TOTP**: Button **QR-Code** je Eintrag öffnet einen Dialog mit großem
   QR-Code, Benutzername/Beschreibung und otpauth-URI; Tabelle bleibt kompakt,
   Schließen per Button, X, Escape oder Klick außerhalb.
-- **Version**: 0.8.46. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
+- **Version**: 0.8.47. **Tests**: `tests/phase68_unit.py`, Browser-/VM-Pruefung.
 
 ## Phase 67 - OpenConnect-Schutz/Protokoll, Trennen-Button und mobiles Menue (umgesetzt)
 
@@ -1472,7 +1482,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Sitzungen.
 - **WebGUI mobil**: Aufklappmenü als Drawer mit Kopfleiste und Menü-Button
   unter 900 px; Desktop-Sidebar unverändert.
-- **Version**: 0.8.46. **Tests**: `tests/phase67_unit.py`, bestehende
+- **Version**: 0.8.47. **Tests**: `tests/phase67_unit.py`, bestehende
   Phase-Tests, Browser-/VM-Pruefungen.
 
 ## Phase 66 - Dashboard, VPN-Protokolle, Interfaces, Firewall-Tabs, DNS-Filter, QoS und Remote-Syslog (umgesetzt)
@@ -1499,7 +1509,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   (Alles/Audit/Auth/Firewall/IDS/Skripte-Monitoring), rsyslog-Drop-in mit
   `imfile`, UI-Tabelle + Dialog/Drawer.
 - **Skripte & Cron**: Tabs Skripte, Cron-Jobs, Ausführungsprotokoll.
-- **Version**: 0.8.46. **Tests**: `tests/phase66_unit.py`, aktualisierte
+- **Version**: 0.8.47. **Tests**: `tests/phase66_unit.py`, aktualisierte
   Phase-Tests, Browser-/VM-Live und `verify.sh`.
 
 ## Phase 65 - Konsolidiertes Designsystem und vollständig migrierte WebGUI (umgesetzt)
@@ -1526,7 +1536,7 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
   Drawern verschachtelt), Toasts, Pending-/Rollback-Banner mit Countdown.
 - **Offene Punkte**: keine aus der Designsystem-Migration; alle Seiten sind
   migriert.
-- **Version**: 0.8.46. **Tests**: `tests/phase65_unit.py`,
+- **Version**: 0.8.47. **Tests**: `tests/phase65_unit.py`,
   `tests/phase65_consolidation_unit.py`; lokal 59 Tests bestanden (5 optionale
   Abhängigkeiten übersprungen), VM 64 Tests bestanden; Browser-Checks (Headless
   Chrome, 66 Routen/Tabs, Desktop/Mobil, Light/Dark, DE/EN) ohne Überlauf oder

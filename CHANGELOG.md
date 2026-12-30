@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.47 - 2026-12-30
+
+### Release 0.8.47 - Firewall-Regeln: erweiterte Protokolle, TCP-Flags und Rate-Limits (Phase 86)
+
+- **Erweiterte Protokolle**: Firewall-Filterregeln unterstuetzen zusaetzlich
+  SCTP (132), GRE (47), ESP (50), AH (51), IGMP (2, nur IPv4), PIM (103) und
+  VRRP (112) sowie **Sonstiges** fuer eine freie IP-Protokollnummer 0-255
+  (`proto = other` + `ip_proto`); das Rendering nutzt `meta l4proto <nummer>`.
+- **TCP-Flags**: Im Tab **Protokoll & Ports** lassen sich TCP-Flags als
+  **gesetzt** und/oder **nicht gesetzt** waehlen (syn, ack, fin, rst, psh,
+  urg, ecn, cwr; nur Protokoll TCP). Rendering als
+  `tcp flags & (<maske>) == <wert>` bzw. `== 0`.
+- **Rate-Limit**: Im Tab **Erweitert** begrenzt eine optionale Paketrate
+  (1-1000000 pro Sekunde/Minute/Stunde/Tag) mit optionalem Burst
+  (1-1000000 Pakete) die Treffer der Regel (`limit rate N/<einheit>
+  [burst M packets]`); Ueberschuss wird von den Folgeregeln geprueft.
+- **Validierung und GUI**: Normalisierung lehnt ungueltige Protokollnummern,
+  Flag-Kombinationen, Raten, Einheiten und Bursts ab; Anlegen-/Bearbeiten-
+  Dialoge und Filtertabelle zeigen die neuen Felder und Badges, i18n
+  Deutsch/Englisch ist ergaenzt. Bestehende Regeln ohne neue Felder werden
+  unveraendert normalisiert und gerendert; `nft -c` prueft vor dem Anwenden.
+- **Produktversion**: `0.8.47` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase86_unit.py`, bestehende Phase-Tests, VM-`nft -c`-
+  und Browser-Pruefung.
+
 ## 0.8.46 - 2026-12-30
 
 ### Release 0.8.46 - Theme-System mit fuenf Designs und Hell/Dunkel-Varianten (Phase 85)

@@ -146,11 +146,11 @@ check(
     and "get.sh" in ops
     and "Phase 78" in arch
     and "Phase 78" in caps
-    and "0.8.46" in changelog
+    and "0.8.47" in changelog
     and "Phase 78" in agenda
     and "curl -fsSL" in changelog,
 )
-check("product version is 0.8.46", config.PRODUCT_VERSION == "0.8.46", config.PRODUCT_VERSION)
+check("product version is 0.8.47", config.PRODUCT_VERSION == "0.8.47", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:
