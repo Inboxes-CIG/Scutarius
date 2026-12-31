@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.8.56 - 2026-12-31
+
+### Release 0.8.56 - 2-Node-Cluster: VRRP, Config-/Lease-/Fail2ban-Sync, conntrackd (Phase 95)
+
+- **Cluster-Konfiguration/UI**: Neues Modul `cluster.py` und Tab **System → Cluster**
+  mit Status (Node, Rolle, VRRP/Master, Peer, letzter Sync, Lease-/Fail2ban-Sync,
+  conntrackd, Historie, Warnungen), Cluster-Key/Peer-Key, Host-Key-Scan,
+  manuellem Sync, Master-Wechsel und Rollback. Standby-GUI ist fuer gemeinsame
+  Konfiguration read-only; node-lokale Netzwerk-/Cluster-Einstellungen bleiben
+  bearbeitbar. Split-Brain wird erkannt und gewarnt (VRRP-Standard, kein Fencing).
+- **VRRP**: VRRP-Instanzen unterstuetzen zusaetzlich Unicast (`unicast_src_ip`
+  automatisch aus dem Interface, `unicast_peer`), `track_interfaces`,
+  Health-Checks (Ping/TCP pro Instanz mit Intervall/Timeout/Fehlversuchen/Gewicht),
+  `router_id` aus dem Hostnamen, Notify-Hooks fuer Master-only-Dienste
+  (DNS/DHCP/RA/Kea/ndppd nur auf dem Master) und manuellen Master-Wechsel per
+  GUI/CLI (`/run/scutarius/vrrp-force-backup-*`).
+- **Shared Config Sync**: Master-autoritativer Push ueber SSH mit eigenem
+  Cluster-Key, Host-Pinning, Manifest/SHA-256 und Historie/Rollback. Repliziert
+  werden alle gemeinsamen States inkl. Secrets, TLS/PKI/Zertifikate/ACME sowie
+  als Overlays geteilte `config.json`-Felder, Zonen, statische DHCP/DNS-Daten
+  und DHCP/DNS-Serverfelder pro Interface; physische Interfaces/IPs/VRRP bleiben
+  node-lokal. Empfaenger wendet nur geaenderte Module an (Rollback bei Fehler).
+  Sync-Trigger: nach jedem Apply, Timer, Boot/Heartbeat und manuell.
+- **DHCP-Leases**: dnsmasq-IPv4- und Kea-IPv6-Leases werden master→standby
+  ueber den Cluster-Kanal gespiegelt (Datei-Watcher + 15-s-Timer, finaler
+  Abgleich vor manuellem Wechsel); Standby zeigt sie mit Herkunftshinweis.
+- **Fail2ban-Bans**: bidirektionaler Abgleich aller aktiven Jails (sofort per
+  Log-Watcher + 15-s-Timer), Unban gewinnt, Bans werden in der Fail2ban-DB
+  persistiert.
+- **Rollierendes Update**: **System → Cluster** stößt das rollierende Update
+  an: Standby aktualisieren (ueber den Cluster-Kanal), Master-Wechsel mit
+  finalem Lease-Abgleich, Update des alten Masters. Der Update-Status des
+  Peers wird ueber die Cluster-Statusabfrage verfolgt.
+- **conntrackd/Firewall/GUI**: conntrackd-Konfiguration (FTFW/UDP, Systemd
+  notify) und Firewall-Freigaben fuer Cluster-SSH/conntrackd auf dem
+  Sync-Interface; WAN-SNAT nutzt die WAN-VRRP-VIP; WebGUI bindet LAN-VIP und
+  Node-IPs (`IP_FREEBIND`). Installer installiert `conntrackd`, VRRP-Helfer und
+  Cluster-Sudoers-Eintrag; `verify.sh` prueft Cluster/Keys/Units.
+- **Grenzen**: VPN-Sitzungen werden nicht synchronisiert (Konfiguration/Schluessel
+  schon; WireGuard auf beiden Nodes mit identischen Keys, OpenConnect/OpenVPN/
+  IPsec reconnecten). Kein Fencing.
+- **Produktversion**: `0.8.56` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase95_unit.py`, bestehende Phase-Tests, VM- und
+  Browser-Pruefung.
+
 ## 0.8.55 - 2026-12-31
 
 ### Release 0.8.55 - Scutarius Custos Sender als rsyslog-Option (Phase 94)

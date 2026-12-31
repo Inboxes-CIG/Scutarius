@@ -21,6 +21,8 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 CONFIG_FILE = Path("/etc/scutarius/config.json")
+CLUSTER_FILE = Path("/etc/scutarius/cluster.json")
+INTERFACES_FILE = Path("/etc/scutarius/interfaces.json")
 
 
 def load_config() -> dict:
@@ -45,6 +47,35 @@ def external_access_enabled(cfg: dict) -> bool:
     return bool(enabled) and has_ips
 
 
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cluster_management_vips(cfg: dict) -> list[str]:
+    """Return VRRP VIPs on the management interface when cluster mode is on."""
+    cluster = _read_json(CLUSTER_FILE)
+    if not cluster.get("enabled"):
+        return []
+    interfaces = _read_json(INTERFACES_FILE)
+    mgmt_iface = str(cfg.get("management_interface") or cfg.get("lan_if") or "lan0")
+    vips: list[str] = []
+    for entry in interfaces.get("vrrp") or []:
+        if not isinstance(entry, dict) or entry.get("interface") != mgmt_iface:
+            continue
+        for raw in entry.get("vips") or []:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            ip_text = text.split("/", 1)[0]
+            if ip_text not in vips:
+                vips.append(ip_text)
+    return vips
+
+
 def listen_hosts(cfg: dict) -> list[str]:
     if external_access_enabled(cfg):
         hosts = ["0.0.0.0"]
@@ -52,7 +83,14 @@ def listen_hosts(cfg: dict) -> list[str]:
         if Path("/proc/net/if_inet6").exists():
             hosts.append("::")
         return hosts
-    return [str(cfg.get("management_ip") or cfg.get("lan_ip") or "127.0.0.1")]
+    hosts: list[str] = []
+    for candidate in (
+        str(cfg.get("management_ip") or cfg.get("lan_ip") or "127.0.0.1"),
+        *cluster_management_vips(cfg),
+    ):
+        if candidate and candidate not in hosts:
+            hosts.append(candidate)
+    return hosts or ["127.0.0.1"]
 
 
 def bind_socket(host: str, port: int) -> socket.socket:
@@ -60,6 +98,10 @@ def bind_socket(host: str, port: int) -> socket.socket:
     sock = socket.socket(family, socket.SOCK_STREAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET:
+            sock.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_FREEBIND", 15), 1)
+        else:
+            sock.setsockopt(socket.IPPROTO_IPV6, getattr(socket, "IPV6_FREEBIND", 78), 1)
         if family == socket.AF_INET6:
             try:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)

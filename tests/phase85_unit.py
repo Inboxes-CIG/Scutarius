@@ -43,7 +43,7 @@ def main() -> int:
     system_html = (APP / "templates" / "system.html").read_text(encoding="utf-8")
     main_py = (APP / "main.py").read_text(encoding="utf-8")
 
-    check("product version is 0.8.55", config.PRODUCT_VERSION == "0.8.55", config.PRODUCT_VERSION)
+    check("product version is 0.8.56", config.PRODUCT_VERSION == "0.8.56", config.PRODUCT_VERSION)
 
     # ------------------------------------------------------------- token sets
     check(
@@ -147,7 +147,7 @@ def main() -> int:
         and all(f"('{tid}'," in system_html for tid in ("ops", "nightwatch", "daylight", "ironclad", "terra"))
         and 'data-mode="dark"' in system_html
         and 'data-mode="light"' in system_html
-        and 'if tab not in ("users", "gui", "design", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):' in main_py,
+        and 'if tab not in ("users", "gui", "design", "ssh", "cluster", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):' in main_py,
     )
     check(
         "login keeps the simple theme-aware card and mode toggle",
@@ -192,19 +192,19 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 85 / 0.8.55",
-        "## 0.8.55" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 85 / 0.8.56",
+        "## 0.8.56" in changelog
         and "Phase 85" in changelog
-        and "`0.8.55`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.55`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.56`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.56`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 85" in agenda
-        and "0.8.55" in agenda
+        and "0.8.56" in agenda
         and all(
             "Phase 85" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")
         )
-        and "Theme-Auswahl (0.8.55)" in (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
-        and "Theme selection (0.8.55)" in (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8"),
+        and "Theme-Auswahl (0.8.56)" in (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
+        and "Theme selection (0.8.56)" in (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8"),
     )
 
     print()

@@ -37,7 +37,7 @@ def main() -> int:
     templates = {p.name: p.read_text(encoding="utf-8") for p in (APP / "templates").glob("*.html")}
     css = (APP / "static" / "style.css").read_text(encoding="utf-8")
 
-    check("product version is 0.8.55", config.PRODUCT_VERSION == "0.8.55", config.PRODUCT_VERSION)
+    check("product version is 0.8.56", config.PRODUCT_VERSION == "0.8.56", config.PRODUCT_VERSION)
 
     check(
         "no stat strip markup remains in any template",
@@ -104,19 +104,19 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 84 / 0.8.55",
-        "## 0.8.55" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 84 / 0.8.56",
+        "## 0.8.56" in changelog
         and "Phase 84" in changelog
-        and "`0.8.55`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.55`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.56`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.56`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 84" in agenda
-        and "0.8.55" in agenda
+        and "0.8.56" in agenda
         and all(
             "Phase 84" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")
         )
-        and "UI-Feinschliff (0.8.55)" in (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
-        and "UI cleanup (0.8.55)" in (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8"),
+        and "UI-Feinschliff (0.8.56)" in (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
+        and "UI cleanup (0.8.56)" in (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8"),
     )
 
     print()

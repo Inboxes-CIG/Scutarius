@@ -1,0 +1,4 @@
+#!/bin/bash
+# keepalived notify hook: start/stop master-only services (DHCP/DNS/RA/Kea)
+# according to local VRRP VIP presence and cluster mode.
+exec /usr/local/sbin/scutarius-root cluster-vrrp-notify >/dev/null 2>&1

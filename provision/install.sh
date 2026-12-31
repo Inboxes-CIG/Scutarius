@@ -296,7 +296,7 @@ apt-get install -y -qq --no-install-recommends \
     libcharon-extra-plugins python3-systemd \
     wireguard-tools python3-venv python3-pip python3-dev build-essential \
     ocserv dnsmasq busybox libnss-extrausers libpam-modules python3-ldap3 \
-    openvpn jq curl rsync fail2ban iptables unattended-upgrades chrony openssl \
+    openvpn jq curl rsync fail2ban iptables unattended-upgrades chrony openssl conntrackd \
     ca-certificates logrotate keepalived ethtool frr \
     bind9-dnsutils nmap conntrack tcpdump mtr-tiny iputils-ping \
     snmpd snmp radvd kea-dhcp6-server ndppd isc-dhcp-client certbot >/dev/null
@@ -856,6 +856,18 @@ if not path.exists():
 PY
 
 chown -R scutarius:scutarius /etc/scutarius
+if [[ -d /etc/scutarius/cluster ]]; then
+    # Cluster key material and sync history are root-only.
+    chown root:root /etc/scutarius/cluster
+    chmod 0700 /etc/scutarius/cluster
+    [[ -f /etc/scutarius/cluster/id_ed25519 ]] && chown root:root /etc/scutarius/cluster/id_ed25519 && chmod 0600 /etc/scutarius/cluster/id_ed25519
+    [[ -f /etc/scutarius/cluster/id_ed25519.pub ]] && chown root:root /etc/scutarius/cluster/id_ed25519.pub && chmod 0644 /etc/scutarius/cluster/id_ed25519.pub
+    [[ -f /etc/scutarius/cluster/known_hosts ]] && chown root:root /etc/scutarius/cluster/known_hosts && chmod 0600 /etc/scutarius/cluster/known_hosts
+    if [[ -d /etc/scutarius/cluster/history ]]; then
+        chown -R root:root /etc/scutarius/cluster/history
+        chmod 0700 /etc/scutarius/cluster/history
+    fi
+fi
 if [[ -d /etc/scutarius/pki ]]; then
     # CA/issued keys are root-only and must survive re-provisioning.
     chown -R root:root /etc/scutarius/pki
@@ -887,7 +899,7 @@ chmod 0600 /etc/scutarius/tls/key.pem
 ok "$(t "Self-signed TLS-Zertifikat vorhanden" "Self-signed TLS certificate present")"
 
 # --- root helper + sudoers --------------------------------------------------
-for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth scutarius-openvpn-auth; do
+for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth scutarius-openvpn-auth scutarius-vrrp-check scutarius-vrrp-notify; do
     install -m 0755 -o root -g root "$SRC/provision/helper/$script" "/usr/local/sbin/$script"
 done
 cat >/etc/sudoers.d/80-scutarius <<'EOF'
@@ -896,7 +908,17 @@ scutarius ALL=(root) NOPASSWD: /usr/local/sbin/scutarius-root
 EOF
 chmod 0440 /etc/sudoers.d/80-scutarius
 visudo -cf /etc/sudoers.d/80-scutarius >/dev/null
+cat >/etc/sudoers.d/81-scutarius-cluster <<'EOF'
+# scutarius cluster: restricted peer sync entry point (forced SSH command)
+fwadmin ALL=(root) NOPASSWD: /usr/local/sbin/scutarius-root cluster-receive
+EOF
+chmod 0440 /etc/sudoers.d/81-scutarius-cluster
+visudo -cf /etc/sudoers.d/81-scutarius-cluster >/dev/null
 ok "$(t "Root-Helper installiert" "Root helper installed")"
+# conntrackd is only used by cluster mode; keep it stopped unless cluster is enabled.
+if [[ ! -f /etc/scutarius/cluster.json ]] || ! jq -e '.enabled == true' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+    systemctl disable --now conntrackd >/dev/null 2>&1 || true
+fi
 
 if ! /usr/local/sbin/scutarius-root config-backup-apply < /etc/scutarius/backup-schedule.json > /tmp/backup-schedule-apply.json 2>/tmp/backup-schedule-apply.err; then
     cat /tmp/backup-schedule-apply.json /tmp/backup-schedule-apply.err 2>/dev/null || true

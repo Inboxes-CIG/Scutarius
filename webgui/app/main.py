@@ -37,6 +37,7 @@ import acme as acmemod
 import automation as autmod
 import blocklists as blmod
 import blocklog as blocklogmod
+import cluster as clmod
 import config as appconfig
 import configbackup as cfgmod
 import ddns as ddnsmod
@@ -519,6 +520,9 @@ def vrrp_from_form(form, existing: dict | None = None) -> dict:
     family = str(form.get("family", "ipv4")).strip().lower() or "ipv4"
     if version == "2":
         family = "ipv4"
+    existing_health = (existing or {}).get("health_check") if isinstance(existing, dict) else None
+    if not isinstance(existing_health, dict):
+        existing_health = {}
     return {
         "name": str(form.get("name", "")).strip(),
         "interface": str(form.get("interface", "")).strip(),
@@ -531,6 +535,19 @@ def vrrp_from_form(form, existing: dict | None = None) -> dict:
         "auth_type": auth_type,
         "auth_pass": auth_pass,
         "vips": csv_list(form.get("vips")),
+        "unicast": form.get("unicast") == "on",
+        "unicast_peer": csv_list(form.get("unicast_peer")),
+        "track_interfaces": csv_list(form.get("track_interfaces")),
+        "health_check": {
+            "enabled": form.get("health_check_enabled") == "on",
+            "kind": str(form.get("health_check_kind", "ping")).strip() or "ping",
+            "target": str(form.get("health_check_target", "")).strip(),
+            "port": str(form.get("health_check_port", "0")).strip() or "0",
+            "interval": str(form.get("health_check_interval", "5")).strip() or "5",
+            "timeout": str(form.get("health_check_timeout", "2")).strip() or "2",
+            "failures": str(form.get("health_check_failures", "3")).strip() or "3",
+            "weight": str(form.get("health_check_weight", "20")).strip() or "20",
+        },
     }
 
 
@@ -559,6 +576,60 @@ def dns_static_from_form(form, existing: dict | None = None) -> dict:
 # middleware
 # --------------------------------------------------------------------------
 PUBLIC_PATHS = {"/login", "/healthz"}
+_CLUSTER_ROLE_CACHE: dict[str, object] = {"at": 0.0, "enabled": False, "master": True}
+_CLUSTER_SYNC_EVENT = threading.Event()
+_CLUSTER_SYNC_THREAD: threading.Thread | None = None
+
+
+def _cluster_sync_worker() -> None:
+    while True:
+        _CLUSTER_SYNC_EVENT.wait()
+        _CLUSTER_SYNC_EVENT.clear()
+        time.sleep(1.5)
+        try:
+            json_call(
+                "cluster-sync",
+                timeout=240,
+                input_text=json.dumps({"force": False}),
+            )
+        except Exception:  # noqa: BLE001 - background sync must never crash
+            pass
+
+
+def _cluster_sync_trigger() -> None:
+    global _CLUSTER_SYNC_THREAD
+    if _CLUSTER_SYNC_THREAD is None or not _CLUSTER_SYNC_THREAD.is_alive():
+        _CLUSTER_SYNC_THREAD = threading.Thread(
+            target=_cluster_sync_worker, name="scutarius-cluster-sync", daemon=True
+        )
+        _CLUSTER_SYNC_THREAD.start()
+    _CLUSTER_SYNC_EVENT.set()
+STANDBY_POST_ALLOWED = (
+    "/account",
+    "/interfaces",
+    "/system/cluster",
+    "/system/power",
+    "/system/update",
+    "/logout",
+)
+
+
+async def _cluster_role_cached() -> dict:
+    now = time.time()
+    if now - float(_CLUSTER_ROLE_CACHE.get("at") or 0.0) < 3.0:
+        return _CLUSTER_ROLE_CACHE
+    try:
+        result = await run_in_threadpool(json_call, "cluster-role", timeout=5)
+    except Exception:  # noqa: BLE001 - never break requests on cluster lookup
+        result = {"ok": False, "enabled": False, "master": True}
+    _CLUSTER_ROLE_CACHE.update(
+        {
+            "at": now,
+            "enabled": bool(result.get("enabled")),
+            "master": bool(result.get("master", True)),
+        }
+    )
+    return _CLUSTER_ROLE_CACHE
 
 
 @app.middleware("http")
@@ -617,8 +688,41 @@ async def session_and_headers(request: Request, call_next):
                 return JSONResponse({"error": "read-only"}, status_code=403)
             message = urllib.parse.quote("Read-only-Rolle: Aenderungen sind nicht erlaubt")
             return RedirectResponse(f"/?err={message}", status_code=303)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            standby_allowed = path.startswith(STANDBY_POST_ALLOWED)
+            if standby_allowed and path.startswith("/interfaces") and (
+                any(token in path for token in ("/zone/", "dhcp-static", "dns-static"))
+                or path in ("/interfaces/dns", "/interfaces/ipv6-server")
+            ):
+                standby_allowed = False
+            cluster_role = await _cluster_role_cached()
+            if (
+                not standby_allowed
+                and cluster_role.get("enabled")
+                and not cluster_role.get("master", True)
+            ):
+                security.audit_log(
+                    str(session.get("u", "-")),
+                    "access.denied",
+                    f"path={path} method={request.method} reason=cluster-standby",
+                    ip=client_ip,
+                )
+                if path.startswith("/api/"):
+                    return JSONResponse({"error": "cluster-standby-read-only"}, status_code=403)
+                message = urllib.parse.quote(
+                    "Cluster-Standby: gemeinsame Konfiguration ist schreibgeschuetzt (Master noetig)"
+                )
+                return RedirectResponse(f"/?err={message}", status_code=303)
 
     response = await call_next(request)
+    if (
+        request.method == "POST"
+        and response.status_code < 400
+        and not path.startswith(
+            ("/login", "/logout", "/language", "/static/", "/api/", "/system/cluster/")
+        )
+    ):
+        _cluster_sync_trigger()
 
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -6550,7 +6654,7 @@ def system_page(request: Request):
     tab = request.query_params.get("tab", "users")
     if tab == "audit":
         return RedirectResponse("/logs?tab=audit", status_code=303)
-    if tab not in ("users", "gui", "design", "ssh", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
+    if tab not in ("users", "gui", "design", "ssh", "cluster", "update", "ntp", "monitoring", "backup", "pki", "certs", "control"):
         tab = "users"
     open_dialog = request.query_params.get("dialog", "").strip()
     if open_dialog not in (
@@ -6672,6 +6776,18 @@ def system_page(request: Request):
             ssh_status_res = json_call("ssh-status", timeout=30)
         except HelperError as exc:
             ssh_status_error = str(exc)
+    cluster_status_data = None
+    cluster_error = ""
+    if tab == "cluster":
+        try:
+            cluster_status_data = json_call("cluster-status", timeout=30)
+        except HelperError as exc:
+            cluster_error = str(exc)
+    cluster_state = (
+        cluster_status_data.get("config")
+        if isinstance(cluster_status_data, dict) and isinstance(cluster_status_data.get("config"), dict)
+        else clmod.default_state(str(load_config().get("hostname") or "fw01"))
+    )
     return page(
         request,
         "system.html",
@@ -6685,6 +6801,10 @@ def system_page(request: Request):
         ssh_errors=ssh_errors,
         ssh_status=ssh_status_res,
         ssh_status_error=ssh_status_error,
+        cluster_status=cluster_status_data,
+        cluster_error=cluster_error,
+        cluster_state=cluster_state,
+        cluster_roles=clmod.ROLE_LABELS,
         update_info=update_info,
         update_error=update_error,
         os_update_info=os_update_info,
@@ -9745,6 +9865,177 @@ async def system_monitoring_webhook_test(request: Request):
         "/system?tab=monitoring",
         ok=f"Webhook-Test erfolgreich (HTTP {result.get('status', '?')})",
     )
+
+
+# --------------------------------------------------------------------------
+# Phase 95: Cluster (VRRP, Config-/Lease-/Fail2ban-Sync, conntrackd)
+# --------------------------------------------------------------------------
+@app.post("/system/cluster")
+async def system_cluster_save(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=cluster", err="CSRF-Token ungueltig")
+    candidate = {
+        "enabled": form.get("enabled") == "on",
+        "node_id": str(form.get("node_id", "")).strip(),
+        "role": str(form.get("role", "primary")).strip(),
+        "peer_host": str(form.get("peer_host", "")).strip(),
+        "peer_port": str(form.get("peer_port", "22") or "22"),
+        "sync_interface": str(form.get("sync_interface", "lan0")).strip(),
+        "sync_local_ip": str(form.get("sync_local_ip", "")).strip(),
+        "sync_peer_ip": str(form.get("sync_peer_ip", "")).strip(),
+        "peer_public_key": str(form.get("peer_public_key", "")).strip(),
+        "peer_host_key": str(form.get("peer_host_key", "")).strip(),
+        "sync_on_apply": form.get("sync_on_apply") == "on",
+        "sync_interval_seconds": str(form.get("sync_interval_seconds", "60") or "60"),
+        "history_keep": str(form.get("history_keep", "5") or "5"),
+        "lease_sync": form.get("lease_sync") == "on",
+        "fail2ban_sync": form.get("fail2ban_sync") == "on",
+        "conntrackd": form.get("conntrackd") == "on",
+        "conntrackd_port": str(form.get("conntrackd_port", "3780") or "3780"),
+    }
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "cluster-apply",
+            timeout=180,
+            input_text=json.dumps(candidate),
+        )
+    except HelperError as exc:
+        return back("/system?tab=cluster", err=f"Cluster: {exc}")
+    if not result.get("ok"):
+        return back("/system?tab=cluster", err=f"Cluster: {result.get('error') or 'unbekannter Fehler'}")
+    _audit_action(
+        request,
+        "system.cluster.save",
+        f"enabled={int(candidate['enabled'])} node={candidate['node_id'][:40]} "
+        f"role={candidate['role']} peer={candidate['peer_host'][:80]}",
+    )
+    return back("/system?tab=cluster", ok="Cluster-Konfiguration gespeichert und angewendet")
+
+
+@app.post("/system/cluster/scan-hostkey")
+async def system_cluster_scan_hostkey(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=cluster", err="CSRF-Token ungueltig")
+    payload = {
+        "peer_host": str(form.get("peer_host", "")).strip(),
+        "peer_port": str(form.get("peer_port", "22") or "22"),
+    }
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "cluster-scan-hostkey",
+            timeout=40,
+            input_text=json.dumps(payload),
+        )
+    except HelperError as exc:
+        return back("/system?tab=cluster", err=f"Host-Key: {exc}")
+    if not result.get("ok"):
+        return back("/system?tab=cluster", err=f"Host-Key: {result.get('error') or 'Scan fehlgeschlagen'}")
+    _audit_action(request, "system.cluster.scan_hostkey", f"peer={payload['peer_host'][:80]}")
+    return back("/system?tab=cluster", ok="SSH-Host-Key des Peers gescannt und gespeichert")
+
+
+@app.post("/system/cluster/sync")
+async def system_cluster_sync(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=cluster", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "cluster-sync",
+            timeout=300,
+            input_text=json.dumps({"force": True}),
+        )
+    except HelperError as exc:
+        return back("/system?tab=cluster", err=f"Cluster-Sync: {exc}")
+    if not result.get("ok"):
+        _audit_action(request, "system.cluster.sync", f"error={str(result.get('error') or '')[:160]}")
+        return back("/system?tab=cluster", err=f"Cluster-Sync: {result.get('error') or 'fehlgeschlagen'}")
+    if result.get("skipped"):
+        return back("/system?tab=cluster", ok=f"Cluster-Sync uebersprungen: {result.get('reason', '')}")
+    _audit_action(request, "system.cluster.sync", f"hash={str(result.get('config_hash') or '')[:16]}")
+    return back(
+        "/system?tab=cluster",
+        ok=f"Cluster-Sync erfolgreich ({result.get('files', 0)} Dateien, Stand {str(result.get('config_hash') or '')[:12]})",
+    )
+
+
+@app.post("/system/cluster/switch")
+async def system_cluster_switch(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=cluster", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "cluster-switch",
+            timeout=120,
+            input_text=json.dumps({}),
+        )
+    except HelperError as exc:
+        return back("/system?tab=cluster", err=f"Master-Wechsel: {exc}")
+    if not result.get("ok"):
+        return back("/system?tab=cluster", err=f"Master-Wechsel: {result.get('error') or 'fehlgeschlagen'}")
+    _audit_action(request, "system.cluster.switch", "manual-master-switch")
+    return back("/system?tab=cluster", ok="Master-Wechsel eingeleitet (Peer wird Master)")
+
+
+@app.post("/system/cluster/rolling-update")
+async def system_cluster_rolling_update(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=cluster", err="CSRF-Token ungueltig")
+    try:
+        result = await run_in_threadpool(json_call, "cluster-rolling-update", timeout=1200)
+    except HelperError as exc:
+        return back("/system?tab=cluster", err=f"Rollierendes Update: {exc}")
+    if not result.get("ok"):
+        _audit_action(
+            request,
+            "system.cluster.rolling_update",
+            f"error={str(result.get('error') or '')[:160]}",
+        )
+        return back(
+            "/system?tab=cluster",
+            err=f"Rollierendes Update: {result.get('error') or 'fehlgeschlagen'}",
+        )
+    _audit_action(
+        request,
+        "system.cluster.rolling_update",
+        f"target={result.get('target_version', '')}",
+    )
+    return back(
+        "/system?tab=cluster",
+        ok=(
+            f"Rollierendes Update gestartet: Standby auf {result.get('target_version')} aktualisiert, "
+            "Master gewechselt, Update des alten Masters gestartet"
+        ),
+    )
+
+
+@app.post("/system/cluster/rollback")
+async def system_cluster_rollback(request: Request):
+    form = await request.form()
+    if not check_csrf(request.state.session, form):
+        return back("/system?tab=cluster", err="CSRF-Token ungueltig")
+    ident = str(form.get("id", "")).strip()
+    try:
+        result = await run_in_threadpool(
+            json_call,
+            "cluster-rollback",
+            timeout=300,
+            input_text=json.dumps({"id": ident}),
+        )
+    except HelperError as exc:
+        return back("/system?tab=cluster", err=f"Cluster-Rollback: {exc}")
+    if not result.get("ok"):
+        return back("/system?tab=cluster", err=f"Cluster-Rollback: {result.get('error') or 'fehlgeschlagen'}")
+    _audit_action(request, "system.cluster.rollback", f"id={ident[:80]}")
+    return back("/system?tab=cluster", ok=f"Cluster-Stand {ident} wiederhergestellt")
 
 
 # --------------------------------------------------------------------------

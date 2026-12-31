@@ -766,6 +766,111 @@ else
     warn "Netzwerk noch nicht uebernommen - L2-Laufzeitpruefung uebersprungen"
 fi
 
+section "Cluster"
+if command -v conntrackd >/dev/null 2>&1; then
+    pass "conntrackd installiert (Cluster-Sync)"
+else
+    fail "conntrackd fehlt"
+fi
+if [[ -x /usr/local/sbin/scutarius-vrrp-check && -x /usr/local/sbin/scutarius-vrrp-notify ]]; then
+    pass "VRRP-Helfer scutarius-vrrp-check/-notify vorhanden"
+else
+    fail "VRRP-Helfer fehlen"
+fi
+if [[ -f /etc/sudoers.d/81-scutarius-cluster ]] && visudo -cf /etc/sudoers.d/81-scutarius-cluster >/dev/null 2>&1; then
+    pass "Cluster-Sudoers-Eintrag gueltig"
+else
+    fail "Cluster-Sudoers-Eintrag fehlt/ungueltig"
+fi
+if [[ -f /etc/scutarius/cluster.json ]] && jq -e '.enabled == true' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+    if /opt/scutarius/venv/bin/python - <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "/opt/scutarius/app")
+import cluster
+try:
+    state = cluster.normalize_state(json.load(open("/etc/scutarius/cluster.json", encoding="utf-8")))
+    ifaces_raw = json.load(open("/etc/scutarius/interfaces.json", encoding="utf-8"))
+    cfg_raw = json.load(open("/etc/scutarius/config.json", encoding="utf-8"))
+    schema_raw = json.load(open("/etc/scutarius/schema.json", encoding="utf-8"))
+    schema = int(schema_raw.get("version") or 0)
+except Exception as exc:
+    print("Cluster-State ungueltig:", exc)
+    sys.exit(1)
+errors = cluster.preflight_errors(state, ifaces_raw, cfg_raw, schema)
+if errors:
+    print("Cluster-Preflight: " + "; ".join(errors))
+    sys.exit(1)
+PY
+    then
+        pass "Cluster-Konfiguration gueltig (Preflight)"
+    else
+        fail "Cluster-Konfiguration ungueltig/Preflight fehlgeschlagen"
+    fi
+    if [[ -d /etc/scutarius/cluster && "$(stat -c '%a %U' /etc/scutarius/cluster 2>/dev/null)" = "700 root" && -f /etc/scutarius/cluster/id_ed25519 && "$(stat -c '%a %U' /etc/scutarius/cluster/id_ed25519 2>/dev/null)" = "600 root" ]]; then
+        pass "Cluster-Schluesselverzeichnis (0700 root) und privater Schluessel (0600 root)"
+    else
+        fail "Cluster-Schluesselverzeichnis oder privater Schluessel fehlt/falsche Rechte"
+    fi
+    if [[ -s /etc/scutarius/cluster/known_hosts ]] && grep -q 'scutarius-cluster' /home/fwadmin/.ssh/authorized_keys 2>/dev/null; then
+        pass "Peer-Host-Pinning und Cluster-Authorized-Key vorhanden"
+    else
+        fail "Peer-Host-Pinning oder Cluster-Authorized-Key fehlt"
+    fi
+    if /opt/scutarius/venv/bin/python - <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "/opt/scutarius/app")
+import cluster
+try:
+    state = cluster.normalize_state(json.load(open("/etc/scutarius/cluster.json", encoding="utf-8")))
+    if not state.get("conntrackd"):
+        sys.exit(0)
+    conf = Path(cluster.CONNTRACKD_CONF)
+    if not conf.exists() or conf.read_text(encoding="utf-8") != cluster.render_conntrackd_conf(state):
+        sys.exit(1)
+except Exception:
+    sys.exit(1)
+PY
+    then
+        if jq -e '.conntrackd == false' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+            pass "conntrackd im Cluster deaktiviert"
+        elif systemctl is-active --quiet conntrackd; then
+            pass "conntrackd aktiv und Konfiguration synchron"
+        else
+            fail "conntrackd nicht aktiv trotz Cluster-Konfiguration"
+        fi
+    else
+        fail "conntrackd-Konfiguration fehlt/abweichend"
+    fi
+    if systemctl is-active --quiet scutarius-cluster-config-sync.timer; then
+        pass "Cluster-Config-Sync-Timer aktiv"
+    else
+        fail "Cluster-Config-Sync-Timer nicht aktiv"
+    fi
+    if jq -e '.lease_sync == true' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+        if systemctl is-active --quiet scutarius-cluster-lease-sync.timer && systemctl is-active --quiet scutarius-cluster-lease-sync.path; then
+            pass "Cluster-Lease-Sync (Timer + Pfadwaechter) aktiv"
+        else
+            fail "Cluster-Lease-Sync nicht aktiv"
+        fi
+    fi
+    if jq -e '.fail2ban_sync == true' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+        if systemctl is-active --quiet scutarius-cluster-fail2ban-sync.timer && systemctl is-active --quiet scutarius-cluster-fail2ban-sync.path; then
+            pass "Cluster-Fail2ban-Sync (Timer + Pfadwaechter) aktiv"
+        else
+            fail "Cluster-Fail2ban-Sync nicht aktiv"
+        fi
+    fi
+else
+    pass "Cluster deaktiviert"
+    if systemctl is-active --quiet conntrackd; then
+        fail "conntrackd aktiv obwohl Cluster deaktiviert"
+    else
+        pass "conntrackd gestoppt (Cluster deaktiviert)"
+    fi
+fi
+
 section "Routing / QoS"
 if [[ -f /etc/scutarius/routing.json ]] && jq -e '.version == 1 and (.static_routes|type=="array") and (.prefix_lists|type=="array") and (.community_lists|type=="array") and (.route_maps|type=="array") and (.bgp|type=="object") and (.ospf|type=="object") and (.ospf6|type=="object")' /etc/scutarius/routing.json >/dev/null 2>&1; then
     pass "Routing-State gueltig (FRR)"

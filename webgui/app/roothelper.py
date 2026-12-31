@@ -14,6 +14,7 @@ import base64
 import copy
 import fcntl
 import grp
+import hashlib
 import hmac
 import io
 import ipaddress
@@ -43,6 +44,7 @@ import acme as acmemod  # noqa: E402
 import automation as autmod  # noqa: E402
 import blocklog as blocklogmod  # noqa: E402
 import config as appconfig  # noqa: E402
+import cluster as clmod  # noqa: E402
 import configbackup as cfgmod  # noqa: E402
 import ddns as ddnsmod  # noqa: E402
 import diagnostics as diagmod  # noqa: E402
@@ -119,6 +121,15 @@ OPENVPN_DAEMON = Path('/usr/sbin/openvpn')
 BLOCKLISTS_FILE = STATE / "blocklists.json"
 GEOIP_FILE = STATE / "geoip.json"
 MONITORING_FILE = STATE / "monitoring.json"
+CLUSTER_FILE = STATE / clmod.CLUSTER_FILE
+CLUSTER_RUNTIME_FILE = STATE / clmod.CLUSTER_RUNTIME_FILE
+CLUSTER_DIR = Path(clmod.CLUSTER_DIR)
+CLUSTER_KEY = Path(clmod.CLUSTER_KEY_FILE)
+CLUSTER_PUB = Path(clmod.CLUSTER_PUB_FILE)
+CLUSTER_KNOWN_HOSTS = Path(clmod.CLUSTER_KNOWN_HOSTS)
+CLUSTER_HISTORY_DIR = Path(clmod.CLUSTER_HISTORY_DIR)
+CONNTRACKD_CONF = Path(clmod.CONNTRACKD_CONF)
+CONNTRACKD_SERVICE = clmod.CONNTRACKD_SERVICE
 SNMP_CONF = Path(monmod.SNMP_CONF_FILE)
 SYSLOG_CONF = Path(monmod.SYSLOG_CONF_FILE)
 MONITORING_LOG_FILE = Path(monmod.LOG_FILE)
@@ -685,6 +696,7 @@ def apply_firewall(
             ipsec_policy_nets=ipsec_policy_nets,
             ipsec_policy_conns=ipsec_policy_conns,
             openvpn={"settings": openvpn_settings, "s2s": openvpn_s2s},
+            cluster=_load_cluster_state(),
         )
     except (rules.RuleError, HelperError) as exc:
         return {"ok": False, "error": str(exc)}
@@ -4238,6 +4250,7 @@ def _render_firewall_for(
             if openvpn_settings is not None and openvpn_s2s is not None
             else None
         ),
+        cluster=_load_cluster_state(),
     )
 
 
@@ -4328,7 +4341,9 @@ def _apply_network(
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
         ndppd_text, ndppd_count = ifaces.render_ndppd(state)
         firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
-        keepalived_text = ifaces.render_keepalived(state)
+        keepalived_text = ifaces.render_keepalived(
+            state, router_id=str((cfg_updates or config()).get("hostname") or "fw01")
+        )
         stp_conf_text = ifaces.render_bridge_stp_conf(state)
         l2_text = ifaces.render_l2_script(state)
         _dnsmasq_test(dns_text)
@@ -4469,70 +4484,65 @@ def _apply_network(
             run(["systemctl", "disable", "--now", "keepalived"], timeout=60)
 
         write_file(DNSMASQ_CONF, dns_text, 0o644)
-        if dns_active:
-            run(["systemctl", "enable", "dnsmasq"], timeout=30)
-            run(["systemctl", "restart", "dnsmasq"], timeout=60)
-            if not _wait_unit("dnsmasq", 20):
-                raise HelperError("dnsmasq startet nicht")
-        else:
-            run(["systemctl", "disable", "--now", "dnsmasq"], timeout=60)
-
         if radvd_count:
             write_file(RADVD_CONF, radvd_text, 0o644)
-            run(["systemctl", "enable", "radvd"], timeout=30)
-            run(["systemctl", "restart", "radvd"], timeout=60)
-            if not _wait_unit("radvd", 20):
-                detail = run(["journalctl", "-u", "radvd", "-n", "30", "--no-pager"], timeout=15).stdout
-                raise HelperError("radvd startet nicht: " + detail.strip()[-1200:])
         else:
-            run(["systemctl", "disable", "--now", "radvd"], timeout=60)
             RADVD_CONF.unlink(missing_ok=True)
         if kea_count:
             KEA_CONF.parent.mkdir(parents=True, exist_ok=True)
             write_file(KEA_CONF, kea_text, 0o644)
-            run(["systemctl", "enable", "kea-dhcp6-server"], timeout=30)
-            run(["systemctl", "restart", "kea-dhcp6-server"], timeout=60)
-            if not _wait_unit("kea-dhcp6-server", 20):
-                detail = run(["journalctl", "-u", "kea-dhcp6-server", "-n", "30", "--no-pager"], timeout=15).stdout
-                raise HelperError("kea-dhcp6 startet nicht: " + detail.strip()[-1200:])
         else:
-            run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
-            KEA_CONF.unlink(missing_ok=True)
-
-        if radvd_count:
-            write_file(RADVD_CONF, radvd_text, 0o644)
-            run(["systemctl", "enable", "radvd"], timeout=30)
-            run(["systemctl", "restart", "radvd"], timeout=60)
-            if not _wait_unit("radvd", 20):
-                detail = run(["journalctl", "-u", "radvd", "-n", "30", "--no-pager"], timeout=15).stdout
-                raise HelperError("radvd startet nicht: " + detail.strip()[-1200:])
-        else:
-            run(["systemctl", "disable", "--now", "radvd"], timeout=60)
-            RADVD_CONF.unlink(missing_ok=True)
-        if kea_count:
-            KEA_CONF.parent.mkdir(parents=True, exist_ok=True)
-            write_file(KEA_CONF, kea_text, 0o644)
-            run(["systemctl", "enable", "kea-dhcp6-server"], timeout=30)
-            run(["systemctl", "restart", "kea-dhcp6-server"], timeout=60)
-            if not _wait_unit("kea-dhcp6-server", 20):
-                detail = run(["journalctl", "-u", "kea-dhcp6-server", "-n", "30", "--no-pager"], timeout=15).stdout
-                raise HelperError("kea-dhcp6 startet nicht: " + detail.strip()[-1200:])
-        else:
-            run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
             KEA_CONF.unlink(missing_ok=True)
         if ndppd_count:
             write_file(NDPPD_CONF, ndppd_text, 0o644)
-            run(["systemctl", "enable", NDPPD_UNIT_NAME], timeout=30)
-            run(["systemctl", "restart", NDPPD_UNIT_NAME], timeout=60)
-            if not _wait_unit(NDPPD_UNIT_NAME, 20):
-                detail = run(
-                    ["journalctl", "-u", NDPPD_UNIT_NAME, "-n", "30", "--no-pager"],
-                    timeout=15,
-                ).stdout
-                raise HelperError("ndppd startet nicht: " + detail.strip()[-1200:])
         else:
-            run(["systemctl", "disable", "--now", NDPPD_UNIT_NAME], timeout=60)
             NDPPD_CONF.unlink(missing_ok=True)
+        cluster_active = False
+        try:
+            cluster_active = bool(_load_cluster_state().get("enabled"))
+        except HelperError:
+            cluster_active = False
+        if cluster_active:
+            sync = _cluster_services_sync(state)
+            if not sync.get("ok"):
+                raise HelperError(
+                    "Cluster-Dienste: " + str(sync.get("error") or "unbekannter Fehler")
+                )
+        else:
+            if dns_active:
+                run(["systemctl", "enable", "dnsmasq"], timeout=30)
+                run(["systemctl", "restart", "dnsmasq"], timeout=60)
+                if not _wait_unit("dnsmasq", 20):
+                    raise HelperError("dnsmasq startet nicht")
+            else:
+                run(["systemctl", "disable", "--now", "dnsmasq"], timeout=60)
+            if radvd_count:
+                run(["systemctl", "enable", "radvd"], timeout=30)
+                run(["systemctl", "restart", "radvd"], timeout=60)
+                if not _wait_unit("radvd", 20):
+                    detail = run(["journalctl", "-u", "radvd", "-n", "30", "--no-pager"], timeout=15).stdout
+                    raise HelperError("radvd startet nicht: " + detail.strip()[-1200:])
+            else:
+                run(["systemctl", "disable", "--now", "radvd"], timeout=60)
+            if kea_count:
+                run(["systemctl", "enable", "kea-dhcp6-server"], timeout=30)
+                run(["systemctl", "restart", "kea-dhcp6-server"], timeout=60)
+                if not _wait_unit("kea-dhcp6-server", 20):
+                    detail = run(["journalctl", "-u", "kea-dhcp6-server", "-n", "30", "--no-pager"], timeout=15).stdout
+                    raise HelperError("kea-dhcp6 startet nicht: " + detail.strip()[-1200:])
+            else:
+                run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
+            if ndppd_count:
+                run(["systemctl", "enable", NDPPD_UNIT_NAME], timeout=30)
+                run(["systemctl", "restart", NDPPD_UNIT_NAME], timeout=60)
+                if not _wait_unit(NDPPD_UNIT_NAME, 20):
+                    detail = run(
+                        ["journalctl", "-u", NDPPD_UNIT_NAME, "-n", "30", "--no-pager"],
+                        timeout=15,
+                    ).stdout
+                    raise HelperError("ndppd startet nicht: " + detail.strip()[-1200:])
+            else:
+                run(["systemctl", "disable", "--now", NDPPD_UNIT_NAME], timeout=60)
 
         _apply_resolver_state(state)
 
@@ -4608,6 +4618,21 @@ def dhcp_leases() -> dict:
         "kea_dhcp6": service_state("kea-dhcp6-server"),
         "ndppd": service_state(NDPPD_UNIT_NAME),
     }
+    try:
+        cluster_state = _load_cluster_state()
+        runtime = _load_cluster_runtime()
+        data["cluster"] = {
+            "enabled": bool(cluster_state.get("enabled")),
+            "master": _cluster_local_master(cluster_state)
+            if cluster_state.get("enabled")
+            else True,
+            "node_id": cluster_state.get("node_id", ""),
+            "lease_sync": bool(cluster_state.get("lease_sync")),
+            "last_received": runtime.get("last_lease_received") or {},
+            "last_sent": runtime.get("last_lease_sync") or {},
+        }
+    except HelperError:
+        data["cluster"] = {"enabled": False, "master": True}
     return {"ok": True, **data}
 
 
@@ -4710,7 +4735,9 @@ def installer_plan(raw_text: str) -> dict:
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
         ndppd_text, ndppd_count = ifaces.render_ndppd(state)
         firewall_text = _render_firewall_for(state, cfg_override=cfg_updates)
-        keepalived_text = ifaces.render_keepalived(state)
+        keepalived_text = ifaces.render_keepalived(
+            state, router_id=str((cfg_updates or config()).get("hostname") or "fw01")
+        )
         l2_text = ifaces.render_l2_script(state)
         _dnsmasq_test(dns_text)
         if radvd_count:
@@ -4767,7 +4794,9 @@ def interfaces_plan() -> dict:
         kea_text, kea_count = ifaces.render_kea_dhcp6(state)
         ndppd_text, ndppd_count = ifaces.render_ndppd(state)
         firewall_text = _render_firewall_for(state)
-        keepalived_text = ifaces.render_keepalived(state)
+        keepalived_text = ifaces.render_keepalived(
+            state, router_id=str(config().get("hostname") or "fw01")
+        )
         stp_conf_text = ifaces.render_bridge_stp_conf(state)
         l2_text = ifaces.render_l2_script(state)
         _dnsmasq_test(dns_text)
@@ -12834,6 +12863,1632 @@ def kernel_routes_status() -> dict:
 
 
 # --------------------------------------------------------------------------
+# Phase 95: cluster (VRRP, config sync, lease/fail2ban sync, conntrackd)
+# --------------------------------------------------------------------------
+def _cluster_hostname() -> str:
+    raw = read_json(CONFIG_FILE, {})
+    if not isinstance(raw, dict):
+        raw = {}
+    return str(raw.get("hostname") or raw.get("site_name") or socket.gethostname() or "fw01").strip()
+
+
+def _load_cluster_state() -> dict:
+    raw = read_json(CLUSTER_FILE, None)
+    try:
+        return clmod.normalize_state(raw if raw is not None else {}, hostname=_cluster_hostname())
+    except clmod.ClusterError as exc:
+        raise HelperError(f"cluster.json ungueltig: {exc}") from exc
+
+
+def _load_cluster_runtime() -> dict:
+    try:
+        raw = read_json(CLUSTER_RUNTIME_FILE, {})
+    except HelperError:
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    raw.setdefault("version", 1)
+    return raw
+
+
+def _save_cluster_runtime(data: dict) -> None:
+    CLUSTER_RUNTIME_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_file(
+        CLUSTER_RUNTIME_FILE,
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        0o600,
+    )
+    try:
+        shutil.chown(CLUSTER_RUNTIME_FILE, "root", "root")
+    except (OSError, LookupError):
+        pass
+
+
+def _cluster_runtime_update(values: dict) -> None:
+    runtime = _load_cluster_runtime()
+    runtime.update(values)
+    _save_cluster_runtime(runtime)
+
+
+def _cluster_vrrp_vips(interfaces_state: dict | None) -> set[str]:
+    result: set[str] = set()
+    if not isinstance(interfaces_state, dict):
+        return result
+    for entry in interfaces_state.get("vrrp") or []:
+        if not isinstance(entry, dict):
+            continue
+        for vip in entry.get("vips") or []:
+            try:
+                result.add(str(ipaddress.ip_interface(str(vip)).ip))
+            except ValueError:
+                continue
+    return result
+
+
+def _local_ip_addresses() -> set[str]:
+    proc = run(["ip", "-o", "addr", "show"], timeout=10)
+    result: set[str] = set()
+    for match in re.finditer(r"\binet6?\s+([0-9a-fA-F:.]+)/\d+", proc.stdout or ""):
+        try:
+            result.add(str(ipaddress.ip_address(match.group(1))))
+        except ValueError:
+            continue
+    return result
+
+
+def _cluster_local_master(
+    state: dict | None = None,
+    interfaces_state: dict | None = None,
+) -> bool:
+    st = state if state is not None else _load_cluster_state()
+    if not st.get("enabled"):
+        return False
+    if interfaces_state is None:
+        try:
+            interfaces_state = _load_network_state()
+        except HelperError:
+            interfaces_state = None
+    vips = _cluster_vrrp_vips(interfaces_state)
+    if vips:
+        return bool(vips & _local_ip_addresses())
+    return str(st.get("role") or "primary") == "primary"
+
+
+def _cluster_public_key() -> str:
+    if CLUSTER_PUB.is_file():
+        return CLUSTER_PUB.read_text(encoding="utf-8").strip()
+    return ""
+
+
+def _cluster_ensure_key(node_id: str) -> str:
+    CLUSTER_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(CLUSTER_DIR, 0o700)
+        shutil.chown(CLUSTER_DIR, "root", "root")
+        if CLUSTER_KEY.is_file():
+            os.chmod(CLUSTER_KEY, 0o600)
+            shutil.chown(CLUSTER_KEY, "root", "root")
+        if CLUSTER_PUB.is_file():
+            os.chmod(CLUSTER_PUB, 0o644)
+            shutil.chown(CLUSTER_PUB, "root", "root")
+    except (OSError, LookupError):
+        pass
+    if not CLUSTER_KEY.is_file():
+        proc = run(
+            [
+                "ssh-keygen",
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                f"scutarius-cluster-{node_id}",
+                "-f",
+                str(CLUSTER_KEY),
+            ],
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            raise HelperError(
+                "Cluster-Schluessel konnte nicht erzeugt werden: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+        try:
+            os.chmod(CLUSTER_KEY, 0o600)
+            os.chmod(CLUSTER_PUB, 0o644)
+            shutil.chown(CLUSTER_KEY, "root", "root")
+            shutil.chown(CLUSTER_PUB, "root", "root")
+        except (OSError, LookupError):
+            pass
+    return _cluster_public_key()
+
+
+def _cluster_authorized_keys_sync(state: dict) -> None:
+    try:
+        pw = pwd.getpwnam(clmod.SYNC_USER)
+    except KeyError:
+        return
+    home = Path(pw.pw_dir)
+    ssh_dir = home / ".ssh"
+    ssh_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(ssh_dir, 0o700)
+        shutil.chown(ssh_dir, clmod.SYNC_USER, clmod.SYNC_USER)
+    except (OSError, LookupError):
+        pass
+    auth = ssh_dir / "authorized_keys"
+    existing = ""
+    if auth.is_file():
+        try:
+            existing = auth.read_text(encoding="utf-8")
+        except OSError:
+            existing = ""
+    lines: list[str] = []
+    skip = False
+    for line in existing.splitlines():
+        if line.strip() == "# scutarius-cluster begin":
+            skip = True
+            continue
+        if line.strip() == "# scutarius-cluster end":
+            skip = False
+            continue
+        if not skip:
+            lines.append(line)
+    block = clmod.render_authorized_key(state, _cluster_public_key())
+    content = "\n".join(lines).rstrip("\n")
+    if block:
+        content = (content + "\n" if content else "") + block.rstrip("\n")
+    if content:
+        content += "\n"
+    tmp = auth.with_name(".authorized_keys.cluster.tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    try:
+        shutil.chown(tmp, clmod.SYNC_USER, clmod.SYNC_USER)
+    except (OSError, LookupError):
+        pass
+    os.replace(tmp, auth)
+
+
+def _cluster_sudoers_sync() -> None:
+    path = Path("/etc/sudoers.d/81-scutarius-cluster")
+    text = (
+        "# scutarius cluster: restricted peer sync entry point (forced SSH command)\n"
+        f"{clmod.SYNC_USER} ALL=(root) NOPASSWD: /usr/local/sbin/scutarius-root cluster-receive\n"
+    )
+    try:
+        write_file(path, text, 0o440)
+        run(["visudo", "-cf", str(path)], timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        _log_net(f"CLUSTER sudoers sync failed: {exc}")
+
+
+def _cluster_ssh_cmd(state: dict) -> list[str]:
+    peer = clmod.effective_peer_ip(state)
+    if not peer:
+        raise HelperError("Peer-Adresse fehlt")
+    if not CLUSTER_KEY.is_file():
+        raise HelperError("Cluster-Schluessel fehlt")
+    if not state.get("peer_host_key"):
+        raise HelperError("Peer-Host-Key fehlt")
+    if not CLUSTER_KNOWN_HOSTS.is_file():
+        raise HelperError("known_hosts fuer Cluster fehlt")
+    cmd = [
+        "ssh",
+        "-i",
+        str(CLUSTER_KEY),
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        f"UserKnownHostsFile={CLUSTER_KNOWN_HOSTS}",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "ConnectTimeout=8",
+        "-o",
+        "ServerAliveInterval=5",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-p",
+        str(int(state.get("peer_port") or 22)),
+    ]
+    local = clmod.local_sync_ip(state)
+    if local:
+        cmd += ["-b", local]
+    cmd += ["-l", clmod.SYNC_USER, peer, clmod.SYNC_FORCED_COMMAND]
+    return cmd
+
+
+def _cluster_ssh_envelope(state: dict, envelope: dict, timeout: int = 120) -> dict:
+    cmd = _cluster_ssh_cmd(state)
+    payload = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    env = dict(os.environ, PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=payload,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HelperError(f"Peer-Timeout nach {timeout}s") from exc
+    except OSError as exc:
+        raise HelperError(f"Peer-SSH fehlgeschlagen: {exc}") from exc
+    out = proc.stdout.decode("utf-8", "replace").strip()
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace").strip()
+        raise HelperError(f"Peer-SSH rc={proc.returncode}: {(err or out)[-400:]}")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        try:
+            data = json.loads(out.splitlines()[-1])
+        except (ValueError, IndexError) as exc:
+            raise HelperError(f"Peer-Antwort ungueltig: {out[:300]}") from exc
+    if not isinstance(data, dict):
+        raise HelperError("Peer-Antwort ist kein JSON-Objekt")
+    return data
+
+
+def _cluster_units_apply(state: dict) -> None:
+    units = clmod.render_sync_units(int(state.get("sync_interval_seconds") or 60))
+    unit_dir = Path("/etc/systemd/system")
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in units.items():
+        write_file(unit_dir / name, text, 0o644)
+    run(["systemctl", "daemon-reload"], timeout=30)
+    all_units = list(units)
+    if state.get("enabled"):
+        run(["systemctl", "enable", "scutarius-cluster-config-sync.timer"], timeout=30)
+        run(["systemctl", "restart", "scutarius-cluster-config-sync.timer"], timeout=30)
+        for prefix, enabled in (
+            ("scutarius-cluster-lease-sync", bool(state.get("lease_sync"))),
+            ("scutarius-cluster-fail2ban-sync", bool(state.get("fail2ban_sync"))),
+        ):
+            if enabled:
+                run(["systemctl", "enable", "--now", f"{prefix}.timer"], timeout=30)
+                run(["systemctl", "restart", f"{prefix}.timer"], timeout=30)
+                run(["systemctl", "enable", "--now", f"{prefix}.path"], timeout=30)
+            else:
+                run(["systemctl", "disable", "--now", f"{prefix}.timer", f"{prefix}.path"], timeout=30)
+    else:
+        run(["systemctl", "disable", "--now"] + all_units, timeout=60)
+
+
+def _cluster_conntrackd_apply(state: dict) -> None:
+    binary = shutil.which("conntrackd")
+    if not state.get("enabled") or not state.get("conntrackd"):
+        if binary:
+            run(["systemctl", "disable", "--now", CONNTRACKD_SERVICE], timeout=30)
+        return
+    peer_ip = clmod.effective_peer_ip(state)
+    local_ip = clmod.local_sync_ip(state)
+    if not peer_ip or not local_ip:
+        raise HelperError("conntrackd: lokale Sync-IP und Peer-Sync-IP muessen gesetzt sein")
+    if not binary:
+        raise HelperError("conntrackd ist nicht installiert")
+    text = clmod.render_conntrackd_conf(state)
+    CONNTRACKD_CONF.parent.mkdir(parents=True, exist_ok=True)
+    old_text = CONNTRACKD_CONF.read_text(encoding="utf-8") if CONNTRACKD_CONF.is_file() else None
+    write_file(CONNTRACKD_CONF, text, 0o644)
+    run(["systemctl", "enable", CONNTRACKD_SERVICE], timeout=30)
+    proc = run(["systemctl", "restart", CONNTRACKD_SERVICE], timeout=60)
+    if proc.returncode != 0 or not _wait_unit(CONNTRACKD_SERVICE, 15):
+        detail = proc.stderr.strip() or proc.stdout.strip()
+        try:
+            journal = run(
+                ["journalctl", "-u", CONNTRACKD_SERVICE, "-n", "10", "--no-pager", "-o", "cat"],
+                timeout=15,
+            ).stdout.strip()
+            detail = detail or journal
+        except Exception:  # noqa: BLE001
+            pass
+        if old_text is not None:
+            try:
+                write_file(CONNTRACKD_CONF, old_text, 0o644)
+                run(["systemctl", "restart", CONNTRACKD_SERVICE], timeout=60)
+            except Exception:  # noqa: BLE001
+                pass
+        raise HelperError("conntrackd startet nicht: " + detail[-500:])
+
+
+def _cluster_service_state_apply(service: str, active: bool, master: bool) -> None:
+    if active and master:
+        run(["systemctl", "enable", service], timeout=30)
+        run(["systemctl", "restart", service], timeout=60)
+        _wait_unit(service, 20)
+    else:
+        run(["systemctl", "disable", "--now", service], timeout=60)
+
+
+def _cluster_services_sync(interfaces_state: dict | None = None) -> dict:
+    try:
+        state = _load_cluster_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not state.get("enabled"):
+        return {"ok": True, "skipped": True}
+    if interfaces_state is None:
+        try:
+            interfaces_state = _load_network_state()
+        except HelperError as exc:
+            return {"ok": False, "error": str(exc)}
+    if not interfaces_state:
+        return {"ok": True, "skipped": True}
+    master = _cluster_local_master(state, interfaces_state)
+    try:
+        dns_text, dns_active = ifaces.render_dnsmasq(
+            interfaces_state, include_vpn=_dnsmasq_include_vpn()
+        )
+        _dnsmasq_test(dns_text)
+        radvd_text, radvd_count = ifaces.render_radvd(interfaces_state)
+        if radvd_count:
+            _radvd_test(radvd_text)
+        kea_text, kea_count = ifaces.render_kea_dhcp6(interfaces_state)
+        if kea_count:
+            _kea_test(kea_text)
+        ndppd_text, ndppd_count = ifaces.render_ndppd(interfaces_state)
+        if ndppd_count:
+            _ndppd_test(ndppd_text)
+    except (ifaces.InterfaceError, HelperError) as exc:
+        return {"ok": False, "error": str(exc)}
+    DNSMASQ_CONF.parent.mkdir(parents=True, exist_ok=True)
+    write_file(DNSMASQ_CONF, dns_text, 0o644)
+    _cluster_service_state_apply("dnsmasq", bool(dns_active), master)
+    if radvd_count:
+        write_file(RADVD_CONF, radvd_text, 0o644)
+        _cluster_service_state_apply("radvd", True, master)
+    else:
+        run(["systemctl", "disable", "--now", "radvd"], timeout=60)
+        RADVD_CONF.unlink(missing_ok=True)
+    if kea_count:
+        KEA_CONF.parent.mkdir(parents=True, exist_ok=True)
+        write_file(KEA_CONF, kea_text, 0o644)
+        _cluster_service_state_apply("kea-dhcp6-server", True, master)
+    else:
+        run(["systemctl", "disable", "--now", "kea-dhcp6-server"], timeout=60)
+        KEA_CONF.unlink(missing_ok=True)
+    if ndppd_count:
+        write_file(NDPPD_CONF, ndppd_text, 0o644)
+        _cluster_service_state_apply(NDPPD_UNIT_NAME, True, master)
+    else:
+        run(["systemctl", "disable", "--now", NDPPD_UNIT_NAME], timeout=60)
+        NDPPD_CONF.unlink(missing_ok=True)
+    return {"ok": True, "master": master}
+
+
+def _cluster_apply_network_shared() -> None:
+    state = _load_network_state()
+    if not state:
+        return
+    result = _cluster_services_sync(state)
+    if not result.get("ok"):
+        raise HelperError(str(result.get("error") or "Netzwerk-Shared-Apply fehlgeschlagen"))
+
+
+def _cluster_collect_shared_files() -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for name in clmod.SHARED_STATE_FILES:
+        path = STATE / name
+        if path.is_file():
+            files[f"state/{name}"] = path.read_bytes()
+    secret = STATE / "secret.key"
+    if secret.is_file():
+        files["state/secret.key"] = secret.read_bytes()
+    for archive, (source, _mode, _owner, _group, _sensitive) in cfgmod.TLS_FILES.items():
+        path = Path(source)
+        if path.is_file():
+            files[archive] = path.read_bytes()
+    if CERT_STORE.is_dir():
+        for entry in sorted(CERT_STORE.iterdir()):
+            if not entry.is_dir() or not cfgmod.CERT_ID_RE.fullmatch(entry.name):
+                continue
+            for filename in sorted(cfgmod.CERT_FILES):
+                path = entry / filename
+                if path.is_file():
+                    files[f"certificates/{entry.name}/{filename}"] = path.read_bytes()
+    if PKI_CA_DIR.is_dir():
+        for filename in ("ca.crt", "ca.key", "ca.crl", "index.txt", "serial", "ca.cnf"):
+            path = PKI_CA_DIR / filename
+            if path.is_file():
+                files[f"pki/ca/{filename}"] = path.read_bytes()
+    if PKI_ISSUED_DIR.is_dir():
+        for entry in sorted(PKI_ISSUED_DIR.iterdir()):
+            if not entry.is_dir() or not re.fullmatch(r"[a-f0-9]{12}", entry.name):
+                continue
+            for filename in ("cert.pem", "key.pem", "req.csr"):
+                path = entry / filename
+                if path.is_file():
+                    files[f"pki/issued/{entry.name}/{filename}"] = path.read_bytes()
+    try:
+        acme_state = _load_acme_state()
+        acme_domain = acmemod.primary_domain(acme_state)
+    except Exception:  # noqa: BLE001
+        acme_domain = ""
+    if acme_domain:
+        live_dir = Path(acmemod.live_dir(acme_domain))
+        for filename in ("fullchain.pem", "privkey.pem", "cert.pem", "chain.pem"):
+            path = live_dir / filename
+            if path.is_file():
+                files[f"acme/live/{acme_domain}/{filename}"] = path.read_bytes()
+    config_raw = read_json(CONFIG_FILE, {})
+    if not isinstance(config_raw, dict):
+        config_raw = {}
+    files["shared/config.json"] = (
+        json.dumps(clmod.extract_shared_config(config_raw), indent=2, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+    interfaces_raw = read_json(INTERFACES_FILE, {})
+    if not isinstance(interfaces_raw, dict):
+        interfaces_raw = {}
+    files["shared/interfaces.json"] = (
+        json.dumps(clmod.extract_shared_interfaces(interfaces_raw), indent=2, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+    return files
+
+
+def _cluster_write_owned(path: Path, data: bytes, mode: int, owner: str, group: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.cluster.tmp")
+    tmp.write_bytes(data)
+    os.chmod(tmp, mode)
+    try:
+        shutil.chown(tmp, owner, group)
+    except (OSError, LookupError):
+        try:
+            shutil.chown(tmp, "root", "root")
+        except (OSError, LookupError):
+            pass
+    os.replace(tmp, path)
+
+
+def _cluster_target_for_archive(path: str) -> tuple[Path, int, str, str] | None:
+    if path in ("shared/config.json", "shared/interfaces.json"):
+        return None
+    if path.startswith("state/"):
+        name = path[len("state/"):]
+        if name in clmod.SHARED_STATE_FILES or name == "secret.key":
+            return STATE / name, 0o600, "scutarius", "scutarius"
+        return None
+    if path in cfgmod.TLS_FILES:
+        source, mode, owner, group, _sensitive = cfgmod.TLS_FILES[path]
+        return Path(source), int(mode), owner, group
+    if path.startswith("certificates/"):
+        bits = path[len("certificates/"):].split("/")
+        if len(bits) == 2:
+            return CERT_STORE / bits[0] / bits[1], 0o600, "root", "root"
+        return None
+    if path.startswith("pki/ca/"):
+        return PKI_CA_DIR / path[len("pki/ca/"):], 0o600, "root", "root"
+    if path.startswith("pki/issued/"):
+        bits = path[len("pki/issued/"):].split("/")
+        if len(bits) == 2:
+            return PKI_ISSUED_DIR / bits[0] / bits[1], 0o600, "root", "root"
+        return None
+    if path.startswith("acme/live/"):
+        bits = path[len("acme/live/"):].split("/")
+        if len(bits) == 2:
+            mode = 0o600 if bits[1] == "privkey.pem" else 0o644
+            return Path(acmemod.live_dir(bits[0])) / bits[1], mode, "root", "root"
+        return None
+    return None
+
+
+def _cluster_apply_changed(changed: set[str]) -> list[str]:
+    applied: list[str] = []
+    if "shared/interfaces.json" in changed:
+        _cluster_apply_network_shared()
+        applied.append("network-shared")
+
+    def run_step(name: str, func) -> None:
+        try:
+            result = func()
+        except Exception as exc:  # noqa: BLE001
+            raise HelperError(f"{name}: {exc}") from exc
+        if isinstance(result, dict) and result.get("ok") is False:
+            raise HelperError(f"{name}: {result.get('error') or 'unbekannter Fehler'}")
+        applied.append(name)
+
+    pki_changed = bool(
+        "pki.json" in changed
+        or any(path.startswith(("pki/", "certificates/")) for path in changed)
+    )
+    if "scripts.json" in changed:
+        run_step("scripts", scripts_apply)
+    if "dns-filter.json" in changed:
+        run_step("dns-filter", dns_filter_apply)
+    if "monitoring.json" in changed:
+        run_step("monitoring", lambda: monitoring_apply("{}"))
+    if "multiwan.json" in changed:
+        run_step("multiwan", multiwan_apply)
+    if "pbr.json" in changed:
+        run_step("pbr", pbr_apply)
+    if "ntp.json" in changed:
+        run_step("ntp", ntp_apply)
+    if "routing.json" in changed:
+        run_step("routing", routing_apply)
+    if "qos.json" in changed:
+        run_step("qos", qos_apply)
+    if "wireguard.json" in changed:
+        run_step("wireguard", apply_wireguard)
+    if "ipsec.json" in changed or "ipsec-profiles.json" in changed:
+        run_step("ipsec-psk", apply_psk)
+        run_step("ipsec-reload", ipsec_reload)
+    if (
+        pki_changed
+        or any(
+            path.startswith("state/openconnect")
+            or path.startswith("state/ocserv")
+            for path in changed
+        )
+    ):
+        run_step("ocserv", ocserv_apply)
+    if pki_changed or any(path.startswith("state/openvpn") for path in changed):
+        run_step("openvpn", openvpn_apply)
+    if pki_changed or "ipsec.json" in changed:
+        run_step("ipsec-s2s", ipsec_s2s_apply)
+    if "acme.json" in changed or any(path.startswith("acme/") for path in changed):
+        run_step(
+            "acme-deploy",
+            lambda: acme_deploy()
+            if _acme_live_domain(_load_acme_state())
+            else {"ok": True, "skipped": True},
+        )
+    if "suricata.json" in changed:
+        run_step("suricata", suricata_apply)
+    firewall_changed = bool(
+        changed
+        & {
+            "filter-rules.json",
+            "filter-chains.json",
+            "nat-rules.json",
+            "address-lists.json",
+            "blocklists.json",
+            "geoip.json",
+            "monitoring.json",
+            "shared/interfaces.json",
+            "interfaces.json",
+        }
+    )
+    if firewall_changed:
+        run_step("firewall", apply_firewall)
+    if "ssh.json" in changed:
+        run_step("ssh", ssh_apply)
+    if "netwatch.json" in changed:
+        run_step("netwatch", netwatch_apply)
+    if "ddns.json" in changed:
+        run_step("ddns", ddns_apply)
+    if "kernel-routes.json" in changed:
+        run_step("kernel-routes", kernel_routes_apply)
+    if "backup-schedule.json" in changed:
+        run_step("backup-schedule", lambda: config_backup_apply("{}"))
+    return applied
+
+
+def _cluster_schedule_gui_restart() -> None:
+    unit = f"scutarius-cluster-gui-{secrets.token_hex(4)}"
+    run(
+        [
+            "systemd-run",
+            "--unit",
+            unit,
+            "--collect",
+            "--on-active=2",
+            "/bin/systemctl",
+            "restart",
+            "scutarius",
+        ],
+        timeout=15,
+    )
+
+
+def _cluster_history_items() -> list[dict]:
+    if not CLUSTER_HISTORY_DIR.is_dir():
+        return []
+    items: list[dict] = []
+    for path in sorted(CLUSTER_HISTORY_DIR.glob(f"{clmod.ARCHIVE_PREFIX}*.tar.gz")):
+        if not path.is_file():
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        items.append(
+            {
+                "id": path.name,
+                "size": st.st_size,
+                "mtime": int(st.st_mtime),
+            }
+        )
+    items.sort(key=lambda item: (item["mtime"], item["id"]), reverse=True)
+    return items
+
+
+def _cluster_prune_history(keep: int) -> None:
+    items = _cluster_history_items()
+    for item in items[max(1, int(keep)):]:
+        try:
+            (CLUSTER_HISTORY_DIR / item["id"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _cluster_save_history(data: bytes, config_hash: str) -> str:
+    CLUSTER_HISTORY_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(CLUSTER_HISTORY_DIR, 0o700)
+        shutil.chown(CLUSTER_HISTORY_DIR, "root", "root")
+    except (OSError, LookupError):
+        pass
+    name = (
+        f"{clmod.ARCHIVE_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-"
+        f"{secrets.token_hex(4)}.tar.gz"
+    )
+    target = CLUSTER_HISTORY_DIR / name
+    tmp = CLUSTER_HISTORY_DIR / f".{name}.tmp"
+    tmp.write_bytes(data)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+    return name
+
+
+def _cluster_local_summary(
+    state: dict | None = None,
+    interfaces_state: dict | None = None,
+    runtime: dict | None = None,
+) -> dict:
+    st = state if state is not None else _load_cluster_state()
+    if interfaces_state is None:
+        try:
+            interfaces_state = _load_network_state()
+        except HelperError:
+            interfaces_state = None
+    rt = runtime if runtime is not None else _load_cluster_runtime()
+    vips = _cluster_vrrp_vips(interfaces_state)
+    present = sorted(vips & _local_ip_addresses())
+    master = _cluster_local_master(st, interfaces_state)
+    received = rt.get("last_sync_received") if isinstance(rt.get("last_sync_received"), dict) else {}
+    try:
+        update_st = read_json(updatermod.STATUS_FILE, {})
+    except HelperError:
+        update_st = {}
+    if not isinstance(update_st, dict):
+        update_st = {}
+    return {
+        "ok": True,
+        "update_state": str(update_st.get("state") or ""),
+        "update_running": update_st.get("state") == "running",
+        "update_target": str(update_st.get("target_version") or ""),
+        "update_error": str(update_st.get("error") or "")[:200],
+        "node_id": st.get("node_id", ""),
+        "hostname": _cluster_hostname(),
+        "role": st.get("role", "primary"),
+        "master": master,
+        "vrrp_vips": sorted(vips),
+        "vrrp_vips_present": present,
+        "keepalived": service_state("keepalived"),
+        "conntrackd": service_state(CONNTRACKD_SERVICE),
+        "product_version": appconfig.PRODUCT_VERSION,
+        "schema_version": _bak_schema_version(),
+        "config_hash": str(received.get("hash") or ""),
+        "last_sync_received": received,
+        "last_lease_received": rt.get("last_lease_received") or {},
+        "last_fail2ban_sync": rt.get("last_fail2ban_sync") or {},
+    }
+
+
+def _cluster_apply_archive(
+    data: bytes,
+    *,
+    local_state: dict,
+    source: str = "peer",
+    save_history: bool = True,
+) -> dict:
+    validated = clmod.validate_archive(data, migmod.CURRENT_SCHEMA)
+    manifest = validated["manifest"]
+    files = validated["files"]
+    config_hash = validated["config_hash"]
+    if (
+        _cluster_local_master(local_state)
+        and str(manifest.get("node_id") or "") != str(local_state.get("node_id") or "")
+    ):
+        raise HelperError("Split-Brain-Schutz: Empfaenger ist Master")
+    warnings: list[str] = []
+    if int(manifest.get("schema_version") or 0) != _bak_schema_version():
+        warnings.append(
+            "Schema-Version des Masters weicht ab "
+            f"({manifest.get('schema_version')} != {_bak_schema_version()})"
+        )
+    if str(manifest.get("product_version") or "") != appconfig.PRODUCT_VERSION:
+        warnings.append(
+            "Scutarius-Version des Masters weicht ab "
+            f"({manifest.get('product_version')} != {appconfig.PRODUCT_VERSION})"
+        )
+    archive_files = {path: payload for path, payload in files.items() if path != clmod.MANIFEST_NAME}
+    target_specs: list[tuple[str, Path, int, str, str]] = []
+    for path, payload in archive_files.items():
+        spec = _cluster_target_for_archive(path)
+        if spec is None:
+            continue
+        target, mode, owner, group = spec
+        target_specs.append((path, target, mode, owner, group))
+    snap_paths = [item[1] for item in target_specs] + [CONFIG_FILE, INTERFACES_FILE, APPLIED_FILE]
+    snap = _snapshot_paths(sorted(set(snap_paths)))
+    changed: set[str] = set()
+    try:
+        for path, target, mode, owner, group in target_specs:
+            current = target.read_bytes() if target.is_file() else None
+            if current != archive_files[path]:
+                _cluster_write_owned(target, archive_files[path], mode, owner, group)
+                changed.add(path[len("state/"):] if path.startswith("state/") else path)
+        if "shared/config.json" in archive_files:
+            shared_cfg = json.loads(archive_files["shared/config.json"].decode("utf-8"))
+            local_cfg = read_json(CONFIG_FILE, {})
+            if not isinstance(local_cfg, dict):
+                local_cfg = {}
+            merged_cfg = clmod.merge_shared_config(local_cfg, shared_cfg)
+            if merged_cfg != local_cfg:
+                write_file(CONFIG_FILE, json.dumps(merged_cfg, indent=2, ensure_ascii=False) + "\n", 0o600)
+                _chown_scutarius(CONFIG_FILE)
+                changed.add("shared/config.json")
+        if "shared/interfaces.json" in archive_files:
+            shared_if = json.loads(archive_files["shared/interfaces.json"].decode("utf-8"))
+            local_if = read_json(INTERFACES_FILE, {})
+            if not isinstance(local_if, dict):
+                local_if = {}
+            merged_if = clmod.merge_shared_interfaces(local_if, shared_if)
+            try:
+                inv = ifaces.inventory()
+            except Exception:  # noqa: BLE001
+                inv = None
+            try:
+                normalized_if = ifaces.normalize_state(merged_if, inv)
+            except ifaces.InterfaceError as exc:
+                raise HelperError(f"Interfaces-Shared ungueltig: {exc}") from exc
+            if normalized_if != local_if:
+                _write_network_state(normalized_if)
+                _write_applied(normalized_if)
+                changed.add("shared/interfaces.json")
+        applied = _cluster_apply_changed(changed)
+        if changed & {"shared/config.json", "secret.key"} or any(
+            path.startswith(("tls/", "pki/", "certificates/", "acme/")) for path in changed
+        ):
+            _cluster_schedule_gui_restart()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _restore_paths(snap)
+        except Exception as rollback_exc:  # noqa: BLE001
+            _log_net(f"CLUSTER rollback restore failed: {rollback_exc}")
+        try:
+            _bak_apply_chain()
+        except Exception as rollback_exc:  # noqa: BLE001
+            _log_net(f"CLUSTER rollback apply failed: {rollback_exc}")
+        raise HelperError(f"Shared-Apply fehlgeschlagen: {exc}") from exc
+    history_id = ""
+    if save_history:
+        try:
+            history_id = _cluster_save_history(data, config_hash)
+            _cluster_prune_history(int(local_state.get("history_keep") or 5))
+        except OSError as exc:
+            warnings.append(f"Sync-Historie nicht speicherbar: {exc}")
+    return {
+        "ok": True,
+        "source": source,
+        "node_id": manifest.get("node_id", ""),
+        "hostname": manifest.get("hostname", ""),
+        "config_hash": config_hash,
+        "product_version": manifest.get("product_version", ""),
+        "schema_version": manifest.get("schema_version", 0),
+        "changed": sorted(changed),
+        "applied": applied,
+        "history_id": history_id,
+        "warnings": warnings,
+    }
+
+
+def cluster_apply(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        hostname = _cluster_hostname()
+        state = clmod.normalize_state(params, hostname=hostname)
+        interfaces_state = None
+        try:
+            interfaces_state = _load_network_state()
+        except HelperError:
+            interfaces_state = None
+        errors = clmod.preflight_errors(
+            state,
+            interfaces_state,
+            read_json(CONFIG_FILE, {}),
+            _bak_schema_version(),
+        )
+        if state["enabled"] and errors:
+            return {"ok": False, "error": "Cluster-Preflight: " + "; ".join(errors)}
+        old = _load_cluster_state()
+        public_key = _cluster_ensure_key(state["node_id"])
+        write_file(
+            CLUSTER_FILE,
+            json.dumps(state, indent=2, ensure_ascii=False) + "\n",
+            0o600,
+        )
+        _chown_scutarius(CLUSTER_FILE)
+        known_hosts = clmod.render_known_hosts(state)
+        if known_hosts:
+            write_file(CLUSTER_KNOWN_HOSTS, known_hosts, 0o600)
+        else:
+            CLUSTER_KNOWN_HOSTS.unlink(missing_ok=True)
+        _cluster_authorized_keys_sync(state)
+        _cluster_sudoers_sync()
+        _cluster_conntrackd_apply(state)
+        _cluster_units_apply(state)
+        Path("/run/scutarius").mkdir(parents=True, exist_ok=True)
+        if not state["enabled"]:
+            for flag in Path("/run/scutarius").glob("vrrp-force-backup-*"):
+                flag.unlink(missing_ok=True)
+        if (
+            old.get("enabled") != state.get("enabled")
+            or old.get("sync_interface") != state.get("sync_interface")
+            or old.get("peer_host") != state.get("peer_host")
+            or old.get("sync_peer_ip") != state.get("sync_peer_ip")
+            or old.get("conntrackd") != state.get("conntrackd")
+            or old.get("conntrackd_port") != state.get("conntrackd_port")
+        ):
+            fw = apply_firewall()
+            if not fw.get("ok"):
+                return {"ok": False, "error": "Firewall (Cluster): " + str(fw.get("error") or "")}
+        if old.get("enabled") != state.get("enabled") or old.get("peer_host") != state.get("peer_host"):
+            _cluster_schedule_gui_restart()
+        return {
+            "ok": True,
+            "config": state,
+            "local_public_key": public_key,
+            "preflight_errors": errors,
+        }
+    except (HelperError, clmod.ClusterError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_scan_hostkey(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        state = _load_cluster_state()
+        host = str(params.get("peer_host") or state.get("peer_host") or "").strip()
+        try:
+            host = diagnostics_clean_host(host)
+        except Exception as exc:  # noqa: BLE001
+            raise HelperError(str(exc)) from exc
+        port = int(params.get("peer_port") or state.get("peer_port") or 22)
+        if not host:
+            raise HelperError("Peer-Host fehlt")
+        proc = run(
+            ["ssh-keyscan", "-T", "5", "-p", str(port), "-t", "ed25519", host],
+            timeout=20,
+        )
+        line = ""
+        for candidate in (proc.stdout or "").splitlines():
+            candidate = candidate.strip()
+            if not candidate or candidate.startswith("#"):
+                continue
+            try:
+                line = clmod.validate_host_key(candidate)
+                break
+            except clmod.ClusterError:
+                continue
+        if not line:
+            raise HelperError(
+                "Kein SSH-Host-Key gefunden: "
+                + (proc.stderr.strip() or proc.stdout.strip())[:300]
+            )
+        state["peer_host_key"] = line
+        write_file(CLUSTER_FILE, json.dumps(state, indent=2, ensure_ascii=False) + "\n", 0o600)
+        _chown_scutarius(CLUSTER_FILE)
+        write_file(CLUSTER_KNOWN_HOSTS, clmod.render_known_hosts(state), 0o600)
+        return {"ok": True, "peer_host_key": line}
+    except (HelperError, clmod.ClusterError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def diagnostics_clean_host(value: str) -> str:
+    return diagmod.clean_host(value, "Peer-Host").lower()
+
+
+def cluster_role() -> dict:
+    try:
+        state = _load_cluster_state()
+    except HelperError:
+        return {"ok": False, "enabled": False, "master": True}
+    if not state.get("enabled"):
+        return {"ok": True, "enabled": False, "master": True}
+    try:
+        master = _cluster_local_master(state)
+    except HelperError:
+        master = False
+    return {"ok": True, "enabled": True, "master": master}
+
+
+def cluster_status() -> dict:
+    config_error = ""
+    try:
+        state = _load_cluster_state()
+    except HelperError as exc:
+        state = clmod.default_state(_cluster_hostname())
+        config_error = str(exc)
+    interfaces_state = None
+    try:
+        interfaces_state = _load_network_state()
+    except HelperError:
+        interfaces_state = None
+    runtime = _load_cluster_runtime()
+    summary = _cluster_local_summary(state, interfaces_state, runtime)
+    errors = (
+        clmod.preflight_errors(
+            state, interfaces_state, read_json(CONFIG_FILE, {}), _bak_schema_version()
+        )
+        if state.get("enabled")
+        else []
+    )
+    warnings: list[str] = []
+    if config_error:
+        warnings.append(config_error)
+    if state.get("enabled") and not _cluster_vrrp_vips(interfaces_state):
+        warnings.append("Keine VRRP-Instanz konfiguriert; Master-Erkennung nutzt die konfigurierte Rolle")
+    peer_status: dict = {}
+    peer_error = ""
+    if (
+        state.get("enabled")
+        and clmod.effective_peer_ip(state)
+        and state.get("peer_host_key")
+        and state.get("peer_public_key")
+    ):
+        try:
+            peer_status = _cluster_ssh_envelope(state, {"action": "status"}, timeout=10)
+        except HelperError as exc:
+            peer_error = str(exc)
+    if peer_status:
+        if summary["master"] and peer_status.get("master"):
+            warnings.append("Split-Brain: beide Nodes melden sich als Master")
+        if not summary["master"] and not peer_status.get("master"):
+            warnings.append("Kein Master erkannt (beide Nodes Standby)")
+        if peer_status.get("schema_version") != _bak_schema_version():
+            warnings.append("Schema-Version weicht vom Peer ab")
+        if peer_status.get("product_version") != appconfig.PRODUCT_VERSION:
+            warnings.append("Scutarius-Version weicht vom Peer ab")
+        if summary["master"]:
+            sent = runtime.get("last_sync_sent") if isinstance(runtime.get("last_sync_sent"), dict) else {}
+            sent_hash = str(sent.get("hash") or "")
+            peer_hash = str(peer_status.get("config_hash") or "")
+            if sent_hash and peer_hash and sent_hash != peer_hash:
+                warnings.append("Peer hat einen anderen Konfigurationsstand (Sync ausstehend)")
+    elif state.get("enabled") and peer_error:
+        warnings.append("Peer nicht erreichbar: " + peer_error[:200])
+    return {
+        "ok": True,
+        "config": state,
+        "config_error": config_error,
+        "local_public_key": _cluster_public_key(),
+        "master": summary["master"],
+        "node_id": summary["node_id"],
+        "hostname": summary["hostname"],
+        "role": summary["role"],
+        "vrrp_vips": summary["vrrp_vips"],
+        "vrrp_vips_present": summary["vrrp_vips_present"],
+        "keepalived": summary["keepalived"],
+        "conntrackd": summary["conntrackd"],
+        "preflight_errors": errors,
+        "warnings": warnings,
+        "peer": peer_status,
+        "peer_error": peer_error,
+        "runtime": {
+            "last_sync_sent": runtime.get("last_sync_sent") or {},
+            "last_sync_received": runtime.get("last_sync_received") or {},
+            "last_lease_sync": runtime.get("last_lease_sync") or {},
+            "last_lease_received": runtime.get("last_lease_received") or {},
+            "last_fail2ban_sync": runtime.get("last_fail2ban_sync") or {},
+        },
+        "history": _cluster_history_items(),
+        "product_version": appconfig.PRODUCT_VERSION,
+        "schema_version": _bak_schema_version(),
+    }
+
+
+def cluster_sync(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        force = bool(params.get("force"))
+        state = _load_cluster_state()
+        if not state.get("enabled"):
+            return {"ok": True, "skipped": True, "reason": "Cluster deaktiviert"}
+        if not _cluster_local_master(state):
+            return {"ok": True, "skipped": True, "reason": "Node ist nicht Master"}
+        files = _cluster_collect_shared_files()
+        archive = clmod.build_archive(
+            files,
+            node_id=state["node_id"],
+            hostname=_cluster_hostname(),
+            schema_version=_bak_schema_version(),
+            product_version=appconfig.PRODUCT_VERSION,
+        )
+        config_hash = clmod.compute_config_hash(files)
+        runtime = _load_cluster_runtime()
+        sent = runtime.get("last_sync_sent") if isinstance(runtime.get("last_sync_sent"), dict) else {}
+        if not force and sent.get("ok") and sent.get("hash") == config_hash:
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "unveraendert",
+                "config_hash": config_hash,
+            }
+        now = int(time.time())
+        try:
+            response = _cluster_ssh_envelope(
+                state,
+                {
+                    "action": "config-sync",
+                    "node_id": state["node_id"],
+                    "archive": base64.b64encode(archive).decode("ascii"),
+                    "config_hash": config_hash,
+                },
+                timeout=240,
+            )
+            if not response.get("ok"):
+                raise HelperError(str(response.get("error") or "Peer hat Sync abgelehnt"))
+            _cluster_runtime_update(
+                {
+                    "last_sync_sent": {
+                        "at": now,
+                        "hash": config_hash,
+                        "ok": True,
+                        "error": "",
+                        "peer_node_id": response.get("node_id", ""),
+                        "files": len(files),
+                        "warnings": response.get("warnings") or [],
+                    }
+                }
+            )
+            _log_net(f"CLUSTER sync ok hash={config_hash[:12]} files={len(files)}")
+            return {
+                "ok": True,
+                "config_hash": config_hash,
+                "files": len(files),
+                "peer": response,
+            }
+        except HelperError as exc:
+            _cluster_runtime_update(
+                {
+                    "last_sync_sent": {
+                        "at": now,
+                        "hash": config_hash,
+                        "ok": False,
+                        "error": str(exc)[:400],
+                        "files": len(files),
+                    }
+                }
+            )
+            _log_net(f"CLUSTER sync failed: {exc}")
+            return {"ok": False, "error": str(exc), "config_hash": config_hash}
+    except (HelperError, clmod.ClusterError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_rollback(payload: str = "{}") -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}")
+        ident = str(params.get("id") or "").strip()
+        if not re.fullmatch(r"scutarius-cluster-\d{8}-\d{6}-[a-f0-9]{8}\.tar\.gz", ident):
+            raise HelperError("Ungueltige Sync-Historie-ID")
+        path = CLUSTER_HISTORY_DIR / ident
+        if not path.is_file():
+            raise HelperError("Sync-Stand nicht gefunden")
+        state = _load_cluster_state()
+        if not state.get("enabled"):
+            raise HelperError("Cluster deaktiviert")
+        data = path.read_bytes()
+        result = _cluster_apply_archive(
+            data,
+            local_state=state,
+            source="rollback",
+            save_history=False,
+        )
+        _cluster_runtime_update(
+            {
+                "last_sync_received": {
+                    "at": int(time.time()),
+                    "hash": result["config_hash"],
+                    "node_id": result.get("node_id", ""),
+                    "ok": True,
+                    "error": "",
+                    "source": "rollback",
+                }
+            }
+        )
+        return result
+    except (HelperError, clmod.ClusterError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _cluster_lease_paths() -> dict[str, Path]:
+    return {key: Path(path) for key, path in clmod.LEASE_FILES.items()}
+
+
+def _cluster_lease_files_current() -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for key, path in _cluster_lease_paths().items():
+        if path.is_file():
+            try:
+                files[key] = path.read_bytes()
+            except OSError:
+                continue
+    return files
+
+
+def _cluster_write_lease_file(key: str, data: bytes) -> None:
+    path = _cluster_lease_paths()[key]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        st = path.stat()
+        mode = st.st_mode & 0o777
+        uid, gid = st.st_uid, st.st_gid
+    else:
+        mode = 0o644 if key == "dnsmasq" else 0o640
+        uid = gid = 0
+        if key == "kea":
+            try:
+                pw = pwd.getpwnam("_kea")
+                uid = gid = pw.pw_uid
+            except KeyError:
+                pass
+    tmp = path.with_name(f".{path.name}.cluster.tmp")
+    tmp.write_bytes(data)
+    os.chmod(tmp, mode)
+    try:
+        os.chown(tmp, uid, gid)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _cluster_lease_sync(payload: str = "{}", force: bool = False) -> dict:
+    try:
+        params = _parse_json_payload(payload or "{}") if payload else {}
+        force = force or bool(params.get("force"))
+        state = _load_cluster_state()
+        if not state.get("enabled") or not state.get("lease_sync"):
+            return {"ok": True, "skipped": True, "reason": "Lease-Sync deaktiviert"}
+        if not _cluster_local_master(state):
+            return {"ok": True, "skipped": True, "reason": "Node ist nicht Master"}
+        files = _cluster_lease_files_current()
+        encoded = clmod.encode_lease_files(files)
+        hash_digest = hashlib.sha256(
+            json.dumps(encoded, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        runtime = _load_cluster_runtime()
+        sent = runtime.get("last_lease_sync") if isinstance(runtime.get("last_lease_sync"), dict) else {}
+        if not force and sent.get("ok") and sent.get("hash") == hash_digest:
+            return {"ok": True, "skipped": True, "reason": "unveraendert", "hash": hash_digest}
+        now = int(time.time())
+        try:
+            response = _cluster_ssh_envelope(
+                state,
+                {
+                    "action": "lease-sync",
+                    "node_id": state["node_id"],
+                    "files": encoded,
+                    "hash": hash_digest,
+                },
+                timeout=30,
+            )
+            if not response.get("ok"):
+                raise HelperError(str(response.get("error") or "Peer hat Lease-Sync abgelehnt"))
+            _cluster_runtime_update(
+                {
+                    "last_lease_sync": {
+                        "at": now,
+                        "hash": hash_digest,
+                        "ok": True,
+                        "error": "",
+                        "files": sorted(files),
+                    }
+                }
+            )
+            return {"ok": True, "hash": hash_digest, "files": sorted(files)}
+        except HelperError as exc:
+            _cluster_runtime_update(
+                {
+                    "last_lease_sync": {
+                        "at": now,
+                        "hash": hash_digest,
+                        "ok": False,
+                        "error": str(exc)[:400],
+                        "files": sorted(files),
+                    }
+                }
+            )
+            _log_net(f"CLUSTER lease-sync failed: {exc}")
+            return {"ok": False, "error": str(exc)}
+    except (HelperError, clmod.ClusterError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_lease_sync(payload: str = "{}") -> dict:
+    return _cluster_lease_sync(payload)
+
+
+def _cluster_lease_receive(envelope: dict) -> dict:
+    state = _load_cluster_state()
+    if not state.get("enabled"):
+        return {"ok": False, "error": "Cluster deaktiviert"}
+    sender = str(envelope.get("node_id") or "")
+    if _cluster_local_master(state) and sender != str(state.get("node_id") or ""):
+        return {"ok": False, "error": "Split-Brain-Schutz: Empfaenger ist Master"}
+    files = clmod.decode_lease_files(envelope.get("files"))
+    for key, data in files.items():
+        _cluster_write_lease_file(key, data)
+    now = int(time.time())
+    _cluster_runtime_update(
+        {
+            "last_lease_received": {
+                "at": now,
+                "ok": True,
+                "files": sorted(files),
+                "node_id": sender,
+                "hash": str(envelope.get("hash") or ""),
+            }
+        }
+    )
+    return {"ok": True, "node_id": state.get("node_id", ""), "files": sorted(files)}
+
+
+def _fail2ban_jails() -> list[str]:
+    proc = run(["fail2ban-client", "status"], timeout=15)
+    for line in (proc.stdout or "").splitlines():
+        if "Jail list:" in line:
+            raw = line.split(":", 1)[1]
+            return sorted(
+                part.strip()
+                for part in raw.split(",")
+                if part.strip() and clmod.JAIL_RE.fullmatch(part.strip())
+            )
+    return []
+
+
+def _fail2ban_active_bans() -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    for jail in _fail2ban_jails():
+        proc = run(["fail2ban-client", "status", jail], timeout=15)
+        ips: set[str] = set()
+        for line in (proc.stdout or "").splitlines():
+            if "Banned IP list:" in line:
+                raw = line.split(":", 1)[1]
+                for token in raw.split():
+                    try:
+                        ips.add(str(ipaddress.ip_address(token)))
+                    except ValueError:
+                        continue
+        result[jail] = ips
+    return result
+
+
+def _fail2ban_apply_desired(
+    desired: dict[str, dict[str, int]],
+    current: dict[str, set[str]],
+) -> list[str]:
+    errors: list[str] = []
+    jails = sorted(set(desired) | set(current))
+    for jail in jails:
+        if not clmod.JAIL_RE.fullmatch(jail):
+            continue
+        want = set((desired.get(jail) or {}).keys())
+        have = set(current.get(jail) or set())
+        for ip in sorted(have - want):
+            proc = run(["fail2ban-client", "set", jail, "unbanip", ip], timeout=15)
+            if proc.returncode != 0:
+                errors.append(f"{jail} unban {ip}: {(proc.stderr or proc.stdout).strip()[:120]}")
+        for ip in sorted(want - have):
+            proc = run(["fail2ban-client", "set", jail, "banip", ip], timeout=15)
+            if proc.returncode != 0:
+                errors.append(f"{jail} ban {ip}: {(proc.stderr or proc.stdout).strip()[:120]}")
+    return errors
+
+
+def _cluster_fail2ban_local_prepare(runtime: dict, now: int) -> tuple[dict, dict, dict[str, set[str]]]:
+    current = _fail2ban_active_bans()
+    prev = clmod.normalize_ban_state(runtime.get("fail2ban"))
+    local_bans: dict[str, dict[str, int]] = {}
+    local_tomb: dict[str, dict[str, int]] = {}
+    for jail, ips in current.items():
+        for ip in ips:
+            local_bans.setdefault(jail, {})[ip] = int(
+                (prev["bans"].get(jail) or {}).get(ip) or now
+            )
+    for jail, entries in prev["bans"].items():
+        for ip in entries:
+            if ip not in current.get(jail, set()):
+                local_tomb.setdefault(jail, {})[ip] = now
+    for jail, entries in prev["tombstones"].items():
+        for ip, ts in entries.items():
+            if now - int(ts) <= clmod.BAN_TOMBSTONE_TTL:
+                local_tomb.setdefault(jail, {})[ip] = max(
+                    int(ts), local_tomb.get(jail, {}).get(ip, 0)
+                )
+    return local_bans, local_tomb, current
+
+
+def _cluster_fail2ban_apply_merged(
+    runtime: dict,
+    merged: dict,
+    current: dict[str, set[str]],
+    now: int,
+) -> list[str]:
+    errors = _fail2ban_apply_desired(merged["bans"], current)
+    _cluster_runtime_update(
+        {
+            "fail2ban": merged,
+            "last_fail2ban_sync": {
+                "at": now,
+                "ok": not errors,
+                "error": "; ".join(errors)[:400],
+                "bans": sum(len(v) for v in merged["bans"].values()),
+            },
+        }
+    )
+    return errors
+
+
+def _cluster_fail2ban_receive(envelope: dict) -> dict:
+    state = _load_cluster_state()
+    if not state.get("enabled") or not state.get("fail2ban_sync"):
+        return {"ok": False, "error": "Fail2ban-Sync deaktiviert"}
+    runtime = _load_cluster_runtime()
+    now = int(time.time())
+    local_bans, local_tomb, current = _cluster_fail2ban_local_prepare(runtime, now)
+    remote = clmod.parse_bans_payload(
+        {"bans": envelope.get("bans"), "tombstones": envelope.get("tombstones")}
+    )
+    merged = clmod.merge_ban_state(
+        local_bans, local_tomb, remote["bans"], remote["tombstones"], now
+    )
+    errors = _cluster_fail2ban_apply_merged(runtime, merged, current, now)
+    return {
+        "ok": not errors,
+        "error": "; ".join(errors)[:400],
+        "node_id": state.get("node_id", ""),
+        "bans": merged["bans"],
+        "tombstones": merged["tombstones"],
+    }
+
+
+def cluster_fail2ban_sync(payload: str = "{}") -> dict:
+    try:
+        state = _load_cluster_state()
+        if not state.get("enabled") or not state.get("fail2ban_sync"):
+            return {"ok": True, "skipped": True, "reason": "Fail2ban-Sync deaktiviert"}
+        if not shutil.which("fail2ban-client"):
+            return {"ok": True, "skipped": True, "reason": "fail2ban-client fehlt"}
+        runtime = _load_cluster_runtime()
+        now = int(time.time())
+        local_bans, local_tomb, current = _cluster_fail2ban_local_prepare(runtime, now)
+        try:
+            response = _cluster_ssh_envelope(
+                state,
+                {
+                    "action": "fail2ban-sync",
+                    "node_id": state["node_id"],
+                    "bans": local_bans,
+                    "tombstones": local_tomb,
+                },
+                timeout=30,
+            )
+            if not response.get("ok"):
+                raise HelperError(str(response.get("error") or "Peer hat Fail2ban-Sync abgelehnt"))
+            remote = clmod.parse_bans_payload(
+                {"bans": response.get("bans"), "tombstones": response.get("tombstones")}
+            )
+            merged = clmod.merge_ban_state(
+                local_bans, local_tomb, remote["bans"], remote["tombstones"], now
+            )
+            errors = _cluster_fail2ban_apply_merged(runtime, merged, current, now)
+            if errors:
+                raise HelperError("; ".join(errors))
+            return {
+                "ok": True,
+                "bans": sum(len(v) for v in merged["bans"].values()),
+                "node_id": response.get("node_id", ""),
+            }
+        except HelperError as exc:
+            _cluster_runtime_update(
+                {
+                    "last_fail2ban_sync": {
+                        "at": now,
+                        "ok": False,
+                        "error": str(exc)[:400],
+                        "bans": sum(len(v) for v in local_bans.values()),
+                    }
+                }
+            )
+            _log_net(f"CLUSTER fail2ban-sync failed: {exc}")
+            return {"ok": False, "error": str(exc)}
+    except (HelperError, clmod.ClusterError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_switch(payload: str = "{}") -> dict:
+    try:
+        state = _load_cluster_state()
+        if not state.get("enabled"):
+            raise HelperError("Cluster deaktiviert")
+        if not _cluster_local_master(state):
+            raise HelperError("Node ist nicht Master")
+        if state.get("lease_sync"):
+            lease = _cluster_lease_sync("{}", force=True)
+            if not lease.get("ok"):
+                raise HelperError(
+                    "Finaler Lease-Abgleich fehlgeschlagen: " + str(lease.get("error") or "")
+                )
+        released = _cluster_ssh_envelope(state, {"action": "manual-release"}, timeout=20)
+        if not released.get("ok"):
+            raise HelperError(str(released.get("error") or "Peer konnte nicht freigegeben werden"))
+        flags_dir = Path("/run/scutarius")
+        flags_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            interfaces_state = _load_network_state()
+        except HelperError:
+            interfaces_state = None
+        instances = [
+            str(entry.get("name") or "")
+            for entry in (interfaces_state or {}).get("vrrp") or []
+            if isinstance(entry, dict) and entry.get("name")
+        ]
+        for name in instances:
+            (flags_dir / f"vrrp-force-backup-{name}").write_text("1\n", encoding="utf-8")
+        return {"ok": True, "forced_backup": instances, "peer_released": True}
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_rolling_update() -> dict:
+    try:
+        state = _load_cluster_state()
+        if not state.get("enabled"):
+            raise HelperError("Cluster deaktiviert")
+        if not _cluster_local_master(state):
+            raise HelperError("Rollierendes Update nur auf dem Master starten")
+        try:
+            latest = updatermod.fetch_latest(timeout=20)
+            if not updatermod.is_newer(latest, appconfig.PRODUCT_VERSION):
+                raise HelperError(
+                    f"Keine neuere Version verfuegbar (installiert {appconfig.PRODUCT_VERSION}, remote {latest})"
+                )
+        except updatermod.UpdateError as exc:
+            raise HelperError(str(exc)) from exc
+        try:
+            peer = _cluster_ssh_envelope(state, {"action": "status"}, timeout=15)
+        except HelperError as exc:
+            raise HelperError("Peer nicht erreichbar: " + str(exc)) from exc
+        if peer.get("master"):
+            raise HelperError("Peer ist Master; bitte zuerst Master-Rolle pruefen")
+        if peer.get("update_running"):
+            raise HelperError("Auf dem Peer laeuft bereits ein Update")
+        try:
+            started = _cluster_ssh_envelope(state, {"action": "update-install"}, timeout=60)
+        except HelperError as exc:
+            raise HelperError("Peer-Update konnte nicht gestartet werden: " + str(exc)) from exc
+        if not started.get("ok"):
+            raise HelperError(
+                "Peer-Update konnte nicht gestartet werden: "
+                + str(started.get("error") or "unbekannter Fehler")
+            )
+        deadline = time.time() + 900
+        peer_ready = False
+        while time.time() < deadline:
+            time.sleep(10)
+            try:
+                current = _cluster_ssh_envelope(state, {"action": "status"}, timeout=15)
+            except HelperError:
+                continue
+            if current.get("update_state") == "failed":
+                raise HelperError(
+                    "Peer-Update fehlgeschlagen: " + str(current.get("update_error") or "")
+                )
+            if current.get("product_version") == latest and not current.get("update_running"):
+                peer_ready = True
+                break
+        if not peer_ready:
+            raise HelperError("Peer-Update nicht innerhalb von 15 Minuten abgeschlossen")
+        switched = cluster_switch("{}")
+        if not switched.get("ok"):
+            raise HelperError("Master-Wechsel fehlgeschlagen: " + str(switched.get("error") or ""))
+        wait_deadline = time.time() + 30
+        while time.time() < wait_deadline and _cluster_local_master(state):
+            time.sleep(1)
+        if _cluster_local_master(state):
+            raise HelperError("Master-Wechsel wurde nicht bestaetigt (VRRP/VIP pruefen)")
+        result = update_install(latest)
+        if not result.get("ok"):
+            raise HelperError(
+                "Update des alten Masters konnte nicht gestartet werden: "
+                + str(result.get("error") or "")
+            )
+        _log_net(f"CLUSTER rolling update started target={latest}")
+        return {
+            "ok": True,
+            "target_version": latest,
+            "peer_updated": True,
+            "master_switched": True,
+            "local_update_started": True,
+        }
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_vrrp_notify() -> dict:
+    try:
+        state = _load_cluster_state()
+        if not state.get("enabled"):
+            return {"ok": True, "skipped": True}
+        return _cluster_services_sync()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cluster_receive(raw: str) -> dict:
+    try:
+        try:
+            envelope = json.loads(raw or "{}")
+        except ValueError as exc:
+            raise HelperError("Cluster-Envelope ist kein gueltiges JSON") from exc
+        if not isinstance(envelope, dict):
+            raise HelperError("Cluster-Envelope ist korrupt")
+        action = str(envelope.get("action") or "")
+        if action == "status":
+            state = _load_cluster_state()
+            return _cluster_local_summary(state)
+        if action == "config-sync":
+            state = _load_cluster_state()
+            if not state.get("enabled"):
+                raise HelperError("Cluster deaktiviert")
+            try:
+                archive = base64.b64decode(str(envelope.get("archive") or ""), validate=True)
+            except Exception as exc:  # noqa: BLE001
+                raise HelperError("Archiv-Base64 ungueltig") from exc
+            result = _cluster_apply_archive(archive, local_state=state, source="peer")
+            _cluster_runtime_update(
+                {
+                    "last_sync_received": {
+                        "at": int(time.time()),
+                        "hash": result["config_hash"],
+                        "node_id": result.get("node_id", ""),
+                        "ok": True,
+                        "error": "",
+                        "source": "peer",
+                    }
+                }
+            )
+            return result
+        if action == "lease-sync":
+            return _cluster_lease_receive(envelope)
+        if action == "fail2ban-sync":
+            return _cluster_fail2ban_receive(envelope)
+        if action == "manual-release":
+            for flag in Path("/run/scutarius").glob("vrrp-force-backup-*"):
+                flag.unlink(missing_ok=True)
+            return {"ok": True}
+        if action == "update-install":
+            state = _load_cluster_state()
+            if not state.get("enabled"):
+                raise HelperError("Cluster deaktiviert")
+            if _cluster_local_master(state):
+                raise HelperError("Update nur auf dem Standby erlaubt")
+            return update_install("")
+        raise HelperError(f"Unbekannte Cluster-Aktion: {action!r}")
+    except (HelperError, clmod.ClusterError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+# --------------------------------------------------------------------------
 # entry point
 # --------------------------------------------------------------------------
 def main(argv: list[str]) -> int:
@@ -12847,6 +14502,30 @@ def main(argv: list[str]) -> int:
             result = {"ok": True}
         elif action == "status":
             result = status()
+        elif action == "cluster-status":
+            result = cluster_status()
+        elif action == "cluster-role":
+            result = cluster_role()
+        elif action == "cluster-apply":
+            result = cluster_apply(sys.stdin.read() if not sys.stdin.isatty() else "{}")
+        elif action == "cluster-scan-hostkey":
+            result = cluster_scan_hostkey(sys.stdin.read() if not sys.stdin.isatty() else "{}")
+        elif action == "cluster-sync":
+            result = cluster_sync(sys.stdin.read() if not sys.stdin.isatty() else "{}")
+        elif action == "cluster-receive":
+            result = cluster_receive(sys.stdin.read() if not sys.stdin.isatty() else "")
+        elif action == "cluster-lease-sync":
+            result = cluster_lease_sync(sys.stdin.read() if not sys.stdin.isatty() else "{}")
+        elif action == "cluster-fail2ban-sync":
+            result = cluster_fail2ban_sync()
+        elif action == "cluster-switch":
+            result = cluster_switch(sys.stdin.read() if not sys.stdin.isatty() else "{}")
+        elif action == "cluster-rolling-update":
+            result = cluster_rolling_update()
+        elif action == "cluster-rollback":
+            result = cluster_rollback(sys.stdin.read() if not sys.stdin.isatty() else "{}")
+        elif action == "cluster-vrrp-notify":
+            result = cluster_vrrp_notify()
         elif action == "nft-ruleset":
             result = nft_ruleset()
         elif action == "firewall-apply":

@@ -21,6 +21,16 @@
     <code>{{ src6.path }}</code> (IPv6, Kea). Stand: {{ leases_status.generated_at|ts }}.
     Abgelaufene und nur historische Lease-Einträge werden ausgeblendet.
   </p>
+  {% set cl = leases_status.cluster or {} %}
+  {% if cl.enabled %}
+  <p class="muted small">
+    {% if cl.master %}
+      <span class="badge ok">Cluster-Master</span> Lease-Sync aktiv{% if cl.last_sent.at %} · letzter Versand: {{ cl.last_sent.at|ts }}{% endif %}{% if cl.last_sent.error %} · <span class="badge bad">Fehler</span> <span class="muted small">{{ cl.last_sent.error[:140] }}</span>{% endif %}
+    {% else %}
+      <span class="badge warn">Cluster-Standby</span> Leases vom Master synchronisiert{% if cl.last_received.at %} · Stand: {{ cl.last_received.at|ts }}{% else %} · noch kein Lease-Sync empfangen{% endif %}{% if cl.last_received.files %} ({{ cl.last_received.files|join(', ') }}){% endif %}.
+    {% endif %}
+  </p>
+  {% endif %}
 </section>
 
 <section class="card ds-card">

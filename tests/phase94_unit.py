@@ -44,7 +44,7 @@ def load(name: str):
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.55", config.PRODUCT_VERSION == "0.8.55", config.PRODUCT_VERSION)
+    check("product version is 0.8.56", config.PRODUCT_VERSION == "0.8.56", config.PRODUCT_VERSION)
 
     # ---------------------------------------------------------- normalization
     default_target = mon.normalize_syslog(
@@ -373,16 +373,16 @@ def main() -> int:
     wiki_de = (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
     wiki_en = (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 94 / 0.8.55",
-        "## 0.8.55" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 94 / 0.8.56",
+        "## 0.8.56" in changelog
         and "Phase 94" in changelog
         and "Scutarius Custos" in changelog
-        and "`0.8.55`" in readme_de
-        and "`0.8.55`" in readme_en
+        and "`0.8.56`" in readme_de
+        and "`0.8.56`" in readme_en
         and "Scutarius Custos" in readme_de
         and "Scutarius Custos" in readme_en
         and "Phase 94" in agenda
-        and "0.8.55" in agenda
+        and "0.8.56" in agenda
         and "Scutarius Custos" in agenda
         and "Scutarius Custos" in wiki_de
         and "Scutarius Custos" in wiki_en

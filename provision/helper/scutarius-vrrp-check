@@ -1,0 +1,22 @@
+#!/bin/bash
+# Health check helper for keepalived vrrp_script (Scutarius cluster).
+# Usage: scutarius-vrrp-check <ping|tcp> <target> <port> <timeout>
+set -u
+kind="${1:-}"
+target="${2:-}"
+port="${3:-0}"
+timeout_s="${4:-2}"
+case "$kind" in
+  ping)
+    exec ping -c 1 -W "$timeout_s" "$target" >/dev/null 2>&1
+    ;;
+  tcp)
+    exec timeout "$timeout_s" bash -c "exec 3<>/dev/tcp/${target}/${port}" >/dev/null 2>&1
+    ;;
+  manual)
+    [ -n "$target" ] && [ ! -e "/run/scutarius/vrrp-force-backup-${target}" ]
+    ;;
+  *)
+    exit 1
+    ;;
+esac

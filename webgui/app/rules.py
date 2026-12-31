@@ -640,6 +640,47 @@ def _snmp_lines(monitoring: dict | None) -> list[str]:
     return lines
 
 
+def _cluster_lines(cluster: dict | None) -> list[str]:
+    if not isinstance(cluster, dict) or not cluster.get("enabled"):
+        return ["        # cluster disabled"]
+    peer = str(cluster.get("sync_peer_ip") or cluster.get("peer_host") or "").strip()
+    iface = str(cluster.get("sync_interface") or "lan0").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", iface):
+        raise RuleError("Ungueltiges Cluster-Sync-Interface")
+    try:
+        parsed = ipaddress.ip_address(peer)
+    except ValueError:
+        return ["        # cluster sync peer address missing/invalid"]
+    family = "ip6" if parsed.version == 6 else "ip"
+    lines = [
+        f'        iifname "{iface}" {family} saddr {parsed} tcp dport 22 accept comment "cluster sync ssh"'
+    ]
+    if cluster.get("conntrackd", True):
+        port = int(cluster.get("conntrackd_port") or 3780)
+        lines.append(
+            f'        iifname "{iface}" {family} saddr {parsed} udp dport {port} accept comment "cluster conntrackd"'
+        )
+    return lines
+
+
+def _wan_vrrp_vip(wan: str, state: dict | None) -> str:
+    if not isinstance(state, dict):
+        return ""
+    for entry in state.get("vrrp") or []:
+        if not isinstance(entry, dict) or entry.get("interface") != wan:
+            continue
+        if str(entry.get("family") or "ipv4") != "ipv4":
+            continue
+        for vip in entry.get("vips") or []:
+            try:
+                parsed = ipaddress.ip_interface(str(vip))
+            except ValueError:
+                continue
+            if parsed.version == 4:
+                return str(parsed.ip)
+    return ""
+
+
 def _vrrp_lines(vrrp: list[dict] | None) -> list[str]:
     if not vrrp:
         return ["        # no VRRP instances"]
@@ -2200,6 +2241,7 @@ def _render(
     ntp_lines: list[str],
     snmp_lines: list[str] | None = None,
     vrrp_lines: list[str] | None = None,
+    cluster_lines: list[str] | None = None,
     nat_line: str,
     managed_input: str,
     managed_fwd_in: str,
@@ -2316,6 +2358,9 @@ table inet fw {{
 
         # VRRP (keepalived)
 {block(vrrp_lines or ["        # no VRRP instances"])}
+
+        # Cluster sync (SSH + conntrackd)
+{block(cluster_lines or ["        # cluster disabled"])}
 
 {block(dhcp_client_lines)}
 
@@ -2606,6 +2651,7 @@ def _render_legacy(
     ipsec_policy_nets: list[str] | None = None,
     openvpn: object = None,
     ipsec_policy_conns: list[dict] | None = None,
+    cluster: dict | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -2722,6 +2768,7 @@ def _render_legacy(
         ntp_lines=_ntp_lines(ntp),
         snmp_lines=_snmp_lines(monitoring),
         vrrp_lines=["        # no VRRP instances"],
+        cluster_lines=_cluster_lines(cluster),
         nat_line=nat_line,
         managed_input=managed_input,
         managed_fwd_in=managed_fwd_in,
@@ -2770,6 +2817,7 @@ def _render_zones(
     ipsec_policy_nets: list[str] | None = None,
     openvpn: object = None,
     ipsec_policy_conns: list[dict] | None = None,
+    cluster: dict | None = None,
 ) -> str:
     user = user or {}
     nat = nat or {}
@@ -2919,13 +2967,17 @@ def _render_zones(
 
     exempt_expr = _nat_exempt_expr(list(ipsec_policy_nets or []))
     nat_lines = [
-        "        # Masquerade all outbound traffic (works for static and DHCP",
-        "        # interfaces); policy-based S2S remote nets stay un-NATed.",
+        "        # Outbound NAT (WAN VRRP VIP when configured, else masquerade);",
+        "        # policy-based S2S remote nets stay un-NATed.",
     ]
-    nat_lines += [
-        f'        oifname "{_wan}"{exempt_expr} masquerade'
-        for _wan in wan_ifaces
-    ]
+    for _wan in wan_ifaces:
+        vip = _wan_vrrp_vip(_wan, state)
+        if vip:
+            nat_lines.append(
+                f'        oifname "{_wan}"{exempt_expr} snat to {vip} comment "cluster wan vip snat"'
+            )
+        else:
+            nat_lines.append(f'        oifname "{_wan}"{exempt_expr} masquerade')
     nat_line = "\n".join(nat_lines)
     nat6_parts: list[str] = []
     if oc["enabled"] and oc["ipv6_network"]:
@@ -2957,6 +3009,7 @@ def _render_zones(
         ntp_lines=_ntp_lines(ntp),
         snmp_lines=_snmp_lines(monitoring),
         vrrp_lines=_vrrp_lines(state.get("vrrp")),
+        cluster_lines=_cluster_lines(cluster),
         nat_line=nat_line,
         managed_input=managed_input,
         managed_fwd_in=managed_fwd_in,
@@ -3016,6 +3069,7 @@ def render_firewall(
     ipsec_policy_nets: object = None,
     openvpn: object = None,
     ipsec_policy_conns: object = None,
+    cluster: dict | None = None,
 ) -> str:
     inputs = [normalize_input_rule(r) for r in input_rules]
     forwards = [normalize_forward(r) for r in port_forwards]
@@ -3071,6 +3125,7 @@ def render_firewall(
             ipsec_policy_nets=policy_nets,
             openvpn=openvpn,
             ipsec_policy_conns=policy_conns,
+            cluster=cluster,
         )
     return _render_legacy(
         cfg, inputs, forwards, user, nat, ocserv, vpn_groups, ntp,
@@ -3084,4 +3139,5 @@ def render_firewall(
         ipsec_policy_nets=policy_nets,
         openvpn=openvpn,
         ipsec_policy_conns=policy_conns,
+        cluster=cluster,
     )

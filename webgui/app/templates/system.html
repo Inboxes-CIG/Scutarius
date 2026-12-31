@@ -22,6 +22,7 @@
   <a class="tab {{ 'active' if active_tab == 'gui' }}" href="/system?tab=gui" data-sys-tab="gui">{{ ui.icon('lock', 14) }} GUI-Zugriff</a>
   <a class="tab {{ 'active' if active_tab == 'design' }}" href="/system?tab=design" data-sys-tab="design">{{ ui.icon('sun', 14) }} Darstellung</a>
   <a class="tab {{ 'active' if active_tab == 'ssh' }}" href="/system?tab=ssh" data-sys-tab="ssh">{{ ui.icon('scripts', 14) }} SSH</a>
+  <a class="tab {{ 'active' if active_tab == 'cluster' }}" href="/system?tab=cluster" data-sys-tab="cluster">{{ ui.icon('multiwan', 14) }} Cluster</a>
   <a class="tab {{ 'active' if active_tab == 'update' }}" href="/system?tab=update" data-sys-tab="update">{{ ui.icon('refresh', 14) }} Update</a>
   <a class="tab {{ 'active' if active_tab == 'ntp' }}" href="/system?tab=ntp" data-sys-tab="ntp">{{ ui.icon('clock', 14) }} NTP</a>
   <a class="tab {{ 'active' if active_tab == 'monitoring' }}" href="/system?tab=monitoring" data-sys-tab="monitoring">{{ ui.icon('ids', 14) }} Überwachung</a>
@@ -235,6 +236,172 @@
       {% endif %}
     </section>
   </div>
+</div>
+
+<div data-sys-panel="cluster" {% if active_tab != 'cluster' %}hidden{% endif %}>
+  {% if cluster_error %}<div class="flash err">Cluster-Status nicht verfügbar: {{ cluster_error }}</div>{% endif %}
+  {% if cluster_status and cluster_status.warnings %}
+    {% for warning in cluster_status.warnings %}<div class="flash err">{{ warning }}</div>{% endfor %}
+  {% endif %}
+  {% if cluster_status and cluster_status.preflight_errors %}
+    {% for item in cluster_status.preflight_errors %}<div class="flash err">Preflight: {{ item }}</div>{% endfor %}
+  {% endif %}
+  <div class="grid two">
+    <section class="card ds-card">
+      <h2>Cluster-Status</h2>
+      {% if cluster_status %}
+      <dl class="kv">
+        <dt>Node</dt><dd><code>{{ cluster_status.node_id }}</code> ({{ cluster_status.hostname }})</dd>
+        <dt>Rolle</dt><dd>{{ cluster_roles.get(cluster_status.role, cluster_status.role) }}</dd>
+        <dt>VRRP-Status</dt><dd>{% if cluster_status.master %}<span class="badge ok">Master</span>{% else %}<span class="badge warn">Standby</span>{% endif %}
+          {% if cluster_status.vrrp_vips_present %}<span class="muted small">{{ cluster_status.vrrp_vips_present|join(', ') }}</span>{% endif %}</dd>
+        <dt>VRRP-VIPs</dt><dd>{% if cluster_status.vrrp_vips %}{{ cluster_status.vrrp_vips|join(', ') }}{% else %}<span class="muted">keine VRRP-Instanz</span>{% endif %}</dd>
+        <dt>keepalived / conntrackd</dt><dd><code>{{ cluster_status.keepalived }}</code> / <code>{{ cluster_status.conntrackd }}</code></dd>
+        <dt>Peer</dt>
+        <dd>
+          {% if cluster_status.peer %}<span class="badge ok">erreichbar</span> <code>{{ cluster_status.peer.node_id }}</code> · {{ cluster_status.peer.product_version }} / Schema {{ cluster_status.peer.schema_version }}
+          {% elif cluster_status.peer_error %}<span class="badge bad">nicht erreichbar</span> <span class="muted small">{{ cluster_status.peer_error[:160] }}</span>
+          {% else %}<span class="muted">nicht konfiguriert</span>{% endif %}
+        </dd>
+        <dt>Letzter Sync</dt>
+        <dd>
+          {% set sent = cluster_status.runtime.last_sync_sent or {} %}
+          {% set recv = cluster_status.runtime.last_sync_received or {} %}
+          {% if sent.at %}gesendet: {{ sent.at|ts }} · {{ 'OK' if sent.ok else 'Fehler' }}{% if sent.hash %} · <code>{{ sent.hash[:12] }}</code>{% endif %}{% if sent.error %} · <span class="muted small">{{ sent.error[:120] }}</span>{% endif %}<br>{% endif %}
+          {% if recv.at %}empfangen: {{ recv.at|ts }} · <code>{{ recv.hash[:12] }}</code>{% endif %}
+          {% if not sent.at and not recv.at %}<span class="muted">noch kein Sync</span>{% endif %}
+        </dd>
+        <dt>Lease-Sync</dt>
+        <dd>
+          {% set ls = cluster_status.runtime.last_lease_sync or {} %}
+          {% set lr = cluster_status.runtime.last_lease_received or {} %}
+          {% if ls.at %}gesendet: {{ ls.at|ts }} · {{ 'OK' if ls.ok else 'Fehler' }}{% if ls.files %} ({{ ls.files|join(', ') }}){% endif %}{% if ls.error %} · <span class="muted small">{{ ls.error[:100] }}</span>{% endif %}{% endif %}
+          {% if lr.at %}{% if ls.at %} · {% endif %}empfangen: {{ lr.at|ts }}{% if lr.files %} ({{ lr.files|join(', ') }}){% endif %}{% endif %}
+          {% if not ls.at and not lr.at %}<span class="muted">noch kein Lease-Sync</span>{% endif %}
+        </dd>
+        <dt>Fail2ban-Sync</dt>
+        <dd>
+          {% set fs = cluster_status.runtime.last_fail2ban_sync or {} %}
+          {% if fs.at %}{{ fs.at|ts }} · {{ 'OK' if fs.ok else 'Fehler' }} · {{ fs.bans or 0 }} Ban(s){% if fs.error %} · <span class="muted small">{{ fs.error[:100] }}</span>{% endif %}{% else %}<span class="muted">noch kein Abgleich</span>{% endif %}
+        </dd>
+      </dl>
+      <h3>Eigener Cluster-Schlüssel (Public Key)</h3>
+      <p class="muted small">Diesen Schlüssel auf der Gegenseite als Peer-Public-Key eintragen. Der private Schlüssel bleibt in <code>/etc/scutarius/cluster/</code> (nur root).</p>
+      <textarea class="ds-input-mono" rows="3" readonly>{{ cluster_status.local_public_key or 'Schlüssel wird beim Speichern erzeugt.' }}</textarea>
+      {% if cluster_status.history %}
+      <h3>Sync-Historie (Standby)</h3>
+      <div class="ds-table-wrap">
+        <table class="ds-table" data-ds-table="cluster-history">
+          <thead><tr><th>Stand</th><th>Größe</th><th class="ds-col-actions"><span class="ds-sr-only">Aktion</span></th></tr></thead>
+          <tbody>
+          {% for item in cluster_status.history %}
+            <tr>
+              <td><code class="small">{{ item.id }}</code><br><span class="muted small">{{ item.mtime|ts }}</span></td>
+              <td class="small">{{ item.size }} Bytes</td>
+              <td class="ds-col-actions">
+                <form method="post" action="/system/cluster/rollback" class="inline" data-confirm="Diesen Sync-Stand wiederherstellen?">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="id" value="{{ item.id }}">
+                  <button class="ds-btn ds-btn--sm" type="submit">Wiederherstellen</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      {% else %}
+      <p class="muted small">Cluster-Status nicht verfügbar.</p>
+      {% endif %}
+    </section>
+    <section class="card ds-card">
+      <h2>Aktionen</h2>
+      <p class="muted small">Der Master ist die Quelle der Wahrheit; der Standby ist für gemeinsame Konfiguration schreibgeschützt. VRRP-Wechsel erfolgen über keepalived, Health-Checks und optional manuell.</p>
+      <form method="post" action="/system/cluster/sync" class="inline" data-confirm="Konfiguration jetzt vom Master zum Standby synchronisieren?">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn" type="submit" {% if not cluster_status or not cluster_status.master %}disabled{% endif %}>Jetzt synchronisieren</button>
+      </form>
+      <form method="post" action="/system/cluster/switch" class="inline" data-confirm="Master-Rolle manuell an den Peer übergeben? Der Lease-Stand wird vorher abgeglichen.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn ds-btn--danger" type="submit" {% if not cluster_status or not cluster_status.master %}disabled{% endif %}>Master an Peer übergeben</button>
+      </form>
+      <form method="post" action="/system/cluster/rolling-update" class="inline" data-confirm="Rollierendes Update starten? Standby wird aktualisiert, dann Master gewechselt und der alte Master aktualisiert.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ds-btn" type="submit" {% if not cluster_status or not cluster_status.master %}disabled{% endif %}>Rollierendes Update starten</button>
+      </form>
+      <p class="muted small">Standby-GUI ist read-only für gemeinsame Konfiguration; node-lokale Netzwerk-/Cluster-Einstellungen bleiben bearbeitbar. Split-Brain wird nur erkannt und gewarnt (VRRP-Standard, kein Fencing).</p>
+    </section>
+  </div>
+
+  <section class="card ds-card">
+    <h2>Cluster-Konfiguration</h2>
+    <form method="post" action="/system/cluster" class="ds-form-grid" data-confirm="Cluster-Konfiguration speichern und anwenden?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if cluster_state.enabled %}checked{% endif %}> Cluster-Modus aktiv</label>
+      <div class="ds-field">
+        <label for="cluster-node-id">Node-ID</label>
+        <input id="cluster-node-id" name="node_id" value="{{ cluster_state.node_id }}" maxlength="64" required>
+      </div>
+      <div class="ds-field">
+        <label for="cluster-role">Rolle</label>
+        <select id="cluster-role" name="role">
+          {% for key, label in cluster_roles.items() %}
+            <option value="{{ key }}" {% if cluster_state.role == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="cluster-peer-host">Peer-Host (IP oder Hostname)</label>
+        <input id="cluster-peer-host" name="peer_host" value="{{ cluster_state.peer_host }}" maxlength="253" placeholder="z. B. 192.168.56.11">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-peer-port">Peer-SSH-Port</label>
+        <input id="cluster-peer-port" name="peer_port" type="number" min="1" max="65535" value="{{ cluster_state.peer_port }}">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-sync-iface">Sync-Interface</label>
+        <input id="cluster-sync-iface" name="sync_interface" value="{{ cluster_state.sync_interface }}" maxlength="15" placeholder="lan0">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-sync-local">Lokale Sync-IP (optional)</label>
+        <input id="cluster-sync-local" name="sync_local_ip" value="{{ cluster_state.sync_local_ip }}" placeholder="z. B. 192.168.56.10">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-sync-peer">Peer-Sync-IP (optional)</label>
+        <input id="cluster-sync-peer" name="sync_peer_ip" value="{{ cluster_state.sync_peer_ip }}" placeholder="z. B. 192.168.56.11">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-sync-interval">Sync-Intervall (Sekunden)</label>
+        <input id="cluster-sync-interval" name="sync_interval_seconds" type="number" min="5" max="3600" value="{{ cluster_state.sync_interval_seconds }}">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-history-keep">Sync-Historie (Anzahl)</label>
+        <input id="cluster-history-keep" name="history_keep" type="number" min="1" max="20" value="{{ cluster_state.history_keep }}">
+      </div>
+      <div class="ds-field">
+        <label for="cluster-conntrackd-port">conntrackd-Port</label>
+        <input id="cluster-conntrackd-port" name="conntrackd_port" type="number" min="1" max="65535" value="{{ cluster_state.conntrackd_port }}">
+      </div>
+      <label class="ds-check"><input type="checkbox" name="sync_on_apply" {% if cluster_state.sync_on_apply %}checked{% endif %}> Nach jedem Apply synchronisieren</label>
+      <label class="ds-check"><input type="checkbox" name="lease_sync" {% if cluster_state.lease_sync %}checked{% endif %}> DHCP-Leases synchronisieren</label>
+      <label class="ds-check"><input type="checkbox" name="fail2ban_sync" {% if cluster_state.fail2ban_sync %}checked{% endif %}> Fail2ban-Bans synchronisieren</label>
+      <label class="ds-check"><input type="checkbox" name="conntrackd" {% if cluster_state.conntrackd %}checked{% endif %}> conntrackd (dediziertes Sync-Netz)</label>
+      <div class="ds-field ds-field--wide">
+        <label for="cluster-peer-key">Peer-Public-Key (OpenSSH, eine Zeile)</label>
+        <textarea id="cluster-peer-key" name="peer_public_key" rows="3" class="ds-input-mono" placeholder="ssh-ed25519 AAAA... scutarius-cluster-peer">{{ cluster_state.peer_public_key }}</textarea>
+      </div>
+      <div class="ds-field ds-field--wide">
+        <label for="cluster-hostkey">Peer-SSH-Host-Key (known_hosts-Zeile)</label>
+        <textarea id="cluster-hostkey" name="peer_host_key" rows="2" class="ds-input-mono" placeholder="192.168.56.11 ssh-ed25519 AAAA...">{{ cluster_state.peer_host_key }}</textarea>
+      </div>
+      <div class="ds-form-foot ds-field--wide">
+        <button class="ds-btn" type="submit" formaction="/system/cluster/scan-hostkey" formnovalidate>Host-Key scannen</button>
+        <button class="ds-btn ds-btn--primary" type="submit">Cluster speichern</button>
+      </div>
+      <p class="muted small ds-field--wide">Der Sync nutzt SSH mit eigenem Cluster-Schlüssel, Host-Pinning und Manifest/SHA-256. Secrets (VPN-Keys, Zertifikate, TOTP/Hashes) werden über diesen Kanal übertragen; VPN-Sitzungen werden nicht synchronisiert (Reconnect).</p>
+    </form>
+  </section>
 </div>
 
 <div data-sys-panel="update" {% if active_tab != 'update' %}hidden{% endif %}>

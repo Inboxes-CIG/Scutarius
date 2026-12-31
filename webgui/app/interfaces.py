@@ -991,6 +991,77 @@ def enslaved_names(interfaces: list[dict]) -> set[str]:
     return set(maps["bridge_of"]) | set(maps["bond_of"])
 
 
+def _vrrp_text_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [part for part in re.split(r"[,\s;]+", value.strip()) if part]
+    if isinstance(value, list):
+        return [str(item or "").strip() for item in value if str(item or "").strip()]
+    raise InterfaceError("VRRP-Liste ist ungueltig")
+
+
+def _vrrp_host(value: Any, what: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) > 253:
+        raise InterfaceError(f"{what} ist zu lang")
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        pass
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", text):
+        raise InterfaceError(f"{what} ist ungueltig: {value!r}")
+    return text
+
+
+def _normalize_vrrp_health(raw: Any) -> dict:
+    defaults = {
+        "enabled": False,
+        "kind": "ping",
+        "target": "",
+        "port": 0,
+        "interval": 5,
+        "timeout": 2,
+        "failures": 3,
+        "weight": 20,
+    }
+    if raw is None:
+        return defaults
+    if not isinstance(raw, dict):
+        raise InterfaceError("VRRP-Health-Check ist ungueltig")
+    enabled = _bool(raw.get("enabled"), False)
+    kind = str(raw.get("kind") or "ping").strip().lower()
+    if kind not in ("ping", "tcp"):
+        raise InterfaceError("VRRP-Health-Check-Typ muss ping oder tcp sein")
+    target = _vrrp_host(raw.get("target"), "VRRP-Health-Check-Ziel")
+    port = _int(raw.get("port"), "VRRP-Health-Check-Port", 0, 0, 65535)
+    interval = _int(raw.get("interval"), "VRRP-Health-Check-Intervall", 5, 1, 60)
+    timeout = _int(raw.get("timeout"), "VRRP-Health-Check-Timeout", 2, 1, 10)
+    failures = _int(raw.get("failures"), "VRRP-Health-Check-Fehlversuche", 3, 1, 10)
+    weight = _int(raw.get("weight"), "VRRP-Health-Check-Gewicht", 20, 1, 100)
+    if enabled:
+        if not target:
+            raise InterfaceError("VRRP-Health-Check aktiv: Ziel angeben")
+        if kind == "tcp" and not (1 <= port <= 65535):
+            raise InterfaceError("VRRP-Health-Check TCP: Port 1-65535 angeben")
+        if timeout > interval:
+            raise InterfaceError("VRRP-Health-Check-Timeout darf nicht groesser als das Intervall sein")
+    if kind == "ping":
+        port = 0
+    return {
+        "enabled": enabled,
+        "kind": kind,
+        "target": target,
+        "port": port,
+        "interval": interval,
+        "timeout": timeout,
+        "failures": failures,
+        "weight": weight,
+    }
+
+
 def _normalize_vrrp(
     raw_vrrp: Any,
     interfaces_by_name: dict[str, dict],
@@ -1074,6 +1145,44 @@ def _normalize_vrrp(
             )
         seen_ids.add((interface, vrid))
         names.add(name)
+        unicast = _bool(raw.get("unicast"), False)
+        unicast_src = str(raw.get("unicast_src") or "").strip()
+        if unicast_src:
+            try:
+                parsed_src = ipaddress.ip_address(unicast_src)
+            except ValueError as exc:
+                raise InterfaceError(f"Ungueltige Unicast-Quell-IP {unicast_src!r}") from exc
+            if parsed_src.version != expected_version:
+                raise InterfaceError("Unicast-Quell-IP passt nicht zur VRRP-Protokollfamilie")
+            unicast_src = str(parsed_src)
+        raw_peers = _vrrp_text_list(raw.get("unicast_peer") or raw.get("unicast_peers"))
+        if len(raw_peers) > 16:
+            raise InterfaceError(f"VRRP {name} unterstuetzt hoechstens 16 Unicast-Peers")
+        unicast_peer: list[str] = []
+        for peer in raw_peers:
+            try:
+                parsed_peer = ipaddress.ip_address(peer)
+            except ValueError as exc:
+                raise InterfaceError(f"Ungueltige Unicast-Peer-IP {peer!r}") from exc
+            if parsed_peer.version != expected_version:
+                raise InterfaceError("Unicast-Peer-IP passt nicht zur VRRP-Protokollfamilie")
+            canonical_peer = str(parsed_peer)
+            if canonical_peer not in unicast_peer:
+                unicast_peer.append(canonical_peer)
+        if unicast and not unicast_peer:
+            raise InterfaceError(f"VRRP {name}: Unicast benoetigt mindestens einen Peer")
+        track_interfaces: list[str] = []
+        for tracked in _vrrp_text_list(raw.get("track_interfaces")):
+            tracked = tracked.strip().lower()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", tracked):
+                raise InterfaceError(f"Ungueltiges Track-Interface {tracked!r}")
+            if tracked not in interfaces_by_name:
+                raise InterfaceError(f"Track-Interface {tracked} ist nicht konfiguriert")
+            if tracked not in track_interfaces:
+                track_interfaces.append(tracked)
+        if len(track_interfaces) > 16:
+            raise InterfaceError(f"VRRP {name} unterstuetzt hoechstens 16 Track-Interfaces")
+        health_check = _normalize_vrrp_health(raw.get("health_check"))
         result.append(
             {
                 "name": name,
@@ -1087,6 +1196,11 @@ def _normalize_vrrp(
                 "auth_type": auth_type,
                 "auth_pass": auth_pass,
                 "vips": vips,
+                "unicast": unicast,
+                "unicast_src": unicast_src,
+                "unicast_peer": unicast_peer,
+                "track_interfaces": track_interfaces,
+                "health_check": health_check,
             }
         )
     result.sort(key=lambda entry: entry["name"])
@@ -2206,25 +2320,91 @@ def render_l2_script(state: dict) -> str:
 # --------------------------------------------------------------------------
 # keepalived / VRRP
 # --------------------------------------------------------------------------
-def render_keepalived(state: dict) -> str:
+def _vrrp_script_name(prefix: str, name: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_]", "_", str(name or "instance"))
+    return f"{prefix}{safe}"
+
+
+def _vrrp_unicast_src(state: dict, entry: dict) -> str:
+    explicit = str(entry.get("unicast_src") or "").strip()
+    if explicit:
+        return explicit
+    family = 4 if str(entry.get("family") or "ipv4") != "ipv6" else 6
+    for item in state.get("interfaces") or []:
+        if not isinstance(item, dict) or item.get("name") != entry.get("interface"):
+            continue
+        for address in item.get("addresses") or []:
+            try:
+                parsed = ipaddress.ip_interface(str(address))
+            except ValueError:
+                continue
+            if parsed.version == family:
+                return str(parsed.ip)
+    return ""
+
+
+def render_keepalived(state: dict, router_id: str = "fw01") -> str:
+    rid = re.sub(r"[^A-Za-z0-9_.-]", "", str(router_id or "fw01"))[:64] or "fw01"
     lines = [
         "# ============================================================================",
         "# fw01 keepalived - GENERATED by scutarius (interfaces.py)",
         "# Manual edits are overwritten on the next Interfaces apply.",
         "# ============================================================================",
         "global_defs {",
-        "    router_id fw01",
+        f"    router_id {rid}",
+        "    enable_script_security",
+        "    script_user root",
         "}",
     ]
-    for entry in state.get("vrrp") or []:
+    vrrp_entries = [entry for entry in (state.get("vrrp") or []) if isinstance(entry, dict)]
+    for entry in vrrp_entries:
+        name = str(entry.get("name") or "")
+        manual_name = _vrrp_script_name("scutarius_manual_", name)
         lines += [
             "",
-            f"vrrp_instance {entry['name']} {{",
+            f"vrrp_script {manual_name} {{",
+            f'    script "/usr/local/sbin/scutarius-vrrp-check manual {name} 0 1"',
+            "    interval 1",
+            "    fall 1",
+            "    rise 1",
+            "    weight -100",
+            "}",
+        ]
+        health = entry.get("health_check") or {}
+        if isinstance(health, dict) and health.get("enabled"):
+            hc_name = _vrrp_script_name("scutarius_hc_", name)
+            kind = str(health.get("kind") or "ping")
+            target = str(health.get("target") or "")
+            port = int(health.get("port") or 0)
+            interval = int(health.get("interval") or 5)
+            timeout = int(health.get("timeout") or 2)
+            failures = int(health.get("failures") or 3)
+            weight = int(health.get("weight") or 20)
+            lines += [
+                "",
+                f"vrrp_script {hc_name} {{",
+                f'    script "/usr/local/sbin/scutarius-vrrp-check {kind} {target} {port} {timeout}"',
+                f"    interval {interval}",
+                f"    timeout {timeout}",
+                f"    fall {failures}",
+                "    rise 1",
+                f"    weight -{weight}",
+                "}",
+            ]
+    for entry in vrrp_entries:
+        name = str(entry.get("name") or "")
+        lines += [
+            "",
+            f"vrrp_instance {name} {{",
             "    state BACKUP",
             f"    interface {entry['interface']}",
             f"    virtual_router_id {int(entry['vrid'])}",
             f"    priority {int(entry['priority'])}",
             f"    advert_int {int(entry['advert_int'])}",
+            "    notify_master /usr/local/sbin/scutarius-vrrp-notify",
+            "    notify_backup /usr/local/sbin/scutarius-vrrp-notify",
+            "    notify_fault /usr/local/sbin/scutarius-vrrp-notify",
+            "    notify_stop /usr/local/sbin/scutarius-vrrp-notify",
         ]
         if entry.get("preempt", True):
             lines.append("    preempt")
@@ -2233,6 +2413,22 @@ def render_keepalived(state: dict) -> str:
         lines.append(f"    version {int(entry['version'])}")
         if int(entry["version"]) == 3 and entry.get("family") == "ipv6":
             lines.append("    native_ipv6")
+        if entry.get("unicast"):
+            src = _vrrp_unicast_src(state, entry)
+            if src:
+                lines.append(f"    unicast_src_ip {src}")
+            peers = entry.get("unicast_peer") or []
+            if peers:
+                lines.append("    unicast_peer {")
+                for peer in peers:
+                    lines.append(f"        {peer}")
+                lines.append("    }")
+        tracked = entry.get("track_interfaces") or []
+        if tracked:
+            lines.append("    track_interface {")
+            for iface in tracked:
+                lines.append(f"        {iface}")
+            lines.append("    }")
         if entry.get("auth_type", "none") != "none":
             auth = "PASS" if entry["auth_type"] == "simple" else "AH"
             lines += [
@@ -2245,8 +2441,14 @@ def render_keepalived(state: dict) -> str:
         for vip in entry.get("vips") or []:
             lines.append(f"        {vip}")
         lines.append("    }")
+        lines.append("    track_script {")
+        lines.append(f"        {_vrrp_script_name('scutarius_manual_', name)}")
+        health = entry.get("health_check") or {}
+        if isinstance(health, dict) and health.get("enabled"):
+            lines.append(f"        {_vrrp_script_name('scutarius_hc_', name)}")
+        lines.append("    }")
         lines.append("}")
-    if not (state.get("vrrp") or []):
+    if not vrrp_entries:
         lines.append("# no VRRP instances configured")
     return "\n".join(lines) + "\n"
 

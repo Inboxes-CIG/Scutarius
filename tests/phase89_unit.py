@@ -370,7 +370,7 @@ check(
 config = load("config")
 main_py = (APP / "main.py").read_text(encoding="utf-8")
 template = (APP / "templates" / "routing.html").read_text(encoding="utf-8")
-check("product version is 0.8.55", config.PRODUCT_VERSION == "0.8.55", config.PRODUCT_VERSION)
+check("product version is 0.8.56", config.PRODUCT_VERSION == "0.8.56", config.PRODUCT_VERSION)
 check(
     "main.py stores inline prefix match, sequence update/move and next-hop-self",
     '"match_prefix": str(form.get("match_prefix", "")).strip()' in main_py
@@ -412,13 +412,13 @@ check(
 changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
 agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
 check(
-    "changelog, READMEs, agenda, docs and wiki record Phase 89 / 0.8.55",
-    "## 0.8.55" in changelog
+    "changelog, READMEs, agenda, docs and wiki record Phase 89 / 0.8.56",
+    "## 0.8.56" in changelog
     and "Phase 89" in changelog
-    and "`0.8.55`" in (REPO / "README.md").read_text(encoding="utf-8")
-    and "`0.8.55`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+    and "`0.8.56`" in (REPO / "README.md").read_text(encoding="utf-8")
+    and "`0.8.56`" in (REPO / "README.en.md").read_text(encoding="utf-8")
     and "Phase 89" in agenda
-    and "0.8.55" in agenda
+    and "0.8.56" in agenda
     and all(
         "Phase 89" in (REPO / "docs" / name).read_text(encoding="utf-8")
         for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

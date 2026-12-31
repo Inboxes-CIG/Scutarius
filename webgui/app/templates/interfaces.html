@@ -793,6 +793,39 @@
         <label class="span2">Virtuelle IPs (CIDR, Komma oder Zeilen)
           <textarea name="vips" rows="2" required>{{ (edit_vrrp.vips or [])|join(', ') }}</textarea>
         </label>
+        {% set hc = edit_vrrp.health_check or {} %}
+        <label class="check"><input type="checkbox" name="unicast" {{ 'checked' if edit_vrrp.unicast }}> Unicast-VRRP</label>
+        <label>Unicast-Peers (IP, Komma oder Zeilen)
+          <textarea name="unicast_peer" rows="2">{{ (edit_vrrp.unicast_peer or [])|join(', ') }}</textarea>
+        </label>
+        <label>Track-Interfaces (Komma oder Zeilen, optional)
+          <input name="track_interfaces" value="{{ (edit_vrrp.track_interfaces or [])|join(', ') }}" placeholder="z. B. wan0, lan0">
+        </label>
+        <label class="check"><input type="checkbox" name="health_check_enabled" {{ 'checked' if hc.enabled }}> Health-Check aktiv</label>
+        <label>Health-Check-Typ
+          <select name="health_check_kind">
+            <option value="ping" {{ 'selected' if hc.kind != 'tcp' }}>Ping</option>
+            <option value="tcp" {{ 'selected' if hc.kind == 'tcp' }}>TCP</option>
+          </select>
+        </label>
+        <label>Health-Check-Ziel (IP/Hostname)
+          <input name="health_check_target" value="{{ hc.target or '' }}" placeholder="z. B. 192.168.56.1">
+        </label>
+        <label>Health-Check-Port (TCP)
+          <input name="health_check_port" type="number" min="0" max="65535" value="{{ hc.port or 0 }}">
+        </label>
+        <label>Health-Check-Intervall (s)
+          <input name="health_check_interval" type="number" min="1" max="60" value="{{ hc.interval or 5 }}">
+        </label>
+        <label>Health-Check-Timeout (s)
+          <input name="health_check_timeout" type="number" min="1" max="10" value="{{ hc.timeout or 2 }}">
+        </label>
+        <label>Health-Check-Fehlversuche
+          <input name="health_check_failures" type="number" min="1" max="10" value="{{ hc.failures or 3 }}">
+        </label>
+        <label>Health-Check-Gewicht
+          <input name="health_check_weight" type="number" min="1" max="100" value="{{ hc.weight or 20 }}">
+        </label>
         <div class="span2 right">
           <a class="ds-btn" data-dialog-close href="/interfaces?tab=vrrp">Abbrechen</a>
           <button class="ds-btn ds-btn--primary" type="submit">Speichern</button>
@@ -844,6 +877,38 @@
         </label>
         <label class="span2">Virtuelle IPs (CIDR, Komma oder Zeilen)
           <textarea name="vips" rows="2" required placeholder="192.168.56.250/24"></textarea>
+        </label>
+        <label class="check"><input type="checkbox" name="unicast"> Unicast-VRRP</label>
+        <label>Unicast-Peers (IP, Komma oder Zeilen)
+          <textarea name="unicast_peer" rows="2" placeholder="z. B. 192.168.56.11"></textarea>
+        </label>
+        <label>Track-Interfaces (Komma oder Zeilen, optional)
+          <input name="track_interfaces" placeholder="z. B. wan0, lan0">
+        </label>
+        <label class="check"><input type="checkbox" name="health_check_enabled"> Health-Check aktiv</label>
+        <label>Health-Check-Typ
+          <select name="health_check_kind">
+            <option value="ping" selected>Ping</option>
+            <option value="tcp">TCP</option>
+          </select>
+        </label>
+        <label>Health-Check-Ziel (IP/Hostname)
+          <input name="health_check_target" placeholder="z. B. 192.168.56.1">
+        </label>
+        <label>Health-Check-Port (TCP)
+          <input name="health_check_port" type="number" min="0" max="65535" value="0">
+        </label>
+        <label>Health-Check-Intervall (s)
+          <input name="health_check_interval" type="number" min="1" max="60" value="5">
+        </label>
+        <label>Health-Check-Timeout (s)
+          <input name="health_check_timeout" type="number" min="1" max="10" value="2">
+        </label>
+        <label>Health-Check-Fehlversuche
+          <input name="health_check_failures" type="number" min="1" max="10" value="3">
+        </label>
+        <label>Health-Check-Gewicht
+          <input name="health_check_weight" type="number" min="1" max="100" value="20">
         </label>
         <div class="span2 right">
           <a class="ds-btn" data-dialog-close href="/interfaces?tab=vrrp">Abbrechen</a>
