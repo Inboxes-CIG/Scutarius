@@ -1490,7 +1490,7 @@ else
     check "$(t "OpenVPN Site-to-Site deaktiviert (Standard)" "OpenVPN Site-to-Site disabled (default)")" bash -c '! systemctl is-active --quiet scutarius-openvpn-s2s-server.service'
 fi
 check "$(t "NTP/chrony aktiv" "NTP/chrony active")"        systemctl is-active --quiet chrony
-check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 28' /etc/scutarius/schema.json"
+check "$(t "State-Schema migriert" "State schema migrated")"   bash -c "jq -e '.version >= 29' /etc/scutarius/schema.json"
 check "$(t "DNS-Filter-State" "DNS filter state")"         jq -e '.version == 1 and (.enabled | type == "boolean") and (.mode == "nullip" or .mode == "nxdomain") and (.custom_block | type == "array") and (.custom_allow | type == "array") and (.sources | type == "array")' /etc/scutarius/dns-filter.json
 check "$(t "DNS-Filter-Drop-in" "DNS filter drop-in")"       bash -c "test -f /etc/dnsmasq.d/scutarius-filter.conf && dnsmasq --test -C /etc/dnsmasq.d/scutarius-filter.conf"
 check "$(t "Blocklisten-State" "Blocklist state")"        jq -e '.version == 1 and (.lists | type == "array")' /etc/scutarius/blocklists.json

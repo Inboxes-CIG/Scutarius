@@ -42,9 +42,9 @@ def main() -> int:
     descs = [rule["desc"] for rule in defaults]
     check(
         "default rules keep stable ids, count and explicit families",
-        len(defaults) == 21
+        len(defaults) == 19
         and [r["id"] for r in defaults][0] == "defconf-input-invalid"
-        and [r["id"] for r in defaults][-1] == "defconf-forward-wan-drop-ens18-v6"
+        and [r["id"] for r in defaults][-1] == "defconf-forward-wan-drop-v6"
         and all(r.get("family") in ("ipv4", "ipv6") for r in defaults)
         and len({r["family"] for r in defaults}) == 2,
         str([r["id"] for r in defaults]),
@@ -56,7 +56,7 @@ def main() -> int:
         and "Drop invalid input connection state" in descs
         and "Allow established and related input" in descs
         and "Block WAN traffic unless explicitly allowed" in descs
-        and "Allow HIP protocol 139" in descs,
+        and "Allow HIP protocol 139" not in descs,
         str(descs),
     )
     check(
@@ -65,6 +65,8 @@ def main() -> int:
         == "Allow ICMPv6 discovery and diagnostics"
         and rules.default_rule_description("defconf-input-invalid-v6")
         == "Drop invalid input connection state"
+        and rules.default_rule_description("defconf-forward-wan-drop")
+        == "Block WAN traffic unless explicitly allowed"
         and rules.default_rule_description("defconf-forward-wan-drop-ens18")
         == "Block WAN traffic unless explicitly allowed"
         and rules.default_rule_description("unknown") == "",
@@ -183,15 +185,19 @@ def main() -> int:
         m_by_id = {r["id"]: r for r in migrated}
         backups = list((state_dir / "migration-backups").glob("schema-before-*"))
         check(
-            "migration v26/v27 refreshes descriptions and splits shared rules into families",
-            version == migrations.CURRENT_SCHEMA == 28
+            "migration v26/v27 refreshes descriptions, splits families and migrates WAN zone defaults",
+            version == migrations.CURRENT_SCHEMA == 29
             and m_by_id["defconf-input-invalid"]["desc"]
             == "Drop invalid input connection state"
             and m_by_id["defconf-input-invalid"]["family"] == "ipv4"
             and m_by_id["defconf-input-invalid-v6"]["family"] == "ipv6"
-            and m_by_id["defconf-forward-wan-drop-ens18"]["desc"]
+            and m_by_id["defconf-forward-wan-drop"]["desc"]
             == "Block WAN traffic unless explicitly allowed"
-            and m_by_id["defconf-forward-wan-drop-ens18-v6"]["family"] == "ipv6"
+            and m_by_id["defconf-forward-wan-drop"]["source_zone"] == "wan"
+            and m_by_id["defconf-forward-wan-drop"]["iif"] == ""
+            and m_by_id["defconf-forward-wan-drop-v6"]["family"] == "ipv6"
+            and "defconf-forward-wan-drop-ens18" not in m_by_id
+            and "defconf-forward-wan-drop-ens18-v6" not in m_by_id
             and m_by_id["defconf-input-icmp"]["desc"] == "Eigene Anpassung"
             and m_by_id["user-1"]["desc"] == "defconf: keep custom user text"
             and m_by_id["user-1"]["family"] == "ipv4"
@@ -214,14 +220,24 @@ def main() -> int:
         seeded = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
         check(
             "fresh migration seeds family-specific defaults with new descriptions",
-            version == 28
-            and len(seeded) == 21
+            version == 29
+            and len(seeded) == 19
             and all("defconf:" not in str(r.get("desc", "")) for r in seeded)
-            and all(r.get("family") in ("ipv4", "ipv6") for r in seeded),
+            and all(r.get("family") in ("ipv4", "ipv6") for r in seeded)
+            and all(
+                r.get("source_zone") == "wan"
+                for r in seeded
+                if r["id"] in (
+                    "defconf-forward-invalid",
+                    "defconf-forward-established",
+                    "defconf-forward-wan-drop",
+                    "defconf-forward-wan-drop-v6",
+                )
+            ),
             str(seeded)[:500],
         )
 
-    check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
+    check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
     print()
     if FAILURES:
         print(f"FAILURES ({len(FAILURES)}): " + "; ".join(FAILURES))

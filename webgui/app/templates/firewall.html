@@ -144,7 +144,7 @@
       <span class="ds-toolbar-status" data-reorder-status></span>
     </p>
     {% if filter_rules %}
-    <div class="ds-table-wrap">
+    <div class="ds-table-wrap ds-table-wrap--grow">
     <table class="ds-table reorder-table" data-ds-table="fw-filter" data-sortable="filter">
       <thead>
         <tr>
@@ -261,7 +261,7 @@
       </div>
       <span class="ds-filter-meta" data-ds-table-count="fw-srcnat"></span>
     </div>
-    <div class="ds-table-wrap">
+    <div class="ds-table-wrap ds-table-wrap--grow">
     <table class="ds-table reorder-table" data-ds-table="fw-srcnat" data-sortable="srcnat">
       <thead><tr><th class="ds-col-drag"><span class="ds-sr-only">Reihenfolge</span></th><th>Aktion</th><th>Ausgang</th><th>Quelle</th><th>Ziel</th><th>To</th><th>Beschreibung</th><th class="ds-col-actions"><span class="ds-sr-only">Aktionen</span></th></tr></thead>
       <tbody data-sortable="srcnat">
@@ -333,7 +333,7 @@
       <span class="ds-filter-meta" data-ds-table-count="fw-dstnat"></span>
     </div>
     {% if nat.dstnat %}
-    <div class="ds-table-wrap">
+    <div class="ds-table-wrap ds-table-wrap--grow">
     <table class="ds-table reorder-table" data-ds-table="fw-dstnat" data-sortable="dstnat">
       <thead><tr><th class="ds-col-drag"><span class="ds-sr-only">Reihenfolge</span></th><th>Proto</th><th>Eingang</th><th>WAN-IP</th><th>Quelle</th><th>WAN-Port</th><th>Intern</th><th>Beschreibung</th><th class="ds-col-actions"><span class="ds-sr-only">Aktionen</span></th></tr></thead>
       <tbody data-sortable="dstnat">

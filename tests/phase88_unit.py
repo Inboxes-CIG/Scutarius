@@ -37,14 +37,14 @@ def load(name: str):
 def main() -> int:
     config = load("config")
     migrations = load("migrations")
-    check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
+    check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
 
     # ----------------------------------------------------- default rules
     defaults = rules.default_filter_rules(["wan0"])
     ids = [r["id"] for r in defaults]
     check(
         "default rules no longer include accept-untracked input/forward rules",
-        len(defaults) == 21
+        len(defaults) == 19
         and all(
             bad not in ids
             for bad in (
@@ -61,11 +61,11 @@ def main() -> int:
     )
     hooks = {hook: [r for r in defaults if r["hook"] == hook] for hook in rules.DEFAULT_RULE_HOOKS}
     check(
-        "remaining default hook counts drop from 25 to 21 rules",
+        "remaining default hook counts drop further after HIP removal",
         len(hooks["input_pre"]) == 2
         and len(hooks["input_post"]) == 7
         and len(hooks["forward_pre"]) == 5
-        and len(hooks["forward_auth"]) == 5
+        and len(hooks["forward_auth"]) == 3
         and len(hooks["forward_wan_drop"]) == 2,
         str({k: len(v) for k, v in hooks.items()}),
     )
@@ -190,7 +190,7 @@ def main() -> int:
         migrated = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
         check(
             "migration v28 removes legacy untracked defaults and keeps user rule",
-            version == migrations.CURRENT_SCHEMA == 28
+            version == migrations.CURRENT_SCHEMA == 29
             and [r["id"] for r in migrated] == ["keep-custom"],
             str(migrated),
         )
@@ -209,9 +209,9 @@ def main() -> int:
         version = migrations.ensure_current(state_dir)
         seeded = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
         check(
-            "fresh migration seeds 21 family-specific defaults without untracked accepts",
-            version == 28
-            and len(seeded) == 21
+            "fresh migration seeds family-specific defaults without untracked accepts",
+            version == 29
+            and len(seeded) == 19
             and not any("untracked" in (r.get("ct_state") or []) for r in seeded)
             and all(r.get("family") in ("ipv4", "ipv6") for r in seeded),
             str(seeded)[:500],
@@ -222,21 +222,22 @@ def main() -> int:
     fw_html = (APP / "templates" / "firewall.html").read_text(encoding="utf-8")
     check(
         "schema migration and custom-rule UI wiring are present",
-        "CURRENT_SCHEMA = 28" in mig_text
+        "CURRENT_SCHEMA = 29" in mig_text
         and "def _migrate_v28" in mig_text
+        and "def _migrate_v29" in mig_text
         and "('untracked', 'untracked')" in fw_html
         and "remove_legacy_untracked_default_rules" in (APP / "rules.py").read_text(encoding="utf-8"),
     )
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 88 / 0.8.52",
-        "## 0.8.52" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 88 / 0.8.53",
+        "## 0.8.53" in changelog
         and "Phase 88" in changelog
-        and "`0.8.52`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.52`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.53`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.53`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 88" in agenda
-        and "0.8.52" in agenda
+        and "0.8.53" in agenda
         and all(
             "Phase 88" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

@@ -45,28 +45,30 @@ def main() -> int:
     ids = [r["id"] for r in defaults]
     check(
         "default filter rules are fully split into IPv4 and IPv6 rules",
-        len(defaults) == 21
+        len(defaults) == 19
         and len(set(ids)) == len(ids)
         and all(r.get("family") in ("ipv4", "ipv6") for r in defaults)
         and "defconf-input-invalid" in ids
         and "defconf-input-invalid-v6" in ids
-        and "defconf-forward-wan-drop-wan0" in ids
-        and "defconf-forward-wan-drop-wan0-v6" in ids
+        and "defconf-forward-wan-drop" in ids
+        and "defconf-forward-wan-drop-v6" in ids
         and not any(r.get("family") == "both" for r in defaults),
         str(ids),
     )
     check(
-        "split defaults keep hooks, descriptions and per-WAN v4/v6 drops",
+        "split defaults keep hooks, descriptions and one WAN zone v4/v6 drop pair",
         len([r for r in defaults if r.get("hook") == "input_pre"]) == 2
         and len([r for r in defaults if r.get("hook") == "forward_wan_drop"]) == 2
         and all(r["family"] == ("ipv4" if not r["id"].endswith("-v6") else "ipv6") for r in defaults if r.get("hook") == "forward_wan_drop")
+        and all(r.get("source_zone") == "wan" and r.get("iif") == "" for r in defaults if r.get("hook") == "forward_wan_drop")
         and all("defconf:" not in r["desc"] for r in defaults),
     )
     defaults_two = rules.default_filter_rules(["wan0", "wan1"])
     check(
-        "each WAN gets separate IPv4 and IPv6 drop rules",
-        [(r["iif"], r["family"]) for r in defaults_two if r.get("hook") == "forward_wan_drop"]
-        == [("wan0", "ipv4"), ("wan0", "ipv6"), ("wan1", "ipv4"), ("wan1", "ipv6")],
+        "WAN zone drop pair is independent of the configured WAN list",
+        defaults_two == defaults
+        and [(r["id"], r["family"], r["source_zone"]) for r in defaults_two if r.get("hook") == "forward_wan_drop"]
+        == [("defconf-forward-wan-drop", "ipv4", "wan"), ("defconf-forward-wan-drop-v6", "ipv6", "wan")],
     )
 
     lists = [
@@ -129,13 +131,15 @@ def main() -> int:
     text = rules.render_firewall(cfg, [], [], state=state, filter_rules=copy.deepcopy(defaults))
     check(
         "rendered nftables rules carry explicit nfproto guards for each family",
-        "meta nfproto ipv4 ct state { invalid } drop" in text
-        and "meta nfproto ipv6 ct state { invalid } drop" in text
+        'meta nfproto ipv4 iifname "wan0" ct state { invalid } drop' in text
+        and 'meta nfproto ipv6 iifname "wan0" ct state { invalid } drop' in text
+        and 'meta nfproto ipv4 iifname "wan0" ct state { established, related } accept' in text
+        and 'meta nfproto ipv6 iifname "wan0" ct state { established, related } accept' in text
         and "meta nfproto ipv4 iifname \"wan0\" drop" in text
         and "meta nfproto ipv6 iifname \"wan0\" drop" in text
         and "meta nfproto ipv6 ip6 hoplimit 1" in text
-        and "meta nfproto ipv4 meta l4proto 139" in text
-        and "meta nfproto ipv6 meta l4proto 139" in text,
+        and "meta nfproto ipv4 meta l4proto 139" not in text
+        and "meta nfproto ipv6 meta l4proto 139" not in text,
         text[:1500],
     )
 
@@ -177,7 +181,7 @@ def main() -> int:
         backups = list((state_dir / "migration-backups").glob("schema-before-*"))
         check(
             "migration v27 splits existing rules into explicit family rules",
-            version == migrations.CURRENT_SCHEMA == 28
+            version == migrations.CURRENT_SCHEMA == 29
             and m_by_id["shared-1"]["family"] == "ipv4"
             and m_by_id["shared-1-v6"]["family"] == "ipv6"
             and m_by_id["v4-1"]["family"] == "ipv4"
@@ -348,7 +352,7 @@ def main() -> int:
             for key in i18n.extract_template_keys(page.read_text(encoding="utf-8"))
         ),
     )
-    check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
+    check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

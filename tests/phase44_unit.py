@@ -45,7 +45,7 @@ def main() -> int:
     ids = [rule["id"] for rule in defaults]
     check(
         "default rules are individual normalized rules",
-        len(defaults) == 21 and len(set(ids)) == len(ids)
+        len(defaults) == 19 and len(set(ids)) == len(ids)
         and all(rule["default"] is True and rule["enabled"] is True for rule in defaults)
         and all(rule.get("family") in ("ipv4", "ipv6") for rule in defaults),
         str(len(defaults)),
@@ -56,25 +56,28 @@ def main() -> int:
         len(hooks["input_pre"]) == 2
         and len(hooks["input_post"]) == 7
         and len(hooks["forward_pre"]) == 5
-        and len(hooks["forward_auth"]) == 5
+        and len(hooks["forward_auth"]) == 3
         and len(hooks["forward_wan_drop"]) == 2,
         str({k: len(v) for k, v in hooks.items()}),
     )
     check(
-        "default rules include ICMP, DHCPv6, HIP, bad_ipv6, hoplimit and WAN drop",
+        "default rules include ICMP, DHCPv6, bad_ipv6, hoplimit and WAN zone drop without HIP",
         any(r["id"] == "defconf-input-icmp" and "echo-request" in r["icmp_types"] for r in defaults)
         and any(r["id"] == "defconf-input-dhcpv6-client" and r["source"] == "fe80::/10" for r in defaults)
-        and any(r["id"] == "defconf-forward-hip" and r["proto"] == "hip" for r in defaults)
+        and not any(r["id"].startswith("defconf-forward-hip") or r["proto"] == "hip" for r in defaults)
         and any(r["id"] == "defconf-forward-bad-ipv6-src" and r["source"] == "@bad_ipv6" for r in defaults)
         and any(r["id"] == "defconf-forward-hoplimit1" and r["hoplimit"] == 1 for r in defaults)
-        and any(r["id"] == "defconf-forward-wan-drop-wan0" and r["iif"] == "wan0" and r["family"] == "ipv4" for r in defaults)
-        and any(r["id"] == "defconf-forward-wan-drop-wan0-v6" and r["iif"] == "wan0" and r["family"] == "ipv6" for r in defaults),
+        and any(r["id"] == "defconf-forward-invalid" and r["source_zone"] == "wan" for r in defaults)
+        and any(r["id"] == "defconf-forward-established-v6" and r["source_zone"] == "wan" for r in defaults)
+        and any(r["id"] == "defconf-forward-wan-drop" and r["source_zone"] == "wan" and r["iif"] == "" and r["family"] == "ipv4" for r in defaults)
+        and any(r["id"] == "defconf-forward-wan-drop-v6" and r["source_zone"] == "wan" and r["iif"] == "" and r["family"] == "ipv6" for r in defaults),
     )
     defaults_two = rules.default_filter_rules(["wan0", "wan1"])
     check(
-        "default rules create IPv4+IPv6 WAN drop rules per WAN interface",
-        [(r["iif"], r["family"]) for r in defaults_two if r["hook"] == "forward_wan_drop"]
-        == [("wan0", "ipv4"), ("wan0", "ipv6"), ("wan1", "ipv4"), ("wan1", "ipv6")],
+        "default rules create one IPv4+IPv6 WAN zone drop pair",
+        defaults_two == defaults
+        and [(r["id"], r["family"], r["source_zone"]) for r in defaults_two if r["hook"] == "forward_wan_drop"]
+        == [("defconf-forward-wan-drop", "ipv4", "wan"), ("defconf-forward-wan-drop-v6", "ipv6", "wan")],
     )
 
     # normalize special fields validation
@@ -150,7 +153,9 @@ def main() -> int:
         and "ip6 hoplimit 1 meta l4proto ipv6-icmp drop comment \"Drop ICMPv6 with hop limit 1\"" in text
         and "icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept" in text
         and "ip6 saddr fe80::/10 udp dport 546 accept comment \"Allow DHCPv6 client replies\"" in text
-        and "meta l4proto 139 accept comment \"Allow HIP protocol 139\"" in text
+        and "meta l4proto 139 accept comment \"Allow HIP protocol 139\"" not in text
+        and 'iifname "wan0" ct state { invalid } drop comment "Drop invalid forward connection state"' in text
+        and 'iifname "wan0" ct state { established, related } accept comment "Allow established and related forward"' in text
         and "iifname \"wan0\" drop comment \"Block WAN traffic unless explicitly allowed\"" in text,
     )
     fwd = text.split("chain forward {", 1)[1]
@@ -196,11 +201,11 @@ def main() -> int:
     merged, added = rules.merge_default_filter_rules(existing_user, ["wan0"])
     check(
         "merge seeds defaults before/after existing user rules",
-        added == 21
+        added == 19
         and merged[0]["id"] == "defconf-input-invalid"
         and any(r["id"] == "user-1" for r in merged)
-        and merged[-1]["id"] == "defconf-forward-wan-drop-wan0-v6"
-        and [r["id"] for r in merged].index("defconf-forward-wan-drop-wan0")
+        and merged[-1]["id"] == "defconf-forward-wan-drop-v6"
+        and [r["id"] for r in merged].index("defconf-forward-wan-drop")
         > [r["id"] for r in merged].index("user-1")
         > [r["id"] for r in merged].index("defconf-input-invalid"),
         str([r["id"] for r in merged[:3]]) + "..." + str(merged[-1]["id"]),
@@ -209,14 +214,14 @@ def main() -> int:
     for rule in modified:
         if rule["id"] == "defconf-input-icmp":
             rule["desc"] = "Eigene Anpassung"
-    modified = [r for r in modified if r["id"] != "defconf-forward-hip"]
+    modified = [r for r in modified if r["id"] != "defconf-forward-icmpv6"]
     merged2, added2 = rules.merge_default_filter_rules(modified, ["wan0"])
     check(
         "restore adds only missing default rules without overwriting edits",
         added2 == 1
         and len(merged2) == len(defaults)
         and next(r for r in merged2 if r["id"] == "defconf-input-icmp")["desc"] == "Eigene Anpassung"
-        and any(r["id"] == "defconf-forward-hip" for r in merged2),
+        and any(r["id"] == "defconf-forward-icmpv6" for r in merged2),
     )
 
     # ------------------------------------------------ migration schema 25
@@ -240,10 +245,12 @@ def main() -> int:
         seeded = json.loads((state_dir / "filter-rules.json").read_text(encoding="utf-8"))
         ids = [r["id"] for r in seeded]
         check(
-            "migration v25 seeds defaults with configured WAN interface and keeps user rules",
-            version == migrations.CURRENT_SCHEMA == 28
-            and "defconf-forward-wan-drop-enp1s0" in ids
-            and "defconf-forward-wan-drop-wan0" not in ids
+            "migration v25 seeds defaults with WAN zone rules and keeps user rules",
+            version == migrations.CURRENT_SCHEMA == 29
+            and "defconf-forward-wan-drop" in ids
+            and "defconf-forward-wan-drop-v6" in ids
+            and "defconf-forward-wan-drop-enp1s0" not in ids
+            and "defconf-forward-hip" not in ids
             and "keep" in ids
             and ids.index("defconf-input-invalid") < ids.index("keep") < ids.index("defconf-forward-established"),
             str(ids[:5]),

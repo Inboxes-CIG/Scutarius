@@ -259,7 +259,7 @@ def main() -> int:
     )
     check(
         "Default drop rules and unmatched policies are logged",
-        'log prefix "scutarius:BLOCK:default-defconf-forward-wan-drop-wan0 "' in zone_text
+        'log prefix "scutarius:BLOCK:default-defconf-forward-wan-drop "' in zone_text
         and 'limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:input-policy "' in zone_text
         and 'limit rate 60/minute burst 120 packets log prefix "scutarius:BLOCK:forward-policy "' in zone_text
         and zone_text.index('log prefix "scutarius:BLOCK:input-policy "')
@@ -340,7 +340,7 @@ def main() -> int:
         and i18n_catalog.RUNTIME_EN.get("Externer GUI-Zugriff aktiv: mindestens eine Quell-IP/CIDR angeben")
         == "External GUI access enabled: specify at least one source IP/CIDR",
     )
-    check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
+    check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

@@ -208,7 +208,9 @@ def main() -> int:
         and 'udp dport 33434-33534 accept comment "Allow UDP traceroute probes"' in geo_text
         and 'ip6 saddr fe80::/10 udp dport 546 accept comment "Allow DHCPv6 client replies"' in geo_text
         and 'meta l4proto ipv6-icmp accept comment "Allow ICMPv6 forwarding"' in geo_text
-        and 'meta l4proto 139 accept comment "Allow HIP protocol 139"' in geo_text
+        and 'meta l4proto 139 accept comment "Allow HIP protocol 139"' not in geo_text
+        and 'iifname "wan0" ct state { invalid } drop comment "Drop invalid forward connection state"' in geo_text
+        and 'iifname "wan0" ct state { established, related } accept comment "Allow established and related forward"' in geo_text
         and 'iifname "wan0" drop comment "Block WAN traffic unless explicitly allowed"' in geo_text,
     )
     wan_drop_index = geo_text.find('iifname "wan0" drop comment "Block WAN traffic unless explicitly allowed"')
@@ -494,16 +496,16 @@ def main() -> int:
         and "interfaces-apply-initial" in install_text,
     )
     mig = (APP / "migrations.py").read_text(encoding="utf-8")
-    check("schema 28 migrations keep geoip/default rules and refresh descriptions", "CURRENT_SCHEMA = 28" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig and "_migrate_v27" in mig and "_migrate_v28" in mig)
+    check("schema 29 migrations keep geoip/default rules and refresh descriptions", "CURRENT_SCHEMA = 29" in mig and "_migrate_v24" in mig and "_migrate_v25" in mig and "_migrate_v26" in mig and "_migrate_v27" in mig and "_migrate_v28" in mig and "_migrate_v29" in mig)
     backup = (APP / "configbackup.py").read_text(encoding="utf-8")
     check(
         "config backup includes geoip state and systemd units",
         '"geoip.json"' in backup and "scutarius-geoip.service" in backup and "scutarius-geoip.timer" in backup,
     )
     check(
-        "version bumped to 0.8.52",
+        "version bumped to 0.8.53",
         'PRODUCT_VERSION = "0.8.3"' not in (APP / "config.py").read_text(encoding="utf-8")
-        and 'PRODUCT_VERSION = "0.8.52"' in (APP / "config.py").read_text(encoding="utf-8"),
+        and 'PRODUCT_VERSION = "0.8.53"' in (APP / "config.py").read_text(encoding="utf-8"),
     )
 
     print()

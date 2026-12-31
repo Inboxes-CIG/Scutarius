@@ -35,7 +35,7 @@ def load(name: str):
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
+    check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
 
     readme_de = (REPO / "README.md").read_text(encoding="utf-8")
     readme_en = (REPO / "README.en.md").read_text(encoding="utf-8")
@@ -143,13 +143,13 @@ def main() -> int:
         str([line for line in step_lines if "(Phase " in line][:3]),
     )
     check(
-        "installer texts describe NAT, VPN defaults, OpenConnect and schema 28 current state",
+        "installer texts describe NAT, VPN defaults, OpenConnect and schema 29 current state",
         "NAT fuer LAN/WG/VPN-Clients; IPsec-Policy-Netze ausgenommen" in install_sh
         and "NAT for LAN/WG/VPN clients; IPsec policy nets excluded" in install_sh
         and "NAT fuer LAN/WG/IPsec" not in install_sh
-        and ".version >= 28" in install_sh
+        and ".version >= 29" in install_sh
         and ".version >= 24" not in install_sh
-        and ".version >= 28" in verify_sh
+        and ".version >= 29" in verify_sh
         and ".version >= 24" not in verify_sh
         and "State-Schema Phase 43" not in verify_sh
         and "OpenVPN" in install_sh.split("Installs and configures:", 1)[1].split("set -Eeuo pipefail", 1)[0]
@@ -193,14 +193,14 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 90 / 0.8.52",
-        "## 0.8.52" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 90 / 0.8.53",
+        "## 0.8.53" in changelog
         and "Phase 90" in changelog
-        and "`0.8.52`" in readme_de
-        and "`0.8.52`" in readme_en
+        and "`0.8.53`" in readme_de
+        and "`0.8.53`" in readme_en
         and "Phase 90" in agenda
-        and "0.8.52" in agenda
-        and "0.8.52" in home
+        and "0.8.53" in agenda
+        and "0.8.53" in home
         and all(
             "Phase 90" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

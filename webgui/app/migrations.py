@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CURRENT_SCHEMA = 28
+CURRENT_SCHEMA = 29
 SCHEMA_FILE = "schema.json"
 
 
@@ -556,6 +556,19 @@ def _migrate_v28(state: Path) -> None:
         _write_json(path, updated)
 
 
+def _migrate_v29(state: Path) -> None:
+    """Phase 92: zone-based WAN default rules and remove default HIP rules."""
+    import rules as rulemod
+
+    path = state / "filter-rules.json"
+    existing = _read_json(path, None)
+    if not isinstance(existing, list):
+        return
+    updated, changed = rulemod.migrate_default_filter_rules_v29(existing)
+    if changed:
+        _write_json(path, updated)
+
+
 def ensure_current(state_dir: Path | None = None) -> int:
     state = state_dir or _state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -620,6 +633,8 @@ def ensure_current(state_dir: Path | None = None) -> int:
         _migrate_v27(state)
     if version < 28:
         _migrate_v28(state)
+    if version < 29:
+        _migrate_v29(state)
     _write_json(
         state / SCHEMA_FILE,
         {"version": CURRENT_SCHEMA, "migrated_at": int(time.time())},

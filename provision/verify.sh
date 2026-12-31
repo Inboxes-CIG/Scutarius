@@ -675,7 +675,7 @@ if command -v ethtool >/dev/null 2>&1; then
 else
     fail "ethtool fehlt"
 fi
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 28' /etc/scutarius/schema.json >/dev/null 2>&1; then
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 29' /etc/scutarius/schema.json >/dev/null 2>&1; then
     pass "State-Schema (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
     fail "State-Schema-Migration fehlt"
@@ -1462,7 +1462,7 @@ else
 fi
 
 section "System"
-if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 28' /etc/scutarius/schema.json >/dev/null 2>&1; then
+if [[ -f /etc/scutarius/schema.json ]] && jq -e '.version >= 29' /etc/scutarius/schema.json >/dev/null 2>&1; then
     pass "State-Schema migriert (version $(jq -r '.version' /etc/scutarius/schema.json))"
 else
     fail "State-Schema-Migration fehlt"

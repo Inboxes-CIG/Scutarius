@@ -238,7 +238,7 @@ check(
 )
 check(
     "Rule renderer resolves zones dynamically from interface state",
-    "zone_ifaces = zone_interface_map(state)" in (APP / "rules.py").read_text(encoding="utf-8")
+    "zone_ifaces = dict(zone_interface_map(state))" in (APP / "rules.py").read_text(encoding="utf-8")
     and "def zone_interface_map(state: object) -> dict[str, list[str]]:" in (APP / "rules.py").read_text(encoding="utf-8")
     and "Zonen werden auf die Interfaces der Zone abgebildet" in template
     and 'form[action="/firewall/filter/add"]' in app_js
@@ -274,7 +274,7 @@ check(
     str(missing_i18n[:5]),
 )
 
-check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
+check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

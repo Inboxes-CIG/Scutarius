@@ -61,7 +61,7 @@ def reason_label(code: str) -> str:
             raw = raw[len("defconf-") :]
         if raw.endswith("-v6"):
             raw = raw[:-3]
-        if raw.startswith("forward-wan-drop-"):
+        if raw == "forward-wan-drop" or raw.startswith("forward-wan-drop-"):
             return "Standardregel: WAN-Forward ohne DNAT/Erlaubnis"
         if raw in _DEFAULT_LABELS:
             return _DEFAULT_LABELS[raw]

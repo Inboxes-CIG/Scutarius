@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.53 - 2026-12-31
+
+### Release 0.8.53 - Firewall-Defaults mit WAN-Zone, HIP entfernt, Listen ohne Zusatz-Scroll (Phase 92)
+
+- **Default-Regeln**: `default_filter_rules()` liefert 19 Regeln. **Forward
+  invalid**, **established** und **Block WAN traffic** nutzen standardmaessig
+  die Quell-Zone `wan`; der WAN-Drop ist ein IPv4-/IPv6-Paar fuer alle
+  WAN-Interfaces. Die Standard-HIP-Regeln (`defconf-forward-hip`, `-v6`) und
+  ihre Beschreibung wurden entfernt; `hip` bleibt als Protokoll fuer eigene
+  Regeln waehlbar. `render_firewall()` loest die WAN-Zone dynamisch auf und
+  nutzt im Legacy-Modus einen `wan_if`/`lan_if`-Fallback.
+- **Migration Schema 29**: Entfernt Standard-HIP-Regeln, setzt unveraenderte
+  Forward-invalid-/established-Defaults auf Quell-Zone `wan` und fasst alte
+  WAN-Drop-Regeln je Interface zu einem Zone-Paar zusammen; Benutzerregeln
+  bleiben erhalten. `install.sh`/`verify.sh` pruefen Schema >= 29;
+  Block-Log-Label versteht neue und alte WAN-Drop-IDs.
+- **WebGUI**: Filter-, srcnat- und dstnat-Tabellen nutzen
+  `.ds-table-wrap--grow` (`max-height: none`) und wachsen mit dem Inhalt, ohne
+  einen zusaetzlichen vertikalen Scrollblock zu erzeugen; horizontales
+  Scrollen auf kleinen Displays bleibt erhalten. README und Wiki aktualisiert.
+- **Produktversion**: `0.8.53` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase92_unit.py`, bestehende Phase-Tests, VM- und
+  Browser-Pruefung.
+
 ## 0.8.52 - 2026-12-31
 
 ### Release 0.8.52 - OpenConnect standardmaessig deaktiviert (Phase 91)

@@ -1577,16 +1577,17 @@ DEFAULT_RULE_DESCRIPTIONS = {
     "defconf-forward-hoplimit1": "Drop ICMPv6 with hop limit 1",
     "defconf-forward-established": "Allow established and related forward",
     "defconf-forward-icmpv6": "Allow ICMPv6 forwarding",
-    "defconf-forward-hip": "Allow HIP protocol 139",
 }
 DEFAULT_WAN_DROP_DESC = "Block WAN traffic unless explicitly allowed"
+DEFAULT_WAN_DROP_ID = "defconf-forward-wan-drop"
+LEGACY_WAN_DROP_PREFIX = "defconf-forward-wan-drop-"
 
 
 def default_rule_description(rule_id: str) -> str:
     rid = str(rule_id or "")
     if rid.endswith("-v6"):
         rid = rid[:-3]
-    if rid.startswith("defconf-forward-wan-drop-"):
+    if rid == DEFAULT_WAN_DROP_ID or rid.startswith(LEGACY_WAN_DROP_PREFIX):
         return DEFAULT_WAN_DROP_DESC
     return DEFAULT_RULE_DESCRIPTIONS.get(rid, "")
 
@@ -1679,20 +1680,13 @@ def split_filter_rules_to_families(
 
 
 def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
-    """Return editable built-in default firewall rules with stable ids."""
-    if isinstance(wan_ifaces, str):
-        wan_list = [wan_ifaces]
-    elif isinstance(wan_ifaces, (list, tuple, set)):
-        wan_list = [str(item) for item in wan_ifaces]
-    else:
-        wan_list = []
-    checked_wans: list[str] = []
-    for value in wan_list:
-        name = str(value or "").strip().lower()
-        if name and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,14}", name) and name not in checked_wans:
-            checked_wans.append(name)
-    if not checked_wans:
-        checked_wans = ["wan0"]
+    """Return editable built-in default firewall rules with stable ids.
+
+    WAN-scoped default rules use the source zone ``wan`` so they follow all
+    configured WAN interfaces dynamically. ``wan_ifaces`` is kept for caller
+    compatibility but no longer creates per-interface rules.
+    """
+    _ = wan_ifaces
 
     raw_rules: list[dict] = [
         {
@@ -1773,6 +1767,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "chain": "forward",
             "action": "drop",
             "proto": "any",
+            "source_zone": "wan",
             "ct_state": ["invalid"],
             "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-invalid"],
             "default": True,
@@ -1821,6 +1816,7 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "chain": "forward",
             "action": "accept",
             "proto": "any",
+            "source_zone": "wan",
             "ct_state": ["established", "related"],
             "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-established"],
             "default": True,
@@ -1838,17 +1834,6 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
             "hook": "forward_auth",
             "stage": "post",
         },
-        {
-            "id": "defconf-forward-hip",
-            "family": "both",
-            "chain": "forward",
-            "action": "accept",
-            "proto": "hip",
-            "desc": DEFAULT_RULE_DESCRIPTIONS["defconf-forward-hip"],
-            "default": True,
-            "hook": "forward_auth",
-            "stage": "post",
-        },
     ]
     expanded: list[dict] = []
     for rule in raw_rules:
@@ -1862,24 +1847,74 @@ def default_filter_rules(wan_ifaces: object = None) -> list[dict]:
         else:
             expanded.append(rule)
     raw_rules = expanded
-    for wan in checked_wans:
-        suffix = wan.replace(".", "-")
-        for id_suffix, family in (("", "ipv4"), ("-v6", "ipv6")):
-            raw_rules.append(
-                {
-                    "id": f"defconf-forward-wan-drop-{suffix}{id_suffix}",
-                    "family": family,
-                    "chain": "forward",
-                    "action": "drop",
-                    "proto": "any",
-                    "iif": wan,
-                    "desc": DEFAULT_WAN_DROP_DESC,
-                    "default": True,
-                    "hook": "forward_wan_drop",
-                    "stage": "post",
-                }
-            )
+    for id_suffix, family in (("", "ipv4"), ("-v6", "ipv6")):
+        raw_rules.append(
+            {
+                "id": f"{DEFAULT_WAN_DROP_ID}{id_suffix}",
+                "family": family,
+                "chain": "forward",
+                "action": "drop",
+                "proto": "any",
+                "source_zone": "wan",
+                "desc": DEFAULT_WAN_DROP_DESC,
+                "default": True,
+                "hook": "forward_wan_drop",
+                "stage": "post",
+            }
+        )
     return [normalize_filter_rule(rule, []) for rule in raw_rules]
+
+
+def migrate_default_filter_rules_v29(raw: object) -> tuple[list, int]:
+    """Phase 92: zone-based WAN defaults and removal of default HIP rules.
+
+    - Drops built-in HIP default rules (custom rules with proto hip stay).
+    - Sets source_zone=wan on untouched forward invalid/established defaults.
+    - Converts legacy per-WAN-interface drop defaults into one source-zone WAN
+      rule per address family (preserving other rule settings).
+    """
+    if not isinstance(raw, list):
+        return raw, 0  # type: ignore[return-value]
+    existing_new_families: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict) or entry.get("default") is not True:
+            continue
+        rid = str(entry.get("id") or "")
+        if rid in (DEFAULT_WAN_DROP_ID, f"{DEFAULT_WAN_DROP_ID}-v6"):
+            fam = str(entry.get("family") or ("ipv6" if rid.endswith("-v6") else "ipv4")).strip().lower()
+            existing_new_families.add(fam if fam in ("ipv4", "ipv6") else "ipv4")
+    migrated_wan_families = set(existing_new_families)
+    result: list = []
+    changed = 0
+    for entry in raw:
+        if not isinstance(entry, dict) or entry.get("default") is not True:
+            result.append(entry)
+            continue
+        rid = str(entry.get("id") or "")
+        base = rid[:-3] if rid.endswith("-v6") else rid
+        if base == "defconf-forward-hip":
+            changed += 1
+            continue
+        rule = dict(entry)
+        if base in ("defconf-forward-invalid", "defconf-forward-established"):
+            if not str(rule.get("source_zone") or "").strip() and not str(rule.get("iif") or "").strip():
+                rule["source_zone"] = "wan"
+                changed += 1
+        elif base.startswith(LEGACY_WAN_DROP_PREFIX):
+            fam = str(rule.get("family") or ("ipv6" if rid.endswith("-v6") else "ipv4")).strip().lower()
+            if fam not in ("ipv4", "ipv6"):
+                fam = "ipv6" if rid.endswith("-v6") else "ipv4"
+            if fam in migrated_wan_families:
+                changed += 1
+                continue
+            rule["id"] = f"{DEFAULT_WAN_DROP_ID}-v6" if fam == "ipv6" else DEFAULT_WAN_DROP_ID
+            rule["family"] = fam
+            rule["source_zone"] = "wan"
+            rule["iif"] = ""
+            migrated_wan_families.add(fam)
+            changed += 1
+        result.append(rule)
+    return result, changed
 
 
 LEGACY_UNTRACKED_RULE_IDS = ("defconf-input-untracked", "defconf-forward-untracked")
@@ -2987,7 +3022,13 @@ def render_firewall(
     nat_set_lines = _address_set_lines(norm_lists, only_family="ipv4")
     blocklist_fragments = _blocklist_fragments(blocklists)
     geoip_fragments = _geoip_fragments(geoip)
-    zone_ifaces = zone_interface_map(state)
+    zone_ifaces = dict(zone_interface_map(state))
+    if not zone_ifaces.get("wan"):
+        wan_name = str(cfg.get("wan_if") or "wan0").strip().lower() or "wan0"
+        zone_ifaces["wan"] = [wan_name]
+    if not zone_ifaces.get("lan"):
+        lan_name = str(cfg.get("lan_if") or "lan0").strip().lower() or "lan0"
+        zone_ifaces["lan"] = [lan_name]
     rules = [
         normalize_filter_rule(r, chains, list_index, zone_ifaces=zone_ifaces)
         for r in (filter_rules or [])
