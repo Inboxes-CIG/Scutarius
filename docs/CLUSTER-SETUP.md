@@ -316,6 +316,17 @@ Timer/Path-Units und akzeptiert `dnsmasq` auf dem Standby als deaktiviert.
    Standby gilt `dnsmasq` inaktiv als korrekt.
 8. **Falsche `peer_node_id` im Sync-Status**: Die Empfaenger-ID fehlte in der
    Antwort; Fix: `receiver_node_id` wird mitgegeben.
+9. **Pre-Installations-Backup scheiterte auf Cluster-Nodes**: Die Sync-Timer
+   aktualisieren `cluster-runtime.json` waehrend des tar-Laufs; tar brach mit
+   Exit 1 ab und `install.sh --update` meldete `Pre-install backup failed`.
+   Fix (0.8.58): volatile Runtime-Dateien (`cluster-runtime.json`,
+   `pending.json`) werden ausgeschlossen und der tar-Lauf wird bei Bedarf bis
+   zu fuenfmal wiederholt.
+10. **Installer startete `dnsmasq` auf dem Standby**: Nach einem Update lief
+    `dnsmasq` auch auf der Standby-Node. Fix (0.8.59): `install.sh --update`
+    prueft die Cluster-Rolle und deaktiviert `dnsmasq` auf dem Standby;
+    anschliessend gleicht `cluster-vrrp-notify` die Master-only-Dienste und
+    conntrackd mit der VRRP-Rolle ab.
 
 Weitere Setup-Stolpersteine:
 
@@ -340,7 +351,8 @@ Weitere Setup-Stolpersteine:
 - WAN-VRRP mit WAN-SNAT auf die WAN-VIP ist unit-getestet, im VirtualBox-
   Testaufbau aber nicht moeglich, weil beide VMs getrennte NAT-Netze nutzen.
 - IPv6-VRRPv3 ist unit-getestet; im VM-Test lief VRRPv2 IPv4 auf `lan0`.
-- Das rollierende Update wurde auf der VM nur im Pfad "keine neuere Version
-  verfuegbar" geprueft; ein vollstaendiger Update-Durchlauf benoetigt eine
-  neuere Release-Version.
+- Das rollierende Update wurde auf dem Zwei-Node-Cluster live getestet
+  (`0.8.56 -> 0.8.58` und `0.8.58 -> 0.8.59`): Standby-Update ueber den
+  Cluster-Kanal, Master-Wechsel mit finalem Lease-Abgleich, Update des alten
+  Masters; danach bleibt der Standby frei von `dnsmasq`.
 - Der Cluster ist auf zwei Nodes ausgelegt.
