@@ -6699,6 +6699,8 @@ def system_page(request: Request):
         monitoring_error=monitoring_error,
         edit_syslog=edit_syslog,
         syslog_sources=monmod.SYSLOG_SOURCES,
+        custos_sources=monmod.CUSTOS_SOURCES,
+        syslog_kinds=monmod.SYSLOG_KINDS,
         webhook_events=monmod.WEBHOOK_EVENTS,
         backups=backups,
         backup_error=backup_error,
@@ -9484,20 +9486,36 @@ async def system_monitoring_snmp(request: Request):
     )
 
 
-def _syslog_target_from_form(form, existing: dict | None = None) -> dict:
+def _form_values(form, name: str) -> list:
     if hasattr(form, "getlist"):
-        sources = form.getlist("sources")
-    else:
-        raw_sources = form.get("sources")
-        sources = raw_sources if isinstance(raw_sources, list) else ([raw_sources] if raw_sources else [])
+        return list(form.getlist(name))
+    raw = form.get(name)
+    if isinstance(raw, list):
+        return list(raw)
+    return [raw] if raw else []
+
+
+def _syslog_target_from_form(form, existing: dict | None = None) -> dict:
+    kind = str(form.get("kind") or "syslog").strip().lower()
+    if kind in ("default", "standard"):
+        kind = "syslog"
+    elif kind in ("scutarius-custos", "scutarius_custos"):
+        kind = "custos"
+    source_field = "custos_sources" if kind == "custos" else "sources"
+    sources = _form_values(form, source_field)
+    if kind == "custos" and not sources:
+        # Allow API/legacy callers that still send the generic sources field.
+        sources = _form_values(form, "sources")
+    default_proto = "tcp" if kind == "custos" else "udp"
     return {
         "id": str(form.get("id") or (existing or {}).get("id") or uuid.uuid4().hex[:12]),
         "name": str(form.get("name", "")),
+        "kind": kind,
         "enabled": form.get("enabled") == "on",
         "host": str(form.get("host", "")),
         "port": str(form.get("port", "514") or "514"),
-        "proto": str(form.get("proto", "udp")),
-        "sources": list(sources),
+        "proto": str(form.get("proto") or default_proto),
+        "sources": sources,
     }
 
 
@@ -9519,7 +9537,8 @@ async def system_monitoring_syslog(request: Request):
         before,
         candidate,
         "system.monitoring.syslog",
-        f"enabled={int(target['enabled'])} host={target['host'][:80]} "
+        f"enabled={int(target['enabled'])} kind={target.get('kind', 'syslog')} "
+        f"host={target['host'][:80]} "
         f"port={target['port']} proto={target['proto']} sources={','.join(target['sources'])}",
     )
     if error:
@@ -9547,7 +9566,8 @@ async def system_monitoring_syslog_add(request: Request):
         before,
         candidate,
         "system.monitoring.syslog.add",
-        f"id={target['id']} host={target['host'][:80]} port={target['port']} proto={target['proto']} "
+        f"id={target['id']} kind={target.get('kind', 'syslog')} host={target['host'][:80]} "
+        f"port={target['port']} proto={target['proto']} "
         f"sources={','.join(target['sources'])}",
         error_url=error_url,
     )
@@ -9589,7 +9609,8 @@ async def system_monitoring_syslog_update(request: Request):
         before,
         candidate,
         "system.monitoring.syslog.update",
-        f"id={target_id} host={updated['host'][:80]} port={updated['port']} proto={updated['proto']} "
+        f"id={target_id} kind={updated.get('kind', 'syslog')} host={updated['host'][:80]} "
+        f"port={updated['port']} proto={updated['proto']} "
         f"sources={','.join(updated['sources'])}",
         error_url=error_url,
     )

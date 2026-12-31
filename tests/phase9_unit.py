@@ -163,6 +163,7 @@ check(
             {
                 "id": "legacy000001",
                 "name": "log.example.lan",
+                "kind": "syslog",
                 "enabled": True,
                 "host": "log.example.lan",
                 "port": 5140,
@@ -215,6 +216,7 @@ check(
     == {
         "id": "target0001",
         "name": "SIEM",
+        "kind": "syslog",
         "enabled": True,
         "host": "log.example.lan",
         "port": 5514,

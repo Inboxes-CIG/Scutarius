@@ -3446,6 +3446,10 @@ TEXT_EN: dict[str, str] = {
   "Quell-IP / Endpoint": "Source IP / endpoint",
   "Quelle &amp; Ziel": "Source &amp; destination",
   "Quelle / VPN-IP": "Source / VPN IP",
+  "Custos-Quellen (Scutarius Custos)": "Custos sources (Scutarius Custos)",
+  "Scutarius Custos": "Scutarius Custos",
+  "Sendet an den Scutarius-Custos-Empfänger (TCP, Standard 514, unverschlüsselt); Tags, Facilities und Disk-Queues werden automatisch erzeugt.": "Sends to the Scutarius Custos receiver (TCP, default 514, unencrypted); tags, facilities and disk queues are generated automatically.",
+  "Zieltyp Scutarius Custos (Sender): überträgt Suricata eve.json, audit.log, auth.log und gefiltertes kern.log mit Custos-Tags, Facilities und eigenen Disk-Queues per TCP (Standard 514, unverschlüsselt).": "Target type Scutarius Custos (sender): forwards Suricata eve.json, audit.log, auth.log and filtered kern.log with Custos tags, facilities and dedicated disk queues via TCP (default 514, unencrypted).",
   "Quellen (was an dieses Ziel übertragen wird)": "Sources (what is forwarded to this target)",
   "Quellen werden per HTTP/HTTPS ohne Größen- oder Domainlimit geladen (Timeout 60 s). Unterstützt werden Hosts-Dateien wie": "Sources are loaded via HTTP/HTTPS without size or domain limits (timeout 60 s). Supported are hosts files like",
   "Quellport (optional, 1–65535)": "Source port (optional, 1–65535)",
@@ -4042,6 +4046,13 @@ TEXT_EN: dict[str, str] = {
 }
 
 RUNTIME_EN: dict[str, str] = {
+  "Standard-Syslog": "Standard syslog",
+  "Scutarius Custos (Sender)": "Scutarius Custos (sender)",
+  "Alles (Suricata EVE, Audit, Auth, Firewall)": "Everything (Suricata EVE, audit, auth, firewall)",
+  "Suricata EVE (Alerts, DNS, HTTP, TLS; /var/log/suricata/eve.json)": "Suricata EVE (alerts, DNS, HTTP, TLS; /var/log/suricata/eve.json)",
+  "Audit-Log (/var/log/audit/audit.log)": "Audit log (/var/log/audit/audit.log)",
+  "Authentifizierung (/var/log/auth.log)": "Authentication (/var/log/auth.log)",
+  "Firewall/Kernel (/var/log/kern.log, gefiltert)": "Firewall/kernel (/var/log/kern.log, filtered)",
   "IP-Protokollnummer ist bei Protokoll other erforderlich": "IP protocol number is required for protocol other",
   "TCP-Flags sind nur bei Protokoll tcp erlaubt": "TCP flags are only allowed for protocol tcp",
   "Burst benoetigt ein Rate-Limit": "Burst requires a rate limit",

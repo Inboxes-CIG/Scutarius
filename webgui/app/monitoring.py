@@ -3,7 +3,9 @@
 State /etc/scutarius/monitoring.json (version 1):
   * snmp    - read-only SNMP v2c agent (community + allowed networks)
   * syslog  - remote syslog forwarding to multiple targets (rsyslog, UDP/TCP)
-             with per-target source selection (all/audit/vpn/auth/firewall/ids/scripts)
+             with per-target source selection (all/audit/vpn/auth/firewall/ids/scripts);
+             target kind "custos" renders the Scutarius Custos sender contract
+             (imfile inputs, Custos tags/facilities, disk-queued TCP actions)
   * webhook - HTTP(S) notifications for Netwatch transitions + script failures
 
 The root helper renders /etc/snmp/snmpd.conf and
@@ -32,6 +34,10 @@ URL_FORBIDDEN_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 WEBHOOK_EVENTS = ("netwatch", "scripts")
 
 SYSLOG_MAX_TARGETS = 10
+SYSLOG_KINDS = {
+    "syslog": "Standard-Syslog",
+    "custos": "Scutarius Custos (Sender)",
+}
 SYSLOG_SOURCES = {
     "all": "Alles (alle Syslog-Meldungen inkl. Audit-/VPN-/IDS-/Skript-Logs)",
     "audit": "Scutarius-Audit-Log (/var/log/scutarius/audit.log)",
@@ -40,6 +46,29 @@ SYSLOG_SOURCES = {
     "firewall": "Firewall/Kernel (nftables-Logs, kern.*)",
     "ids": "IDS/IPS-Alerts (Suricata fast.log)",
     "scripts": "Skripte, Monitoring & Netzwerk-Logs",
+}
+# Scutarius Custos receiver contract (see Inboxes-CIG/Scutarius-Custos):
+# one imfile input per source, tag/facility select the receiver parser and
+# each action has its own disk-assisted queue against receiver outages.
+CUSTOS_SOURCES = {
+    "all": "Alles (Suricata EVE, Audit, Auth, Firewall)",
+    "suricata": "Suricata EVE (Alerts, DNS, HTTP, TLS; /var/log/suricata/eve.json)",
+    "audit": "Audit-Log (/var/log/audit/audit.log)",
+    "auth": "Authentifizierung (/var/log/auth.log)",
+    "firewall": "Firewall/Kernel (/var/log/kern.log, gefiltert)",
+}
+CUSTOS_SOURCE_ORDER = ("suricata", "audit", "auth", "firewall")
+CUSTOS_IMFILE = {
+    "suricata": ("/var/log/suricata/eve.json", "suricata-eve", "local0"),
+    "audit": ("/var/log/audit/audit.log", "auditd", "local1"),
+    "auth": ("/var/log/auth.log", "custos-auth", "local2"),
+    "firewall": ("/var/log/kern.log", "custos-kern", "local3"),
+}
+CUSTOS_QUEUE_MAX = {
+    "suricata": "512m",
+    "audit": "256m",
+    "auth": "256m",
+    "firewall": "256m",
 }
 MAX_NETWORKS = 16
 MAX_URL = 500
@@ -150,27 +179,44 @@ def normalize_snmp(raw: object) -> dict:
     }
 
 
-def _normalize_syslog_sources(value: object) -> list[str]:
+def _normalize_syslog_kind(value: object) -> str:
+    kind = str(value or "syslog").strip().lower()
+    aliases = {
+        "default": "syslog",
+        "standard": "syslog",
+        "scutarius-custos": "custos",
+        "scutarius_custos": "custos",
+    }
+    kind = aliases.get(kind, kind)
+    if kind not in SYSLOG_KINDS:
+        raise MonitoringError(f"Unbekannter Syslog-Zieltyp: {value!r}")
+    return kind
+
+
+def _normalize_syslog_sources(value: object, kind: str = "syslog") -> list[str]:
     if value is None:
         return ["all"]
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list):
         raise MonitoringError("Syslog-Quellen muessen eine Liste sein")
+    catalog = CUSTOS_SOURCES if kind == "custos" else SYSLOG_SOURCES
+    order = CUSTOS_SOURCE_ORDER if kind == "custos" else tuple(SYSLOG_SOURCES)
     chosen = {str(item or "").strip().lower() for item in value if str(item or "").strip()}
-    unknown = chosen - set(SYSLOG_SOURCES)
+    unknown = chosen - set(catalog)
     if unknown:
         raise MonitoringError(f"Unbekannte Syslog-Quellen: {', '.join(sorted(unknown))}")
     if not chosen:
         raise MonitoringError("Remote-Syslog-Ziel: mindestens eine Quelle auswaehlen")
     if "all" in chosen:
         return ["all"]
-    return [name for name in SYSLOG_SOURCES if name in chosen]
+    return [name for name in order if name in chosen]
 
 
 def _normalize_syslog_target(raw: object, fallback_id: str = "") -> dict:
     if not isinstance(raw, dict):
         raise MonitoringError("Syslog-Ziel ist korrupt")
+    kind = _normalize_syslog_kind(raw.get("kind"))
     host_raw = str(raw.get("host") or "").strip()
     if not host_raw:
         raise MonitoringError("Remote-Syslog-Ziel: Server/Host angeben")
@@ -179,9 +225,13 @@ def _normalize_syslog_target(raw: object, fallback_id: str = "") -> dict:
     except diagnostics.DiagnosticsError as exc:
         raise MonitoringError(str(exc)) from exc
     port = _int(raw.get("port"), "Syslog-Port", 514, 1, 65535)
-    proto = str(raw.get("proto") or "udp").strip().lower()
+    default_proto = "tcp" if kind == "custos" else "udp"
+    proto = str(raw.get("proto") or default_proto).strip().lower()
     if proto not in ("udp", "tcp"):
         raise MonitoringError("Syslog-Protokoll muss udp oder tcp sein")
+    if kind == "custos":
+        # Scutarius Custos receives via imtcp; the sender snippet uses TCP.
+        proto = "tcp"
     ident = str(raw.get("id") or "").strip().lower()
     if ident:
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,31}", ident):
@@ -192,11 +242,12 @@ def _normalize_syslog_target(raw: object, fallback_id: str = "") -> dict:
     return {
         "id": ident,
         "name": name,
+        "kind": kind,
         "enabled": _bool(raw.get("enabled"), True),
         "host": host,
         "port": port,
         "proto": proto,
-        "sources": _normalize_syslog_sources(raw.get("sources")),
+        "sources": _normalize_syslog_sources(raw.get("sources"), kind),
     }
 
 
@@ -403,6 +454,71 @@ def syslog_bpf_filter(state: dict) -> str:
     return "not (" + " or ".join(f"dst port {port}" for port in ports) + ")"
 
 
+def _render_custos_input(source: str) -> str:
+    file_name, tag, facility = CUSTOS_IMFILE[source]
+    return (
+        'input(type="imfile"\n'
+        f'      File="{file_name}"\n'
+        f'      Tag="{tag}"\n'
+        '      Severity="info"\n'
+        f'      Facility="{facility}"\n'
+        '      persistStateInterval="100"\n'
+        '      reopenOnTruncate="on"\n'
+        '      freshStartTail="on"\n'
+        '      addMetadata="off"\n'
+        '      readMode="0")'
+    )
+
+
+def _custos_queue_name(target_id: object, source: str) -> str:
+    clean = re.sub(r"[^a-z0-9_]", "_", str(target_id or "target").lower())
+    return f"custos_{clean}_{source}"
+
+
+def _custos_action_lines(target: dict, source: str) -> list[str]:
+    host = target.get("host", "")
+    port = int(target.get("port", 514))
+    queue_name = _custos_queue_name(target.get("id") or "target", source)
+    return [
+        'action(type="omfwd"',
+        f'       target="{host}"',
+        f'       port="{port}"',
+        '       protocol="tcp"',
+        '       template="RSYSLOG_ForwardFormat"',
+        '       queue.type="Disk"',
+        f'       queue.filename="{queue_name}"',
+        f'       queue.maxdiskspace="{CUSTOS_QUEUE_MAX[source]}"',
+        '       queue.saveonshutdown="on"',
+        '       action.resumeRetryCount="-1"',
+        '       action.resumeInterval="5")',
+    ]
+
+
+def _render_custos_target(target: dict) -> list[str]:
+    host = target.get("host", "")
+    port = int(target.get("port", 514))
+    sources = target.get("sources") or ["all"]
+    if "all" in sources:
+        selected = list(CUSTOS_SOURCE_ORDER)
+    else:
+        selected = [source for source in CUSTOS_SOURCE_ORDER if source in sources]
+    name = re.sub(r"[^A-Za-z0-9 _.:-]", "", str(target.get("name") or host))[:60]
+    lines = [f"# Ziel: {name} -> {host}:{port}/tcp (Scutarius Custos)"]
+    for source in selected:
+        _, tag, _ = CUSTOS_IMFILE[source]
+        if source == "firewall":
+            condition = (
+                '$syslogtag contains "custos-kern" and '
+                '($msg contains "SCT_" or $msg contains "scutarius:" or $msg contains "SRC=")'
+            )
+        else:
+            condition = f'$syslogtag contains "{tag}"'
+        lines.append(f"if {condition} then {{")
+        lines.extend("    " + line for line in _custos_action_lines(target, source))
+        lines.append("}")
+    return lines
+
+
 def render_syslog_conf(state: dict) -> str:
     lines = [
         "# ============================================================================",
@@ -419,8 +535,10 @@ def render_syslog_conf(state: dict) -> str:
         lines.append("# Remote-Syslog deaktiviert")
         return "\n".join(lines) + "\n"
 
+    generic_targets = [t for t in targets if t.get("kind", "syslog") != "custos"]
+    custos_targets = [t for t in targets if t.get("kind", "syslog") == "custos"]
     used_sources: set[str] = set()
-    for target in targets:
+    for target in generic_targets:
         used_sources.update(target.get("sources") or ["all"])
     wants_all = "all" in used_sources
     imfile_inputs: list[str] = []
@@ -455,11 +573,26 @@ def render_syslog_conf(state: dict) -> str:
                 f'Tag="{tag}" Severity="{severity}" Facility="local6" '
                 'addMetadata="off" freshStartTail="on" readMode="0")'
             )
-    if imfile_inputs:
-        lines.append('module(load="imfile" PollingInterval="10")')
+    custos_needed: set[str] = set()
+    for target in custos_targets:
+        sources = target.get("sources") or ["all"]
+        if "all" in sources:
+            custos_needed.update(CUSTOS_SOURCE_ORDER)
+        else:
+            custos_needed.update(
+                source for source in CUSTOS_SOURCE_ORDER if source in sources
+            )
+    custos_inputs = [
+        _render_custos_input(source)
+        for source in CUSTOS_SOURCE_ORDER
+        if source in custos_needed
+    ]
+    if imfile_inputs or custos_inputs:
+        lines.append('module(load="imfile" mode="inotify")')
         lines.extend(imfile_inputs)
+        lines.extend(custos_inputs)
         lines.append("")
-    for target in targets:
+    for target in generic_targets:
         host = target.get("host", "")
         port = int(target.get("port", 514))
         proto = target.get("proto", "udp")
@@ -494,6 +627,8 @@ def render_syslog_conf(state: dict) -> str:
         lines.append(f"if ({' or '.join(predicates)}) then {{")
         lines.append(f"    {action}")
         lines.append("}")
+    for target in custos_targets:
+        lines.extend(_render_custos_target(target))
     return "\n".join(lines) + "\n"
 
 

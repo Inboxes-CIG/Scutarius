@@ -512,6 +512,7 @@
         Rollback. Sind keine Ziele aktiv, wird die Drop-in-Datei entfernt und rsyslog neu geladen.
       </p>
       <p class="muted small">Ausgehender rsyslog-Traffic wird von Firewall-Logging und Suricata ausgenommen, damit keine Log-Schleife entsteht (Output-Bypass per UID syslog, IDS-BPF-Filter auf die Zielports).</p>
+      <p class="muted small">Zieltyp Scutarius Custos (Sender): überträgt Suricata eve.json, audit.log, auth.log und gefiltertes kern.log mit Custos-Tags, Facilities und eigenen Disk-Queues per TCP (Standard 514, unverschlüsselt).</p>
     </details>
     {% if syslog.targets %}
     <div class="ds-table-wrap">
@@ -522,11 +523,12 @@
         <tbody>
         {% for target in syslog.targets %}
           <tr data-ds-row data-filter-enabled="{{ 'true' if target.enabled else 'false' }}">
-            <td><strong>{{ target.name }}</strong><br><code class="small">{{ target.id }}</code></td>
+            <td><strong>{{ target.name }}</strong><br><code class="small">{{ target.id }}</code>{% if target.kind == 'custos' %} <span class="ds-badge">Scutarius Custos</span>{% endif %}</td>
             <td class="small"><code>{{ target.host }}:{{ target.port }}/{{ target.proto }}</code></td>
             <td class="small">
+              {% set source_labels = custos_sources if target.kind == 'custos' else syslog_sources %}
               {% for src in target.sources %}
-                <span class="ds-badge">{{ syslog_sources.get(src, src) }}</span>
+                <span class="ds-badge">{{ source_labels.get(src, src) }}</span>
               {% endfor %}
             </td>
             <td>{% if target.enabled %}{{ ui.status('ok', 'aktiv', 'check-circle') }}{% else %}{{ ui.status('disabled', 'deaktiviert', 'minus-circle') }}{% endif %}</td>
@@ -617,11 +619,19 @@
   </section>
 
   {% call ui.dialog('syslog-add', 'Remote-Syslog-Ziel hinzufügen', open=(open_dialog == 'syslog-add'), size='md', close_href='/system?tab=monitoring', subtitle='Zielserver und zu übertragende Quellen festlegen.') %}
-    <form method="post" action="/system/monitoring/syslog/add" class="ds-form-grid">
+    <form method="post" action="/system/monitoring/syslog/add" class="ds-form-grid" data-syslog-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="ds-field">
         <label for="syslog-add-name">Name</label>
         <input id="syslog-add-name" name="name" maxlength="64" placeholder="z. B. SIEM / Log-Server" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-add-kind">Zieltyp</label>
+        <select id="syslog-add-kind" name="kind" data-syslog-kind>
+          {% for key, label in syslog_kinds.items() %}
+            <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
       </div>
       <div class="ds-field">
         <label for="syslog-add-host">Server (IP oder Hostname)</label>
@@ -633,18 +643,27 @@
       </div>
       <div class="ds-field">
         <label for="syslog-add-proto">Protokoll</label>
-        <select id="syslog-add-proto" name="proto">
+        <select id="syslog-add-proto" name="proto" data-syslog-proto>
           <option value="udp">UDP</option>
           <option value="tcp">TCP</option>
         </select>
       </div>
-      <fieldset class="ds-fieldset ds-field--wide">
+      <fieldset class="ds-fieldset ds-field--wide" data-syslog-sources="syslog">
         <legend>Quellen (was an dieses Ziel übertragen wird)</legend>
         <div class="ds-check-row">
           {% for key, label in syslog_sources.items() %}
             <label class="ds-check"><input type="checkbox" name="sources" value="{{ key }}" {{ 'checked' if key == 'all' }}> {{ label }}</label>
           {% endfor %}
         </div>
+      </fieldset>
+      <fieldset class="ds-fieldset ds-field--wide" data-syslog-sources="custos" hidden disabled>
+        <legend>Custos-Quellen (Scutarius Custos)</legend>
+        <div class="ds-check-row">
+          {% for key, label in custos_sources.items() %}
+            <label class="ds-check"><input type="checkbox" name="custos_sources" value="{{ key }}" {{ 'checked' if key == 'all' }}> {{ label }}</label>
+          {% endfor %}
+        </div>
+        <p class="muted small">Sendet an den Scutarius-Custos-Empfänger (TCP, Standard 514, unverschlüsselt); Tags, Facilities und Disk-Queues werden automatisch erzeugt.</p>
       </fieldset>
       <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" checked> Ziel aktiv</label>
       <div class="ds-form-foot ds-field--wide">
@@ -655,13 +674,22 @@
   {% endcall %}
 
   {% if edit_syslog %}
+  {% set edit_kind = edit_syslog.kind if edit_syslog.kind else 'syslog' %}
   {% call ui.drawer('syslog-edit', 'Remote-Syslog-Ziel bearbeiten', open=True, wide=True, close_href='/system?tab=monitoring', subtitle='Zielserver und Quellen für ' ~ edit_syslog.name) %}
-    <form method="post" action="/system/monitoring/syslog/update" class="ds-form-grid">
+    <form method="post" action="/system/monitoring/syslog/update" class="ds-form-grid" data-syslog-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="id" value="{{ edit_syslog.id }}">
       <div class="ds-field">
         <label for="syslog-edit-name">Name</label>
         <input id="syslog-edit-name" name="name" value="{{ edit_syslog.name }}" maxlength="64" required>
+      </div>
+      <div class="ds-field">
+        <label for="syslog-edit-kind">Zieltyp</label>
+        <select id="syslog-edit-kind" name="kind" data-syslog-kind>
+          {% for key, label in syslog_kinds.items() %}
+            <option value="{{ key }}" {% if edit_kind == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
       </div>
       <div class="ds-field">
         <label for="syslog-edit-host">Server (IP oder Hostname)</label>
@@ -673,18 +701,27 @@
       </div>
       <div class="ds-field">
         <label for="syslog-edit-proto">Protokoll</label>
-        <select id="syslog-edit-proto" name="proto">
+        <select id="syslog-edit-proto" name="proto" data-syslog-proto {% if edit_kind == 'custos' %}disabled{% endif %}>
           <option value="udp" {% if edit_syslog.proto == 'udp' %}selected{% endif %}>UDP</option>
-          <option value="tcp" {% if edit_syslog.proto == 'tcp' %}selected{% endif %}>TCP</option>
+          <option value="tcp" {% if edit_syslog.proto == 'tcp' or edit_kind == 'custos' %}selected{% endif %}>TCP</option>
         </select>
       </div>
-      <fieldset class="ds-fieldset ds-field--wide">
+      <fieldset class="ds-fieldset ds-field--wide" data-syslog-sources="syslog" {% if edit_kind == 'custos' %}hidden disabled{% endif %}>
         <legend>Quellen (was an dieses Ziel übertragen wird)</legend>
         <div class="ds-check-row">
           {% for key, label in syslog_sources.items() %}
-            <label class="ds-check"><input type="checkbox" name="sources" value="{{ key }}" {% if key in edit_syslog.sources %}checked{% endif %}> {{ label }}</label>
+            <label class="ds-check"><input type="checkbox" name="sources" value="{{ key }}" {% if edit_kind != 'custos' and key in edit_syslog.sources %}checked{% endif %}> {{ label }}</label>
           {% endfor %}
         </div>
+      </fieldset>
+      <fieldset class="ds-fieldset ds-field--wide" data-syslog-sources="custos" {% if edit_kind != 'custos' %}hidden disabled{% endif %}>
+        <legend>Custos-Quellen (Scutarius Custos)</legend>
+        <div class="ds-check-row">
+          {% for key, label in custos_sources.items() %}
+            <label class="ds-check"><input type="checkbox" name="custos_sources" value="{{ key }}" {% if edit_kind == 'custos' and key in edit_syslog.sources %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </div>
+        <p class="muted small">Sendet an den Scutarius-Custos-Empfänger (TCP, Standard 514, unverschlüsselt); Tags, Facilities und Disk-Queues werden automatisch erzeugt.</p>
       </fieldset>
       <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if edit_syslog.enabled %}checked{% endif %}> Ziel aktiv</label>
       <div class="ds-form-foot ds-field--wide">

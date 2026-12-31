@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.55 - 2026-12-31
+
+### Release 0.8.55 - Scutarius Custos Sender als rsyslog-Option (Phase 94)
+
+- **Zieltyp Scutarius Custos**: Remote-Syslog-Ziele unterstuetzen neben
+  Standard-Syslog den Typ `custos` (`Scutarius Custos (Sender)`). Die
+  WebGUI bietet die Auswahl im Anlegen-/Bearbeiten-Dialog; das Protokoll ist
+  fest TCP (Standardport 514), die Custos-Quellen sind einzeln auswaehlbar.
+- **Custos-konformer Sender**: `monitoring.render_syslog_conf()` erzeugt die
+  vier `imfile`-Eingaben (Suricata `eve.json` -> `suricata-eve`/local0,
+  `audit.log` -> `auditd`/local1, `auth.log` -> `custos-auth`/local2,
+  gefiltertes `kern.log` -> `custos-kern`/local3) und je Quelle eine
+  TCP-`omfwd`-Action mit `RSYSLOG_ForwardFormat`, eigenem Disk-Queue
+  (`queue.type="Disk"`, 512m/256m, `queue.saveonshutdown="on"`, unbegrenzter
+  Retry) und Scutarius-/nftables-Filter (`SCT_`, `scutarius:`, `SRC=`).
+- **Integration**: `monitoring.json` normalisiert `kind` (`syslog`/`custos`),
+  bestehende Ziele bleiben unveraendert als `syslog`; Firewall-/Suricata-
+  Log-Schleifenschutz nutzt weiter die Zielports. i18n DE/EN, READMEs, Wiki
+  und Dokumentation aktualisiert.
+- **Produktversion**: `0.8.55` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase94_unit.py`, bestehende Phase-Tests, VM- und
+  Browser-Pruefung.
+
 ## 0.8.54 - 2026-12-31
 
 ### Release 0.8.54 - WebGUI-Texte bereinigt und rsyslog-Traffic ausgenommen (Phase 93)

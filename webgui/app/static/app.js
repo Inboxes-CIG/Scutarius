@@ -71,6 +71,41 @@
     sync();
   });
 
+  // Syslog target kind: standard syslog vs Scutarius Custos sender
+  document.querySelectorAll("form[data-syslog-form]").forEach(function (form) {
+    var kind = form.querySelector("[data-syslog-kind]");
+    var proto = form.querySelector("[data-syslog-proto]");
+    var syslogGroup = form.querySelector('[data-syslog-sources="syslog"]');
+    var custosGroup = form.querySelector('[data-syslog-sources="custos"]');
+    if (!kind) return;
+    var sync = function (changed) {
+      var isCustos = kind.value === "custos";
+      if (proto) {
+        if (isCustos) proto.value = "tcp";
+        proto.disabled = isCustos;
+      }
+      if (syslogGroup) {
+        syslogGroup.hidden = isCustos;
+        syslogGroup.disabled = isCustos;
+      }
+      if (custosGroup) {
+        custosGroup.hidden = !isCustos;
+        custosGroup.disabled = !isCustos;
+      }
+      if (!changed) return;
+      var group = isCustos ? custosGroup : syslogGroup;
+      if (!group) return;
+      var boxes = group.querySelectorAll('input[type="checkbox"]');
+      var anyChecked = Array.prototype.some.call(boxes, function (box) { return box.checked; });
+      if (!anyChecked) {
+        var all = group.querySelector('input[value="all"]');
+        if (all) all.checked = true;
+      }
+    };
+    kind.addEventListener("change", function () { sync(true); });
+    sync(false);
+  });
+
   // VRRP form: v2 only IPv4, v3 has no authentication
   document.querySelectorAll("[data-vrrp-form]").forEach(function (form) {
     var version = form.querySelector("[data-vrrp-version]");
