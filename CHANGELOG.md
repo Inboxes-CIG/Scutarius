@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.59 - 2026-12-31
+
+### Release 0.8.59 - Installer beruecksichtigt Cluster-Rolle (Phase 98)
+
+- **Master-only-Dienste beim Update**: `install.sh --update` startet `dnsmasq`
+  auf einem Cluster-Standby nicht mehr (Rollenpruefung ueber `cluster-role`);
+  nach dem Update gleicht `cluster-vrrp-notify` die Master-only-Dienste
+  (DNS/DHCP/RA/Kea/ndppd) und conntrackd mit der aktuellen VRRP-Rolle ab.
+- **Rollierendes Update**: Nach dem Update des alten Masters bleibt der
+  Standby frei von `dnsmasq`; der Cluster-Zustand ist anschliessend konsistent.
+- **Produktversion**: `0.8.59` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase98_unit.py`, Zwei-Node-VM-Test, rollierendes Update
+  `0.8.58 -> 0.8.59`.
+
 ## 0.8.58 - 2026-12-31
 
 ### Release 0.8.58 - Installer-Backup-Fix fuer rollierendes Update (Phase 97)

@@ -1,6 +1,6 @@
 # Scutarius 2-Node-Cluster: Einrichtung, Test und Fehlerbehebung
 
-Stand: 2026-12-31, Produktversion 0.8.58 (Phase 97). Diese Anleitung beschreibt
+Stand: 2026-12-31, Produktversion 0.8.59 (Phase 98). Diese Anleitung beschreibt
 den Aufbau eines Active/Passive-Clusters aus zwei Scutarius-Nodes, die
 durchgefuehrten Zwei-Node-Tests und die dabei gefundenen und behobenen Fehler.
 

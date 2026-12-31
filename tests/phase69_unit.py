@@ -214,7 +214,7 @@ check(
     and system_html.count("{% if") == system_html.count("{% endif %}")
     and system_html.count("{% for") == system_html.count("{% endfor %}"),
 )
-check("product version is 0.8.58", config.PRODUCT_VERSION == "0.8.58", config.PRODUCT_VERSION)
+check("product version is 0.8.59", config.PRODUCT_VERSION == "0.8.59", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

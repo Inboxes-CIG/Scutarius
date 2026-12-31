@@ -1001,15 +1001,29 @@ if [[ ! -f /etc/dnsmasq.d/scutarius.conf ]]; then
     printf '# fw01 dnsmasq - managed by scutarius (DHCP menu / DNS)\n' \
         >/etc/dnsmasq.d/scutarius.conf
 fi
+CLUSTER_ENABLED=0
+CLUSTER_STANDBY=0
+if [[ -f /etc/scutarius/cluster.json ]] && jq -e '.enabled == true' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+    CLUSTER_ENABLED=1
+    CLUSTER_ROLE_JSON=$(/usr/local/sbin/scutarius-root cluster-role 2>/dev/null || true)
+    if jq -e '.ok == true and .enabled == true and .master == false' <<<"$CLUSTER_ROLE_JSON" >/dev/null 2>&1; then
+        CLUSTER_STANDBY=1
+    fi
+fi
 DNS_ACTIVE=0
 if [[ -f /etc/scutarius/interfaces.json ]]; then
     DNS_ACTIVE=$(jq -r '[.interfaces[]? | select((.dhcp_server.enabled == true) or (.dns.enabled == true))] | length' \
         /etc/scutarius/interfaces.json 2>/dev/null || echo 0)
 fi
 if [[ ${DNS_ACTIVE:-0} -gt 0 ]]; then
-    systemctl enable dnsmasq >/dev/null 2>&1 || true
-    systemctl restart dnsmasq || warn "$(t "dnsmasq startet nicht - DHCP/DNS in der GUI pruefen" "dnsmasq does not start - check DHCP/DNS in the GUI")"
-    ok "$(t "dnsmasq aktiv (DHCP/DNS im Zustand konfiguriert)" "dnsmasq active (DHCP/DNS configured in state)")"
+    if [[ ${CLUSTER_STANDBY:-0} -eq 1 ]]; then
+        systemctl disable --now dnsmasq >/dev/null 2>&1 || true
+        ok "$(t "dnsmasq im Cluster-Standby deaktiviert (Master-only-Dienst)" "dnsmasq disabled on cluster standby (master-only service)")"
+    else
+        systemctl enable dnsmasq >/dev/null 2>&1 || true
+        systemctl restart dnsmasq || warn "$(t "dnsmasq startet nicht - DHCP/DNS in der GUI pruefen" "dnsmasq does not start - check DHCP/DNS in the GUI")"
+        ok "$(t "dnsmasq aktiv (DHCP/DNS im Zustand konfiguriert)" "dnsmasq active (DHCP/DNS configured in state)")"
+    fi
 else
     systemctl disable --now dnsmasq >/dev/null 2>&1 || true
     ok "$(t "dnsmasq installiert (deaktiviert, bis DHCP/DNS in der GUI aktiviert wird)" "dnsmasq installed (disabled until DHCP/DNS is enabled in the GUI)")"
@@ -1569,6 +1583,13 @@ fi
 check "$(t "FRR-Konfiguration" "FRR configuration")"       bash -c "vtysh -C -f /etc/frr/frr.conf"
 check "$(t "QoS-Dienst aktiv" "QoS service active")"        systemctl is-active --quiet scutarius-qos
 check "$(t "QoS-Helfer vorhanden" "QoS helper present")"    test -x /usr/local/sbin/scutarius-qos-apply
+if [[ ${CLUSTER_ENABLED:-0} -eq 1 ]]; then
+    if /usr/local/sbin/scutarius-root cluster-vrrp-notify >/tmp/cluster-vrrp-notify.json 2>/tmp/cluster-vrrp-notify.err; then
+        ok "$(t "Cluster-Dienste an VRRP-Rolle angepasst" "Cluster services reconciled with VRRP role")"
+    else
+        warn "$(t "Cluster-Dienstabgleich nach Update fehlgeschlagen" "Cluster service reconcile after update failed")"
+    fi
+fi
 
 cat >/etc/motd <<EOF
 
