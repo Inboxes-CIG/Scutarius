@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased - Phase 95 Nachbesserungen aus dem Zwei-Node-Test
+## 0.8.57 - 2026-12-31
+
+### Release 0.8.57 - Cluster-Nachbesserungen und Zwei-Node-Anleitung (Phase 96)
 
 - **Cluster-Dienste**: `cluster-apply` und empfangene Syncs synchronisieren die
   Master-only-Dienste immer; der Standby haelt `dnsmasq`/RA/Kea/ndppd aus.
@@ -11,11 +13,16 @@
 - **VRRP-Notify**: Eigener `scutarius-vrrp-notify-stop` fuer
   `notify_stop`/`notify_fault` (Backup erzwingen, per `systemd-run`
   entkoppelt); `cluster-switch` setzt Force-Flags nur bei lokaler Prioritaet
-  >= Peer und Master-Transitionen loeschen sie.
+  >= Peer und Master-Transitionen loeschen sie; Status warnt bei inaktivem
+  Keepalived trotz VRRP-Konfiguration.
 - **UI/Verify**: Deaktivierte Submit-Buttons bleiben im Browser deaktiviert;
-  `verify.sh` akzeptiert `dnsmasq` auf dem Cluster-Standby als inaktiv.
+  `verify.sh` akzeptiert `dnsmasq` auf dem Cluster-Standby als inaktiv und
+  prueft den neuen Stop-Helper.
 - **Anleitung**: [docs/CLUSTER-SETUP.md](docs/CLUSTER-SETUP.md) beschreibt
   Aufbau, Tests und Fehlerbehebung des Zwei-Node-Clusters (`fw01`/`fw02`).
+- **Produktversion**: `0.8.57` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase96_unit.py`, `tests/phase95_unit.py`, bestehende
+  Phase-Tests, Zwei-Node-VM-Test und Browser-Pruefung.
 
 ## 0.8.56 - 2026-12-31
 
