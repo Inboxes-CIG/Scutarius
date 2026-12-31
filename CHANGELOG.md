@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.58 - 2026-12-31
+
+### Release 0.8.58 - Installer-Backup-Fix fuer rollierendes Update (Phase 97)
+
+- **Pre-Installations-Backup**: Auf Cluster-Nodes aktualisieren die Sync-Timer
+  regelmaessig `/etc/scutarius/cluster-runtime.json`; `tar` brach dadurch mit
+  Exit 1 (`file changed as we read it`) ab und `install.sh --update` scheiterte
+  mit `Pre-install backup failed`. Das Backup schliesst jetzt die volatilen
+  Runtime-Dateien (`cluster-runtime.json`, `pending.json`) aus und wiederholt
+  den tar-Lauf bei Bedarf bis zu fuenfmal.
+- **Rollierendes Update**: Damit laeuft das rollierende Update ueber die
+  Cluster-UI durch (Standby-Update, Master-Wechsel, Update des alten Masters).
+- **Produktversion**: `0.8.58` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase97_unit.py`, Zwei-Node-VM-Test, rollierendes Update
+  `0.8.56 -> 0.8.58`.
+
 ## 0.8.57 - 2026-12-31
 
 ### Release 0.8.57 - Cluster-Nachbesserungen und Zwei-Node-Anleitung (Phase 96)

@@ -1130,7 +1130,7 @@ PY
 }
 
 create_preinstall_backup() {
-    local ts stamp file tmp rel old_umask
+    local ts stamp file tmp rel old_umask attempt
     local candidates=() existing=()
     install -d -o root -g root -m 0700 /var/backups/scutarius
     stamp="$(date +%Y%m%d-%H%M%S)"
@@ -1184,11 +1184,24 @@ create_preinstall_backup() {
     tmp="${file}.tmp"
     old_umask="$(umask)"
     umask 077
-    if ! tar --warning=no-file-changed --warning=no-file-removed -czf "$tmp" -C / "${existing[@]}"; then
+    # Cluster timers atomically replace runtime state files while the backup
+    # runs; tar then exits 1 with "file changed as we read it". Exclude the
+    # volatile runtime files and retry briefly before giving up.
+    for attempt in 1 2 3 4 5; do
         rm -f "$tmp"
-        umask "$old_umask"
-        die "$(t "Pre-Installations-Backup fehlgeschlagen" "Pre-install backup failed")"
-    fi
+        if tar --warning=no-file-changed --warning=no-file-removed \
+            --exclude='etc/scutarius/cluster-runtime.json' \
+            --exclude='etc/scutarius/pending.json' \
+            -czf "$tmp" -C / "${existing[@]}"; then
+            break
+        fi
+        if (( attempt == 5 )); then
+            rm -f "$tmp"
+            umask "$old_umask"
+            die "$(t "Pre-Installations-Backup fehlgeschlagen" "Pre-install backup failed")"
+        fi
+        sleep 1
+    done
     chmod 0600 "$tmp"
     chown root:root "$tmp"
     mv -f "$tmp" "$file"
