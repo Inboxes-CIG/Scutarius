@@ -10,20 +10,25 @@ Die Screenshots stammen von der Entwicklungs-VM mit aktivem IPv6-Netz (keine Sch
 
 ## Standardzustand und erster Benutzer
 
-Es gibt **keinen Standard-Benutzer**. Der Installer legt keinen lokalen
-OpenConnect-Benutzer und kein Standardpasswort an. Den ersten Benutzer legst du
-in der GUI an:
+OpenConnect ist nach einer Neuinstallation **deaktiviert**: Solange nichts
+konfiguriert ist, läuft kein ocserv-Dienst und die Firewall öffnet keinen
+OpenConnect-Port. Es gibt **keinen Standard-Benutzer**. Der Installer legt
+keinen lokalen OpenConnect-Benutzer und kein Standardpasswort an. So richtest du
+den Dienst ein:
 
-1. **OpenConnect → Lokale Benutzer**: Name, Gruppe `default` und Passwort
+1. **OpenConnect → Server → Globale Einstellungen**: **OpenConnect-Server
+   aktiv** anhaken und speichern. Erst danach startet ocserv und lauscht
+   standardmäßig auf TCP/UDP 443; die Firewall öffnet den Port im WAN.
+2. **OpenConnect → Lokale Benutzer**: Name, Gruppe `default` und Passwort
    setzen (mindestens 8 Zeichen).
-2. Verbindung: `https://<WAN-IP-oder-DDNS>:443` mit OpenConnect/AnyConnect.
+3. Verbindung: `https://<WAN-IP-oder-DDNS>:443` mit OpenConnect/AnyConnect.
 
    Optional unter **OpenConnect → Server → Globale Einstellungen** eine
    **Bind-IP** wählen: ocserv lauscht dann nur auf dieser WAN-Adresse
    (`listen-host`), und die Firewall öffnet den Port nur für diese
    Ziel-IP. So bleibt derselbe Port (z. B. 443) auf einer anderen WAN-IP
    frei, etwa für eine DNAT-Weiterleitung.
-3. Weitere Benutzer, Gruppen, aktive Sitzungen und Auth-Quellen in den Tabs
+4. Weitere Benutzer, Gruppen, aktive Sitzungen und Auth-Quellen in den Tabs
    **Lokale Benutzer**, **Aktive Sitzungen**, **Gruppen**, **LDAP / AD**,
    **RADIUS** und **TOTP** verwalten.
 

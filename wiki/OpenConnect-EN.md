@@ -10,19 +10,24 @@ The screenshots are from the development VM with IPv6 enabled (no keys/secrets v
 
 ## Default state and first user
 
-There is **no default user**. The installer creates no local OpenConnect user
-and no default password. Create the first user in the GUI:
+OpenConnect is **disabled** after a fresh installation: while nothing is
+configured, no ocserv service runs and the firewall does not open an OpenConnect
+port. There is **no default user**. The installer creates no local OpenConnect
+user and no default password. Set up the service as follows:
 
-1. **OpenConnect → Local users**: set name, group `default`, and password
+1. **OpenConnect → Server → Global settings**: tick **OpenConnect server
+   active** and save. Only then does ocserv start and listen on TCP/UDP 443 by
+   default; the firewall opens the port in the WAN.
+2. **OpenConnect → Local users**: set name, group `default`, and password
    (at least 8 characters).
-2. Connect to `https://<WAN-IP-or-DDNS>:443` with OpenConnect/AnyConnect.
+3. Connect to `https://<WAN-IP-or-DDNS>:443` with OpenConnect/AnyConnect.
 
    Optionally choose a **bind IP** under **OpenConnect → Server → Global
    settings**: ocserv then listens only on that WAN address
    (`listen-host`), and the firewall opens the port only for that
    destination IP. This leaves the same port (e.g. 443) free on another
    WAN IP, for example for a DNAT forward.
-3. Manage further users, groups, active sessions, and auth sources in the
+4. Manage further users, groups, active sessions, and auth sources in the
    **Local users**, **Active sessions**, **Groups**, **LDAP / AD**,
    **RADIUS**, and **TOTP** tabs.
 

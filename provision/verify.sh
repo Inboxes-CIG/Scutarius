@@ -488,7 +488,7 @@ if [[ "$OC_ENABLED" = "true" ]]; then
         pass "LDAP/AD deaktiviert (lokale Benutzer via PAM/ocpasswd)"
     fi
 else
-    pass "OpenConnect deaktiviert (Zustand)"
+    pass "OpenConnect deaktiviert (Standard; Aktivierung in der WebGUI)"
     if systemctl is-active --quiet ocserv; then
         fail "ocserv laeuft trotz deaktiviertem Zustand"
     else

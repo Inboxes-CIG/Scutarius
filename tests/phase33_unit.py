@@ -197,13 +197,14 @@ check(
     and '"7/7 Admin-Benutzer"' in wizard_text
     and '"6/7 WebGUI-Port"' in wizard_text,
 )
+readme_flat = " ".join(readme.split())
 check(
     "README documents WireGuard/IPsec/OpenVPN default off until WebGUI configuration",
-    "**WireGuard, IPsec und OpenVPN werden im Installer nicht abgefragt**" in readme
-    and "standardmäßig **deaktiviert**" in readme
-    and "IPsec-PSK wird nicht mehr" in readme
-    and "kein strongSwan-Dienst" in readme
-    and "OpenVPN bleibt deaktiviert" in readme,
+    "WireGuard, IPsec, OpenVPN und OpenConnect werden im Installer nicht abgefragt" in readme_flat
+    and "standardmäßig **deaktiviert**" in readme_flat
+    and "IPsec-PSK wird nicht mehr" in readme_flat
+    and "kein strongSwan-Dienst" in readme_flat
+    and "OpenVPN bleibt deaktiviert" in readme_flat,
 )
 
 print()

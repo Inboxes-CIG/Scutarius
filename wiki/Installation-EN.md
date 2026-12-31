@@ -14,8 +14,8 @@
 > **No default passwords and no default VPN users.** The admin password is
 > generated randomly and shown only once at the end of the installation,
 > unless `ADMIN_PASS` was supplied. No OpenConnect user is created.
-> **WireGuard, IPsec and OpenVPN are disabled after a fresh installation** and are
-> configured in the web GUI first.
+> **WireGuard, IPsec, OpenVPN and OpenConnect are disabled after a fresh
+> installation** and are configured in the web GUI first.
 
 ## 1. Quick installation with get.sh
 
@@ -78,12 +78,13 @@ After installation Scutarius adopts these settings as `interfaces.json` and
 applies netplan, firewall and dnsmasq (DHCP/DNS). The former GUI first-run
 wizard has been removed; `/installer` redirects to **Interfaces**.
 
-**WireGuard, IPsec and OpenVPN are not asked about.** WireGuard is created with
-the default values (`10.10.0.0/24`, UDP `51820`) but stays **disabled**. IPsec
-also stays **disabled**; no PSK is generated automatically. OpenVPN stays
-disabled (user VPN and site-to-site). All three services are configured in the
-web GUI first. **OpenConnect** is active on TCP/UDP 443 but has no default user
-(create accounts in the web GUI).
+**WireGuard, IPsec, OpenVPN and OpenConnect are not asked about.** WireGuard is
+created with the default values (`10.10.0.0/24`, UDP `51820`) but stays
+**disabled**. IPsec also stays **disabled**; no PSK is generated automatically.
+OpenVPN stays disabled (user VPN and site-to-site). **OpenConnect** stays
+disabled (no ocserv service, no firewall allowance for the configured port)
+and has no default user (create accounts in the web GUI). All four services are
+configured in the web GUI first.
 
 After the questions, the installer shows a summary and asks for confirmation.
 It also warns if no SSH public key was found.
@@ -166,8 +167,10 @@ configurations, and secrets are preserved.
 
 ## 6. After installation
 
-- **OpenConnect:** create the first local user under
-  **OpenConnect → Server** (group `default`).
+- **OpenConnect:** under **OpenConnect → Server**, tick **OpenConnect server
+  active** and save; only then does ocserv listen on TCP/UDP 443 by default and
+  the firewall open the port. Then create the first local user under
+  **OpenConnect → Local users** (group `default`).
 - **WireGuard:** enable/configure an interface in the GUI and create peers –
   see [WireGuard](WireGuard-EN).
 - **IPsec:** create a site-to-site connection in the GUI and choose per

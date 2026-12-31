@@ -15,8 +15,9 @@
 > **Keine Standardpasswörter und keine Standard-VPN-Benutzer.** Das
 > Admin-Passwort wird zufällig erzeugt und nur einmal am Ende der Installation
 > angezeigt, sofern kein `ADMIN_PASS` vorgegeben wurde. Für OpenConnect wird
-> kein Benutzer angelegt. **WireGuard, IPsec und OpenVPN sind nach einer
-> Neuinstallation deaktiviert** und werden erst in der WebGUI konfiguriert.
+> kein Benutzer angelegt. **WireGuard, IPsec, OpenVPN und OpenConnect sind nach
+> einer Neuinstallation deaktiviert** und werden erst in der WebGUI
+> konfiguriert.
 
 ## 1. Schnellinstallation mit get.sh
 
@@ -81,13 +82,13 @@ und wendet Netplan, Firewall sowie dnsmasq (DHCP/DNS) an. Der frühere
 GUI-Ersteinrichtungsassistent entfällt; `/installer` leitet auf **Interfaces**
 um.
 
-**WireGuard, IPsec und OpenVPN werden nicht abgefragt.** WireGuard wird mit den
-Standardwerten (`10.10.0.0/24`, UDP `51820`) angelegt, bleibt aber
+**WireGuard, IPsec, OpenVPN und OpenConnect werden nicht abgefragt.** WireGuard
+wird mit den Standardwerten (`10.10.0.0/24`, UDP `51820`) angelegt, bleibt aber
 **deaktiviert**. IPsec bleibt ebenfalls **deaktiviert**; es wird kein PSK
 automatisch erzeugt. OpenVPN bleibt deaktiviert (User-VPN und Site-to-Site).
-Alle drei Dienste werden erst in der WebGUI konfiguriert. **OpenConnect** ist
-auf TCP/UDP 443 aktiv, hat aber keinen Standardbenutzer (Konten in der
-WebGUI anlegen).
+**OpenConnect** bleibt deaktiviert (kein ocserv-Dienst, keine Firewall-Freigabe
+für den konfigurierten Port) und hat keinen Standardbenutzer (Konten in der
+WebGUI anlegen). Alle vier Dienste werden erst in der WebGUI konfiguriert.
 
 Nach den Abfragen zeigt der Installer eine Zusammenfassung und eine
 Bestätigung. Er warnt außerdem, falls kein SSH-Public-Key gefunden wurde.
@@ -170,8 +171,10 @@ bestehende Benutzer, Konfigurationen und Geheimnisse erhalten.
 
 ## 6. Nach der Installation
 
-- **OpenConnect:** ersten lokalen Benutzer unter **OpenConnect → Server**
-  anlegen (Gruppe `default`).
+- **OpenConnect:** unter **OpenConnect → Server** **OpenConnect-Server aktiv**
+  setzen und speichern; erst danach lauscht ocserv standardmäßig auf TCP/UDP
+  443 und die Firewall öffnet den Port. Anschließend den ersten lokalen
+  Benutzer unter **OpenConnect → Lokale Benutzer** anlegen (Gruppe `default`).
 - **WireGuard:** Interface in der GUI aktivieren/konfigurieren und Peers
   anlegen – siehe [WireGuard](WireGuard-DE).
 - **IPsec:** Site-to-Site-Verbindung in der GUI anlegen und pro Verbindung

@@ -20,7 +20,7 @@ LAN/management network, never directly from the WAN.
 | WireGuard | Multiple interfaces, peers, key rotation, import/export — **disabled by default** |
 | IPsec | Site-to-site/LAN-to-LAN only, per connection **VTI** or **policy-based** — **disabled by default** |
 | OpenVPN (disabled by default) | User VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate users, `.ovpn` download) and site-to-site (server + outgoing clients with certificates) |
-| OpenConnect | TLS/DTLS VPN, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP), groups with IPv4/optional IPv6 pools, IPv6 routes/DNS/filters, NAT66, LDAP/AD, RADIUS, TOTP, no default users |
+| OpenConnect | TLS/DTLS VPN — **disabled by default**, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP), groups with IPv4/optional IPv6 pools, IPv6 routes/DNS/filters, NAT66, LDAP/AD, RADIUS, TOTP, no default users |
 | IDS/IPS & PKI | Suricata with custom rules, alerts tab, **EVE log tab** (prepared events from eve.json incl. raw JSON) and **rule category drop overrides**; internal CA, certificates, ACME/Let's Encrypt (automatically suspends active port-80 DNAT rules and restores them afterwards) |
 | System | Roles (`admin`/`operator`/`readonly`), audit log, NTP, backups with timer/retention, **five themes** (Refined Flat Ops, Nightwatch, Daylight, Ironclad, Terra) with light/dark mode under **System → Appearance**, **bilingual German/English web GUI**; `systemd-resolved` disabled, `/etc/resolv.conf` written statically from DNS upstreams |
 
@@ -29,9 +29,9 @@ LAN/management network, never directly from the WAN.
 - **No default passwords and no default VPN users.**
 - **The installer is English by default**, with `--de` for German; the web GUI
   is German by default and can be switched to **EN** at the top right.
-- **WireGuard, IPsec and OpenVPN are disabled** until configured in the web GUI. The
-  installer does not ask for their settings. **OpenConnect** is active on TCP/UDP 443
-  but has no default user.
+- **WireGuard, IPsec, OpenVPN and OpenConnect are disabled** until configured in
+  the web GUI. The installer does not ask for their settings. OpenConnect has no
+  default user and only listens on TCP/UDP 443 after it is enabled.
 - The built-in firewall baseline contains **no blanket `untracked` accept**; system
   masquerade only exempts `remote_ts` networks of enabled policy-based IPsec
   connections (no legacy `ipsec_pool`).

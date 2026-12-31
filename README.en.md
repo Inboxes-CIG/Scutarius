@@ -8,17 +8,17 @@ Suricata, FRR, WireGuard, strongSwan, OpenConnect (ocserv), dnsmasq, Kea,
 chrony, fail2ban, and the web interface as a centrally managed appliance.
 
 - **Product:** Scutarius by Inboxes
-- **Version:** `0.8.51` (patch versioning: only the last digit is incremented)
+- **Version:** `0.8.52` (patch versioning: only the last digit is incremented)
 - **Target system:** Ubuntu 26.04 LTS Server (amd64)
 - **WebGUI:** reachable only from the LAN/management network, never directly from the WAN
 
 > **No default passwords or default users:** The admin password is **not**
 > hardcoded in the installer; on first provisioning a strong random value is
 > generated and printed once at the end, unless `ADMIN_PASS` was supplied. No
-> OpenConnect user is created automatically. WireGuard, IPsec and OpenVPN are disabled
-> by default and are configured in the web GUI first; an IPsec PSK is not
-> generated automatically. On later provisioning runs, existing users,
-> configurations, and secrets are preserved.
+> OpenConnect user is created automatically. WireGuard, IPsec, OpenVPN and
+> OpenConnect are disabled by default and are configured in the web GUI first;
+> an IPsec PSK is not generated automatically. On later provisioning runs,
+> existing users, configurations, and secrets are preserved.
 
 ![Scutarius dashboard](wiki/assets/dashboard.png)
 
@@ -35,7 +35,7 @@ chrony, fail2ban, and the web interface as a centrally managed appliance.
 | **Multi-WAN / QoS** | Up to eight WAN providers with priority/weight, failover and load balancing, health checks (ping/TCP/link), provider tables and connmark policy routing, NAT per egress; QoS with HTB egress shaping, classes/priorities/ceilings, flower filters, and ingress rate limits |
 | **WireGuard** | Multiple WireGuard interfaces (`wg0` to `wg999`, network, port, endpoint, DNS, optional MTU 576-65535), public/private key management per interface, key rotation by button (interface and peer), JSON import/export of the full configuration, read-only view without keys/configurations, peers with allowed IPs, full or split tunnel, custom DNS servers, preshared key, optional peer key pair, client configuration, and QR code. **Disabled by default** until enabled/configured in the web GUI. |
 | **IPsec (strongSwan)** | Site-to-site/LAN-to-LAN tunnels only (no roadwarrior, no prefabricated connections); per connection choose **VTI (route-based)** with its own VTI interface, mark, and automatic routes, or **Policy-based** via traffic selectors; PSK or certificates from the PKI, IKEv1/IKEv2, reusable IKE/ESP proposals and connection profiles, live status including VTI. **Disabled by default** until configured in the web GUI. |
-| **OpenConnect (ocserv)** | AnyConnect-compatible TLS/DTLS VPN server, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP while another WAN IP uses port 443 via DNAT), group filter rules also for traffic to the firewall itself (e.g. DNS on `vpns*`), local users with groups (including renaming; no prefabricated default users), RADIUS client with Filter-Id/Class and group mapping, LDAP/Active Directory, editable LDAP/AD and RADIUS mappings and TOTP entries, TOTP as a second factor per group (QR/otpauth), split-tunnel/DNS/filter policies per VPN group for IPv4 and optional IPv6 (ULA pools, automatic /64 per group, /128 per client, IPv6 routes/DNS/filters incl. ICMPv6 and NAT66 to the WAN), active sessions, and server status |
+| **OpenConnect (ocserv)** | **Disabled by default.** AnyConnect-compatible TLS/DTLS VPN server, **optional bind IP** (`listen-host`, e.g. port 443 only on one WAN IP while another WAN IP uses port 443 via DNAT), group filter rules also for traffic to the firewall itself (e.g. DNS on `vpns*`), local users with groups (including renaming; no prefabricated default users), RADIUS client with Filter-Id/Class and group mapping, LDAP/Active Directory, editable LDAP/AD and RADIUS mappings and TOTP entries, TOTP as a second factor per group (QR/otpauth), split-tunnel/DNS/filter policies per VPN group for IPv4 and optional IPv6 (ULA pools, automatic /64 per group, /128 per client, IPv6 routes/DNS/filters incl. ICMPv6 and NAT66 to the WAN), active sessions, and server status |
 | **OpenVPN** | **Disabled by default.** Dedicated user VPN (IPv4 + IPv6, no client certificates, username/password + optional TOTP, separate user management, `.ovpn` download) and site-to-site (server with peer certificates/`.ovpn`, outgoing clients with certificates); integrated into firewall/dashboard/diagnostics/backup/installer. DNS filter updates very large sources as a background job with status/progress and automatic 429/5xx retry. |
 | **IDS / IPS** | Suricata inline via NFQUEUE 0 (IPS, drop rules) or AF_PACKET/alert-only (IDS), switchable in the GUI, custom rules with syntax and collision checks, rule updates, disabling base SIDs including search/notes, **rule categories with drop overrides** (`suricata-update --drop-conf`), dedicated **Alerts** tab filterable by action/source/destination with SID/rule number and interface display (derived from source/destination subnets under NFQUEUE), **EVE log** tab with prepared events of all types (alerts, DNS, HTTP, TLS, flow, netflow, anomalies, files, SSH, SMTP, FTP, DHCP, stats), filters and expandable raw JSON |
 | **DNS / Dynamic DNS** | Shared **DNS** menu with DNS server (global upstreams, DNS server per interface, static records), DNS filter (blocklists with null-IP/NXDOMAIN, sources, allowlist overrides), and Dynamic DNS (DuckDNS, DynDNS2/No-IP, IPv64.net, custom URL with auth) |
@@ -130,15 +130,17 @@ netplan files are backed up first; default is No over SSH, Yes on the local
 console). After installation Scutarius adopts these settings as
 `interfaces.json` and applies netplan, firewall and dnsmasq (DHCP/DNS).
 
-**WireGuard, IPsec and OpenVPN are not asked about in the installer** and are
-**disabled by default** after a fresh installation until configured in the
-web GUI. WireGuard uses prepared default values (`10.10.0.0/24`, UDP `51820`),
-but is only started when enabled/configured in the GUI. IPsec stays disabled
-(no strongSwan service, no firewall allowance for 500/4500/ESP/AH) until a
-global PSK or a site-to-site connection is configured in the GUI; an IPsec PSK
-is no longer generated automatically. OpenVPN stays disabled (user VPN and
-site-to-site) until configured in the GUI. Existing configurations are preserved
-on re-provisioning.
+**WireGuard, IPsec, OpenVPN and OpenConnect are not asked about in the
+installer** and are **disabled by default** after a fresh installation until
+configured in the web GUI. WireGuard uses prepared default values
+(`10.10.0.0/24`, UDP `51820`), but is only started when enabled/configured in
+the GUI. IPsec stays disabled (no strongSwan service, no firewall allowance for
+500/4500/ESP/AH) until a global PSK or a site-to-site connection is configured
+in the GUI; an IPsec PSK is no longer generated automatically. OpenVPN stays
+disabled (user VPN and site-to-site) until configured in the GUI. OpenConnect
+stays disabled (no ocserv service, no firewall allowance for the configured
+port) until enabled under **OpenConnect → Server**; there is no default user.
+Existing configurations are preserved on re-provisioning.
 
 The installer then shows a summary and asks before starting. Before every
 installation it automatically creates a **pre-installation backup** of the
@@ -181,9 +183,10 @@ installation `--update` stops with a clear message.
 
 Provisioning takes about 5–15 minutes, installs all packages, and configures
 services, firewall, VPNs, the web GUI, SSH hardening, fail2ban, and updates. No
-default OpenConnect user is created; OpenConnect is active on TCP/UDP 443.
-WireGuard, IPsec and OpenVPN are disabled by default and configured in the web
-GUI first; IPsec is set up exclusively for site-to-site/LAN-to-LAN.
+default OpenConnect user is created; OpenConnect is disabled by default and is
+enabled and configured in the web GUI first. WireGuard, IPsec and OpenVPN are
+also disabled by default and configured in the web GUI first; IPsec is set up
+exclusively for site-to-site/LAN-to-LAN.
 
 ### 3. Non-interactive invocation (automation)
 
@@ -233,11 +236,13 @@ WireGuard is only activated in the web GUI.
 
 ### 5. First VPN access
 
-- **OpenConnect:** `https://<WAN-IP-or-DDNS>:443`. There is no default user;
-  create the first local user in the GUI under **OpenConnect → Local users**
-  (group `default`). Optionally choose a **bind IP** under **OpenConnect →
-  Server**; ocserv then listens only on that WAN address, leaving the same
-  port (e.g. 443) free on another WAN IP for DNAT. Manage additional users and
+- **OpenConnect:** disabled by default. Under **OpenConnect → Server**, tick
+  **OpenConnect server active** and save; ocserv then listens on
+  `https://<WAN-IP-or-DDNS>:443` by default. There is no default user; create
+  the first local user in the GUI under **OpenConnect → Local users** (group
+  `default`). Optionally choose a **bind IP** under **OpenConnect → Server**;
+  ocserv then listens only on that WAN address, leaving the same port
+  (e.g. 443) free on another WAN IP for DNAT. Manage additional users and
   groups under **OpenConnect → Local users** and **Groups**; **Active sessions**
   has its own tab. The optional **group selection in client** (`select-group`
   in `ocserv.conf`) makes the client ask for a VPN group when connecting;
@@ -269,8 +274,8 @@ Important paths and services:
 | `/etc/netplan/60-scutarius.yaml` | Netplan configuration managed by Scutarius |
 | `/var/log/scutarius/` | Audit and auth logs |
 | `scutarius` | Web GUI (systemd, listens only on the management/LAN address) |
-| `nftables`, `suricata`, `ocserv`, `dnsmasq`, `frr`, `scutarius-*` | Network and security services |
-| `strongswan`, `wg-quick@wg0` (and further `wg-quick@wgN`) | IPsec/WireGuard — **disabled by default**, active only after configuration in the web GUI |
+| `nftables`, `suricata`, `dnsmasq`, `frr`, `scutarius-*` | Network and security services |
+| `strongswan`, `ocserv`, `wg-quick@wg0` (and further `wg-quick@wgN`) | IPsec/OpenConnect/WireGuard — **disabled by default**, active only after configuration in the web GUI |
 
 ```bash
 sudo systemctl status scutarius

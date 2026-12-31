@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.52 - 2026-12-31
+
+### Release 0.8.52 - OpenConnect standardmaessig deaktiviert (Phase 91)
+
+- **Standardzustand**: `openconnect.default_settings()` und der Installer-Seed
+  setzen `enabled: false`; nach einer Neuinstallation laeuft kein ocserv-Dienst,
+  die Firewall oeffnet keinen OpenConnect-Port und dnsmasq bindet nicht an
+  `vpns*`. Bestehende `openconnect.json`-Zustaende bleiben bei `--update`
+  erhalten.
+- **Installer/Verify**: Wizard, Installer-Zusammenfassung, MOTD,
+  Abschlusspruefung und `verify.sh` melden OpenConnect als standardmaessig
+  deaktiviert (inkl. Pruefung, dass ocserv bei deaktiviertem Zustand nicht
+  laeuft) und nennen weiterhin keinen Standardbenutzer.
+- **WebGUI/Texte**: OpenConnect-Seite weist auf den deaktivierten Standard hin
+  und beschreibt Dienst/Firewall-Freigabe nur fuer den aktivierten Zustand;
+  i18n DE/EN, README und Wiki (Installation, Home, Funktionen/Features,
+  OpenConnect, Betrieb/Operations) sowie Dokumentation angepasst.
+- **Produktversion**: `0.8.52` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase91_unit.py`, bestehende Phase-Tests, VM- und
+  Browser-Pruefung.
+
 ## 0.8.51 - 2026-12-30
 
 ### Release 0.8.51 - Wiki-, Installer- und WebGUI-Texte aktualisiert (Phase 90)

@@ -35,7 +35,7 @@ def load(name: str):
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.51", config.PRODUCT_VERSION == "0.8.51", config.PRODUCT_VERSION)
+    check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
 
     readme_de = (REPO / "README.md").read_text(encoding="utf-8")
     readme_en = (REPO / "README.en.md").read_text(encoding="utf-8")
@@ -51,8 +51,10 @@ def main() -> int:
         and "next-hop-self" in readme_en
         and all(t in readme_de for t in ("Refined Flat Ops", "Nightwatch", "Daylight", "Ironclad", "Terra"))
         and all(t in readme_en for t in ("Refined Flat Ops", "Nightwatch", "Daylight", "Ironclad", "Terra"))
-        and "WireGuard, IPsec und OpenVPN werden im Installer nicht abgefragt" in readme_de
-        and "WireGuard, IPsec and OpenVPN are not asked about in the installer" in readme_en,
+        and "WireGuard, IPsec, OpenVPN und OpenConnect werden im Installer nicht abgefragt"
+        in " ".join(readme_de.split())
+        and "WireGuard, IPsec, OpenVPN and OpenConnect are not asked about in the installer"
+        in " ".join(readme_en.split()),
     )
 
     # ------------------------------------------------------------------ wiki
@@ -75,6 +77,8 @@ def main() -> int:
     )
     install_de = (REPO / "wiki" / "Installation-DE.md").read_text(encoding="utf-8")
     install_en = (REPO / "wiki" / "Installation-EN.md").read_text(encoding="utf-8")
+    install_de_flat = " ".join(install_de.split())
+    install_en_flat = " ".join(install_en.split())
     check(
         "wiki installation pages match the wizard order and VPN/OpenConnect defaults",
         "6. WebGUI-Port" in install_de
@@ -83,10 +87,12 @@ def main() -> int:
         and "6. WebGUI port" in install_en
         and "7. Admin user" in install_en
         and "8. Admin user" not in install_en
-        and "WireGuard, IPsec und OpenVPN werden nicht abgefragt" in install_de
-        and "WireGuard, IPsec and OpenVPN are not asked about" in install_en
-        and "TCP/UDP 443" in install_de
-        and "TCP/UDP 443" in install_en
+        and "WireGuard, IPsec, OpenVPN und OpenConnect werden nicht abgefragt"
+        in install_de_flat
+        and "WireGuard, IPsec, OpenVPN and OpenConnect are not asked about"
+        in install_en_flat
+        and "TCP/UDP 443" in install_de_flat
+        and "TCP/UDP 443" in install_en_flat
         and "OpenVPN" in install_de
         and "OpenVPN" in install_en,
     )
@@ -148,9 +154,9 @@ def main() -> int:
         and "State-Schema Phase 43" not in verify_sh
         and "OpenVPN" in install_sh.split("Installs and configures:", 1)[1].split("set -Eeuo pipefail", 1)[0]
         and "Standard deaktiviert bis Konfiguration in der WebGUI (User-VPN/Site-to-Site)" in wizard
-        and "TCP/UDP 443 aktiv, kein Standardbenutzer" in wizard
-        and "WireGuard, IPsec und OpenVPN sind standardmaessig deaktiviert" in wizard
-        and "OpenConnect ist auf TCP/UDP 443 aktiv, ohne Standardbenutzer" in wizard,
+        and "Standard deaktiviert bis Konfiguration in der WebGUI (kein Standardbenutzer, Konten dort anlegen)" in wizard
+        and "WireGuard, IPsec, OpenVPN und OpenConnect sind standardmaessig deaktiviert" in wizard
+        and "OpenConnect hat keinen Standardbenutzer und wird erst in der WebGUI aktiviert" in wizard,
     )
 
     # --------------------------------------------------------------- WebGUI
@@ -187,14 +193,14 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 90 / 0.8.51",
-        "## 0.8.51" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 90 / 0.8.52",
+        "## 0.8.52" in changelog
         and "Phase 90" in changelog
-        and "`0.8.51`" in readme_de
-        and "`0.8.51`" in readme_en
+        and "`0.8.52`" in readme_de
+        and "`0.8.52`" in readme_en
         and "Phase 90" in agenda
-        and "0.8.51" in agenda
-        and "0.8.51" in home
+        and "0.8.52" in agenda
+        and "0.8.52" in home
         and all(
             "Phase 90" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

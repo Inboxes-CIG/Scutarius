@@ -227,7 +227,7 @@ check(
     ),
 )
 
-check("product version is 0.8.51", config.PRODUCT_VERSION == "0.8.51", config.PRODUCT_VERSION)
+check("product version is 0.8.52", config.PRODUCT_VERSION == "0.8.52", config.PRODUCT_VERSION)
 
 print()
 if failures:

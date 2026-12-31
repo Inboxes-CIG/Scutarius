@@ -16,7 +16,7 @@
       {% else %}{{ ui.status('down', 'Dienst ' ~ svc_state, 'x-circle') }}{% endif %}
       {% if settings.enabled %}{{ ui.status('info', 'VPN aktiviert', 'shield-check') }}{% else %}{{ ui.status('disabled', 'VPN deaktiviert', 'minus-circle') }}{% endif %}
     </div>
-    <p class="ds-page-desc">AnyConnect-kompatibler SSL-VPN-Server (ocserv) mit lokalen, LDAP/AD- und RADIUS-Benutzern, Gruppen-Policies und TOTP.</p>
+    <p class="ds-page-desc">AnyConnect-kompatibler SSL-VPN-Server (ocserv), standardmäßig deaktiviert, mit lokalen, LDAP/AD- und RADIUS-Benutzern, Gruppen-Policies und TOTP.</p>
   </div>
   <div class="ds-page-actions">{% include "_top_actions.html" %}</div>
 </header>
@@ -83,15 +83,16 @@
       </dl>
       <details class="ds-help">
         <summary>Hinweise zu Port, Firewall und Gruppen-Pools</summary>
-        <p class="muted small">Der Dienst lauscht auf TCP/UDP {{ settings.port }}. Die Firewall öffnet den Port im WAN und erlaubt <code>vpns*</code> → WAN/LAN (IPv4 und IPv6) sowie SSH über das VPN. Jeder Benutzer wird einer VPN-Gruppe zugeordnet; deren IPv4-/IPv6-Pools, Split-Tunnel-Routen, DNS und Filterregeln gelten pro Sitzung.</p>
+        <p class="muted small">OpenConnect ist standardmäßig deaktiviert. Wenn aktiviert, lauscht der Dienst auf TCP/UDP {{ settings.port }}. Die Firewall öffnet den Port im WAN und erlaubt <code>vpns*</code> → WAN/LAN (IPv4 und IPv6) sowie SSH über das VPN. Jeder Benutzer wird einer VPN-Gruppe zugeordnet; deren IPv4-/IPv6-Pools, Split-Tunnel-Routen, DNS und Filterregeln gelten pro Sitzung.</p>
       </details>
     </section>
 
     <section class="card ds-card">
       <h2>Globale Einstellungen</h2>
-      <form method="post" action="/openconnect/settings" class="ds-form-grid" data-confirm="OpenConnect-Einstellungen anwenden? Der Dienst wird dabei neu gestartet." data-confirm-title="OpenConnect-Einstellungen anwenden" data-confirm-tone="primary" data-confirm-action="Speichern und anwenden">
+      <form method="post" action="/openconnect/settings" class="ds-form-grid" data-confirm="OpenConnect-Einstellungen anwenden? Der Dienst wird dabei neu gestartet oder gestoppt." data-confirm-title="OpenConnect-Einstellungen anwenden" data-confirm-tone="primary" data-confirm-action="Speichern und anwenden">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label class="ds-check ds-field--wide"><input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}> OpenConnect-Server aktiv</label>
+        <p class="muted small ds-field--wide">Standardmäßig deaktiviert: Erst nach dem Aktivieren und Speichern startet ocserv, lauscht auf dem konfigurierten Port und die Firewall öffnet ihn im WAN.</p>
         <div class="ds-field"><label for="oc-port">Port (TCP + UDP)</label>
           <input id="oc-port" name="port" type="number" min="1" max="65535" value="{{ settings.port }}" required>
         </div>
@@ -139,7 +140,7 @@
     <details class="ds-help">
       <summary>Client-Verbindung (OpenConnect/AnyConnect, Zertifikat, TOTP)</summary>
     <ol class="muted ds-list-relaxed">
-      <li>Server-URL: <code>https://&lt;WAN-IP-oder-DDNS&gt;:{{ settings.port }}</code> (lokal <code>https://{{ cfg.lan_ip }}:{{ settings.port }}</code>; im WAN freigegeben)</li>
+      <li>Server-URL: <code>https://&lt;WAN-IP-oder-DDNS&gt;:{{ settings.port }}</code> (lokal <code>https://{{ cfg.lan_ip }}:{{ settings.port }}</code>; im WAN freigegeben, wenn aktiviert)</li>
       <li>Client: <strong>OpenConnect</strong> (Linux/Windows/macOS/Android) oder AnyConnect-kompatibler Client.</li>
       <li>Mit einem lokalen, RADIUS- oder LDAP-/AD-Benutzer anmelden. Das Serverzertifikat ist selbstsigniert — Zertifikatswarnung bestätigen.</li>
       <li>Ist für die Gruppe TOTP aktiviert, als Passwort <strong>Passwort + 6-stelliger TOTP-Code</strong> eingeben (ohne Leerzeichen, z. B. <code>MeinPasswort123456</code>).</li>

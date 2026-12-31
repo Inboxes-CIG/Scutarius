@@ -222,7 +222,7 @@ def _normalize_dns(value: object, required: bool = True) -> list[str]:
 # ---------------------------------------------------------------------------
 def default_settings() -> dict:
     return {
-        "enabled": True,
+        "enabled": False,
         "bind_ip": "",
         "port": 443,
         "network": "10.30.0.0/24",

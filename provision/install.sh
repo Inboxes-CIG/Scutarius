@@ -8,9 +8,9 @@
 #
 # There are NO built-in default passwords or default VPN users. ADMIN_PASS may
 # be supplied via environment; otherwise a strong random value is generated for
-# a first installation and printed once at the end. WireGuard, IPsec and
-# OpenVPN are disabled by default until configured in the WebGUI (IPSEC_PSK
-# optionally supplied via environment for automation).
+# a first installation and printed once at the end. WireGuard, IPsec, OpenVPN
+# and OpenConnect are disabled by default until configured in the WebGUI
+# (IPSEC_PSK optionally supplied via environment for automation).
 # ============================================================================
 set -Eeuo pipefail
 
@@ -694,7 +694,7 @@ write_if_missing(
     "openconnect.json",
     json.dumps(
         {
-            "enabled": True,
+            "enabled": False,
             "port": 443,
             "network": "10.30.0.0/24",
             "ipv6_network": "",
@@ -1171,7 +1171,7 @@ fi
 if systemctl is-active --quiet ocserv; then
     ok "$(t "OpenConnect aktiv (ocserv, Port $(jq -r '.port // 443' /etc/scutarius/openconnect.json)/tcp+udp)" "OpenConnect active (ocserv, port $(jq -r '.port // 443' /etc/scutarius/openconnect.json)/tcp+udp)")"
 else
-    ok "$(t "OpenConnect installiert (in der GUI deaktiviert)" "OpenConnect installed (disabled in the GUI)")"
+    ok "$(t "OpenConnect deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)" "OpenConnect disabled (default; enable/configure in the WebGUI)")"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1461,6 +1461,8 @@ if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
     check "$(t "OpenConnect aktiv" "OpenConnect active")" systemctl is-active --quiet ocserv
     check "$(t "OpenConnect Port ${OC_PORT_SHOW}/tcp" "OpenConnect port ${OC_PORT_SHOW}/tcp")" bash -c "nft list ruleset | grep -q 'tcp dport ${OC_PORT_SHOW} accept'"
     check "$(t "OpenConnect Port ${OC_PORT_SHOW}/udp" "OpenConnect port ${OC_PORT_SHOW}/udp")" bash -c "nft list ruleset | grep -q 'udp dport ${OC_PORT_SHOW} accept'"
+else
+    check "$(t "OpenConnect deaktiviert (Standard)" "OpenConnect disabled (default)")" bash -c '! systemctl is-active --quiet ocserv'
 fi
 check "$(t "OpenConnect Gruppen/PAM" "OpenConnect groups/PAM")" bash -c "test -x /usr/local/sbin/scutarius-vpn-auth && grep -q 'scutarius-vpn-auth' /etc/pam.d/ocserv && test -s /etc/ocserv/config-per-group/vpn-default && grep -qE '^passwd:.*extrausers' /etc/nsswitch.conf"
 OVPN_STATE=/etc/scutarius/openvpn.json
@@ -1546,7 +1548,7 @@ cat >/etc/motd <<EOF
   SSH    : fwadmin
   LAN    : ${LAN_IF} ${LAN_IP} (${LAN_NET})
   WAN    : ${WAN_IF}
-  VPN    : WireGuard/IPsec/OpenVPN (Standard aus, Konfiguration in der WebGUI) | OpenConnect TCP/UDP ${OC_PORT_SHOW}
+  VPN    : WireGuard/IPsec/OpenVPN/OpenConnect (Standard aus, Konfiguration in der WebGUI)
   IDS/IPS: Suricata inline (NFQUEUE 0)
 
 EOF
@@ -1580,6 +1582,8 @@ else
 fi
 if [[ "$OC_ENABLED_SHOW" = "true" ]]; then
     printf '  %s: %s\n' "$(t "OpenConnect       " "OpenConnect       ")" "$(t "https://<WAN-IP>:$OC_PORT_SHOW  (keine Standard-Benutzer; Konten in der WebGUI anlegen)" "https://<WAN-IP>:$OC_PORT_SHOW  (no default users; create accounts in the WebGUI)")"
+else
+    printf '  %s: %s\n' "$(t "OpenConnect       " "OpenConnect       ")" "$(t "deaktiviert (Standard; Aktivierung/Konfiguration in der WebGUI)" "disabled (default; enable/configure in the WebGUI)")"
 fi
 OVPN_UV_STATE_DE="aus"
 OVPN_UV_STATE_EN="off"
