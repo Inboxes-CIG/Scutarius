@@ -229,6 +229,29 @@ then
 else
     fail "Suricata AF_PACKET-Interfaces nicht synchron zu den System-Interfaces"
 fi
+if /usr/bin/python3 - "/etc/scutarius/monitoring.json" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "/opt/scutarius/app")
+import monitoring
+import suricata
+try:
+    state = monitoring.normalize_state(json.load(open(sys.argv[1], encoding="utf-8")))
+    text = Path("/etc/suricata/suricata.yaml").read_text(encoding="utf-8")
+except Exception:
+    sys.exit(1)
+expected = monitoring.syslog_bpf_filter(state)
+actual = suricata.parse_af_packet_bpf_filter(text)
+if actual != expected:
+    print("Syslog-BPF erwartet: " + (expected or "-"))
+    print("Syslog-BPF gefunden: " + (actual or "-"))
+    sys.exit(1)
+PY
+then
+    pass "Suricata Syslog-BPF-Filter synchron zu monitoring.json"
+else
+    fail "Suricata Syslog-BPF-Filter nicht synchron zu monitoring.json"
+fi
 if /usr/bin/python3 - "$SUR_STATE" "$RULE_DIR/suricata.rules" <<'PY'
 import json, re, sys
 try:

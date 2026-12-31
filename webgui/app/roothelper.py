@@ -3426,6 +3426,29 @@ def _validate_suricata_yaml_text(
     return " | ".join((errors or lines)[-4:])[:1500]
 
 
+def _suricata_syslog_bpf_filter() -> str:
+    """Return the Suricata capture filter excluding remote syslog targets."""
+    try:
+        return monmod.syslog_bpf_filter(_load_monitoring_state())
+    except HelperError:
+        return ""
+
+
+def _suricata_ids_active() -> bool:
+    """Return True when Suricata is active in AF_PACKET IDS mode."""
+    try:
+        if service_state("suricata") != "active":
+            return False
+        override = (
+            SURICATA_OVERRIDE.read_text(encoding="utf-8")
+            if SURICATA_OVERRIDE.exists()
+            else ""
+        )
+    except OSError:
+        return False
+    return "--af-packet" in override
+
+
 def _sync_suricata_home_net(
     network_state: dict | None = None,
     cfg: dict | None = None,
@@ -3447,7 +3470,9 @@ def _sync_suricata_home_net(
     if not networks:
         return {"ok": False, "error": "HOME_NET: keine internen Netze ermittelbar"}
     yaml_new = surmod.update_home_net(yaml_old, networks)
-    yaml_new = surmod.update_af_packet(yaml_new, capture_interfaces)
+    yaml_new = surmod.update_af_packet(
+        yaml_new, capture_interfaces, _suricata_syslog_bpf_filter()
+    )
     result = {
         "ok": True,
         "changed": yaml_new != yaml_old,
@@ -3529,7 +3554,9 @@ def suricata_apply(ready_timeout: object = None) -> dict:
         capture_interfaces = surmod.live_capture_interfaces()
         yaml_old = SURICATA_YAML.read_text(encoding="utf-8")
         yaml_new = surmod.update_home_net(yaml_old, home_networks)
-        yaml_new = surmod.update_af_packet(yaml_new, capture_interfaces)
+        yaml_new = surmod.update_af_packet(
+            yaml_new, capture_interfaces, _suricata_syslog_bpf_filter()
+        )
         yaml_new = surmod.ensure_custom_rule_file(yaml_new)
         override_new = surmod.render_systemd_override(
             state["mode"], state["ids_interface"]
@@ -3696,6 +3723,7 @@ def suricata_apply(ready_timeout: object = None) -> dict:
             "drop_categories": len(state.get("drop_categories") or []),
             "home_net": home_networks,
             "capture_interfaces": capture_interfaces,
+            "syslog_bpf_filter": surmod.parse_af_packet_bpf_filter(yaml_new),
             "base_rules_regenerated": need_base_regen,
             "service": service_state("suricata"),
         }
@@ -10049,30 +10077,55 @@ def monitoring_apply(payload: str = "{}") -> dict:
             current_syslog = (
                 SYSLOG_CONF.read_text(encoding="utf-8") if SYSLOG_CONF.exists() else None
             )
-        except (monmod.MonitoringError, OSError) as exc:
+            suricata_old: str | None = None
+            suricata_new: str | None = None
+            if SURICATA_YAML.exists():
+                suricata_old = SURICATA_YAML.read_text(encoding="utf-8")
+                suricata_new = surmod.update_af_packet(
+                    suricata_old,
+                    surmod.live_capture_interfaces(),
+                    monmod.syslog_bpf_filter(state),
+                )
+        except (monmod.MonitoringError, OSError, surmod.SuricataError) as exc:
             raise HelperError(str(exc)) from exc
     except HelperError as exc:
         return {"ok": False, "error": str(exc)}
     syslog_desired = syslog_text if monmod.syslog_enabled(state) else None
     snmp_changed = current_snmp != snmp_text
     syslog_changed = current_syslog != syslog_desired
+    suricata_changed = (
+        suricata_old is not None
+        and suricata_new is not None
+        and suricata_new != suricata_old
+    )
+    if suricata_changed and suricata_new is not None:
+        detail = _validate_suricata_yaml_text(suricata_new)
+        if detail:
+            return {"ok": False, "error": "Suricata-Syslog-Filter: " + detail}
+    suricata_restart_needed = suricata_changed and _suricata_ids_active()
     new_sig = monmod.firewall_signature(state)
     if previous is not None:
         firewall_changed = monmod.firewall_signature(previous) != new_sig
     else:
         firewall_changed = bool(state["snmp"]["enabled"])
     summary = monmod.summary(state)
-    if not snmp_changed and not syslog_changed and not firewall_changed:
+    if (
+        not snmp_changed
+        and not syslog_changed
+        and not firewall_changed
+        and not suricata_changed
+    ):
         return {
             "ok": True,
             "changed": False,
             "snmpd_restarted": False,
             "rsyslog_restarted": False,
+            "suricata_restarted": False,
             "firewall_updated": False,
             "summary": summary,
         }
 
-    snap = _snapshot_paths([SNMP_CONF, SYSLOG_CONF])
+    snap = _snapshot_paths([SNMP_CONF, SYSLOG_CONF, SURICATA_YAML])
     backup_dir = BACKUP_ROOT / (
         f"{monmod.BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
     )
@@ -10109,6 +10162,15 @@ def monitoring_apply(payload: str = "{}") -> dict:
                     _wait_unit("rsyslog", 20)
             except Exception as exc:  # noqa: BLE001
                 _log_net(f"MONITORING rollback rsyslog failed: {exc}")
+        if suricata_restart_needed:
+            try:
+                ready, detail = _restart_suricata_ready(None)
+                if not ready:
+                    _log_net(
+                        "MONITORING rollback suricata failed: " + detail
+                    )
+            except Exception as exc:  # noqa: BLE001
+                _log_net(f"MONITORING rollback suricata failed: {exc}")
         if firewall_applied:
             try:
                 result = apply_firewall(monitoring_state=prev_eff)
@@ -10130,6 +10192,14 @@ def monitoring_apply(payload: str = "{}") -> dict:
                 shutil.chown(SNMP_CONF, "root", "root")
             except (OSError, LookupError):
                 pass
+        suricata_restarted = False
+        if suricata_changed and suricata_new is not None:
+            write_file(SURICATA_YAML, suricata_new, 0o644)
+            if suricata_restart_needed:
+                ready, detail = _restart_suricata_ready(None)
+                if not ready:
+                    raise HelperError("Suricata-Syslog-Filter: " + detail)
+                suricata_restarted = True
         SYSLOG_CONF.parent.mkdir(parents=True, exist_ok=True)
         if syslog_desired is not None:
             write_file(SYSLOG_CONF, syslog_desired, 0o644)
@@ -10191,6 +10261,7 @@ def monitoring_apply(payload: str = "{}") -> dict:
             "changed": True,
             "snmpd_restarted": snmp_restarted,
             "rsyslog_restarted": bool(syslog_changed and service_state("rsyslog") == "active"),
+            "suricata_restarted": suricata_restarted,
             "firewall_updated": firewall_applied,
             "summary": summary,
         }

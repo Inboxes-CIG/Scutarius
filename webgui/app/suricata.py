@@ -707,8 +707,23 @@ def live_capture_interfaces() -> list[str]:
     return filtered
 
 
-def _render_af_packet_block(interfaces: list[str]) -> list[str]:
+def normalize_bpf_filter(value: object) -> str:
+    """Validate a simple AF_PACKET BPF capture filter string."""
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not text:
+        return ""
+    if (
+        len(text) > 240
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+        or any(ch in text for ch in '"\\')
+    ):
+        raise SuricataError("Ungueltiger BPF-Filter")
+    return text
+
+
+def _render_af_packet_block(interfaces: list[str], bpf_filter: str = "") -> list[str]:
     lines = ["af-packet:"]
+    filter_text = normalize_bpf_filter(bpf_filter)
     for index, name in enumerate(interfaces):
         lines.extend(
             [
@@ -718,15 +733,19 @@ def _render_af_packet_block(interfaces: list[str]) -> list[str]:
                 "    defrag: yes",
             ]
         )
+        if filter_text:
+            lines.append(f'    bpf-filter: "{filter_text}"')
     return lines
 
 
-def update_af_packet(yaml_text: str, interfaces: object) -> str:
+def update_af_packet(
+    yaml_text: str, interfaces: object, bpf_filter: object = ""
+) -> str:
     """Replace suricata.yaml's af-packet list with the given live interfaces."""
     normalized = normalize_capture_interfaces(interfaces)
     if not normalized:
         return yaml_text
-    block = _render_af_packet_block(normalized)
+    block = _render_af_packet_block(normalized, str(bpf_filter or ""))
     lines = yaml_text.splitlines()
     start = next(
         (
@@ -777,6 +796,31 @@ def update_af_packet(yaml_text: str, interfaces: object) -> str:
     if yaml_text.endswith("\n"):
         result += "\n"
     return result
+
+
+def parse_af_packet_bpf_filter(yaml_text: str) -> str:
+    """Return the bpf-filter configured in suricata.yaml's af-packet section."""
+    lines = yaml_text.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^af-packet[ \t]*:\s*(?:#.*)?$", line)
+        ),
+        None,
+    )
+    if start is None:
+        return ""
+    for line in lines[start + 1 :]:
+        if line.strip() and not line.startswith((" ", "\t", "#")):
+            break
+        match = re.match(
+            r'^[ \t]*(?:-[ \t]*)?bpf-filter[ \t]*:[ \t]*"([^"]*)"[ \t]*(?:#.*)?$',
+            line,
+        )
+        if match:
+            return match.group(1)
+    return ""
 
 
 def parse_af_packet_interfaces(yaml_text: str) -> list[str]:

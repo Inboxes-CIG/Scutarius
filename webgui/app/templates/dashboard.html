@@ -61,7 +61,7 @@
         <div class="dash-card-body">
           <div class="kv small dash-kv">
             <span class="muted">WebGUI</span><span><code>{{ cfg.lan_ip }}:{{ cfg.gui_port or 8443 }}</code></span>
-            <span class="muted">WAN-Freigabe</span><span>{% if gui_access.enabled and gui_access.ips %}{{ gui_access.ips|length }} Quelle(n){% else %}nur LAN/VPN{% endif %}</span>
+            <span class="muted">WAN-Freigabe</span><span>{% if gui_access.enabled and gui_access.ips %}{{ gui_access.ips|length }} Quelle(n){% else %}nur LAN/Management{% endif %}</span>
             <span class="muted">SSH</span><span>LAN/VPN</span>
           </div>
           <div class="ds-form-foot"><a class="ds-btn ds-btn--sm" href="/system?tab=gui">{{ ui.icon('shield', 13) }} GUI-Zugriff öffnen</a></div>

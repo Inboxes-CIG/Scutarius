@@ -1012,6 +1012,7 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, "/opt/scutarius/app")
 import suricata
+import monitoring
 yaml_path = Path(suricata.SURICATA_YAML)
 text = yaml_path.read_text(encoding="utf-8")
 state_dir = Path("/etc/scutarius")
@@ -1032,8 +1033,16 @@ home_networks = suricata.collect_home_networks(
 if not home_networks:
     print("No internal networks for Suricata HOME_NET", file=sys.stderr)
     sys.exit(1)
+try:
+    monitoring_state = monitoring.normalize_state(_load_state_json("monitoring.json") or {})
+except Exception:
+    monitoring_state = monitoring.default_state()
 new = suricata.update_home_net(text, home_networks)
-new = suricata.update_af_packet(new, suricata.live_capture_interfaces())
+new = suricata.update_af_packet(
+    new,
+    suricata.live_capture_interfaces(),
+    monitoring.syslog_bpf_filter(monitoring_state),
+)
 new = suricata.ensure_custom_rule_file(new)
 if new != text:
     yaml_path.write_text(new, encoding="utf-8")

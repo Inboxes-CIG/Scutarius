@@ -25,6 +25,7 @@ PROTOS = {"tcp", "udp"}
 GUI_PORT = 8443
 BLOCK_LOG_PREFIX = "scutarius:BLOCK:"
 RULE_LOG_PREFIX = "scutarius:RULE:"
+RSYSLOG_UID = "syslog"
 BLOCK_LOG_LIMIT = "limit rate 60/minute burst 120 packets"
 OCSERV_IF = "vpns*"
 GROUP_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,21}")
@@ -2264,6 +2265,7 @@ table ip6 nat {{
             "    }\n"
             "    chain ips_output {\n"
             "        type filter hook output priority -10; policy accept;\n"
+            f"        meta skuid \"{RSYSLOG_UID}\" return\n"
             "        oifname != \"lo\" queue flags bypass to 0\n"
             "    }\n"
         )
@@ -2381,6 +2383,8 @@ table inet fw {{
 
     chain output {{
         type filter hook output priority filter; policy accept;
+        # Exclude local rsyslog forwarding from output filtering/logging (log loop protection)
+        meta skuid "{RSYSLOG_UID}" return
 {block(blocklist_output_lines or [])}
 {block(geoip_output_lines or [])}
 {user_output}

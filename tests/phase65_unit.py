@@ -120,7 +120,7 @@ def main() -> int:
         and '{% include "_confirm_dialog.html" %}' in base
         and '{% include "_top_actions.html" %}' in base
         and "{% block page_header %}" in base
-        and "WebGUI nur im LAN/VPN erreichbar" in base,
+        and "WebGUI nur im LAN/VPN erreichbar" not in base,
     )
     check(
         "no external CDN or network resources are referenced by the migrated UI",
@@ -303,7 +303,7 @@ def main() -> int:
         and i18n_catalog.TEXT_EN.get("Zum Inhalt springen") == "Skip to content"
         and i18n_catalog.TEXT_EN.get("Filterregeln:") == "Filter rules:",
     )
-    check("product version is 0.8.53", config.PRODUCT_VERSION == "0.8.53", config.PRODUCT_VERSION)
+    check("product version is 0.8.54", config.PRODUCT_VERSION == "0.8.54", config.PRODUCT_VERSION)
 
     print()
     if FAILURES:

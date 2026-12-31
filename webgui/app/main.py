@@ -9440,7 +9440,7 @@ async def _monitoring_commit(
         await run_in_threadpool(
             json_call,
             "monitoring-apply",
-            timeout=60,
+            timeout=480,
             input_text=json.dumps({"previous": before}),
         )
     except HelperError as exc:

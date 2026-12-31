@@ -273,7 +273,8 @@ check(
 )
 check(
     "Installer and verify cover AF_PACKET list sync and IPS local chains",
-    "suricata.update_af_packet(new, suricata.live_capture_interfaces())" in install_sh
+    "suricata.update_af_packet(" in install_sh
+    and "monitoring.syslog_bpf_filter(monitoring_state)" in install_sh
     and "suricata.parse_af_packet_interfaces(text)" in verify_sh
     and "Suricata AF_PACKET-Interfaces synchron" in verify_sh
     and "chain ips_input {" in verify_sh
@@ -282,8 +283,8 @@ check(
 )
 
 check(
-    "product version is 0.8.53",
-    config.PRODUCT_VERSION == "0.8.53",
+    "product version is 0.8.54",
+    config.PRODUCT_VERSION == "0.8.54",
     config.PRODUCT_VERSION,
 )
 

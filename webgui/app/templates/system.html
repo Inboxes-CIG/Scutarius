@@ -511,6 +511,7 @@
         <code>imfile</code>-Eingaben für die Datei-Logs (Tail neuer Zeilen). Validierung über <code>rsyslogd -N1</code>, Neustart mit
         Rollback. Sind keine Ziele aktiv, wird die Drop-in-Datei entfernt und rsyslog neu geladen.
       </p>
+      <p class="muted small">Ausgehender rsyslog-Traffic wird von Firewall-Logging und Suricata ausgenommen, damit keine Log-Schleife entsteht (Output-Bypass per UID syslog, IDS-BPF-Filter auf die Zielports).</p>
     </details>
     {% if syslog.targets %}
     <div class="ds-table-wrap">

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.54 - 2026-12-31
+
+### Release 0.8.54 - WebGUI-Texte bereinigt und rsyslog-Traffic ausgenommen (Phase 93)
+
+- **WebGUI-Texte**: Footer und Login-Hinweis behaupten nicht mehr, die WebGUI
+  sei im LAN/VPN erreichbar; der Login nennt nur noch
+  `Fehlversuche werden protokolliert.` Das Dashboard zeigt fuer die
+  WAN-Freigabe `nur LAN/Management`, die SSH-Zeile bleibt `LAN/VPN`.
+  i18n DE/EN, READMEs und Wiki angepasst.
+- **rsyslog-Ausschluss (Firewall)**: `rules.py` nimmt ausgehenden
+  rsyslog-Traffic (`meta skuid "syslog" return`) in der `output`-Chain vor
+  Blocklisten-/Geo-IP-/Benutzerregeln und in `ips_output` vor NFQUEUE aus
+  (Log-Schleifenschutz, IPS- und IDS-Modus).
+- **rsyslog-Ausschluss (Suricata IDS)**: `monitoring.syslog_bpf_filter()`
+  erzeugt aus den Zielports aktiver Remote-Syslog-Ziele einen
+  AF_PACKET-BPF-Filter (`not (dst port ...)`); `suricata.update_af_packet()`
+  schreibt `bpf-filter` je Interface, `parse_af_packet_bpf_filter()` liest
+  ihn. `monitoring-apply` aktualisiert die YAML (Neustart nur bei aktivem
+  IDS-Dienst), `suricata-apply`, `_sync_suricata_home_net`, Installer und
+  `verify.sh` synchronisieren den Filter.
+- **Produktversion**: `0.8.54` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase93_unit.py`, bestehende Phase-Tests, VM- und
+  Browser-Pruefung.
+
 ## 0.8.53 - 2026-12-31
 
 ### Release 0.8.53 - Firewall-Defaults mit WAN-Zone, HIP entfernt, Listen ohne Zusatz-Scroll (Phase 92)

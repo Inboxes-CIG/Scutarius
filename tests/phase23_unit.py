@@ -25,7 +25,7 @@ import config  # noqa: E402
 
 check("Produktname Scutarius", config.PRODUCT_NAME == "Scutarius")
 check("Hersteller Inboxes", config.PRODUCT_VENDOR == "Inboxes")
-check("Versionsanzeige 0.8.53", config.PRODUCT_VERSION == "0.8.53")
+check("Versionsanzeige 0.8.54", config.PRODUCT_VERSION == "0.8.54")
 check("Technischer State-Pfad /etc/scutarius", config.STATE_DIR.as_posix() == "/etc/scutarius")
 check("Technischer Root-Helfer scutarius-root", config.ROOT_HELPER == "/usr/local/sbin/scutarius-root")
 check("Dienstname im Service-Modell", "scutarius" in config.SERVICES)
@@ -41,10 +41,10 @@ check(
     and '<div class="brand-version">{{ product_version }}</div>' in base,
 )
 check(
-    "Sidebar: alte Tagline und Phasen-Footer entfernt",
+    "Sidebar: alte Tagline, Phasen-Footer und LAN/VPN-WebGUI-Hinweis entfernt",
     "Router · Firewall · VPN" not in base
     and "Phase 13" not in base
-    and "WebGUI nur im LAN/VPN erreichbar" in base,
+    and "WebGUI nur im LAN/VPN erreichbar" not in base,
 )
 check(
     "Login: Logo S, Produktzeile und Version",

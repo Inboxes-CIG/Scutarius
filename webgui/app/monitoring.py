@@ -377,6 +377,32 @@ def syslog_enabled(state: dict) -> bool:
     return any(bool(t.get("enabled")) for t in targets if isinstance(t, dict))
 
 
+def syslog_target_ports(state: dict) -> list[int]:
+    """Return sorted UDP/TCP destination ports of enabled syslog targets."""
+    syslog = state.get("syslog") or {}
+    ports: set[int] = set()
+    for target in syslog.get("targets") or []:
+        if not isinstance(target, dict) or not target.get("enabled"):
+            continue
+        try:
+            port = int(target.get("port", 514))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= port <= 65535:
+            ports.add(port)
+    return sorted(ports)
+
+
+def syslog_bpf_filter(state: dict) -> str:
+    """Return a Suricata AF_PACKET BPF filter excluding remote syslog traffic."""
+    ports = syslog_target_ports(state)
+    if not ports:
+        return ""
+    if len(ports) == 1:
+        return f"not (dst port {ports[0]})"
+    return "not (" + " or ".join(f"dst port {port}" for port in ports) + ")"
+
+
 def render_syslog_conf(state: dict) -> str:
     lines = [
         "# ============================================================================",
