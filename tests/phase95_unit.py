@@ -357,6 +357,20 @@ def main() -> int:
     )
     known = cl.render_known_hosts(state)
     check("known_hosts render pins peer host key", known.startswith("# GENERATED") and "192.168.56.11 ssh-ed25519" in known)
+    known_split = cl.render_known_hosts(
+        {
+            **state,
+            "peer_host": "192.168.56.11",
+            "sync_peer_ip": "10.99.0.11",
+            "peer_host_key": "192.168.56.11 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG2ecE+CAaPZLAdepxJu6fYHVb6ZORXtYu7Cfbsx7hXR",
+        }
+    )
+    check(
+        "known_hosts render uses effective sync peer IP for host field",
+        "10.99.0.11 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5" in known_split
+        and "192.168.56.11 ssh-ed25519" not in known_split,
+        known_split,
+    )
     auth = cl.render_authorized_key(state, "local")
     check(
         "authorized_keys entry restricts peer key to forced receive command",
@@ -422,7 +436,8 @@ def main() -> int:
         and "script_user root" in keep
         and "notify_master /usr/local/sbin/scutarius-vrrp-notify" in keep
         and "notify_backup /usr/local/sbin/scutarius-vrrp-notify" in keep
-        and "notify_fault /usr/local/sbin/scutarius-vrrp-notify" in keep
+        and "notify_fault /usr/local/sbin/scutarius-vrrp-notify-stop" in keep
+        and "notify_stop /usr/local/sbin/scutarius-vrrp-notify-stop" in keep
         and "scutarius_manual_vrrp_lan" in keep,
         keep,
     )
@@ -650,6 +665,20 @@ def main() -> int:
         and "def cluster_rolling_update" in root_py
         and 'if action == "update-install":' in root_py
         and "def _cluster_apply_changed" in root_py
+        and "def _cluster_conntrackd_transition" in root_py
+        and '"vrrp_priorities"' in root_py
+        and 'if local_priority >= peer_priority:' in root_py
+        and 'vrrp-force-backup-*' in root_py
+        and 'SCUTARIUS_CLUSTER_FORCE_BACKUP' in root_py
+        and 'SCUTARIUS_CLUSTER_FORCE_BACKUP' in (REPO / "provision" / "helper" / "scutarius-vrrp-notify-stop").read_text(encoding="utf-8")
+        and 'notify_stop /usr/local/sbin/scutarius-vrrp-notify-stop' in (REPO / "webgui" / "app" / "interfaces.py").read_text(encoding="utf-8")
+        and 'data-ds-guard-disabled' in (REPO / "webgui" / "app" / "static" / "ui.js").read_text(encoding="utf-8")
+        and '[["-c"], ["-f"], ["-R"], ["-B"]]' in root_py
+        and 'result["conntrackd_transition"] = transition' in root_py
+        and 'result["receiver_node_id"] = str(state.get("node_id") or "")' in root_py
+        and 'response.get("receiver_node_id")' in root_py
+        and "services = _cluster_services_sync(interfaces_state)" in root_py
+        and 'applied.append("cluster-services")' in root_py
         and "def _cluster_lease_sync" in root_py
         and "def _cluster_fail2ban_receive" in root_py
         and "def _cluster_conntrackd_apply" in root_py
@@ -670,6 +699,7 @@ def main() -> int:
         "conntrackd" in install_sh
         and "scutarius-vrrp-check" in install_sh
         and "scutarius-vrrp-notify" in install_sh
+        and "scutarius-vrrp-notify-stop" in install_sh
         and "81-scutarius-cluster" in install_sh
         and "cluster-receive" in install_sh,
     )

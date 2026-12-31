@@ -13206,7 +13206,10 @@ def _cluster_service_state_apply(service: str, active: bool, master: bool) -> No
         run(["systemctl", "disable", "--now", service], timeout=60)
 
 
-def _cluster_services_sync(interfaces_state: dict | None = None) -> dict:
+def _cluster_services_sync(
+    interfaces_state: dict | None = None,
+    master: bool | None = None,
+) -> dict:
     try:
         state = _load_cluster_state()
     except HelperError as exc:
@@ -13220,7 +13223,8 @@ def _cluster_services_sync(interfaces_state: dict | None = None) -> dict:
             return {"ok": False, "error": str(exc)}
     if not interfaces_state:
         return {"ok": True, "skipped": True}
-    master = _cluster_local_master(state, interfaces_state)
+    if master is None:
+        master = _cluster_local_master(state, interfaces_state)
     try:
         dns_text, dns_active = ifaces.render_dnsmasq(
             interfaces_state, include_vpn=_dnsmasq_include_vpn()
@@ -13570,6 +13574,11 @@ def _cluster_local_summary(
         "master": master,
         "vrrp_vips": sorted(vips),
         "vrrp_vips_present": present,
+        "vrrp_priorities": {
+            str(entry.get("name") or ""): int(entry.get("priority") or 0)
+            for entry in (interfaces_state or {}).get("vrrp") or []
+            if isinstance(entry, dict) and entry.get("name")
+        },
         "keepalived": service_state("keepalived"),
         "conntrackd": service_state(CONNTRACKD_SERVICE),
         "product_version": appconfig.PRODUCT_VERSION,
@@ -13654,6 +13663,13 @@ def _cluster_apply_archive(
                 _write_applied(normalized_if)
                 changed.add("shared/interfaces.json")
         applied = _cluster_apply_changed(changed)
+        if local_state.get("enabled") and "network-shared" not in applied:
+            services = _cluster_services_sync()
+            if not services.get("ok"):
+                raise HelperError(
+                    "Cluster-Dienste: " + str(services.get("error") or "unbekannter Fehler")
+                )
+            applied.append("cluster-services")
         if changed & {"shared/config.json", "secret.key"} or any(
             path.startswith(("tls/", "pki/", "certificates/", "acme/")) for path in changed
         ):
@@ -13740,6 +13756,13 @@ def cluster_apply(payload: str = "{}") -> dict:
             fw = apply_firewall()
             if not fw.get("ok"):
                 return {"ok": False, "error": "Firewall (Cluster): " + str(fw.get("error") or "")}
+        if state["enabled"]:
+            services = _cluster_services_sync(interfaces_state)
+            if not services.get("ok"):
+                return {
+                    "ok": False,
+                    "error": "Cluster-Dienste: " + str(services.get("error") or ""),
+                }
         if old.get("enabled") != state.get("enabled") or old.get("peer_host") != state.get("peer_host"):
             _cluster_schedule_gui_restart()
         return {
@@ -13836,6 +13859,12 @@ def cluster_status() -> dict:
         warnings.append(config_error)
     if state.get("enabled") and not _cluster_vrrp_vips(interfaces_state):
         warnings.append("Keine VRRP-Instanz konfiguriert; Master-Erkennung nutzt die konfigurierte Rolle")
+    if (
+        state.get("enabled")
+        and _cluster_vrrp_vips(interfaces_state)
+        and summary["keepalived"] != "active"
+    ):
+        warnings.append("keepalived ist nicht aktiv (VRRP-Instanzen konfiguriert)")
     peer_status: dict = {}
     peer_error = ""
     if (
@@ -13943,7 +13972,8 @@ def cluster_sync(payload: str = "{}") -> dict:
                         "hash": config_hash,
                         "ok": True,
                         "error": "",
-                        "peer_node_id": response.get("node_id", ""),
+                        "peer_node_id": response.get("receiver_node_id")
+                        or response.get("node_id", ""),
                         "files": len(files),
                         "warnings": response.get("warnings") or [],
                     }
@@ -14328,6 +14358,11 @@ def cluster_switch(payload: str = "{}") -> dict:
                 raise HelperError(
                     "Finaler Lease-Abgleich fehlgeschlagen: " + str(lease.get("error") or "")
                 )
+        try:
+            peer_status = _cluster_ssh_envelope(state, {"action": "status"}, timeout=15)
+        except HelperError as exc:
+            raise HelperError("Peer nicht erreichbar: " + str(exc)) from exc
+        peer_priorities = peer_status.get("vrrp_priorities") or {}
         released = _cluster_ssh_envelope(state, {"action": "manual-release"}, timeout=20)
         if not released.get("ok"):
             raise HelperError(str(released.get("error") or "Peer konnte nicht freigegeben werden"))
@@ -14337,14 +14372,20 @@ def cluster_switch(payload: str = "{}") -> dict:
             interfaces_state = _load_network_state()
         except HelperError:
             interfaces_state = None
-        instances = [
-            str(entry.get("name") or "")
-            for entry in (interfaces_state or {}).get("vrrp") or []
-            if isinstance(entry, dict) and entry.get("name")
-        ]
-        for name in instances:
-            (flags_dir / f"vrrp-force-backup-{name}").write_text("1\n", encoding="utf-8")
-        return {"ok": True, "forced_backup": instances, "peer_released": True}
+        forced: list[str] = []
+        for entry in (interfaces_state or {}).get("vrrp") or []:
+            if not isinstance(entry, dict) or not entry.get("name"):
+                continue
+            name = str(entry["name"])
+            local_priority = int(entry.get("priority") or 0)
+            peer_priority = int(peer_priorities.get(name) or 0)
+            # Only force ourselves down when we would otherwise preempt the
+            # peer (or tie); a naturally lower-priority standby does not need
+            # the -100 weight and keeps health-check failover working.
+            if local_priority >= peer_priority:
+                (flags_dir / f"vrrp-force-backup-{name}").write_text("1\n", encoding="utf-8")
+                forced.append(name)
+        return {"ok": True, "forced_backup": forced, "peer_released": True}
     except HelperError as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -14424,12 +14465,58 @@ def cluster_rolling_update() -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _cluster_conntrackd_transition(master: bool) -> dict:
+    """Commit/resync conntrackd caches on VRRP role transitions."""
+    try:
+        state = _load_cluster_state()
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not state.get("enabled") or not state.get("conntrackd"):
+        return {"ok": True, "skipped": True}
+    binary = shutil.which("conntrackd")
+    if not binary or service_state(CONNTRACKD_SERVICE) != "active":
+        return {"ok": True, "skipped": True}
+    # Same sequence as the conntrackd primary-backup example:
+    # master commits the synced external cache, flushes caches, resyncs from
+    # the kernel table and pushes a bulk update; backup shortens kernel
+    # timeouts and requests a resync from the new master.
+    argv = (
+        [["-c"], ["-f"], ["-R"], ["-B"]]
+        if master
+        else [["-t"], ["-n"]]
+    )
+    errors: list[str] = []
+    for args in argv:
+        proc = run([binary, *args], timeout=20)
+        if proc.returncode != 0:
+            detail = (proc.stderr.strip() or proc.stdout.strip())[:200]
+            errors.append(f"conntrackd {' '.join(args)}: {detail or proc.returncode}")
+    if errors:
+        _log_net("CLUSTER conntrackd transition failed: " + "; ".join(errors))
+    return {"ok": not errors, "master": master, "errors": errors}
+
+
 def cluster_vrrp_notify() -> dict:
     try:
         state = _load_cluster_state()
         if not state.get("enabled"):
             return {"ok": True, "skipped": True}
-        return _cluster_services_sync()
+        force_backup = os.environ.get("SCUTARIUS_CLUSTER_FORCE_BACKUP") == "1"
+        if force_backup:
+            master = False
+        else:
+            try:
+                master = _cluster_local_master(state)
+            except HelperError:
+                master = False
+        if master:
+            for flag in Path("/run/scutarius").glob("vrrp-force-backup-*"):
+                flag.unlink(missing_ok=True)
+        result = _cluster_services_sync(master=master)
+        transition = _cluster_conntrackd_transition(master)
+        if isinstance(result, dict):
+            result["conntrackd_transition"] = transition
+        return result
     except HelperError as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -14455,6 +14542,7 @@ def cluster_receive(raw: str) -> dict:
             except Exception as exc:  # noqa: BLE001
                 raise HelperError("Archiv-Base64 ungueltig") from exc
             result = _cluster_apply_archive(archive, local_state=state, source="peer")
+            result["receiver_node_id"] = str(state.get("node_id") or "")
             _cluster_runtime_update(
                 {
                     "last_sync_received": {

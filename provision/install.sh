@@ -899,7 +899,7 @@ chmod 0600 /etc/scutarius/tls/key.pem
 ok "$(t "Self-signed TLS-Zertifikat vorhanden" "Self-signed TLS certificate present")"
 
 # --- root helper + sudoers --------------------------------------------------
-for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth scutarius-openvpn-auth scutarius-vrrp-check scutarius-vrrp-notify; do
+for script in scutarius-root scutarius-serve scutarius-netrollback scutarius-ctl scutarius-vpn-auth scutarius-openvpn-auth scutarius-vrrp-check scutarius-vrrp-notify scutarius-vrrp-notify-stop; do
     install -m 0755 -o root -g root "$SRC/provision/helper/$script" "/usr/local/sbin/$script"
 done
 cat >/etc/sudoers.d/80-scutarius <<'EOF'

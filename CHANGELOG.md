@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased - Phase 95 Nachbesserungen aus dem Zwei-Node-Test
+
+- **Cluster-Dienste**: `cluster-apply` und empfangene Syncs synchronisieren die
+  Master-only-Dienste immer; der Standby haelt `dnsmasq`/RA/Kea/ndppd aus.
+- **Host-Pinning**: `known_hosts` nutzt die effektive Sync-Peer-IP auch beim
+  Scan ueber die Management-Adresse.
+- **conntrackd-Failover**: VRRP-Notify committet/resynct die conntrackd-Caches
+  beim Master-Wechsel (`-c -f -R -B`), Backup nutzt `-t -n`.
+- **VRRP-Notify**: Eigener `scutarius-vrrp-notify-stop` fuer
+  `notify_stop`/`notify_fault` (Backup erzwingen, per `systemd-run`
+  entkoppelt); `cluster-switch` setzt Force-Flags nur bei lokaler Prioritaet
+  >= Peer und Master-Transitionen loeschen sie.
+- **UI/Verify**: Deaktivierte Submit-Buttons bleiben im Browser deaktiviert;
+  `verify.sh` akzeptiert `dnsmasq` auf dem Cluster-Standby als inaktiv.
+- **Anleitung**: [docs/CLUSTER-SETUP.md](docs/CLUSTER-SETUP.md) beschreibt
+  Aufbau, Tests und Fehlerbehebung des Zwei-Node-Clusters (`fw01`/`fw02`).
+
 ## 0.8.56 - 2026-12-31
 
 ### Release 0.8.56 - 2-Node-Cluster: VRRP, Config-/Lease-/Fail2ban-Sync, conntrackd (Phase 95)

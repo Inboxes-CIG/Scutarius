@@ -591,13 +591,20 @@
       form.__dsSubmitting = true;
       var buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"], button:not([type])'));
       window.setTimeout(function () {
-        buttons.forEach(function (btn) { btn.disabled = true; });
+        buttons.forEach(function (btn) {
+          if (btn.disabled) return;
+          btn.disabled = true;
+          btn.setAttribute("data-ds-guard-disabled", "1");
+        });
       }, 0);
     });
     window.addEventListener("pageshow", function () {
       document.querySelectorAll("form").forEach(function (form) {
         form.__dsSubmitting = false;
-        form.querySelectorAll("button:disabled[type=submit]").forEach(function (btn) { btn.disabled = false; });
+        form.querySelectorAll('button[data-ds-guard-disabled="1"]').forEach(function (btn) {
+          btn.disabled = false;
+          btn.removeAttribute("data-ds-guard-disabled");
+        });
       });
     });
   }

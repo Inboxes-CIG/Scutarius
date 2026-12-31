@@ -2403,8 +2403,8 @@ def render_keepalived(state: dict, router_id: str = "fw01") -> str:
             f"    advert_int {int(entry['advert_int'])}",
             "    notify_master /usr/local/sbin/scutarius-vrrp-notify",
             "    notify_backup /usr/local/sbin/scutarius-vrrp-notify",
-            "    notify_fault /usr/local/sbin/scutarius-vrrp-notify",
-            "    notify_stop /usr/local/sbin/scutarius-vrrp-notify",
+            "    notify_fault /usr/local/sbin/scutarius-vrrp-notify-stop",
+            "    notify_stop /usr/local/sbin/scutarius-vrrp-notify-stop",
         ]
         if entry.get("preempt", True):
             lines.append("    preempt")

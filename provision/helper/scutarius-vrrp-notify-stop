@@ -1,0 +1,8 @@
+#!/bin/bash
+# keepalived notify hook for stop/fault: force backup role even if the VIP is
+# still locally assigned while keepalived shuts down. Run detached from the
+# keepalived service cgroup so stopping dnsmasq/radvd/kea cannot deadlock the
+# keepalived stop job.
+exec /usr/bin/systemd-run --collect --quiet \
+    --setenv=SCUTARIUS_CLUSTER_FORCE_BACKUP=1 \
+    /usr/local/sbin/scutarius-root cluster-vrrp-notify

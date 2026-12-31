@@ -1267,6 +1267,16 @@ wurden entfernt; `/installer` leitet auf `/interfaces` um.
   i18n DE/EN; Installer installiert `conntrackd`, VRRP-Helfer und
   Cluster-Sudoers-Eintrag; `verify.sh` prueft Cluster-Konfiguration, Keys,
   Authorized-Key, conntrackd, Timer/Path-Units.
+- **Nachbesserungen aus dem Zwei-Node-Test**: `_cluster_services_sync` wird
+  beim Cluster-Apply und nach jedem empfangenen Sync aufgerufen (Standby haelt
+  DNS/DHCP/RA/Kea/ndppd aus); `render_known_hosts` schreibt das Host-Feld auf
+  die effektive Sync-Peer-IP; der VRRP-Notify-Hook committet/resynct
+  conntrackd-Caches beim Master-/Backup-Uebergang; `scutarius-vrrp-notify-stop`
+  erzwingt Backup fuer `notify_stop`/`notify_fault` und entkoppelt die
+  Aufraeumaktion per `systemd-run`; `cluster-switch` setzt Force-Flags nur bei
+  lokaler Prioritaet >= Peer-Prioritaet und Master-Transitionen loeschen sie;
+  `ui.js` reaktiviert nur vom Submit-Guard deaktivierte Buttons;
+  `verify.sh` beruecksichtigt die Cluster-Standby-Rolle.
 - **Version**: 0.8.56. **Tests**: `tests/phase95_unit.py`, bestehende
   Phase-Tests, VM-/Browser-Pruefung.
 

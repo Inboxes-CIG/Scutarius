@@ -1295,6 +1295,10 @@ Seit Phase 43 uebernimmt der Konsolen-Installer die komplette Ersteinrichtung
 - **GUI/Netz**: LAN-VIP + Node-IPs, Standby read-only, WAN-SNAT auf WAN-VIP,
   Split-Brain-Warnung, kein Fencing; VPN-Sitzungen werden nicht migriert
   (Reconnect, WireGuard auf beiden Nodes mit identischen Keys).
+- **Zwei-Node-Test**: Aufbau und Testanleitung in
+  [CLUSTER-SETUP.md](CLUSTER-SETUP.md); auf zwei VMs wurden VRRP,
+  manueller/automatischer/Health-Check-Failover, Config-/Lease-/Fail2ban-Sync,
+  conntrackd-Commit, Standby-Read-only, Peer-Ausfall und Rollback geprueft.
 - **Version**: 0.8.56. **Tests**: `tests/phase95_unit.py`, VM-/Browser-Pruefung.
 
 ## Phase 94 - Scutarius Custos Sender als rsyslog-Option (umgesetzt)

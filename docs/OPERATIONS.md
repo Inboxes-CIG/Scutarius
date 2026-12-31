@@ -2454,6 +2454,14 @@ SCUTARIUS_ADMIN_PASSWORD='<Passwort>' python3 tests/phase25_live.py
   synchronisiert (WireGuard baut Handshake neu auf, OpenConnect/OpenVPN/IPsec
   reconnecten). `verify.sh` prueft Cluster-Konfiguration, Keys, Authorized-Key,
   conntrackd und Sync-Units.
+- **Zwei-Node-Test/Anleitung**: Schritt-fuer-Schritt-Aufbau, Adressplan,
+  Testfaelle und Troubleshooting stehen in
+  [CLUSTER-SETUP.md](CLUSTER-SETUP.md). Der Test auf zwei VMs (`fw01`/`fw02`)
+  deckte u. a. folgende Punkte ab: Standby-Dienste (`dnsmasq` aus), Host-Pinning
+  bei getrenntem Sync-Netz, conntrackd-Commit beim Master-Wechsel,
+  `notify_stop`/`notify_fault` mit eigenem Helper, prioritaetsbewusster
+  manueller Wechsel, Health-Check-Failover, Standby-Read-only und
+  `verify.sh` auf beiden Rollen.
 - **Version**: 0.8.56. **Tests**: `tests/phase95_unit.py`, VM- und
   Browser-Pruefung.
 

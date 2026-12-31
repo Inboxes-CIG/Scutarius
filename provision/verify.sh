@@ -658,9 +658,24 @@ if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scut
             fail "Zustand $statefile fehlt"
         fi
     done
+    CLUSTER_ENABLED=false
+    CLUSTER_MASTER=true
+    if [[ -f /etc/scutarius/cluster.json ]] && jq -e '.enabled == true' /etc/scutarius/cluster.json >/dev/null 2>&1; then
+        CLUSTER_ENABLED=true
+        CLUSTER_ROLE_JSON=$(/usr/local/sbin/scutarius-root cluster-role 2>/dev/null || true)
+        if jq -e '.ok == true and .enabled == true and .master == false' <<<"$CLUSTER_ROLE_JSON" >/dev/null 2>&1; then
+            CLUSTER_MASTER=false
+        fi
+    fi
     DNS_NEED=$(jq -r '([.interfaces[]? | select((.dhcp_server.enabled == true) or (.dns.enabled == true))] | length) + (if ((.dns_static // []) | length) > 0 then 1 else 0 end)' /etc/scutarius/interfaces.json 2>/dev/null || echo 0)
     if [[ ${DNS_NEED:-0} -gt 0 ]]; then
-        if systemctl is-active --quiet dnsmasq; then
+        if [[ "$CLUSTER_ENABLED" == "true" && "$CLUSTER_MASTER" == "false" ]]; then
+            if systemctl is-active --quiet dnsmasq; then
+                fail "dnsmasq laeuft auf dem Cluster-Standby (muss deaktiviert sein)"
+            else
+                pass "dnsmasq im Cluster-Standby deaktiviert (Master-only-Dienst)"
+            fi
+        elif systemctl is-active --quiet dnsmasq; then
             pass "dnsmasq aktiv (DHCP/DNS/Static-Eintraege konfiguriert)"
         else
             fail "dnsmasq sollte aktiv sein, ist aber aus"
@@ -772,8 +787,8 @@ if command -v conntrackd >/dev/null 2>&1; then
 else
     fail "conntrackd fehlt"
 fi
-if [[ -x /usr/local/sbin/scutarius-vrrp-check && -x /usr/local/sbin/scutarius-vrrp-notify ]]; then
-    pass "VRRP-Helfer scutarius-vrrp-check/-notify vorhanden"
+if [[ -x /usr/local/sbin/scutarius-vrrp-check && -x /usr/local/sbin/scutarius-vrrp-notify && -x /usr/local/sbin/scutarius-vrrp-notify-stop ]]; then
+    pass "VRRP-Helfer scutarius-vrrp-check/-notify/-notify-stop vorhanden"
 else
     fail "VRRP-Helfer fehlen"
 fi
@@ -1410,6 +1425,8 @@ else
 fi
 if systemctl is-active --quiet dnsmasq; then
     pass "dnsmasq aktiv (DNS-Filter wirksam)"
+elif [[ "$CLUSTER_ENABLED" == "true" && "$CLUSTER_MASTER" == "false" ]]; then
+    pass "dnsmasq im Cluster-Standby deaktiviert (DNS-Filter erst auf dem Master)"
 else
     warn "dnsmasq nicht aktiv (DNS-Filter greift erst bei aktivem DHCP/DNS)"
 fi
