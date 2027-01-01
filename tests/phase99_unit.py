@@ -39,25 +39,25 @@ def main() -> int:
         encoding="utf-8"
     )
 
-    check("product version is 0.8.60", config.PRODUCT_VERSION == "0.8.60", config.PRODUCT_VERSION)
+    check("product version is 0.8.61", config.PRODUCT_VERSION == "0.8.61", config.PRODUCT_VERSION)
     check(
-        "README files document 0.8.60",
-        "`0.8.60`" in readme_de and "`0.8.60`" in readme_en,
+        "README files document 0.8.61",
+        "`0.8.61`" in readme_de and "`0.8.61`" in readme_en,
     )
     check(
-        "changelog records release 0.8.60 / Phase 99 and keeps 0.8.59",
-        "## 0.8.60 - " in changelog
+        "changelog records release 0.8.61 / Phase 99 and keeps 0.8.59",
+        "## 0.8.61 - " in changelog
         and "Phase 99" in changelog
         and "## 0.8.59 - " in changelog
         and "99-scutarius-unmanaged.network" in changelog,
     )
     check(
-        "agenda records Phase 99 / 0.8.60",
-        "Phase 99" in agenda and "0.8.60" in agenda and "Phasen 0–99" in agenda,
+        "agenda records Phase 99 / 0.8.61",
+        "Phase 99" in agenda and "0.8.61" in agenda and "Phasen 0–100" in agenda,
     )
     for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md"):
         text = (REPO / "docs" / name).read_text(encoding="utf-8")
-        check(f"docs/{name} documents Phase 99", "Phase 99" in text and "0.8.60" in text)
+        check(f"docs/{name} documents Phase 99", "Phase 99" in text and "0.8.61" in text)
 
     check(
         "unmanaged catch-all network file is ordered before dracut default and disables management",

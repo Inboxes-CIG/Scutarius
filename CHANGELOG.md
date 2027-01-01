@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.61 - 2027-01-01
+
+### Release 0.8.61 - DHCP-Option Default-Route (an/aus) pro Interface (Phase 100)
+
+- **Interface/DHCP**: Bei aktivem DHCPv4- oder DHCPv6-Client gibt es die Option
+  **Default-Route (DHCP)** mit **An/Aus** (`dhcp_use_routes`, Standard `an`).
+  Im Formular erscheint sie nur, wenn DHCPv4 oder DHCPv6 aktiviert ist.
+- **Netplan**: Bei `Aus` werden `dhcp4-overrides: {use-routes: false}` bzw.
+  `dhcp6-overrides: {use-routes: false}` gerendert; die Interface-Adresse und
+  DNS-Einstellungen kommen weiterhin per DHCP, aber DHCP-Routen (inkl.
+  Default-Route) werden nicht uebernommen. Bestehende Netplan-Dateien werden
+  beim Einlesen entsprechend erkannt.
+- **Produktversion**: `0.8.61` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase100_unit.py`, Browser-/VM-Pruefung.
+
 ## 0.8.60 - 2027-01-01
 
 ### Release 0.8.60 - Hot-Add-NICs bleiben unmanaged (Phase 99)

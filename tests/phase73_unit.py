@@ -162,7 +162,7 @@ check(
     and 'OpenVPN User-VPN deaktiviert (Zustand)' in verify_sh,
 )
 
-check("product version is 0.8.60", config.PRODUCT_VERSION == "0.8.60", config.PRODUCT_VERSION)
+check("product version is 0.8.61", config.PRODUCT_VERSION == "0.8.61", config.PRODUCT_VERSION)
 
 print()
 if FAILURES:

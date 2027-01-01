@@ -232,6 +232,12 @@
         </label>
         <label class="check"><input type="checkbox" name="dhcp4" {{ 'checked' if edit.dhcp4 }}> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6" {{ 'checked' if edit.dhcp6 }}> DHCPv6-Client</label>
+        <label data-dhcp-route>Default-Route (DHCP)
+          <select name="dhcp_use_routes">
+            <option value="on" {{ 'selected' if edit.dhcp_use_routes is not defined or edit.dhcp_use_routes }}>An</option>
+            <option value="off" {{ 'selected' if edit.dhcp_use_routes is defined and not edit.dhcp_use_routes }}>Aus</option>
+          </select>
+        </label>
         <label class="check"><input type="checkbox" name="accept_ra" {{ 'checked' if edit.accept_ra }}> Router Advertisements (SLAAC)</label>
         <label>ARP-Modus
           <select name="arp_mode">
@@ -505,6 +511,12 @@
         </label>
         <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label data-dhcp-route>Default-Route (DHCP)
+          <select name="dhcp_use_routes">
+            <option value="on" selected>An</option>
+            <option value="off">Aus</option>
+          </select>
+        </label>
         <label class="check"><input type="checkbox" name="accept_ra"> SLAAC (accept-ra)</label>
         <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
         <label>ARP-Modus
@@ -549,6 +561,12 @@
         <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:20::1/64"></label>
         <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label data-dhcp-route>Default-Route (DHCP)
+          <select name="dhcp_use_routes">
+            <option value="on" selected>An</option>
+            <option value="off">Aus</option>
+          </select>
+        </label>
         <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
         <label>ARP-Modus
           <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
@@ -577,6 +595,12 @@
         <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:88::1/64"></label>
         <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label data-dhcp-route>Default-Route (DHCP)
+          <select name="dhcp_use_routes">
+            <option value="on" selected>An</option>
+            <option value="off">Aus</option>
+          </select>
+        </label>
         <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
         <label>ARP-Modus
           <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>
@@ -621,6 +645,12 @@
         <label>IPv6 (CIDR) <input name="address6" placeholder="fd00:90::1/64"></label>
         <label class="check"><input type="checkbox" name="dhcp4"> DHCPv4-Client</label>
         <label class="check"><input type="checkbox" name="dhcp6"> DHCPv6-Client</label>
+        <label data-dhcp-route>Default-Route (DHCP)
+          <select name="dhcp_use_routes">
+            <option value="on" selected>An</option>
+            <option value="off">Aus</option>
+          </select>
+        </label>
         <label>MTU <input name="mtu" type="number" min="68" max="65535" value="1500"></label>
         <label>ARP-Modus
           <select name="arp_mode">{% for mode in arp_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}</select>

@@ -364,6 +364,10 @@ def interface_common_from_form(form) -> dict:
         "addresses": addresses_from_form(form),
         "dhcp4": form.get("dhcp4") == "on",
         "dhcp6": form.get("dhcp6") == "on",
+        "dhcp_use_routes": str(form.get("dhcp_use_routes", "on"))
+        .strip()
+        .lower()
+        not in ("off", "0", "false", "no", "aus"),
         "accept_ra": form.get("accept_ra") == "on",
         "gateway": str(form.get("gateway", "")).strip(),
         "gateway6": str(form.get("gateway6", "")).strip(),

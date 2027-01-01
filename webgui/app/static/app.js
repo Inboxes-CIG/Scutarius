@@ -106,6 +106,20 @@
     sync(false);
   });
 
+  // Interface forms: show the DHCP default-route option only with a DHCP client.
+  document.querySelectorAll('form[action="/interfaces/update"], form[action="/interfaces/add"]').forEach(function (form) {
+    var dhcp4 = form.querySelector('input[name="dhcp4"]');
+    var dhcp6 = form.querySelector('input[name="dhcp6"]');
+    var route = form.querySelector("[data-dhcp-route]");
+    if (!route || (!dhcp4 && !dhcp6)) return;
+    var sync = function () {
+      route.hidden = !((dhcp4 && dhcp4.checked) || (dhcp6 && dhcp6.checked));
+    };
+    if (dhcp4) dhcp4.addEventListener("change", sync);
+    if (dhcp6) dhcp6.addEventListener("change", sync);
+    sync();
+  });
+
   // VRRP form: v2 only IPv4, v3 has no authentication
   document.querySelectorAll("[data-vrrp-form]").forEach(function (form) {
     var version = form.querySelector("[data-vrrp-version]");

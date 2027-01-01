@@ -623,6 +623,9 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
     dhcp4 = _bool(raw.get("dhcp4"), False)
     dhcp6 = _bool(raw.get("dhcp6"), False)
     accept_ra = _bool(raw.get("accept-ra", raw.get("accept_ra")), False)
+    dhcp_use_routes = _bool(
+        raw.get("dhcp_use_routes", raw.get("dhcp_default_route")), True
+    )
     # DHCP and additional static addresses may coexist (e.g. a DHCP WAN with
     # extra routed WAN IPs); gateways are still not allowed with DHCP below.
 
@@ -684,6 +687,7 @@ def normalize_interface(raw: dict, zones: dict, inventory: list[dict] | None) ->
         "dhcp4": dhcp4,
         "dhcp6": dhcp6,
         "accept_ra": accept_ra,
+        "dhcp_use_routes": dhcp_use_routes,
         "gateway": gateway,
         "gateway6": gateway6,
         "dns_servers": dns_servers,
@@ -1892,6 +1896,11 @@ def _apply_l3(
         cfg["dhcp6"] = True
     if item.get("accept_ra"):
         cfg["accept-ra"] = True
+    if not bool(item.get("dhcp_use_routes", True)):
+        if item.get("dhcp4"):
+            cfg["dhcp4-overrides"] = {"use-routes": False}
+        if item.get("dhcp6"):
+            cfg["dhcp6-overrides"] = {"use-routes": False}
     shared = set(shared_lan or []) | set(shared_wan or [])
     if item.get("addresses"):
         addresses: list[str] = []
@@ -2934,6 +2943,19 @@ def state_from_netplan(inv: list[dict] | None = None) -> dict:
 
     def base_item(name: str, kind: str, cfg: dict) -> dict:
         gateway, gateway6 = gateways(cfg)
+        dhcp_use_routes = True
+        for family in ("dhcp4", "dhcp6"):
+            if cfg.get(family):
+                overrides = cfg.get(f"{family}-overrides")
+                if isinstance(overrides, dict):
+                    value = overrides.get("use-routes")
+                    if value is False or str(value).strip().lower() in (
+                        "false",
+                        "no",
+                        "off",
+                        "0",
+                    ):
+                        dhcp_use_routes = False
         return {
             "name": name,
             "label": "",
@@ -2943,6 +2965,7 @@ def state_from_netplan(inv: list[dict] | None = None) -> dict:
             "dhcp4": bool(cfg.get("dhcp4")),
             "dhcp6": bool(cfg.get("dhcp6")),
             "accept_ra": bool(cfg.get("accept-ra")),
+            "dhcp_use_routes": dhcp_use_routes,
             "gateway": gateway,
             "gateway6": gateway6,
             "dns_servers": list((cfg.get("nameservers") or {}).get("addresses") or []),

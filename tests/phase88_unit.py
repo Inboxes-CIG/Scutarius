@@ -37,7 +37,7 @@ def load(name: str):
 def main() -> int:
     config = load("config")
     migrations = load("migrations")
-    check("product version is 0.8.60", config.PRODUCT_VERSION == "0.8.60", config.PRODUCT_VERSION)
+    check("product version is 0.8.61", config.PRODUCT_VERSION == "0.8.61", config.PRODUCT_VERSION)
 
     # ----------------------------------------------------- default rules
     defaults = rules.default_filter_rules(["wan0"])
@@ -231,13 +231,13 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 88 / 0.8.60",
-        "## 0.8.60" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 88 / 0.8.61",
+        "## 0.8.61" in changelog
         and "Phase 88" in changelog
-        and "`0.8.60`" in (REPO / "README.md").read_text(encoding="utf-8")
-        and "`0.8.60`" in (REPO / "README.en.md").read_text(encoding="utf-8")
+        and "`0.8.61`" in (REPO / "README.md").read_text(encoding="utf-8")
+        and "`0.8.61`" in (REPO / "README.en.md").read_text(encoding="utf-8")
         and "Phase 88" in agenda
-        and "0.8.60" in agenda
+        and "0.8.61" in agenda
         and all(
             "Phase 88" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")
