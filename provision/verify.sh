@@ -302,7 +302,7 @@ if systemctl is-active --quiet suricata; then
         else
             fail "IPS: nftables-Chains ips_input/ips_output fehlen"
         fi
-        if grep -Fq 'meta skuid "syslog" ct mark set 0x40000000' <<<"$RULESET" \
+        if grep -Eq 'meta skuid ("syslog"|[0-9]+) ct mark set 0x40000000' <<<"$RULESET" \
                 && grep -Fq 'ct mark 0x40000000 return' <<<"$RULESET"; then
             pass "IPS: rsyslog-Traffic symmetrisch von NFQUEUE ausgenommen (Conntrack-Mark)"
         else

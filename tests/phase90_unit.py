@@ -35,7 +35,7 @@ def load(name: str):
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.62", config.PRODUCT_VERSION == "0.8.62", config.PRODUCT_VERSION)
+    check("product version is 0.8.63", config.PRODUCT_VERSION == "0.8.63", config.PRODUCT_VERSION)
 
     readme_de = (REPO / "README.md").read_text(encoding="utf-8")
     readme_en = (REPO / "README.en.md").read_text(encoding="utf-8")
@@ -193,14 +193,14 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 90 / 0.8.62",
-        "## 0.8.62" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 90 / 0.8.63",
+        "## 0.8.63" in changelog
         and "Phase 90" in changelog
-        and "`0.8.62`" in readme_de
-        and "`0.8.62`" in readme_en
+        and "`0.8.63`" in readme_de
+        and "`0.8.63`" in readme_en
         and "Phase 90" in agenda
-        and "0.8.62" in agenda
-        and "0.8.62" in home
+        and "0.8.63" in agenda
+        and "0.8.63" in home
         and all(
             "Phase 90" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

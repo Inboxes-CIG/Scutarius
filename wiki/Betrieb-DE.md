@@ -51,7 +51,7 @@ und die VPN-Portregeln fehlen entsprechend.
   entfernt. Die Sidebar hat einen flachen Firewall-Einstieg; IPv4/IPv6 und
   Filter/NAT/Adresslisten werden auf der Firewall-Seite umgeschaltet.
 - **Themes**: Fünf wählbare Designs mit je einer Hell- und Dunkel-Variante (Refined Flat Ops, Nightwatch, Daylight, Ironclad, Terra) teilen sich das eine Stylesheet; Fira Sans/Fira Code bleiben lokal gebündelt.
-- **Refined Flat Ops (0.8.62)**: Fira Sans (UI) und Fira Code (Daten) sind als
+- **Refined Flat Ops (0.8.63)**: Fira Sans (UI) und Fira Code (Daten) sind als
   lokale WOFF2-Dateien (SIL OFL) gebündelt und funktionieren offline. Sidebar
   mit scrollbarer Navigation und festem Benutzer-Footer, Seitenkopf mit
   Icon-Kachel, Terminal-Panels, Tab-Counts und
@@ -87,54 +87,54 @@ und die VPN-Portregeln fehlen entsprechend.
   mit mehreren Zielen und Quellenauswahl pro Ziel sowie Skripte/Cron mit drei
   Tabs.
 
-- **2-Node-Cluster (0.8.62)**: Unter **System → Cluster** lassen sich zwei Scutarius-Nodes als Active/Passive-Cluster betreiben: VRRP-VIPs (IPv4/IPv6, Unicast, Health-Checks, Track-Interfaces, manueller Master-Wechsel), master-autoritativer Shared-Config-Sync über SSH (Cluster-Key, Host-Pinning, Manifest/SHA-256, Historie/Rollback), DHCP-Lease-Sync (dnsmasq/Kea), Fail2ban-Ban-Sync (bidirektional, persistent, Unban gewinnt), conntrackd über dediziertes Sync-Netz, GUI über LAN-VIP + Node-IPs, Standby-GUI read-only und Split-Brain-Warnung. VPN-Sitzungen werden nicht migriert (Reconnect); Konfiguration/Schlüssel werden repliziert. Die Cluster-UI stößt auch das rollierende Update an (Standby aktualisieren, Master wechseln, alten Master aktualisieren). Eine Schritt-für-Schritt-Anleitung für den Aufbau und Test mit zwei Nodes steht in `docs/CLUSTER-SETUP.md`.
-- **Scutarius Custos Sender unter rsyslog (0.8.62)**: Unter **System → Überwachung → Remote-Syslog** lässt sich als Zieltyp **Scutarius Custos (Sender)** wählen. Der Sender überträgt Suricata `eve.json`, `audit.log`, `auth.log` und gefiltertes `kern.log` mit den Custos-Tags/Facilities und eigenen Disk-Queues per TCP (Standard 514) an den Custos-Empfänger; die Quellen sind einzeln wählbar.
-- **WebGUI-Texte & rsyslog-Ausschluss (0.8.62)**: Die WebGUI-Texte behaupten nicht mehr, die GUI sei im LAN/VPN erreichbar (Footer/Login bereinigt, Dashboard zeigt **nur LAN/Management**; VPN-Zugriff nur per eigener Firewall-Regel). Ausgehender rsyslog-Traffic wird von Firewall-Logging und Suricata ausgenommen (Output-Bypass per UID `syslog`, IPS-NFQUEUE-Bypass, IDS-BPF-Filter auf die Zielports), damit keine Log-Schleife entsteht.
-- **Firewall-Defaults mit WAN-Zone & Listen ohne Zusatz-Scroll (0.8.62)**: Die Standardregeln **Forward invalid**, **established** und **Block WAN traffic** nutzen die Quell-Zone **WAN** (der WAN-Drop als ein IPv4-/IPv6-Paar für alle WAN-Interfaces); die HIP-Standardregeln wurden entfernt (HIP bleibt als eigenes Protokoll wählbar). Migration Schema 29 aktualisiert bestehende Defaults. Die Tabellen unter **Filter** sowie **srcnat**/**dstnat** wachsen mit dem Inhalt, statt einen eigenen vertikalen Scrollbereich zu erzeugen.
-- **OpenConnect standardmäßig deaktiviert (0.8.62)**: Nach einer Neuinstallation ist OpenConnect deaktiviert; ocserv läuft nicht und die Firewall öffnet keinen OpenConnect-Port. Aktivierung und Konfiguration erfolgen unter **OpenConnect → Server** (Checkbox **OpenConnect-Server aktiv**), lokale Benutzer unter **Lokale Benutzer**; bestehende OpenConnect-Konfigurationen bleiben bei Updates erhalten.
-- **Firewall-Regeln – Phase 86 (0.8.62)**: Filterregeln unterstützen zusätzlich SCTP, GRE, ESP, AH, IGMP (nur IPv4), PIM, VRRP und sonstige IP-Protokollnummern 0–255; TCP-Flags können als gesetzt/nicht gesetzt gewählt und ein Rate-Limit (Pakete pro Sekunde/Minute/Stunde/Tag, optionaler Burst) gesetzt werden. Überschuss wird von den Folgeregeln geprüft.
-- **Standardregeln ohne pauschales untracked-Accept – Phase 88 (0.8.62)**: Die eingebauten Regeln `Allow untracked input traffic` und `Allow untracked forwarded traffic` (`ct state untracked accept`) wurden entfernt; Migration Schema 28 entfernt sie auch aus bestehenden Installationen. `untracked` bleibt als Connection-State für eigene Regeln wählbar.
-- **Firewall-NAT ohne Legacy-IPsec-Pool – Phase 87 (0.8.62)**: Die System-Masquerade nimmt nur noch `remote_ts`-Netze aktivierter policy-basierter IPsec-Verbindungen aus; der alte Default `10.20.0.0/24` (`ipsec_pool`) wird nicht mehr verwendet. Auch Multi-WAN, Suricata-`HOME_NET`, WireGuard-/Interface-Reservierungen, Installer/Wizard und die NAT-Systemzeile führen ihn nicht mehr; alte `ipsec_pool`-Schlüssel in `config.json` werden ignoriert.
-- **BGP-Filter & next-hop-self – Phase 89 (0.8.62)**: Route-Maps wirken als BGP-Filterketten mit Inline-Prefix (CIDR, optional `ge`/`le`), Prefix-/Community-Listen, AND je Sequenz, OR über mehrere Permit-Sequenzen und implizitem Deny am Ende; Familienprüfung IPv4/IPv6, Sequenzen bearbeiten/verschieben, `next-hop-self` pro Neighbor.
-- **Theme-Auswahl (0.8.62)**: Unter **System → Darstellung** lassen sich fünf Themes (Refined Flat Ops, Nightwatch, Daylight, Ironclad, Terra) jeweils in Dunkel oder Hell wählen; die Schnellwahl im Kopfbereich wechselt das Theme, Sonne/Mond den Modus. Die Auswahl wird browser-lokal gespeichert.
-- **UI-Feinschliff (0.8.62)**: Die Kennzahlenleisten unter dem Seitenkopf wurden auf allen Unterseiten entfernt; die Tab-Leisten stehen wieder direkt oben unter dem Seitenkopf. Dashboard und Login bleiben unverändert.
-- **UI-Update „Refined Flat Ops“ (0.8.62)**: Einheitliches Slate-/Elektroblau-Design mit lokal gebündelten Schriften Fira Sans/Fira Code (offline, SIL OFL); überarbeitete Sidebar, Seitenkopf, Karten, Tabellen, Formulare, Tabs, Dialoge/Drawer, Status-Badges sowie Terminal-Panels auf allen Fachseiten; schlankeres Login und bereinigte Kopfbereiche.
-- **OpenConnect-Schutz & Protokoll (0.8.62)**: Unter **OpenConnect → Server**
+- **2-Node-Cluster (0.8.63)**: Unter **System → Cluster** lassen sich zwei Scutarius-Nodes als Active/Passive-Cluster betreiben: VRRP-VIPs (IPv4/IPv6, Unicast, Health-Checks, Track-Interfaces, manueller Master-Wechsel), master-autoritativer Shared-Config-Sync über SSH (Cluster-Key, Host-Pinning, Manifest/SHA-256, Historie/Rollback), DHCP-Lease-Sync (dnsmasq/Kea), Fail2ban-Ban-Sync (bidirektional, persistent, Unban gewinnt), conntrackd über dediziertes Sync-Netz, GUI über LAN-VIP + Node-IPs, Standby-GUI read-only und Split-Brain-Warnung. VPN-Sitzungen werden nicht migriert (Reconnect); Konfiguration/Schlüssel werden repliziert. Die Cluster-UI stößt auch das rollierende Update an (Standby aktualisieren, Master wechseln, alten Master aktualisieren). Eine Schritt-für-Schritt-Anleitung für den Aufbau und Test mit zwei Nodes steht in `docs/CLUSTER-SETUP.md`.
+- **Scutarius Custos Sender unter rsyslog (0.8.63)**: Unter **System → Überwachung → Remote-Syslog** lässt sich als Zieltyp **Scutarius Custos (Sender)** wählen. Der Sender überträgt Suricata `eve.json`, `audit.log`, `auth.log` und gefiltertes `kern.log` mit den Custos-Tags/Facilities und eigenen Disk-Queues per TCP (Standard 514) an den Custos-Empfänger; die Quellen sind einzeln wählbar.
+- **WebGUI-Texte & rsyslog-Ausschluss (0.8.63)**: Die WebGUI-Texte behaupten nicht mehr, die GUI sei im LAN/VPN erreichbar (Footer/Login bereinigt, Dashboard zeigt **nur LAN/Management**; VPN-Zugriff nur per eigener Firewall-Regel). Ausgehender rsyslog-Traffic wird von Firewall-Logging und Suricata ausgenommen (Output-Bypass per UID `syslog`, IPS-NFQUEUE-Bypass, IDS-BPF-Filter auf die Zielports), damit keine Log-Schleife entsteht.
+- **Firewall-Defaults mit WAN-Zone & Listen ohne Zusatz-Scroll (0.8.63)**: Die Standardregeln **Forward invalid**, **established** und **Block WAN traffic** nutzen die Quell-Zone **WAN** (der WAN-Drop als ein IPv4-/IPv6-Paar für alle WAN-Interfaces); die HIP-Standardregeln wurden entfernt (HIP bleibt als eigenes Protokoll wählbar). Migration Schema 29 aktualisiert bestehende Defaults. Die Tabellen unter **Filter** sowie **srcnat**/**dstnat** wachsen mit dem Inhalt, statt einen eigenen vertikalen Scrollbereich zu erzeugen.
+- **OpenConnect standardmäßig deaktiviert (0.8.63)**: Nach einer Neuinstallation ist OpenConnect deaktiviert; ocserv läuft nicht und die Firewall öffnet keinen OpenConnect-Port. Aktivierung und Konfiguration erfolgen unter **OpenConnect → Server** (Checkbox **OpenConnect-Server aktiv**), lokale Benutzer unter **Lokale Benutzer**; bestehende OpenConnect-Konfigurationen bleiben bei Updates erhalten.
+- **Firewall-Regeln – Phase 86 (0.8.63)**: Filterregeln unterstützen zusätzlich SCTP, GRE, ESP, AH, IGMP (nur IPv4), PIM, VRRP und sonstige IP-Protokollnummern 0–255; TCP-Flags können als gesetzt/nicht gesetzt gewählt und ein Rate-Limit (Pakete pro Sekunde/Minute/Stunde/Tag, optionaler Burst) gesetzt werden. Überschuss wird von den Folgeregeln geprüft.
+- **Standardregeln ohne pauschales untracked-Accept – Phase 88 (0.8.63)**: Die eingebauten Regeln `Allow untracked input traffic` und `Allow untracked forwarded traffic` (`ct state untracked accept`) wurden entfernt; Migration Schema 28 entfernt sie auch aus bestehenden Installationen. `untracked` bleibt als Connection-State für eigene Regeln wählbar.
+- **Firewall-NAT ohne Legacy-IPsec-Pool – Phase 87 (0.8.63)**: Die System-Masquerade nimmt nur noch `remote_ts`-Netze aktivierter policy-basierter IPsec-Verbindungen aus; der alte Default `10.20.0.0/24` (`ipsec_pool`) wird nicht mehr verwendet. Auch Multi-WAN, Suricata-`HOME_NET`, WireGuard-/Interface-Reservierungen, Installer/Wizard und die NAT-Systemzeile führen ihn nicht mehr; alte `ipsec_pool`-Schlüssel in `config.json` werden ignoriert.
+- **BGP-Filter & next-hop-self – Phase 89 (0.8.63)**: Route-Maps wirken als BGP-Filterketten mit Inline-Prefix (CIDR, optional `ge`/`le`), Prefix-/Community-Listen, AND je Sequenz, OR über mehrere Permit-Sequenzen und implizitem Deny am Ende; Familienprüfung IPv4/IPv6, Sequenzen bearbeiten/verschieben, `next-hop-self` pro Neighbor.
+- **Theme-Auswahl (0.8.63)**: Unter **System → Darstellung** lassen sich fünf Themes (Refined Flat Ops, Nightwatch, Daylight, Ironclad, Terra) jeweils in Dunkel oder Hell wählen; die Schnellwahl im Kopfbereich wechselt das Theme, Sonne/Mond den Modus. Die Auswahl wird browser-lokal gespeichert.
+- **UI-Feinschliff (0.8.63)**: Die Kennzahlenleisten unter dem Seitenkopf wurden auf allen Unterseiten entfernt; die Tab-Leisten stehen wieder direkt oben unter dem Seitenkopf. Dashboard und Login bleiben unverändert.
+- **UI-Update „Refined Flat Ops“ (0.8.63)**: Einheitliches Slate-/Elektroblau-Design mit lokal gebündelten Schriften Fira Sans/Fira Code (offline, SIL OFL); überarbeitete Sidebar, Seitenkopf, Karten, Tabellen, Formulare, Tabs, Dialoge/Drawer, Status-Badges sowie Terminal-Panels auf allen Fachseiten; schlankeres Login und bereinigte Kopfbereiche.
+- **OpenConnect-Schutz & Protokoll (0.8.63)**: Unter **OpenConnect → Server**
   ist der Brute-Force-Schutz konfigurierbar (Standard: aktiv, 5 Fehlversuche,
   15 Minuten Sperre je Quell-IP); der PAM-Helfer führt den Zustand in
   `/etc/scutarius/vpn-auth-state.json`. Fehlgeschlagene Anmeldeversuche stehen
   mit versuchtem Benutzernamen, Quell-IP, Grund und Sperrzeit im
   **Verbindungsprotokoll**; aktive IP-Sperren lassen sich dort aufheben. Die
   Tabelle **Aktive Sitzungen** bietet je Sitzung **Trennen**.
-- **Mobiles Menü (0.8.62)**: Unter 900 px öffnet der Menü-Button in der
+- **Mobiles Menü (0.8.63)**: Unter 900 px öffnet der Menü-Button in der
   Kopfleiste die Navigation als Drawer (Schließen per X, Scrim, Escape oder
   nach Auswahl); die Menüpunkte werden nicht mehr oben ausgebreitet.
 
-- **TOTP-QR-Code (0.8.62)**: In der Tabelle **TOTP** öffnet der Button
+- **TOTP-QR-Code (0.8.63)**: In der Tabelle **TOTP** öffnet der Button
   **QR-Code** je Eintrag einen Dialog mit großem QR-Code, Benutzername,
   Beschreibung und otpauth-URI; die Tabelle bleibt kompakt.
 
-- **Ubuntu-Systemupdates (0.8.62)**: Unter **System → Update** zeigt die
+- **Ubuntu-Systemupdates (0.8.63)**: Unter **System → Update** zeigt die
   WebGUI verfügbare Ubuntu- und Sicherheitsupdates, `unattended-upgrades` und
   einen Neustart-Hinweis. **Nach Ubuntu-Updates suchen** führt `apt-get update`
   und `apt list --upgradable` aus; **Ubuntu-Updates installieren** startet
   `apt-get dist-upgrade` nichtinteraktiv im Hintergrund (Log/Status, Auto-
   Refresh, Konflikt-Schutz mit dem Scutarius-Update).
 
-- **Passwort-Hashes (0.8.62)**: Beim Anlegen/Bearbeiten lokaler
+- **Passwort-Hashes (0.8.63)**: Beim Anlegen/Bearbeiten lokaler
   OpenConnect-Benutzer kann statt eines Passworts ein Hash hinterlegt werden
   (`pbkdf2`, `nt-encrypted`, `encrypted`; bei `encrypted` optional mit
   Bindungsbenutzername). Hashes werden getrennt root-only gespeichert und nie
   angezeigt; Passwort setzen, Umbenennen und Loeschen halten den Eintrag
   synchron.
 
-- **IPsec & TOTP & grosse DNS-Listen (0.8.62)**: IKE-/ESP-Proposals sind
+- **IPsec & TOTP & grosse DNS-Listen (0.8.63)**: IKE-/ESP-Proposals sind
   getrennte Listen; der Proposal-Dialog baut Kombinationen per Baukasten und
   haelt sie sortierbar. Start-Aktionen heissen Auto/Always-On/Receiver,
   MOBIKE/Mobility. Ein OpenConnect-TOTP-Secret erzwingt 2FA automatisch.
   Sehr grosse DNS-Quellen werden gestreamt und dateibasiert verarbeitet.
 
-- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.62)**: Neuer Menüpunkt
+- **OpenVPN, Hintergrund-DNS und IPsec-UI (0.8.63)**: Neuer Menüpunkt
   **OpenVPN** mit **User-VPN** (IPv4 + IPv6, ohne Client-Zertifikate,
   Benutzername + Passwort, optional TOTP, eigene Benutzerverwaltung mit
   statischen IPs, `.ovpn`-Download) und **Site-to-Site** (Server mit
@@ -144,19 +144,19 @@ und die VPN-Portregeln fehlen entsprechend.
   HTTP 429/5xx automatisch erneut versucht. IPsec-Baukasten zeigt echte
   Aktions-Icons; **ESP hinzufügen** wählt ESP und setzt den Dialog zurück.
 
-- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.62)**: Ein eigener
+- **IPsec-PSK pro Verbindung & OpenVPN-Standard aus (0.8.63)**: Ein eigener
   PSK pro Site-to-Site-Verbindung wird jetzt über beide Peer-IDs gebunden und
   damit zuverlässig vor dem globalen Shared-PSK bevorzugt; beim Bearbeiten
   bleibt er erhalten (Checkbox zum Entfernen). OpenVPN ist standardmäßig
   deaktiviert, die Oberfläche zeigt **User-VPN aus**; Installer/Updater zeigen
   OpenVPN im Abschlussstatus.
 
-- **CPU-Temperatur im Dashboard (0.8.62)**: Das Dashboard liest die
+- **CPU-Temperatur im Dashboard (0.8.63)**: Das Dashboard liest die
   CPU-Temperatur aus Sysfs (hwmon/thermal, z. B. coretemp, k10temp oder
   x86_pkg_temp) und zeigt sie in der CPU-Karte mit Sensorname an; ohne Sensor
   bleibt die Zeile ausgeblendet. Live-Aktualisierung alle 2 Sekunden.
 
-- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.62)**: Unter **IPsec** zeigt
+- **IPsec-Aktivtab & einheitliches VPN-Log (0.8.63)**: Unter **IPsec** zeigt
   der Tab **Aktive Verbindungen & SAs** aktive IKE-SAs sowie Child-SAs mit
   Traffic-Selektoren, Zählern, Laufzeiten und Modus/VTI. Das **VPN-Log**
   (`/logs?tab=vpn`, Datei `/var/log/scutarius/vpn.log`) fasst Aufbau und Ende
@@ -165,7 +165,7 @@ und die VPN-Portregeln fehlen entsprechend.
   zusammen. Die Weitergabe per rsyslog ist unter **System → Überwachung** als
   Quelle **VPN-Verbindungsprotokoll** wählbar.
 
-- **Konfigurierbare SSH-Anmeldung (0.8.62)**: Unter **System → SSH** lässt
+- **Konfigurierbare SSH-Anmeldung (0.8.63)**: Unter **System → SSH** lässt
   sich zwischen **Nur SSH-Schlüssel** (Standard) und **Passwort-Anmeldung
   zusätzlich zu SSH-Schlüsseln** wählen; Root-Login bleibt deaktiviert. Die
   Auswahl wird in `/etc/scutarius/ssh.json` gespeichert, erzeugt
@@ -173,23 +173,23 @@ und die VPN-Portregeln fehlen entsprechend.
   `ssh.service`/`sshd.service` neu (bei `ssh.socket` gilt sie ab der nächsten
   Verbindung). Installer/Update behalten die GUI-Auswahl bei.
 
-- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.62)**: Im Filterregel-
+- **Firewall-Regeln mit Quell- und Ziel-Zone (0.8.63)**: Im Filterregel-
   Dialog unter **Quelle & Ziel** lassen sich **Quell-Zone** und **Ziel-Zone**
   wählen; die Zonen werden aus `interfaces.json` auf die L3-Interfaces
   abgebildet (`iifname`/`oifname`-Sets, ohne Bridge-/Bond-Slaves). Zone und
   Interface sind pro Seite nicht kombinierbar; die Tabelle zeigt Zonen-Badges.
 
-- **Vereinfachter Installationsweg (0.8.62)**: Statt Git-Checkout genügt
+- **Vereinfachter Installationsweg (0.8.63)**: Statt Git-Checkout genügt
   `curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Scutarius/main/get.sh -o /tmp/get.sh` und `sudo bash /tmp/get.sh`. `get.sh` lädt das aktuelle Quellarchiv, entpackt es
   temporär und startet den Installer; bestehende Installationen werden ohne
   Modus-Flag automatisch mit `--update` aktualisiert.
 
-- **IPsec-Partner ohne feste IP (0.8.62)**: Site-to-Site-Verbindungen können
+- **IPsec-Partner ohne feste IP (0.8.63)**: Site-to-Site-Verbindungen können
   als dynamischer Responder (`remote_addrs = %any`) angelegt werden:
   Checkbox **Keine feste Remote-IP – Partner baut Verbindung auf**, IKEv2 +
   Policy-based + Receiver + MOBIKE, Remote-ID-Pflicht und explizite Netze.
 
-- **Dynamisches Suricata HOME_NET (0.8.62)**: Suricata übernimmt die internen
+- **Dynamisches Suricata HOME_NET (0.8.63)**: Suricata übernimmt die internen
   Netze automatisch aus `/etc/scutarius/interfaces.json` (alle L3-Interfaces
   außerhalb der Zone `wan`, IPv4/IPv6, ohne Bridge-/Bond-Slaves) sowie aus
   aktivierten WireGuard-, OpenConnect-/Gruppen- und OpenVPN-Pools, lokalen
@@ -200,7 +200,7 @@ und die VPN-Portregeln fehlen entsprechend.
   Fehler und Rollbacks stellen das alte `HOME_NET` wieder her. Installer und
   `verify.sh` nutzen dieselbe Ableitung.
 
-- **Suricata lokaler Traffic & IDS auf allen Interfaces (0.8.62)**: Im
+- **Suricata lokaler Traffic & IDS auf allen Interfaces (0.8.63)**: Im
   IPS-Modus binden die nftables-Chains `ips_input`/`ips_output` zusätzlich zu
   `ips` (forward) auch lokalen Input-/Output-Traffic außer Loopback in NFQUEUE 0
   ein (Drop/Reject blockiert inline, `queue flags bypass` bleibt als Fail-open).
@@ -210,7 +210,7 @@ und die VPN-Portregeln fehlen entsprechend.
   Bridge-Ports/Bond-Slaves, eindeutige `cluster-id`). Interface-/VPN-Änderungen
   aktualisieren die Liste.
 
-- **IPsec-Policy-Schutz & FRR nur bei Bedarf (0.8.62)**: Policy-based
+- **IPsec-Policy-Schutz & FRR nur bei Bedarf (0.8.63)**: Policy-based
   IPsec-Verbindungen werden auf dem WAN-Interface nur noch für tatsächlich per
   IPsec entschlüsselte Pakete (`ipsec in`) und je Verbindung auf
   `remote_ts` → `local_ts` begrenzt freigegeben (IPv4 und IPv6); gespoofte
@@ -433,8 +433,8 @@ lädt die Feeds manuell neu.
 - **Virtuelle NICs (Proxmox/KVM/virtio)**: Der L2-Helfer prüft vor
   `ethtool -s ... autoneg on`, ob die NIC Autonegotiation unterstützt, und
   überspringt den Aufruf bei `virtio_net` (z. B. `ens18`).
-- **Version**: aktuell **0.8.62**; bis auf weiteres wird nur die letzte Stelle
-  erhöht (`0.8.7` → `0.8.62` …).
+- **Version**: aktuell **0.8.63**; bis auf weiteres wird nur die letzte Stelle
+  erhöht (`0.8.7` → `0.8.63` …).
 
 ## Bestehende Installation aktualisieren
 

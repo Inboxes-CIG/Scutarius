@@ -47,7 +47,7 @@ def load(name: str):
 
 def main() -> int:
     config = load("config")
-    check("product version is 0.8.62", config.PRODUCT_VERSION == "0.8.62", config.PRODUCT_VERSION)
+    check("product version is 0.8.63", config.PRODUCT_VERSION == "0.8.63", config.PRODUCT_VERSION)
 
     # ------------------------------------------------------------ cluster state
     default = cl.normalize_state({}, hostname="rigel01")
@@ -246,7 +246,7 @@ def main() -> int:
         node_id="rigel01",
         hostname="rigel01",
         schema_version=30,
-        product_version="0.8.62",
+        product_version="0.8.63",
         created_at=1700000000,
     )
     validated = cl.validate_archive(archive, 30)
@@ -254,7 +254,7 @@ def main() -> int:
         "cluster archive roundtrip keeps files and config hash",
         validated["files"]["state/users.json"] == files["state/users.json"]
         and validated["manifest"]["node_id"] == "rigel01"
-        and validated["manifest"]["product_version"] == "0.8.62"
+        and validated["manifest"]["product_version"] == "0.8.63"
         and validated["config_hash"] == cl.compute_config_hash(files),
         str(validated["manifest"])[:500],
     )
@@ -732,16 +732,16 @@ def main() -> int:
     wiki_de = (REPO / "wiki" / "Betrieb-DE.md").read_text(encoding="utf-8")
     wiki_en = (REPO / "wiki" / "Operations-EN.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 95 / 0.8.62",
-        "## 0.8.62" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 95 / 0.8.63",
+        "## 0.8.63" in changelog
         and "Phase 95" in changelog
         and "Cluster" in changelog
-        and "`0.8.62`" in readme_de
-        and "`0.8.62`" in readme_en
+        and "`0.8.63`" in readme_de
+        and "`0.8.63`" in readme_en
         and "Cluster" in readme_de
         and "Cluster" in readme_en
         and "Phase 95" in agenda
-        and "0.8.62" in agenda
+        and "0.8.63" in agenda
         and "Cluster" in agenda
         and "Cluster" in wiki_de
         and "Cluster" in wiki_en

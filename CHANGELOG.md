@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.63 - 2027-01-01
+
+### Release 0.8.63 - verify.sh: rsyslog-IPS-Regel numerisch pruefen (Phase 101)
+
+- **Fix**: `verify.sh` prueft die rsyslog-Conntrack-Mark-Regel mit `grep -Eq`
+  (`meta skuid ("syslog"|[0-9]+) ct mark set 0x40000000`), da `nft list
+  ruleset` die UID numerisch (`meta skuid 101`) ausgibt. Zuvor meldete
+  `verify.sh` im IPS-Modus faelschlich eine einseitige rsyslog-Ausnahme.
+- **Produktversion**: `0.8.63`.
+
 ## 0.8.62 - 2027-01-01
 
 ### Release 0.8.62 - rsyslog/Custos unter Suricata-IPS: Rueckpakete nicht mehr verworfen (Phase 101)

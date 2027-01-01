@@ -34,25 +34,25 @@ def main() -> int:
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     verify_sh = (REPO / "provision" / "verify.sh").read_text(encoding="utf-8")
 
-    check("product version is 0.8.62", config.PRODUCT_VERSION == "0.8.62", config.PRODUCT_VERSION)
+    check("product version is 0.8.63", config.PRODUCT_VERSION == "0.8.63", config.PRODUCT_VERSION)
     check(
-        "README files document 0.8.62",
-        "`0.8.62`" in readme_de and "`0.8.62`" in readme_en,
+        "README files document 0.8.63",
+        "`0.8.63`" in readme_de and "`0.8.63`" in readme_en,
     )
     check(
-        "changelog records release 0.8.62 / Phase 101 and keeps 0.8.61",
-        "## 0.8.62 - " in changelog
+        "changelog records release 0.8.63 / Phase 101 and keeps 0.8.62",
+        "## 0.8.63 - " in changelog
         and "Phase 101" in changelog
-        and "## 0.8.61 - " in changelog
+        and "## 0.8.62 - " in changelog
         and "0x40000000" in changelog,
     )
     check(
-        "agenda records Phase 101 / 0.8.62",
-        "Phase 101" in agenda and "0.8.62" in agenda and "Phasen 0–101" in agenda,
+        "agenda records Phase 101 / 0.8.63",
+        "Phase 101" in agenda and "0.8.63" in agenda and "Phasen 0–101" in agenda,
     )
     for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md"):
         text = (REPO / "docs" / name).read_text(encoding="utf-8")
-        check(f"docs/{name} documents Phase 101", "Phase 101" in text and "0.8.62" in text)
+        check(f"docs/{name} documents Phase 101", "Phase 101" in text and "0.8.63" in text)
 
     cfg = {
         "wan_if": "wan0",
@@ -106,7 +106,7 @@ def main() -> int:
     )
     check(
         "verify.sh checks symmetric rsyslog bypass in IPS mode",
-        'meta skuid "syslog" ct mark set 0x40000000' in verify_sh
+        "'meta skuid (\"syslog\"|[0-9]+) ct mark set 0x40000000'" in verify_sh
         and "ct mark 0x40000000 return" in verify_sh,
     )
 
