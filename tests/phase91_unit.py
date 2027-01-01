@@ -43,7 +43,7 @@ def main() -> int:
     oc = load("openconnect")
     rules = load("rules")
 
-    check("product version is 0.8.61", config.PRODUCT_VERSION == "0.8.61", config.PRODUCT_VERSION)
+    check("product version is 0.8.62", config.PRODUCT_VERSION == "0.8.62", config.PRODUCT_VERSION)
 
     # ------------------------------------------------------------- defaults
     defaults = oc.default_settings()
@@ -279,8 +279,8 @@ def main() -> int:
     )
     check(
         "operations wiki pages document the new default and activation check",
-        "OpenConnect standardmäßig deaktiviert (0.8.61)" in betr_de
-        and "OpenConnect disabled by default (0.8.61)" in ops_en
+        "OpenConnect standardmäßig deaktiviert (0.8.62)" in betr_de
+        and "OpenConnect disabled by default (0.8.62)" in ops_en
         and "OpenConnect → Server** aktiviert" in betr_de
         and "OpenConnect → Server** and is ocserv running" in ops_en
         and "| `strongswan`, `ocserv`, `wg-quick@wg0` |" in betr_de
@@ -290,14 +290,14 @@ def main() -> int:
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     check(
-        "changelog, READMEs, agenda, docs and wiki record Phase 91 / 0.8.61",
-        "## 0.8.61" in changelog
+        "changelog, READMEs, agenda, docs and wiki record Phase 91 / 0.8.62",
+        "## 0.8.62" in changelog
         and "Phase 91" in changelog
-        and "`0.8.61`" in readme_de
-        and "`0.8.61`" in readme_en
+        and "`0.8.62`" in readme_de
+        and "`0.8.62`" in readme_en
         and "Phase 91" in agenda
-        and "0.8.61" in agenda
-        and "0.8.61" in home
+        and "0.8.62" in agenda
+        and "0.8.62" in home
         and all(
             "Phase 91" in (REPO / "docs" / name).read_text(encoding="utf-8")
             for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md")

@@ -63,25 +63,25 @@ def main() -> int:
     template = (APP / "templates" / "interfaces.html").read_text(encoding="utf-8")
     app_js = (APP / "static" / "app.js").read_text(encoding="utf-8")
 
-    check("product version is 0.8.61", config.PRODUCT_VERSION == "0.8.61", config.PRODUCT_VERSION)
+    check("product version is 0.8.62", config.PRODUCT_VERSION == "0.8.62", config.PRODUCT_VERSION)
     check(
-        "README files document 0.8.61",
-        "`0.8.61`" in readme_de and "`0.8.61`" in readme_en,
+        "README files document 0.8.62",
+        "`0.8.62`" in readme_de and "`0.8.62`" in readme_en,
     )
     check(
-        "changelog records release 0.8.61 / Phase 100 and keeps 0.8.60",
-        "## 0.8.61 - " in changelog
+        "changelog records release 0.8.62 / Phase 100 and keeps 0.8.60",
+        "## 0.8.62 - " in changelog
         and "Phase 100" in changelog
         and "## 0.8.60 - " in changelog
         and "use-routes" in changelog,
     )
     check(
-        "agenda records Phase 100 / 0.8.61",
-        "Phase 100" in agenda and "0.8.61" in agenda and "Phasen 0–100" in agenda,
+        "agenda records Phase 100 / 0.8.62",
+        "Phase 100" in agenda and "0.8.62" in agenda and "Phasen 0–101" in agenda,
     )
     for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md"):
         text = (REPO / "docs" / name).read_text(encoding="utf-8")
-        check(f"docs/{name} documents Phase 100", "Phase 100" in text and "0.8.61" in text)
+        check(f"docs/{name} documents Phase 100", "Phase 100" in text and "0.8.62" in text)
 
     norm_default = ifc.normalize_state(base_state(), None)
     wan_default = next(i for i in norm_default["interfaces"] if i["name"] == "wan0")

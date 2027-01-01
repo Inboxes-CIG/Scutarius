@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.62 - 2027-01-01
+
+### Release 0.8.62 - rsyslog/Custos unter Suricata-IPS: Rueckpakete nicht mehr verworfen (Phase 101)
+
+- **Ursache**: `meta skuid "syslog" return` in `ips_output` nahm nur den
+  ausgehenden rsyslog-Traffic aus der NFQUEUE. Die eingehende SYN-ACK wurde
+  weiterhin an Suricata uebergeben; im IPS-Modus verwarf Suricata den Flow ohne
+  gesehenen SYN als Midstream-Flow (`tcp.midstream drop_flow`). Ergebnis:
+  TCP-Verbindungsaufbau blieb in `SYN_RECV` haengen, rsyslog meldete
+  `Connection timed out`.
+- **Fix**: rsyslog-Verbindungen werden in `ips_output` mit dem Conntrack-Mark
+  `0x40000000` markiert und in `ips_input` anhand dieses Marks ebenfalls an
+  Suricata vorbeigefuehrt (symmetrische IPS-Ausnahme). `output`-Filter und
+  Log-Schleifenschutz fuer UID `syslog` bleiben unveraendert.
+- **Verify**: `verify.sh` prueft die symmetrische rsyslog-Ausnahme im IPS-Modus.
+- **Produktversion**: `0.8.62` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase101_unit.py`, VM-Test (TCP-Verbindung als UID `syslog`
+  unter aktivem IPS), Browser-/Verify-Pruefung.
+
 ## 0.8.61 - 2027-01-01
 
 ### Release 0.8.61 - DHCP-Option Default-Route (an/aus) pro Interface (Phase 100)
