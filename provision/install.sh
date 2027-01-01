@@ -930,6 +930,14 @@ if ! jq -e '.ok == true' /tmp/backup-schedule-apply.json >/dev/null; then
 fi
 ok "$(t "Backup-Zeitplan bereit (Aktiviert=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), Timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))" "Backup schedule ready (enabled=$(jq -r '.schedule.enabled' /tmp/backup-schedule-apply.json), timer=$(jq -r '.timer' /tmp/backup-schedule-apply.json))")"
 
+install -d -m 0755 /etc/systemd/network
+install -m 0644 -o root -g root "$SRC/provision/systemd/99-scutarius-unmanaged.network" \
+    /etc/systemd/network/99-scutarius-unmanaged.network
+if systemctl is-active --quiet systemd-networkd 2>/dev/null; then
+    networkctl reload >/dev/null 2>&1 || true
+fi
+ok "$(t "Unkonfigurierte NICs bleiben unmanaged (kein DHCP/Default-Route)" "Unconfigured NICs stay unmanaged (no DHCP/default route)")"
+
 if [[ $UPDATE_MODE -eq 0 && -f /etc/scutarius/interfaces.json ]] \
         && jq -e '.adopted == true' /etc/scutarius/interfaces.json >/dev/null 2>&1; then
     step "$(t "Netzwerk, Firewall und DHCP/DNS aus Installationsangaben anwenden" "Apply network, firewall and DHCP/DNS from installer answers")"

@@ -4384,6 +4384,9 @@ def _apply_network(
                 path.unlink()
 
         write_file(NETPLAN_DIR / "60-scutarius.yaml", netplan_text, 0o600)
+        unmanaged_network = Path("/etc/systemd/network") / ifaces.UNMANAGED_NETWORK_FILE
+        unmanaged_network.parent.mkdir(parents=True, exist_ok=True)
+        write_file(unmanaged_network, ifaces.render_unmanaged_network(), 0o644)
         generate = run(["netplan", "generate"], timeout=60)
         if generate.returncode != 0:
             raise HelperError("netplan generate: " + (generate.stderr.strip() or generate.stdout.strip()))

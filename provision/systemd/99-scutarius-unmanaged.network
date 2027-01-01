@@ -1,0 +1,12 @@
+# ============================================================================
+# Scutarius: interfaces not managed by Scutarius stay unmanaged.
+# Sorted after netplan's 10-netplan-*.network (managed interfaces) and before
+# dracut's zzzz-dracut-default.network (DHCP=yes), so hot-added or otherwise
+# unconfigured NICs never obtain DHCP addresses or default routes.
+# ============================================================================
+[Match]
+Kind=!*
+Type=!loopback
+
+[Link]
+Unmanaged=yes

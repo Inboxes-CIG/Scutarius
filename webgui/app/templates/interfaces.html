@@ -4,6 +4,7 @@
 <p class="ds-page-desc">Netzwerkschnittstellen, Zonen und VRRP verwalten; Änderungen werden erst nach Bestätigung aktiv.</p>
 {% endblock %}
 {% block actions %}
+<a class="ds-btn" data-tab-action="ifaces" {{ 'hidden' if (active_tab or 'ifaces') != 'ifaces' }} href="/interfaces?tab=ifaces">{{ ui.icon('refresh', 14) }} Aktualisieren</a>
 <a class="ds-btn ds-btn--primary" data-tab-action="ifaces" {{ 'hidden' if (active_tab or 'ifaces') != 'ifaces' }} href="/interfaces?tab=ifaces&amp;dialog=add-iface-panel#add-iface-panel" data-drawer-open="add-iface-panel">{{ ui.icon('plus', 14) }} Interface hinzufügen</a>
 <a class="ds-btn ds-btn--primary" data-tab-action="vrrp" {{ 'hidden' if (active_tab or 'ifaces') != 'vrrp' }} href="/interfaces?tab=vrrp&amp;dialog=vrrp-add#vrrp-add" data-drawer-open="vrrp-add">{{ ui.icon('plus', 14) }} VRRP hinzufügen</a>
 <a class="ds-btn ds-btn--primary" data-tab-action="zones" {{ 'hidden' if (active_tab or 'ifaces') != 'zones' }} href="/interfaces?tab=zones&amp;dialog=zone-add#zone-add" data-dialog-open="zone-add">{{ ui.icon('plus', 14) }} Zone hinzufügen</a>
@@ -486,6 +487,7 @@
         <input type="hidden" name="kind" value="physical">
         <label class="span2">NIC
           <select name="nic">
+            {% if not status.unused_physical %}<option value="" disabled selected>Keine unbenutzten NICs - bitte aktualisieren</option>{% endif %}
             {% for nic in status.unused_physical %}<option value="{{ nic.name }}|{{ nic.mac }}">{{ nic.name }} ({{ nic.mac }})</option>{% endfor %}
           </select>
         </label>

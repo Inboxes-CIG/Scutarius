@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.60 - 2027-01-01
+
+### Release 0.8.60 - Hot-Add-NICs bleiben unmanaged (Phase 99)
+
+- **Unkonfigurierte NICs**: Neue systemd-networkd-Konfiguration
+  `/etc/systemd/network/99-scutarius-unmanaged.network` (`Unmanaged=yes`, sortiert
+  nach netplan `10-netplan-*.network` und vor dracut
+  `zzzz-dracut-default.network`) verhindert, dass hot-added oder nicht in
+  Scutarius konfigurierte NICs per DHCP eine Adresse und Default-Route erhalten.
+- **Add Interfaces**: `unused_physical` blendet physische NICs nicht mehr aus,
+  nur weil sie bereits eine (auch Link-Local-)Adresse haben; neue NICs
+  erscheinen nach Reload der Seite unter **Interface hinzufügen**. Button
+  **Aktualisieren** und Hinweis bei leerer Liste ergaenzt.
+- **Apply/Installer/Verify**: `_apply_network` schreibt die Catch-all-Datei,
+  `install.sh` installiert sie und laedt systemd-networkd neu
+  (`networkctl reload`), `verify.sh` prueft sie. Ein Reload reicht, um auch
+  bereits hot-added NICs sofort unmanaged zu machen (DHCP-Lease/Adresse/Route
+  werden entfernt); kein Neustart notwendig.
+- **Produktversion**: `0.8.60` (`webgui/app/config.py`), Patch-Versionierung.
+- **Tests**: `tests/phase99_unit.py`, Hot-Add-Test auf VM (`enp0s16`), Browser-
+  und Verify-Pruefung.
+
 ## 0.8.59 - 2026-12-31
 
 ### Release 0.8.59 - Installer beruecksichtigt Cluster-Rolle (Phase 98)

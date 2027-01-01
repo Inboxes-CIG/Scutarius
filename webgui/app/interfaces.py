@@ -31,6 +31,20 @@ import yaml
 STATE_DIR = Path(os.environ.get("SCUTARIUS_STATE_DIR", "/etc/scutarius"))
 INTERFACES_FILE = STATE_DIR / "interfaces.json"
 NETPLAN_DIR = Path("/etc/netplan")
+UNMANAGED_NETWORK_FILE = "99-scutarius-unmanaged.network"
+UNMANAGED_NETWORK_TEXT = """# ============================================================================
+# Scutarius: interfaces not managed by Scutarius stay unmanaged.
+# Sorted after netplan's 10-netplan-*.network (managed interfaces) and before
+# dracut's zzzz-dracut-default.network (DHCP=yes), so hot-added or otherwise
+# unconfigured NICs never obtain DHCP addresses or default routes.
+# ============================================================================
+[Match]
+Kind=!*
+Type=!loopback
+
+[Link]
+Unmanaged=yes
+"""
 
 STATE_VERSION = 5
 IF_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,14}$")
@@ -1841,7 +1855,10 @@ def unused_physical(state: dict, inv: list[dict]) -> list[dict]:
             continue
         if link["name"] in used or link.get("mac") in used_macs:
             continue
-        if link.get("master") or link.get("addresses"):
+        # Do not hide an unconfigured NIC just because the kernel/networkd
+        # assigned an address (e.g. a hot-added NIC or link-local IPv6); it
+        # must still be selectable in "Add interface".
+        if link.get("master"):
             continue
         result.append(link)
     return result
@@ -1918,6 +1935,11 @@ def _bond_parameters(item: dict) -> dict:
         params["lacp-rate"] = item.get("lacp_rate", "slow")
         params["ad-select"] = item.get("ad_select", "stable")
     return params
+
+
+def render_unmanaged_network() -> str:
+    """systemd-networkd catch-all keeping unconfigured NICs unmanaged."""
+    return UNMANAGED_NETWORK_TEXT
 
 
 def render_netplan(state: dict) -> str:

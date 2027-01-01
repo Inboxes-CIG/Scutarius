@@ -635,6 +635,12 @@ if [[ -f /etc/scutarius/interfaces.json ]] && jq -e '.adopted == true' /etc/scut
     else
         fail "netplan generate schlaegt fehl"
     fi
+    if [[ -f /etc/systemd/network/99-scutarius-unmanaged.network ]] \
+            && grep -q '^Unmanaged=yes$' /etc/systemd/network/99-scutarius-unmanaged.network; then
+        pass "Unkonfigurierte NICs bleiben unmanaged (kein DHCP/Default-Route)"
+    else
+        fail "systemd-networkd Catch-all fuer unkonfigurierte NICs fehlt"
+    fi
     IPV4_ADDRS=$(ip -4 addr show 2>/dev/null || true)
     if grep -q "${MGMT_IP}" <<<"$IPV4_ADDRS"; then
         pass "Management-IP ${MGMT_IP} ist aktiv"

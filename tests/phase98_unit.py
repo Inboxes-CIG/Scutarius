@@ -29,25 +29,25 @@ def main() -> int:
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     install_sh = (REPO / "provision" / "install.sh").read_text(encoding="utf-8")
 
-    check("product version is 0.8.59", config.PRODUCT_VERSION == "0.8.59", config.PRODUCT_VERSION)
+    check("product version is 0.8.60", config.PRODUCT_VERSION == "0.8.60", config.PRODUCT_VERSION)
     check(
-        "README files document 0.8.59",
-        "`0.8.59`" in readme_de and "`0.8.59`" in readme_en,
+        "README files document 0.8.60",
+        "`0.8.60`" in readme_de and "`0.8.60`" in readme_en,
     )
     check(
-        "changelog records release 0.8.59 / Phase 98 and keeps 0.8.58",
-        "## 0.8.59 - " in changelog
+        "changelog records release 0.8.60 / Phase 98 and keeps 0.8.58",
+        "## 0.8.60 - " in changelog
         and "Phase 98" in changelog
         and "## 0.8.58 - " in changelog
         and "Cluster-Standby" in changelog,
     )
     check(
-        "agenda records Phase 98 / 0.8.59",
-        "Phase 98" in agenda and "0.8.59" in agenda and "Phasen 0–98" in agenda,
+        "agenda records Phase 98 / 0.8.60",
+        "Phase 98" in agenda and "0.8.60" in agenda and "Phasen 0–99" in agenda,
     )
     for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md"):
         text = (REPO / "docs" / name).read_text(encoding="utf-8")
-        check(f"docs/{name} documents Phase 98", "Phase 98" in text and "0.8.59" in text)
+        check(f"docs/{name} documents Phase 98", "Phase 98" in text and "0.8.60" in text)
     check(
         "installer detects cluster standby and skips dnsmasq",
         "CLUSTER_ENABLED=0" in install_sh

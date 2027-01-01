@@ -1,6 +1,6 @@
 # Scutarius 2-Node-Cluster: Einrichtung, Test und Fehlerbehebung
 
-Stand: 2026-12-31, Produktversion 0.8.59 (Phase 98). Diese Anleitung beschreibt
+Stand: 2027-01-01, Produktversion 0.8.60 (Phase 99). Diese Anleitung beschreibt
 den Aufbau eines Active/Passive-Clusters aus zwei Scutarius-Nodes, die
 durchgefuehrten Zwei-Node-Tests und die dabei gefundenen und behobenen Fehler.
 
@@ -327,6 +327,15 @@ Timer/Path-Units und akzeptiert `dnsmasq` auf dem Standby als deaktiviert.
     prueft die Cluster-Rolle und deaktiviert `dnsmasq` auf dem Standby;
     anschliessend gleicht `cluster-vrrp-notify` die Master-only-Dienste und
     conntrackd mit der VRRP-Rolle ab.
+
+- **Hot-Add von NICs**: Eine zur Laufzeit hinzugefuegte, noch nicht in
+  Scutarius konfigurierte NIC bleibt durch
+  `/etc/systemd/network/99-scutarius-unmanaged.network` (`Unmanaged=yes`)
+  unmanaged und erhaelt kein DHCP/keine Default-Route. Nach dem Hinzufuegen im
+  WebGUI **Interfaces -> Aktualisieren** (oder Seite neu laden) erscheint sie
+  unter **Interface hinzufuegen**; ein Dienstneustart ist nicht noetig.
+  `networkctl reload` uebernimmt die Catch-all-Datei auch fuer bereits
+  vorhandene unkonfigurierte NICs und entfernt deren DHCP-Adresse/Route sofort.
 
 Weitere Setup-Stolpersteine:
 

@@ -2659,6 +2659,7 @@ TEXT_EN: dict[str, str] = {
   "URL": "URL",
   "Uhrzeit": "Time",
   "Unbenutzte physische NICs: §0§": "Unused physical NICs: {0}",
+  "Keine unbenutzten NICs - bitte aktualisieren": "No unused NICs - please refresh",
   "Update-Source": "Update source",
   "Uptime": "Uptime",
   "User": "User",

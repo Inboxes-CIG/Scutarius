@@ -29,25 +29,25 @@ def main() -> int:
     agenda = (REPO / "AGENDA.md").read_text(encoding="utf-8")
     wizard = (REPO / "provision" / "console_wizard.sh").read_text(encoding="utf-8")
 
-    check("product version is 0.8.59", config.PRODUCT_VERSION == "0.8.59", config.PRODUCT_VERSION)
+    check("product version is 0.8.60", config.PRODUCT_VERSION == "0.8.60", config.PRODUCT_VERSION)
     check(
-        "README files document 0.8.59",
-        "`0.8.59`" in readme_de and "`0.8.59`" in readme_en,
+        "README files document 0.8.60",
+        "`0.8.60`" in readme_de and "`0.8.60`" in readme_en,
     )
     check(
-        "changelog records release 0.8.59 / Phase 97 and keeps 0.8.57",
-        "## 0.8.59 - " in changelog
+        "changelog records release 0.8.60 / Phase 97 and keeps 0.8.57",
+        "## 0.8.60 - " in changelog
         and "Phase 97" in changelog
         and "## 0.8.57 - " in changelog
         and "Pre-Installations-Backup" in changelog,
     )
     check(
-        "agenda records Phase 97 / 0.8.59",
-        "Phase 97" in agenda and "0.8.59" in agenda and "Phasen 0–98" in agenda,
+        "agenda records Phase 97 / 0.8.60",
+        "Phase 97" in agenda and "0.8.60" in agenda and "Phasen 0–99" in agenda,
     )
     for name in ("ARCHITECTURE.md", "CAPABILITIES.md", "OPERATIONS.md"):
         text = (REPO / "docs" / name).read_text(encoding="utf-8")
-        check(f"docs/{name} documents Phase 97", "Phase 97" in text and "0.8.59" in text)
+        check(f"docs/{name} documents Phase 97", "Phase 97" in text and "0.8.60" in text)
     check(
         "pre-install backup excludes volatile cluster runtime files and retries",
         "for attempt in 1 2 3 4 5; do" in wizard
